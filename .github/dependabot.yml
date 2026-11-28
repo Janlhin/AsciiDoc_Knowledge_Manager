@@ -1,6 +1,6 @@
 version: 2
 
-# 打开上限按生态各自计算：npm 与 GitHub Actions 合计最多 10 个更新 PR。
+# open-pull-requests-limit 按生态各自计算：github-actions、npm、cargo 各最多 5 个，合计最多 15 个更新 PR。
 updates:
   - package-ecosystem: "github-actions"
     directory: "/"
