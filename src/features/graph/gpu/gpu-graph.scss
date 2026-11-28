@@ -23,6 +23,8 @@
   display: block;
   cursor: grab;
   touch-action: none;
+  /* Shows through WebGL clear-to-transparent frames instead of black. */
+  background: var(--bg-app);
 }
 
 .gpu-label-layer {

@@ -132,7 +132,9 @@ export class GpuGraphRenderer {
     try {
       gl = canvas.getContext("webgl2", {
         antialias: true,
-        alpha: false,
+        // Let the CSS background show through if the backing store is cleared
+        // during a resize; `alpha:false` composited that clear as black.
+        alpha: true,
         depth: false,
         stencil: false,
         preserveDrawingBuffer: false,
@@ -567,7 +569,7 @@ export class GpuGraphRenderer {
 
   private bindNodeVao(vao: WebGLVertexArrayObject | null): void {
     const gl = this.gl;
-    if (!gl || !vao || !this.buffers.quad || !this.buffers.position || !this.buffers.meta) return;
+    if (!gl || !vao || !this.buffers.quad || !this.buffers.quadIndex || !this.buffers.position || !this.buffers.meta) return;
     gl.bindVertexArray(vao);
 
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffers.quad);
@@ -589,6 +591,12 @@ export class GpuGraphRenderer {
     gl.enableVertexAttribArray(4);
     gl.vertexAttribPointer(4, 1, gl.FLOAT, false, META_STRIDE * 4, (META_STRIDE - 1) * 4);
     gl.vertexAttribDivisor(4, 1);
+
+    // `drawElementsInstanced` needs an ELEMENT_ARRAY_BUFFER bound in this VAO.
+    // The index buffer is uploaded on the default VAO, so binding it there
+    // did nothing here and every node draw was rejected with
+    // GL_INVALID_OPERATION while edges still rendered.
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.buffers.quadIndex);
 
     gl.bindVertexArray(null);
   }

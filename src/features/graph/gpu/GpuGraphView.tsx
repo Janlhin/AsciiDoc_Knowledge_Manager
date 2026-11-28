@@ -539,13 +539,24 @@ export function GpuGraphView() {
       const h = Math.max(1, rect.height);
       const dpr = window.devicePixelRatio || 1;
       sizeRef.current = { width: w, height: h, dpr };
-      canvas.width = Math.round(w * dpr);
-      canvas.height = Math.round(h * dpr);
-      if (labelRef.current) {
-        labelRef.current.width = Math.round(w * dpr);
-        labelRef.current.height = Math.round(h * dpr);
+      const pxW = Math.round(w * dpr);
+      const pxH = Math.round(h * dpr);
+      // Only touch width/height when the backing store really changes:
+      // assigning them resets the drawing buffer, which showed up as a
+      // one-frame black flash on every `status` re-run (this effect depends
+      // on `status`) and on no-op window resizes.
+      if (canvas.width !== pxW || canvas.height !== pxH) {
+        canvas.width = pxW;
+        canvas.height = pxH;
+        if (labelRef.current) {
+          labelRef.current.width = pxW;
+          labelRef.current.height = pxH;
+        }
+        rendererRef.current?.resize(w, h, dpr);
+        // Repaint in the same task so the reset buffer never reaches the
+        // compositor as a black frame.
+        rendererRef.current?.render();
       }
-      rendererRef.current?.resize(w, h, dpr);
     };
     measure();
     let ro: ResizeObserver | null = null;
