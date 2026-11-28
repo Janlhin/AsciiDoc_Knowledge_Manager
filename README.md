@@ -2,4 +2,4 @@
 
 本仓库的文档正文已迁移为 AsciiDoc：[`README.adoc`](README.adoc)。
 
-GitHub 不渲染 AsciiDoc，正文若直接放 `.md` 会在首页显示成生源码，因此保留 `README.md` 仅作入口指针。
+GitHub 支持渲染 AsciiDoc；保留 `README.md` 仅作首页入口指针，是项目选择，不是平台限制。
