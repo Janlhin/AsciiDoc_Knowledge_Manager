@@ -217,6 +217,8 @@ export class PoolLayoutHandle implements AsyncLayoutHandle {
   private readonly vy: Float32Array;
   private readonly ax: Float32Array;
   private readonly ay: Float32Array;
+  private readonly sabX?: SharedArrayBuffer;
+  private readonly sabY?: SharedArrayBuffer;
 
   private workers: { id: number; worker: Worker }[] = [];
   private readonly workerFactory?: WorkerFactory;
@@ -282,6 +284,20 @@ export class PoolLayoutHandle implements AsyncLayoutHandle {
 
     this.x = initial.x;
     this.y = initial.y;
+    if (decision.sab && typeof SharedArrayBuffer !== "undefined") {
+      // SAB 模式下 positions 必须本身就是共享内存：worker 与主线程看同一块，
+      // 不能再拷贝一份普通 ArrayBuffer 当快照。
+      const sabX = new SharedArrayBuffer(n * 4);
+      const sabY = new SharedArrayBuffer(n * 4);
+      const x = new Float32Array(sabX);
+      const y = new Float32Array(sabY);
+      x.set(initial.x);
+      y.set(initial.y);
+      this.sabX = sabX;
+      this.sabY = sabY;
+      this.x = x;
+      this.y = y;
+    }
     this.vx = new Float32Array(n);
     this.vy = new Float32Array(n);
     this.ax = new Float32Array(n);
@@ -450,16 +466,9 @@ export class PoolLayoutHandle implements AsyncLayoutHandle {
 
   private spawnWorkers(options: LayoutOptions): void {
     const url = new URL("./pool-worker.ts", import.meta.url);
-    const n = this.graph.nodes.length;
     const sab = this.decision.sab;
-    let sabX: ArrayBuffer | undefined;
-    let sabY: ArrayBuffer | undefined;
-    if (sab) {
-      sabX = new ArrayBuffer(n * 4);
-      sabY = new ArrayBuffer(n * 4);
-      new Float32Array(sabX).set(this.x);
-      new Float32Array(sabY).set(this.y);
-    }
+    const sabX = sab ? this.sabX : undefined;
+    const sabY = sab ? this.sabY : undefined;
 
     for (let wid = 0; wid < this.decision.workers; wid++) {
       const worker = this.workerFactory

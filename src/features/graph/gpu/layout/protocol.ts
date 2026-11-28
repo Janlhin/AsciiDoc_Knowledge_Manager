@@ -39,11 +39,11 @@ export interface PoolInitMessage {
   y: Float32Array;
   sab: boolean;
   /** shared snapshot positions (SAB path only). */
-  sabX?: ArrayBuffer;
-  sabY?: ArrayBuffer;
+  sabX?: ArrayBufferLike;
+  sabY?: ArrayBufferLike;
   /** shared force scratch (SAB path only). */
-  sabFx?: ArrayBuffer;
-  sabFy?: ArrayBuffer;
+  sabFx?: ArrayBufferLike;
+  sabFy?: ArrayBufferLike;
 }
 
 /** Per-shard far-field summary exchanged before the far-field pass. */
