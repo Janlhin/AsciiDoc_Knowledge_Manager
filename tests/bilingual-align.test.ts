@@ -297,6 +297,17 @@ describe("T-066 negative / self-check", () => {
     expect(suffixLanguage("guide-en")).toEqual({ baseStem: "guide", langTag: "en" });
   });
 
+  it("does not treat an extra suffix after a known language as a translation", () => {
+    expect(suffixLanguage("api-en-notes")).toBeNull();
+    expect(suffixLanguage("guide-zh-cn-extra")).toBeNull();
+    const report = buildBilingualReport([
+      doc("api.adoc", "= API\n"),
+      doc("api-en-notes.adoc", "= API notes\n"),
+    ]);
+    expect(report.pairs).toHaveLength(0);
+    expect(report.unmatched.sort()).toEqual(["api-en-notes.adoc", "api.adoc"]);
+  });
+
   it("comparePair never throws on a digest with zero headings", () => {
     const a = digestDocument(doc("a.adoc", ""));
     const b = digestDocument(doc("a-en.adoc", "= Only title\n"));

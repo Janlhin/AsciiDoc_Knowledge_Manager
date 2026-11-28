@@ -153,10 +153,7 @@ function splitName(path: string): { dir: string; stem: string; ext: string } {
 /** Is `tag` an accepted language suffix (`en`, `zh-cn`, …)? */
 function isKnownLangTag(tag: string): boolean {
   const lower = tag.toLowerCase();
-  if (KNOWN_LANG_TAGS.has(lower)) return true;
-  if (KNOWN_REGION_VARIANTS.has(lower)) return true;
-  const [primary] = lower.split("-");
-  return KNOWN_LANG_TAGS.has(primary);
+  return KNOWN_LANG_TAGS.has(lower) || KNOWN_REGION_VARIANTS.has(lower);
 }
 
 /**
