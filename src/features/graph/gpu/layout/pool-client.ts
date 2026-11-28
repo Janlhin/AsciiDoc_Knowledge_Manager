@@ -465,38 +465,55 @@ export class PoolLayoutHandle implements AsyncLayoutHandle {
   /* --------------------------------------------------------- internals -- */
 
   private spawnWorkers(options: LayoutOptions): void {
-    const url = new URL("./pool-worker.ts", import.meta.url);
+    // Only the injected test factory needs a URL value; the real worker entry
+    // must stay a `new Worker(new URL(...))` literal so Vite emits a chunk.
+    const factoryUrl = new URL("./pool-worker.ts", import.meta.url);
     const sab = this.decision.sab;
     const sabX = sab ? this.sabX : undefined;
     const sabY = sab ? this.sabY : undefined;
 
-    for (let wid = 0; wid < this.decision.workers; wid++) {
-      const worker = this.workerFactory
-        ? this.workerFactory(url)
-        : new Worker(url, { type: "module" });
-      this.attachWorker(worker, wid);
-      this.workers.push({ id: wid, worker });
-      const init: PoolInMessage = {
-        type: "init",
-        workerId: wid,
-        shardCount: this.plan.shardCount,
-        shardOf: this.plan.shardOf,
-        shardStart: this.plan.shardStart,
-        shardNodes: this.plan.shardNodes,
-        edgeStart: this.plan.edgeStart,
-        edgeByShard: this.plan.edgeByShard,
-        es: this.es,
-        et: this.et,
-        mass: this.mass,
-        opts: this.opts ?? {},
-        hops: WAKE_HOPS,
-        x: this.x,
-        y: this.y,
-        sab,
-        sabX,
-        sabY,
-      };
-      worker.postMessage(init);
+    try {
+      for (let wid = 0; wid < this.decision.workers; wid++) {
+        const worker = this.workerFactory
+          ? this.workerFactory(factoryUrl)
+          : new Worker(new URL("./pool-worker.ts", import.meta.url), { type: "module" });
+        this.attachWorker(worker, wid);
+        this.workers.push({ id: wid, worker });
+        const init: PoolInMessage = {
+          type: "init",
+          workerId: wid,
+          shardCount: this.plan.shardCount,
+          shardOf: this.plan.shardOf,
+          shardStart: this.plan.shardStart,
+          shardNodes: this.plan.shardNodes,
+          edgeStart: this.plan.edgeStart,
+          edgeByShard: this.plan.edgeByShard,
+          es: this.es,
+          et: this.et,
+          mass: this.mass,
+          opts: this.opts ?? {},
+          hops: WAKE_HOPS,
+          x: this.x,
+          y: this.y,
+          sab,
+          sabX,
+          sabY,
+        };
+        worker.postMessage(init);
+      }
+    } catch (err) {
+      // Partial spawn: terminate everything already created before rethrowing
+      // so `createAsyncLayout`'s fallback does not leak workers (their
+      // onmessage closures retain this whole handle).
+      for (const entry of this.workers) {
+        try {
+          entry.worker.terminate();
+        } catch {
+          // already gone
+        }
+      }
+      this.workers = [];
+      throw err;
     }
   }
 
