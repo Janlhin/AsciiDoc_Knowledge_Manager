@@ -183,6 +183,16 @@ class WorkerPool {
       if (running) return running.resultPromise as Promise<T>;
     }
 
+    // Bound the backlog so rapid preview switching cannot retain an unbounded
+    // number of ArrayBuffers in `queue`. Tier B is the first tier that actually
+    // has a lane, so it gets the tightest useful limit.
+    const maxQueued = decision.tier === "B" ? 4 : 32;
+    if (this.queue.length >= maxQueued) {
+      return Promise.reject(
+        new PoolUnavailableError(`pool queue full (${this.queue.length}/${maxQueued})`),
+      );
+    }
+
     const id = this.nextId;
     this.nextId += 1;
     const record: TaskRecord = {
@@ -240,16 +250,22 @@ class WorkerPool {
     if (task.record.status === "ok" || task.record.status === "error") return;
     if (task.record.status === "canceled") return;
     this.queue = this.queue.filter((t) => t !== task);
-    if (task.record.status === "running") {
-      // The worker keeps computing, but its late reply is ignored; the lane
-      // frees itself when that reply arrives. No listener is retained.
-      task.record.status = "canceled";
-    } else {
-      task.record.status = "canceled";
-    }
+    const runningLane = task.record.status === "running"
+      ? this.lanes.find((lane) => lane.current === task) ?? null
+      : null;
+    task.record.status = "canceled";
     this.finishRecord(task);
     this.byId.delete(task.id);
     task.reject(new TaskCanceledError());
+
+    // Cancellation must also free the lane. Merely ignoring the late reply
+    // leaves a slow/hung worker occupying the lane forever, blocking every
+    // later preview behind it.
+    if (runningLane !== null) {
+      this.teardownWorker(runningLane);
+      this.releaseLane(runningLane);
+      this.dispatch();
+    }
   }
 
   /* ----------------------------- scheduling ---------------------------- */
@@ -482,6 +498,10 @@ class WorkerPool {
     }
     if (lane.worker !== null) {
       try {
+        // Detach first: `terminate()` can synchronously/async fire `onerror`,
+        // and a deliberate cancel must not mark the whole pool broken.
+        lane.worker.onmessage = null;
+        lane.worker.onerror = null;
         lane.worker.terminate();
       } catch {
         /* already gone */
