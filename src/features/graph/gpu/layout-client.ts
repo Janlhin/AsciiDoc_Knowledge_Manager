@@ -109,11 +109,11 @@ class MainLayoutHandle implements AsyncLayoutHandle {
   private destroyed = false;
   private tickCount = 0;
 
-  constructor(graph: GpuGraph, opts?: Partial<LayoutOptions>) {
+  constructor(graph: GpuGraph, opts?: Partial<LayoutOptions>, layout?: LayoutState, targets?: TargetsHolder) {
     this.graph = graph;
     this.opts = opts;
-    this.layout = createLayout(graph, opts);
-    this.targets = new TargetsHolder(this.layout.x, this.layout.y);
+    this.layout = layout ?? createLayout(graph, opts);
+    this.targets = targets ?? new TargetsHolder(this.layout.x, this.layout.y);
   }
 
   start(): void {
@@ -370,7 +370,9 @@ class WorkerLayoutHandle implements AsyncLayoutHandle {
     } catch {
       // already gone
     }
-    this.delegate = new MainLayoutHandle(this.graph, this.opts);
+    // 复用同一份 layout/targets：主线程回退的 tick 必须继续推进外部句柄看到的版本，
+    // 否则 targets.version 永远停在 0。
+    this.delegate = new MainLayoutHandle(this.graph, this.opts, this.layout, this.targets);
     for (const cb of this.callbacks) {
       this.delegateSubs.set(cb, this.delegate.onTick(cb));
     }
