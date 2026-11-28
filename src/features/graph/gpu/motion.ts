@@ -63,6 +63,9 @@ export class MotionController {
   private readonly fromY: Float32Array;
   private toX: Float32Array;
   private toY: Float32Array;
+  /** 上一版目标快照：目标数组可能原地改写，回卷必须用这份副本算当前显示。 */
+  private readonly prevToX: Float32Array;
+  private readonly prevToY: Float32Array;
   /** CPU mirror of the last sampled display position (low-frequency consumers). */
   private readonly curX: Float32Array;
   private readonly curY: Float32Array;
@@ -88,6 +91,10 @@ export class MotionController {
     this.curY = new Float32Array(this.count);
     this.toX = targets.x;
     this.toY = targets.y;
+    this.prevToX = new Float32Array(this.count);
+    this.prevToY = new Float32Array(this.count);
+    this.prevToX.set(targets.x.subarray(0, this.count));
+    this.prevToY.set(targets.y.subarray(0, this.count));
 
     for (let i = 0; i < this.count; i++) {
       const tx = targets.x[i] ?? 0;
@@ -118,10 +125,6 @@ export class MotionController {
   syncTargets(targets: MotionTargets, now: number): void {
     if (targets.version === this.lastVersion) return;
     this.lastVersion = targets.version;
-    // capture the previous target arrays before rebinding: the rewind mixes the
-    // current display toward the OLD target, not the new one.
-    const oldToX = this.toX;
-    const oldToY = this.toY;
     this.toX = targets.x;
     this.toY = targets.y;
 
@@ -134,20 +137,31 @@ export class MotionController {
         this.curX[i] = tx;
         this.curY[i] = ty;
       }
+      this.prevToX.set(targets.x.subarray(0, this.count));
+      this.prevToY.set(targets.y.subarray(0, this.count));
       this.lastT = 1;
       this.start = now;
       return;
     }
 
-    // rewind from the current mixed display position (no jump on an early tick)
-    const t = this.lastT;
+    // 回卷起点 = 上一帧的显示位置。不能用 oldToX：目标数组可能原地改写，
+    // oldToX 里的旧值已经被新值覆盖；用 prevToX 快照才能保持显示连续。
+    const t = this.progress(now);
     for (let i = 0; i < this.count; i++) {
       const fx = this.fromX[i];
       const fy = this.fromY[i];
-      this.fromX[i] = fx + (oldToX[i] - fx) * t;
-      this.fromY[i] = fy + (oldToY[i] - fy) * t;
+      this.fromX[i] = fx + (this.prevToX[i] - fx) * t;
+      this.fromY[i] = fy + (this.prevToY[i] - fy) * t;
     }
+    this.prevToX.set(targets.x.subarray(0, this.count));
+    this.prevToY.set(targets.y.subarray(0, this.count));
     this.start = now;
+  }
+
+  /** 当前插值进度（不更新 lastT，供 sync 回卷使用）。 */
+  private progress(now: number): number {
+    if (this.reducedMotion) return 1;
+    return easeOutCubic(clamp01((now - this.start) / this.interpolationMs));
   }
 
   /** Interpolation factor for the frame at `now`, eased into 0..1. */
