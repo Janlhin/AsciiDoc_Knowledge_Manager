@@ -332,4 +332,23 @@ describe("T-070 runner — attachments stay resolvable", () => {
     );
     expect(entry?.status).toBe("resolved");
   });
+
+  it("joins the in-flight scan instead of starting a second one", async () => {
+    const { vault, metadata } = await makeVault({
+      "docs/guide.adoc": "= Guide\n\nlink:manual.pdf[Manual]\n",
+      "manual.pdf": "%PDF-1.4",
+    });
+    const originalRead = (vault as unknown as { read: (p: string) => Promise<string> }).read;
+    let reads = 0;
+    (vault as unknown as { read: (p: string) => Promise<string> }).read = async (p: string) => {
+      reads += 1;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      return originalRead(p);
+    };
+    const workspace = { referenceReport: new Store<ReferenceReport | null>(null) };
+    const first = runReferenceCheck({ vault, metadata, workspace });
+    const second = runReferenceCheck({ vault, metadata, workspace });
+    await Promise.all([first, second]);
+    expect(reads).toBe(1);
+  });
 });
