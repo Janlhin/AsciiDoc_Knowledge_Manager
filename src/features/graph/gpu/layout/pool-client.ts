@@ -562,7 +562,7 @@ export class PoolLayoutHandle implements AsyncLayoutHandle {
       }
     }
     this.workers = [];
-    this.delegate = new MainLayoutHandle(this.graph, this.opts, this.client, reason);
+    this.delegate = new MainLayoutHandle(this.graph, this.opts, this.client, reason, this.targets);
     for (const cb of this.callbacks) {
       this.delegateSubs.set(cb, this.delegate.onTick(cb));
     }

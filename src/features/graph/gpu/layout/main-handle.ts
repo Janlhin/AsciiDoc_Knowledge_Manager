@@ -66,12 +66,15 @@ export class MainLayoutHandle implements AsyncLayoutHandle {
     opts?: Partial<LayoutOptions>,
     client?: LayoutClientOptions,
     reason?: string,
+    sharedTargets?: TargetsHolder,
   ) {
     this.graph = graph;
     this.opts = opts;
     this.nodeLimit = client?.mainTickNodeLimit ?? DEFAULT_MAIN_TICK_NODE_LIMIT;
     this.layout = createLayout(graph, opts);
-    this.targets = new TargetsHolder(this.layout.x, this.layout.y);
+    // 回退时复用外层 handle 的 targets：池路径的 layout 是轻量 positions holder，
+    // 只有把内核位置拷回同一块 targets 并 bump，外部看到的版本才不会停在 0。
+    this.targets = sharedTargets ?? new TargetsHolder(this.layout.x, this.layout.y);
 
     if (graph.nodes.length > this.nodeLimit) {
       this.refused = true;
@@ -189,6 +192,10 @@ export class MainLayoutHandle implements AsyncLayoutHandle {
 
   private notify(): void {
     this.tickCount += 1;
+    if (this.targets.x !== this.layout.x) {
+      this.targets.x.set(this.layout.x);
+      this.targets.y.set(this.layout.y);
+    }
     this.targets.bump();
     for (const cb of this.callbacks) cb();
   }
