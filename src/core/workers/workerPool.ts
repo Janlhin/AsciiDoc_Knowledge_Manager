@@ -255,7 +255,7 @@ class WorkerPool {
   /* ----------------------------- scheduling ---------------------------- */
 
   private dispatch(): void {
-    if (this.disposed) return;
+    if (this.disposed || this.broken) return;
     while (this.queue.length > 0) {
       const task = this.nextTask();
       if (task === null) break;
@@ -397,7 +397,7 @@ class WorkerPool {
     // broken so subsequent submits fail fast and callers fall back in-page.
     this.broken = true;
     this.decision = downgrade(this.ensureDecision(), "worker-error");
-    this.dispatch();
+    this.failQueued(new PoolUnavailableError("worker pool disabled after worker error"));
   }
 
   private handleSpawnFailure(lane: Lane, task: PendingTask, err: unknown): void {
@@ -412,7 +412,16 @@ class WorkerPool {
       err instanceof Error ? err : new PoolUnavailableError(String(err)),
     );
     this.releaseLane(lane);
-    this.dispatch();
+    this.failQueued(new PoolUnavailableError("worker pool disabled after spawn failure"));
+  }
+
+  /** 池已判定不可用：队列里的任务全部失败，不再期待任何 worker。 */
+  private failQueued(error: PoolUnavailableError): void {
+    const queued = this.queue;
+    this.queue = [];
+    for (const task of queued) {
+      this.settle(task, "error", undefined, error);
+    }
   }
 
   private settle(
