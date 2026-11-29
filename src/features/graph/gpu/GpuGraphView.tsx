@@ -58,6 +58,7 @@ import { MotionController, prefersReducedMotion } from "./motion";
 import {
   buildBlockLayout,
   maxNodeRadius,
+  refreshBlockBounds,
   visibleBlocks,
   visibleNodeCount,
   type BlockLayout,
@@ -397,6 +398,30 @@ export function GpuGraphView() {
     pickSnapRef.current = { x: snapX, y: snapY };
   }, []);
 
+  /**
+   * Packed block membership is fixed at build time, but its bounding boxes are
+   * not. After the layout moves nodes, refresh those boxes in place; no repack
+   * or GPU re-upload is needed. O(n), run at settle only.
+   */
+  const refreshCullBounds = useCallback((handle: AsyncLayoutHandle) => {
+    const layout = blockLayoutRef.current;
+    if (!layout) return;
+    const count = handle.targets.count;
+    const motion = motionRef.current;
+    let x = handle.targets.x;
+    let y = handle.targets.y;
+    if (motion && motion.count === count) {
+      // Bounds must describe what is currently drawn, not the settled target
+      // that the interpolation has not reached yet.
+      const sx = new Float32Array(count);
+      const sy = new Float32Array(count);
+      motion.snapshotDisplay(performance.now(), sx, sy);
+      x = sx;
+      y = sy;
+    }
+    refreshBlockBounds(layout, x, y);
+  }, []);
+
   /* ---------- async layout + pick index follow the displayed graph ---------- */
 
   useEffect(() => {
@@ -446,6 +471,7 @@ export function GpuGraphView() {
       }
       if (pickTickRef.current % PICK_REBUILD_EVERY === 0) {
         rebuildPick(handle, displayGraphRef.current);
+        refreshCullBounds(handle);
         return;
       }
       const snap = pickSnapRef.current;
@@ -487,7 +513,7 @@ export function GpuGraphView() {
       blockLayoutRef.current = null;
       rewindRef.current = null;
     };
-  }, [displayGraph, rebuildPick, reducedMotion]);
+  }, [displayGraph, rebuildPick, refreshCullBounds, reducedMotion]);
 
   /* ---------- reduced-motion live switch ---------- */
 
@@ -619,6 +645,7 @@ export function GpuGraphView() {
           // request a 1–2 hop neighbourhood relayout once per drag (#20 pool).
           if (d.moved && !d.woke) {
             d.woke = true;
+            settledRef.current = false;
             handleRef.current?.wake([d.index]);
           }
           const world = screenToWorld(cameraRef.current, sizeRef.current, sx, sy);
@@ -809,6 +836,8 @@ export function GpuGraphView() {
         if (!settledRef.current && handle.settled()) {
           settledRef.current = true;
           handle.stop();
+          refreshCullBounds(handle);
+          rebuildPick(handle, displayGraphRef.current);
         }
 
         const motion = benchMotionRef.current ?? motionRef.current;

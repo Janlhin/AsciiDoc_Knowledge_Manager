@@ -138,6 +138,37 @@ export function buildBlockLayout(
 }
 
 /**
+ * Refresh each block's bounding box from the current display positions.
+ *
+ * The packed permutation is intentionally left untouched: rebuilding it would
+ * require re-uploading every node/edge buffer just to move a few bounds. This
+ * is O(n) and should run only at low-frequency settle/drag-end points, never
+ * per frame. Without this refresh, blocks keep the bounds from the initial
+ * build and nodes that drift outside them disappear from the culled draw.
+ */
+export function refreshBlockBounds(layout: BlockLayout, x: Float32Array, y: Float32Array): void {
+  for (const block of layout.blocks) {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (let p = block.base; p < block.base + block.count; p++) {
+      const i = layout.invPerm[p] ?? 0;
+      const xi = x[i] ?? 0;
+      const yi = y[i] ?? 0;
+      if (xi < minX) minX = xi;
+      if (xi > maxX) maxX = xi;
+      if (yi < minY) minY = yi;
+      if (yi > maxY) maxY = yi;
+    }
+    block.minX = minX;
+    block.minY = minY;
+    block.maxX = maxX;
+    block.maxY = maxY;
+  }
+}
+
+/**
  * Blocks whose bounding box (expanded by `pad`) intersects the camera's world
  * rectangle. O(blocks), never O(n).
  */
