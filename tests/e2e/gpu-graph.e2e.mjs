@@ -501,6 +501,69 @@ const BENCH_TICK_EXPR = `(() => {
 
 const BENCH_HUD_EXPR = `(() => { const el = document.querySelector('[data-testid="gpu-hud-layout"]'); return { text: el ? el.innerText.trim() : null }; })()`;
 
+/**
+ * Capture the GPU canvas region and analyse the *composited* pixels in-page.
+ *
+ * HUD text and "canvas is not blank" can both be green while no node is drawn
+ * (edges alone fill the canvas). `interior` counts pixels whose whole 3x3
+ * neighbourhood shares one non-background colour: a 1-2 px line never produces
+ * one, a filled node quad does. `luma` is the mean Y of the frame, used by the
+ * black-frame case.
+ */
+async function captureCanvasStats(c) {
+  const rect = await c.evaluate(`(() => {
+    const el = document.querySelector('[data-testid="gpu-canvas"]');
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    if (r.width < 40 || r.height < 40) return null;
+    return { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) };
+  })()`);
+  if (!rect) throw new Error("gpu canvas is not measurable");
+  const shot = await c.call("Page.captureScreenshot", {
+    format: "png",
+    clip: { x: rect.x, y: rect.y, width: rect.width, height: rect.height, scale: 1 },
+  });
+  if (!shot?.data) throw new Error("captureScreenshot returned no image data");
+  return c.evaluate(`(async () => {
+    const img = new Image();
+    img.src = "data:image/png;base64,${shot.data}";
+    await img.decode();
+    const cv = document.createElement("canvas");
+    cv.width = img.naturalWidth;
+    cv.height = img.naturalHeight;
+    const ctx = cv.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0);
+    const W = cv.width, H = cv.height;
+    const imgData = ctx.getImageData(0, 0, W, H).data;
+    const px = new Uint32Array(imgData.buffer);
+    const freq = new Map();
+    let luma = 0;
+    for (let i = 0; i < px.length; i++) {
+      const v = px[i];
+      freq.set(v, (freq.get(v) || 0) + 1);
+      const o = i * 4;
+      luma += 0.299 * imgData[o] + 0.587 * imgData[o + 1] + 0.114 * imgData[o + 2];
+    }
+    let bg = 0, best = -1;
+    for (const [v, n] of freq) if (n > best) { best = n; bg = v; }
+    let interior = 0, nonBg = 0;
+    for (let y = 1; y < H - 1; y++) {
+      const row = y * W;
+      for (let x = 1; x < W - 1; x++) {
+        const i = row + x;
+        const v = px[i];
+        if (v !== bg) nonBg++;
+        if (v === bg) continue;
+        if (px[i - 1] === v && px[i + 1] === v && px[i - W] === v && px[i + W] === v &&
+            px[i - W - 1] === v && px[i - W + 1] === v && px[i + W - 1] === v && px[i + W + 1] === v) interior++;
+      }
+    }
+    return { w: W, h: H, luma: luma / px.length, bgShare: best / px.length, interior, nonBg, distinct: freq.size };
+  })()`);
+}
+
+const GL_INVALID_OPERATION = 0x0502;
+
 async function runBenchEdgeCases() {
   mkdirSync(path.join(TOOLS_DIR, "p063-bench"), { recursive: true });
   const benchResults = [];
@@ -583,6 +646,62 @@ async function runBenchEdgeCases() {
       assert(second.tickCount > first.tickCount, `tickCount stalled: ${first.tickCount} -> ${second.tickCount}`);
       assert(second.frozen !== true, "layout reported frozen");
       return `tier=${second.tier} reason="${second.tierReason}" tick ${first.tickCount} -> ${second.tickCount}; hud="${hudText}"`;
+    });
+
+    // ③ Node pixels: discs must actually be drawn, with no GL_INVALID_OPERATION.
+    await push("bench-node-pixels", async () => {
+      await openBench({ workerCount: 4, tier: "auto", sab: "on" });
+      await c.evaluate(`window.__adkmGpuBench.load(467, 932, 1)`);
+      await sleep(1500);
+      const pixels = await captureCanvasStats(c);
+      const glErrors = await c.evaluate(`(() => {
+        const gl = document.querySelector('[data-testid="gpu-canvas"]').getContext('webgl2');
+        const out = [];
+        for (let i = 0; i < 16; i++) { const e = gl.getError(); if (e === gl.NO_ERROR) break; out.push(e); }
+        return out;
+      })()`);
+      const invalid = (glErrors || []).filter((e) => e === GL_INVALID_OPERATION);
+      assert(invalid.length === 0, `GL_INVALID_OPERATION x${invalid.length} while drawing (nodes likely rejected)`);
+      assert(
+        pixels.interior >= 60,
+        `no node discs on screen: interior=${pixels.interior} (${pixels.w}x${pixels.h}, nonBg ${pixels.nonBg}, colours ${pixels.distinct})`,
+      );
+      return `interior=${pixels.interior} ${pixels.w}x${pixels.h} nonBg=${pixels.nonBg} colours=${pixels.distinct} glErrors=0`;
+    });
+
+    // ④ No black frame: same-size re-measure must not reset the drawing buffer.
+    await push("bench-no-black-frame", async () => {
+      await openBench({ workerCount: 4, tier: "auto", sab: "on" });
+      await c.evaluate(`window.__adkmGpuBench.load(467, 932, 1)`);
+      await sleep(1200);
+      // The old bug assigned canvas.width/height on every measure(), clearing
+      // the buffer even when the size did not change. Count those no-op writes.
+      await c.evaluate(`(() => {
+        const cv = document.querySelector('[data-testid="gpu-canvas"]');
+        const d = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, 'width');
+        window.__sameSizeWrites = 0;
+        Object.defineProperty(cv, 'width', {
+          configurable: true,
+          get() { return d.get.call(this); },
+          set(v) { if (Number(v) === d.get.call(this)) window.__sameSizeWrites++; d.set.call(this, v); },
+        });
+        return true;
+      })()`);
+      const baseline = await captureCanvasStats(c);
+      const samples = [];
+      for (let i = 0; i < 6; i++) {
+        await c.evaluate(`window.dispatchEvent(new Event('resize'))`);
+        await sleep(80);
+        samples.push((await captureCanvasStats(c)).luma);
+      }
+      const writes = await c.evaluate(`window.__sameSizeWrites || 0`);
+      assert(writes === 0, `${writes} same-size canvas.width writes (each resets the drawing buffer)`);
+      const min = Math.min(baseline.luma, ...samples);
+      assert(
+        min > 60,
+        `black frame detected: min luma ${min.toFixed(1)} (baseline ${baseline.luma.toFixed(1)}, samples ${samples.map((v) => v.toFixed(0)).join(",")})`,
+      );
+      return `sameSizeWrites=0 luma baseline=${baseline.luma.toFixed(1)} samples=[${samples.map((v) => Math.round(v)).join(",")}]`;
     });
 
     await c
