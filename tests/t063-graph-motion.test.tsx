@@ -18,6 +18,7 @@ import type { Root } from "react-dom/client";
 import { MotionController, type MotionTargets } from "../src/features/graph/gpu/motion";
 import {
   buildBlockLayout,
+  refreshBlockBounds,
   visibleBlocks,
   visibleNodeCount,
 } from "../src/features/graph/gpu/culling";
@@ -122,6 +123,24 @@ describe("block-grid culling", () => {
   it("an empty graph yields no blocks", () => {
     const layout = buildBlockLayout(new Float32Array(0), new Float32Array(0), makeGraph(0), 1);
     expect(visibleBlocks(layout, { x: 0, y: 0, k: 1 }, { width: 100, height: 100 }, 8)).toEqual([]);
+  });
+
+  it("rebuilds block bounds after the layout moves a node into view", () => {
+    const graph = makeGraph(1);
+    const beforeX = Float32Array.from([500]);
+    const beforeY = Float32Array.from([0]);
+    const before = buildBlockLayout(beforeX, beforeY, graph, 1);
+
+    // Stale bounds from the pre-layout position: node at x=500 is not visible
+    // from the origin, even though the node has since moved to x=0.
+    const stale = visibleBlocks(before, { x: 0, y: 0, k: 1 }, { width: 100, height: 100 }, 8);
+    expect(visibleNodeCount(stale)).toBe(0);
+
+    const afterX = Float32Array.from([0]);
+    const afterY = Float32Array.from([0]);
+    refreshBlockBounds(before, afterX, afterY);
+    const visible = visibleBlocks(before, { x: 0, y: 0, k: 1 }, { width: 100, height: 100 }, 8);
+    expect(visibleNodeCount(visible)).toBe(1);
   });
 });
 
