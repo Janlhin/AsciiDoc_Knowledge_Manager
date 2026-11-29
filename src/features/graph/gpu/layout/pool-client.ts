@@ -52,6 +52,14 @@ const DAMPING = 0.9;
 /** Worker constructor seam for unit tests; defaults to the real `Worker`. */
 export type WorkerFactory = (url: URL) => Worker;
 
+/**
+ * String-only worker spec for the injected test factory. Keeping it out of a
+ * `new URL("./pool-worker.ts", ...)` literal prevents Vite from also copying
+ * the raw `.ts` source into `dist/assets`; the real entry stays inline in
+ * `spawnWorkers`.
+ */
+const POOL_WORKER_SPEC = "./pool-worker.ts";
+
 class TargetsHolder implements LayoutTargets {
   readonly count: number;
   x: Float32Array;
@@ -467,7 +475,7 @@ export class PoolLayoutHandle implements AsyncLayoutHandle {
   private spawnWorkers(options: LayoutOptions): void {
     // Only the injected test factory needs a URL value; the real worker entry
     // must stay a `new Worker(new URL(...))` literal so Vite emits a chunk.
-    const factoryUrl = new URL("./pool-worker.ts", import.meta.url);
+    const factoryUrl = new URL(POOL_WORKER_SPEC, import.meta.url);
     const sab = this.decision.sab;
     const sabX = sab ? this.sabX : undefined;
     const sabY = sab ? this.sabY : undefined;
