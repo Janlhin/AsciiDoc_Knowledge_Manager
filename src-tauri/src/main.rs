@@ -351,6 +351,13 @@ fn vault_rename(vault: String, old_path: String, new_path: String) -> CmdResult<
 
 #[tauri::command(async)]
 fn vault_delete(vault: String, path: String) -> CmdResult<()> {
+    // Dot-only paths resolve to the vault itself, never a deletable child.
+    if !Path::new(&path)
+        .components()
+        .any(|c| matches!(c, Component::Normal(_)))
+    {
+        return Err("cannot delete the vault root".into());
+    }
     let abs = safe_join(&vault, &path)?;
     if abs.is_dir() {
         fs::remove_dir_all(&abs).map_err(|e| format!("delete folder {path}: {e}"))
@@ -1249,6 +1256,77 @@ mod ai_tests {
             secret_delete(name.clone()).expect("delete");
             assert_eq!(secret_get(name.clone()).expect("get after delete"), None);
             secret_delete(name).expect("delete is idempotent");
+        }
+    }
+}
+
+#[cfg(test)]
+mod vault_delete_regression_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    struct Fixture(PathBuf);
+    impl Fixture {
+        fn new() -> Self {
+            let p = std::env::temp_dir().join(format!(
+                "adkm-delete-test-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::create_dir(&p).expect("fresh fixture only");
+            fs::write(p.join("keep.txt"), b"synthetic note").unwrap();
+            Self(p)
+        }
+        fn vault(&self) -> String {
+            self.0.to_str().unwrap().to_owned()
+        }
+    }
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            if self.0.exists() {
+                fs::remove_dir_all(&self.0).unwrap();
+            }
+        }
+    }
+    #[test]
+    fn root_aliases_are_rejected_without_removing_notes() {
+        let mut aliases = vec!["", ".", "./", "././"];
+        // Backslashes are separators on Windows, but valid name characters on Unix.
+        if cfg!(windows) {
+            aliases.extend([".\\", ".\\.\\"]);
+        }
+        for rel in aliases {
+            let f = Fixture::new();
+            let result = vault_delete(f.vault(), rel.into());
+            assert_eq!(
+                result,
+                Err("cannot delete the vault root".into()),
+                "alias: {rel:?}"
+            );
+            assert_eq!(fs::read(f.0.join("keep.txt")).unwrap(), b"synthetic note");
+        }
+    }
+    #[test]
+    fn child_file_and_directory_deletion_still_work() {
+        let f = Fixture::new();
+        fs::create_dir(f.0.join("child")).unwrap();
+        fs::write(f.0.join("child/note.txt"), b"dummy").unwrap();
+        fs::write(f.0.join("remove.txt"), b"dummy").unwrap();
+        vault_delete(f.vault(), "./child".into()).unwrap();
+        vault_delete(f.vault(), "remove.txt".into()).unwrap();
+        assert!(!f.0.join("child").exists());
+        assert!(!f.0.join("remove.txt").exists());
+        assert!(f.0.join("keep.txt").exists());
+    }
+    #[test]
+    fn traversal_and_absolute_paths_remain_rejected() {
+        let f = Fixture::new();
+        for rel in [
+            "../keep.txt".to_owned(),
+            f.0.join("keep.txt").to_string_lossy().into_owned(),
+        ] {
+            assert!(vault_delete(f.vault(), rel).is_err());
+            assert!(f.0.join("keep.txt").exists());
         }
     }
 }
