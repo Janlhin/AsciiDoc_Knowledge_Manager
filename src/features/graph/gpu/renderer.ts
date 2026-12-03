@@ -305,8 +305,15 @@ export class GpuGraphRenderer {
       dpr: Math.max(1, dpr),
     };
     if (!this.gl) return;
-    this.canvas.width = Math.round(this.view.w * this.view.dpr);
-    this.canvas.height = Math.round(this.view.h * this.view.dpr);
+    const pxW = Math.round(this.view.w * this.view.dpr);
+    const pxH = Math.round(this.view.h * this.view.dpr);
+    // Assigning width/height resets the drawing buffer. Skip the write when
+    // the backing store is already correct, so measurement passes with an
+    // unchanged viewport cannot blank a frame; the logical view above is
+    // still refreshed for every resize.
+    if (this.canvas.width === pxW && this.canvas.height === pxH) return;
+    this.canvas.width = pxW;
+    this.canvas.height = pxH;
     this.destroyPickTarget();
   }
 

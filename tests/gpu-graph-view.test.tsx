@@ -22,6 +22,16 @@ function makeStore<T>(value: T) {
 const rendererSpy = { ctor: vi.fn(), destroy: vi.fn() };
 const handleSpy = { destroy: vi.fn(), start: vi.fn(), stop: vi.fn(), pin: vi.fn(), unpin: vi.fn() };
 
+type ViewportCall = { w: number; h: number; dpr: number };
+let rendererAvailable = false;
+let rendererInstances: Array<{ resize: ViewportCall[] }> = [];
+let lastRendererCallbacks: {
+  onContextLost?: () => void;
+  onContextRestored?: () => void;
+} = {};
+let GpuGraphViewComponent: typeof import("../src/features/graph/gpu/GpuGraphView").GpuGraphView;
+let createRootFn: typeof import("react-dom/client").createRoot;
+
 function stubLayout() {
   return {
     count: 0,
@@ -90,6 +100,9 @@ beforeEach(async () => {
   vi.resetModules();
   rendererSpy.ctor.mockClear();
   rendererSpy.destroy.mockClear();
+  rendererAvailable = false;
+  rendererInstances = [];
+  lastRendererCallbacks = {};
   handleSpy.destroy.mockClear();
   handleSpy.start.mockClear();
   handleSpy.stop.mockClear();
@@ -127,17 +140,28 @@ beforeEach(async () => {
   vi.doMock("@features/graph/gpu/lod", () => ({ selectLabels: () => [] }));
   vi.doMock("@features/graph/gpu/renderer", () => ({
     GpuGraphRenderer: class {
-      available = false;
-      capability = { webgl2: false, maxTexture: 0, budgetBytes: 0, reason: "no-webgl2" as const };
-      constructor(canvas: HTMLCanvasElement) {
+      available = rendererAvailable;
+      capability = rendererAvailable
+        ? { webgl2: true, maxTexture: 4096, budgetBytes: 1 << 20, reason: null }
+        : { webgl2: false, maxTexture: 0, budgetBytes: 0, reason: "no-webgl2" as const };
+      private rec: { resize: ViewportCall[] };
+      constructor(
+        canvas: HTMLCanvasElement,
+        callbacks?: { onContextLost?: () => void; onContextRestored?: () => void },
+      ) {
         rendererSpy.ctor(canvas);
+        this.rec = { resize: [] };
+        rendererInstances.push(this.rec);
+        if (callbacks) lastRendererCallbacks = callbacks;
       }
       setGraph() {}
       setLayout() {}
       setCamera() {}
       setSelection() {}
       setPalette() {}
-      resize() {}
+      resize(w: number, h: number, dpr: number) {
+        this.rec.resize.push({ w, h, dpr });
+      }
       render() {
         return { nodes: 0, edges: 0, drawCalls: 0, frameMs: 0, gpu: "fake" };
       }
@@ -156,11 +180,13 @@ beforeEach(async () => {
   createElement = react.createElement;
   (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
   const { createRoot } = await import("react-dom/client");
+  createRootFn = createRoot;
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
 
   const { GpuGraphView } = await import("@features/graph/gpu/GpuGraphView");
+  GpuGraphViewComponent = GpuGraphView;
   await act(async () => {
     root.render(react.createElement(GpuGraphView));
   });
@@ -176,6 +202,58 @@ afterEach(async () => {
   expect(pendingRaf.size).toBe(0);
   // every started layout handle is destroyed: no timer / worker leaks after unmount
   expect(handleSpy.destroy).toHaveBeenCalledTimes(handleSpy.start.mock.calls.length);
+});
+
+/** Remount with an available renderer and a 300x150 / DPR 1 panel. */
+async function remountWithRenderer() {
+  rendererAvailable = true;
+  rendererInstances = [];
+  rendererSpy.ctor.mockClear();
+  rendererSpy.destroy.mockClear();
+  lastRendererCallbacks = {};
+  const rect = {
+    x: 0,
+    y: 0,
+    top: 0,
+    left: 0,
+    right: 300,
+    bottom: 150,
+    width: 300,
+    height: 150,
+    toJSON: () => ({}),
+  } as DOMRect;
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(rect);
+  Object.defineProperty(window, "devicePixelRatio", { value: 1, configurable: true });
+  await act(async () => {
+    root.unmount();
+  });
+  root = createRootFn(host);
+  await act(async () => {
+    root.render(createElement(GpuGraphViewComponent));
+  });
+}
+
+describe("gpu-graph viewport initialization", () => {
+  it("seeds a fresh renderer with the measured 300x150 DPR-1 panel on first mount", async () => {
+    await remountWithRenderer();
+    expect(rendererInstances).toHaveLength(1);
+    expect(rendererInstances[0].resize).toContainEqual({ w: 300, h: 150, dpr: 1 });
+    expect(
+      rendererInstances[0].resize.every((c) => c.w === 300 && c.h === 150 && c.dpr === 1),
+    ).toBe(true);
+  });
+
+  it("seeds a recreated renderer at the unchanged 300x150 DPR-1 panel size", async () => {
+    await remountWithRenderer();
+    await act(async () => {
+      lastRendererCallbacks.onContextRestored?.();
+    });
+    expect(rendererInstances).toHaveLength(2);
+    expect(rendererInstances[1].resize).toContainEqual({ w: 300, h: 150, dpr: 1 });
+    expect(
+      rendererInstances[1].resize.every((c) => c.w === 300 && c.h === 150 && c.dpr === 1),
+    ).toBe(true);
+  });
 });
 
 describe("gpu-graph view degradation", () => {

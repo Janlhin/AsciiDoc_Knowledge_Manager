@@ -317,6 +317,44 @@ export function GpuGraphView() {
     };
   }, [displayGraph, rebuildPick]);
 
+  /* ---------- viewport measurement (shared by creation and resize) ---------- */
+
+  // A new renderer starts with a zero logical viewport and renders nothing until
+  // resize() runs. Run the measurement when a renderer is created as well as on
+  // size/DPR changes, so first mount and retry/context restoration both get a
+  // viewport even when the backing store keeps its current size.
+  const measure = useCallback(() => {
+    const container = containerRef.current;
+    const canvas = canvasRef.current;
+    if (!container || !canvas) return;
+    const rect = container.getBoundingClientRect();
+    const w = Math.max(1, rect.width);
+    const h = Math.max(1, rect.height);
+    const dpr = window.devicePixelRatio || 1;
+    sizeRef.current = { width: w, height: h, dpr };
+    const pxW = Math.round(w * dpr);
+    const pxH = Math.round(h * dpr);
+    const changed = canvas.width !== pxW || canvas.height !== pxH;
+    const renderer = rendererRef.current;
+    if (renderer) {
+      // The renderer updates its logical viewport unconditionally and keeps
+      // the same no-op guard around backing-store writes.
+      renderer.resize(w, h, dpr);
+    } else if (changed) {
+      canvas.width = pxW;
+      canvas.height = pxH;
+    }
+    if (changed) {
+      if (labelRef.current) {
+        labelRef.current.width = pxW;
+        labelRef.current.height = pxH;
+      }
+      // Repaint in the same task so the reset buffer never reaches the
+      // compositor as a black frame.
+      renderer?.render();
+    }
+  }, []);
+
   /* ---------- fallback bookkeeping ---------- */
 
   const enterFallback = useCallback((reason: GpuCapability["reason"] | string) => {
@@ -358,13 +396,14 @@ export function GpuGraphView() {
     if (handleRef.current) renderer.setLayout(handleRef.current.layout);
     renderer.setCamera(cameraRef.current);
     renderer.setSelection(selectionRef.current);
+    measure();
     setStatus("ready");
     return () => {
       renderer?.destroy();
       rendererRef.current = null;
     };
     // retry bumps the effect to probe a fresh renderer after a context loss
-  }, [retryTick, enterFallback]);
+  }, [retryTick, enterFallback, measure]);
 
   /* ---------- pointer / wheel helpers ---------- */
 
@@ -532,22 +571,7 @@ export function GpuGraphView() {
 
   useEffect(() => {
     const container = containerRef.current;
-    const canvas = canvasRef.current;
-    if (!container || !canvas) return;
-    const measure = () => {
-      const rect = container.getBoundingClientRect();
-      const w = Math.max(1, rect.width);
-      const h = Math.max(1, rect.height);
-      const dpr = window.devicePixelRatio || 1;
-      sizeRef.current = { width: w, height: h, dpr };
-      canvas.width = Math.round(w * dpr);
-      canvas.height = Math.round(h * dpr);
-      if (labelRef.current) {
-        labelRef.current.width = Math.round(w * dpr);
-        labelRef.current.height = Math.round(h * dpr);
-      }
-      rendererRef.current?.resize(w, h, dpr);
-    };
+    if (!container) return;
     measure();
     let ro: ResizeObserver | null = null;
     if (typeof ResizeObserver !== "undefined") {
@@ -559,7 +583,7 @@ export function GpuGraphView() {
       ro?.disconnect();
       window.removeEventListener("resize", measure);
     };
-  }, [status]);
+  }, [status, measure]);
 
   /* ---------- theme changes re-read CSS vars ---------- */
 
