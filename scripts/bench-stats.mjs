@@ -150,3 +150,46 @@ export function pctDiff(current, prior) {
   if (current == null || prior == null || prior === 0) return null;
   return Math.round(((current - prior) / prior) * 10000) / 100;
 }
+
+/**
+ * Same-fixture before/after comparison for a benchmark summary.
+ *
+ * Pure function shared by the render-frame matrix (and mirrored in the kernel
+ * bench): both sides are `{ medianMs, p95Ms, ... }`. `verdict` is advisory for
+ * GPU benches — they cannot gate CI — but the before/after JSON is mandatory
+ * evidence for every performance PR (see docs/perf-gate-policy.adoc).
+ *
+ * - `regression`: median or p95 worse than the locked baseline by > thresholdPct.
+ * - `over-budget`: current p95 above budgetP95Ms (e.g. 20 ms at 200k).
+ * - `pass`: neither triggers.
+ */
+export function compareBaseline(current, prior, { thresholdPct = 15, budgetP95Ms = null } = {}) {
+  if (!current || !prior) return null;
+  const medianDiffPct = pctDiff(current.medianMs, prior.medianMs);
+  const p95DiffPct = pctDiff(current.p95Ms, prior.p95Ms);
+  const regressed =
+    (medianDiffPct != null && medianDiffPct > thresholdPct) ||
+    (p95DiffPct != null && p95DiffPct > thresholdPct);
+  const overBudget = budgetP95Ms != null && current.p95Ms != null && current.p95Ms > budgetP95Ms;
+  return {
+    prior: {
+      medianMs: prior.medianMs ?? null,
+      p95Ms: prior.p95Ms ?? null,
+      p99Ms: prior.p99Ms ?? null,
+      low1Ms: prior.low1Ms ?? null,
+      frames: prior.count ?? null,
+    },
+    current: {
+      medianMs: current.medianMs ?? null,
+      p95Ms: current.p95Ms ?? null,
+      p99Ms: current.p99Ms ?? null,
+      low1Ms: current.low1Ms ?? null,
+      frames: current.count ?? null,
+    },
+    medianDiffPct,
+    p95DiffPct,
+    thresholdPct,
+    budgetP95Ms,
+    verdict: regressed ? "regression" : overBudget ? "over-budget" : "pass",
+  };
+}

@@ -39,7 +39,7 @@ import {
   parseFlags,
   flagInt,
   flagNumList,
-  pctDiff,
+  compareBaseline,
   sleep,
 } from "./bench-stats.mjs";
 import {
@@ -87,6 +87,7 @@ Options:
   --cdp=<port>       CDP port (default 9222)
   --port=<port>      dev server port (default 1420)
   --out-dir=<dir>    evidence directory (default <tools>/p063-bench)
+  --baseline=<path>  committed same-fixture render baseline (default docs/evidence/perf-render-baseline.json)
   --help             this message
 `);
 }
@@ -113,6 +114,10 @@ const cfg = {
   cdpPort: flagInt(flags, "cdp", CDP_PORT),
   devPort: flagInt(flags, "port", DEV_PORT),
   outDir: typeof flags["out-dir"] === "string" ? flags["out-dir"] : OUT_DIR,
+  baselinePath:
+    typeof flags.baseline === "string"
+      ? flags.baseline
+      : path.join(REPO_ROOT, "docs", "evidence", "perf-render-baseline.json"),
 };
 
 if (cfg.sabList.length === 0) cfg.sabList = ["off"];
@@ -239,26 +244,68 @@ function buildLayout(requested, sweep) {
   };
 }
 
-/** Load the pre-merge baseline (round 1) for the same 1W/off cell, if present. */
-function loadPriorBaseline(nodes) {
+/**
+ * Load a same-fixture render baseline for one matrix cell.
+ *
+ * Preferred source is the committed `perf-render-baseline.json` (or --baseline),
+ * which carries the 200k p95 budget. The legacy `baseline-layout-1w-*n-saboff.json`
+ * in the tools dir is kept as a fallback for evidence produced before that file
+ * existed; it has no budget attached.
+ */
+function loadRenderBaseline(nodes, workers, sab) {
   try {
-    const priorPath = path.join(TOOLS_DIR, "p063-bench", `baseline-layout-1w-${nodes}n-saboff.json`);
-    return JSON.parse(readFileSync(priorPath, "utf8"));
+    const file = JSON.parse(readFileSync(cfg.baselinePath, "utf8"));
+    const f = file.fixture || {};
+    const fixtureOk =
+      (f.seed == null || f.seed === cfg.seed) &&
+      (f.frames == null || f.frames === cfg.frames) &&
+      (f.warmupMs == null || f.warmupMs === cfg.warmupMs) &&
+      (f.edgesPerNode == null || f.edgesPerNode === 2);
+    if (fixtureOk) {
+      const entry = (file.entries || []).find(
+        (e) => e.nodes === nodes && e.workers === workers && (e.sab ?? "off") === sab,
+      );
+      if (entry) {
+        return {
+          entry: { ...entry, count: entry.count ?? entry.frames },
+          budgetP95Ms: file.budgetsMs?.acceptedP95 ?? null,
+          thresholdPct: file.thresholdPct ?? 15,
+          source: file.source ?? cfg.baselinePath,
+        };
+      }
+    }
   } catch {
-    return null;
+    /* not present or unreadable; fall through to legacy evidence */
   }
+  if (workers === 1 && sab === "off") {
+    try {
+      const legacyPath = path.join(TOOLS_DIR, "p063-bench", `baseline-layout-1w-${nodes}n-saboff.json`);
+      const legacy = JSON.parse(readFileSync(legacyPath, "utf8"));
+      return {
+        entry: legacy.render?.samples ?? null,
+        budgetP95Ms: null,
+        thresholdPct: 15,
+        source: legacyPath,
+      };
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
-function crossCheck(render, prior) {
-  if (!prior || !render) return null;
-  const s = render.samples;
-  const priorS = prior.render?.samples ?? null;
-  if (!priorS) return null;
+/** Same-fixture before/after comparison, written into every matched cell JSON. */
+function crossCheck(render, baseline, { nodes, workers, sab }) {
+  if (!baseline || !render) return null;
+  const comparison = compareBaseline(render.samples, baseline.entry, {
+    thresholdPct: baseline.thresholdPct,
+    budgetP95Ms: baseline.budgetP95Ms,
+  });
+  if (!comparison) return null;
   return {
-    prior: { medianMs: priorS.medianMs, p95Ms: priorS.p95Ms, fps: prior.render?.hook?.fps ?? null, frames: priorS.count },
-    current: { medianMs: s.medianMs, p95Ms: s.p95Ms, fps: s.fpsFromMedian, frames: s.count },
-    medianDiffPct: pctDiff(s.medianMs, priorS.medianMs),
-    p95DiffPct: pctDiff(s.p95Ms, priorS.p95Ms),
+    ...comparison,
+    source: baseline.source,
+    fixture: { nodes, edges: render.edges, workers, sab, seed: cfg.seed, frames: cfg.frames },
   };
 }
 
@@ -336,10 +383,7 @@ async function runOne(c, { nodes, workers, sab, priorBaseline, notes }) {
     memory,
     runError,
     sweepError,
-    crossCheck:
-      cfg.nodes.length === 1 && workers === 1 && sab === "off"
-        ? crossCheck(hook ? buildRender(hook) : null, priorBaseline)
-        : null,
+    crossCheck: crossCheck(hook ? buildRender(hook) : null, priorBaseline, { nodes, workers, sab }),
   };
 }
 
@@ -530,7 +574,7 @@ async function main() {
     for (const combo of combos) {
       if (cfg.qualityOnly) continue;
       for (let round = 1; round <= cfg.rounds; round += 1) {
-        const priorBaseline = loadPriorBaseline(combo.nodes);
+        const priorBaseline = loadRenderBaseline(combo.nodes, combo.workers, combo.sab);
         log(`cell: n=${combo.nodes} w=${combo.workers} sab=${combo.sab} round=${round}/${cfg.rounds}`);
         try {
           const entry = await runOne(c, { ...combo, priorBaseline, notes });

@@ -90,7 +90,7 @@ node scripts/layout-quality.mjs --nodes=100000 --edges=200000 --seed=1 --ticks=3
 node scripts/layout-soak.mjs --minutes=30 --interval=30 --nodes=100000 --workers=8 --sab=on
 node scripts/layout-soak.mjs --minutes=3
 
-# Node 侧内核单 tick 微基准（CI 跑的就是这条，warn-only）
+# Node 侧内核单 tick 微基准（CI 跑的就是这条，基线回归门禁）
 node scripts/kernel-bench.mjs --sizes=100000,200000 --ticks=20 --json
 
 # 自检
@@ -245,25 +245,51 @@ samples）、`verdicts`、`overall`、`tickProgress`、`bands`。
 
 == CI 门禁
 
+验收口径、降级策略与门禁判定顺序见 link:perf-gate-policy.adoc[性能门禁验收口径
+（Issue #37）]；本节只记实测数字与字段含义。
+
 === 进 CI 的只有内核微基准
 
 `.github/workflows/perf.yml` 的 `kernel-bench` job 在 PR / push / nightly 跑
-`node scripts/kernel-bench.mjs --json`：纯 TS 内核、无 DOM / WebGL / Worker / GPU。
+`node scripts/kernel-bench.mjs --baseline ... --json`：纯 TS 内核、无 DOM /
+WebGL / Worker / GPU。CI 不用随仓库提交的开发机基线，而是在同一次 job 里：
 
-- **当前 warn-only**：脚本退出码恒 0，越线只在 JSON 与日志标 `warn` /
-  `error`，不阻塞合并。
-- 临时带宽（provisional，按首轮本机内核基线 median ×1.5 取整）：
-  100k median ≤ 300 ms、200k median ≤ 680 ms；绝对 sanity 护栏
-  median < 1000 ms。集成树复跑：100k 251.05 ms、200k 585.37 ms，均在带宽内。
-- **本轮判断：继续保持 warn-only**。内核轮次与改前基本持平、无回归信号；
-  浏览器 tick 距 #20 S 档差距仍大（见达标判定），且浏览器矩阵 / soak 无法在
-  CI runner 复现。fail 升级不靠单轮拍板。
+. `git worktree add HEAD^` 检出参考树，`scripts/` 用当前 HEAD 覆盖；
+. 在参考树上 `--lock-baseline --paired-gate` 生成同 runner 参考基线（阈值 25%，
+  绝对预算 100k 2000 ms / 200k 4000 ms、sanity 5000 ms 仅作失控兜底）；
+. 当前 HEAD 带该基线跑基准并比较。
 
-=== 升级为 fail 的条件
+- 基线回归（fail）：同夹具下 median 或 p95 相对同 runner 参考基线恶化 > 25%。
+- 失控护栏（fail）：绝对预算 100k > 2000 ms、200k > 4000 ms，或 median ≥ 5000 ms。
+- 无基线 / 夹具不匹配 → warn（退出码 0），但 PR 必须附同夹具改前/改后 JSON，
+  不得静默通过；判定与差值写入每轮 JSON，配对基线 JSON 也随 artifact 上传。
+- 本机手动跑时用随仓库提交的 link:evidence/perf-kernel-baseline.json[perf-kernel-baseline.json]
+  （9800X3D 开发机基线，阈值 40%），开发机集成树复跑：100k 251.05 ms、200k 585.37 ms。
 
-在本机连跑 ≥ 3 轮内核基线取 median；fail 阈值定为基线 median ×1.5
-（p95 ×1.5），连续两轮越线才 fail。浏览器侧回归门禁另议：需要本机定时
-矩阵或固定 GPU 节点，CI 上只留痕。
+=== 升级记录
+
+本线原为 warn-only（Issue #19 #20 的过渡态）。Issue #37 拍板 200k 验收口径后
+已升级为基线回归门禁：绝对预算与相对阈值均为 fail，未超基线保持 pass。
+浏览器侧回归门禁另议：需要本机定时矩阵或固定 GPU 节点，CI 上只留痕。
+
+=== 同 runner 配对基线（2026-12-03，PR #55 CI 假阳性修复）
+
+首版门禁把开发机（AMD 9800X3D / win32 / Node 22.23.2）上锁定的基线直接用于
+`ubuntu-latest` runner，两次 CI 实测差异接近一倍：
+
+- run 47041164741：100k 280.3 ms（+11.65%）、200k 758.29 ms（+29.54%）/
+  p95 845.25 ms（+27.01%），撞上旧 680 ms 预算与 15% 阈值；
+- run 47093919821：100k 438.5 ms（+74.67%）、200k 1008.76 ms（+72.33%）/
+  p95 1118.85 ms（+68.12%），连放宽后的 400 ms 预算与 1000 ms sanity 也撞上。
+
+两者都不是代码回归。先试的「跨机器宽松档」（40% / 900 ms）只能容纳第一次样本，
+第二次仍失败；要容纳 70%+ 抖动需要 >100% 阈值，门禁会形同虚设。
+
+最终改为同 runner 配对：参考基线和当前测量在同一 job、同一 runner、同一脚本上
+完成，机器差异抵消；参考来自 HEAD^ 而非当前 HEAD，不会把本次回归写进基线；不用
+artifact 跨 run 传递（无过期、fork 不可读问题）。阈值收紧到 25%，超任一档仍 fail。
+这是 CI 验收口径，不等于 60 fps 目标；真正的 200k 渲染 p95 ≤ 16.7 ms 仍靠
+link:perf-gate-policy.adoc[性能门禁验收口径] 里的本机 GPU 手动基准。
 
 === 不进 CI 的部分
 
