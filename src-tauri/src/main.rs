@@ -102,7 +102,9 @@ fn safe_join_obsidian(vault: &str, rel: &str) -> CmdResult<PathBuf> {
 }
 
 fn node_name(p: &Path) -> String {
-    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+    p.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 /// SystemTime → ms epoch (R265, TFile.stat). Pre-epoch / errored times → 0.
@@ -122,7 +124,11 @@ fn read_dir_recursive(abs: &Path, rel: &str) -> CmdResult<Vec<Node>> {
         if name.starts_with('.') || name == "node_modules" || name == "target" {
             continue;
         }
-        let child_rel = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
+        let child_rel = if rel.is_empty() {
+            name.clone()
+        } else {
+            format!("{rel}/{name}")
+        };
         let path = entry.path();
         let ftype = entry.file_type().map_err(|e| e.to_string())?;
         if ftype.is_dir() {
@@ -154,7 +160,15 @@ fn read_dir_recursive(abs: &Path, rel: &str) -> CmdResult<Vec<Node>> {
                 .and_then(|m| m.created().ok())
                 .map(system_time_ms)
                 .unwrap_or(mtime);
-            children.push(Node::File { path: child_rel, name, basename, extension, ctime, mtime, size });
+            children.push(Node::File {
+                path: child_rel,
+                name,
+                basename,
+                extension,
+                ctime,
+                mtime,
+                size,
+            });
         }
     }
     Ok(children)
@@ -271,13 +285,19 @@ static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new
 fn atomic_write(abs: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
     let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut tmp_name = std::ffi::OsString::from(".");
-    tmp_name.push(abs.file_name().map(|n| n.to_os_string()).unwrap_or_default());
+    tmp_name.push(
+        abs.file_name()
+            .map(|n| n.to_os_string())
+            .unwrap_or_default(),
+    );
     tmp_name.push(format!(".{}.{}.geode-tmp", std::process::id(), seq));
     let tmp = abs.with_file_name(tmp_name);
-    fs::write(&tmp, data).and_then(|_| fs::rename(&tmp, abs)).map_err(|e| {
-        let _ = fs::remove_file(&tmp);
-        e
-    })
+    fs::write(&tmp, data)
+        .and_then(|_| fs::rename(&tmp, abs))
+        .map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            e
+        })
 }
 
 // async — binary overwrite off the main thread (R6); the bytes can be MBs. Unlike
@@ -423,7 +443,9 @@ fn sweep_geode_tmp(dir: &Path, depth: u32) {
     if depth > 32 {
         return;
     }
-    let Ok(entries) = fs::read_dir(dir) else { return };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
     for entry in entries.flatten() {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
@@ -474,7 +496,8 @@ fn vault_watch(
     if !root_path.is_dir() {
         return Err(format!("vault folder not found: {vault}"));
     }
-    let canonical = fs::canonicalize(root_path).map_err(|e| format!("canonicalize {vault}: {e}"))?;
+    let canonical =
+        fs::canonicalize(root_path).map_err(|e| format!("canonicalize {vault}: {e}"))?;
     let root = strip_verbatim(&canonical.to_string_lossy()).to_string();
 
     // R16: best-effort sweep of atomic-write temp residue (".{name}.geode-tmp"
@@ -484,16 +507,15 @@ fn vault_watch(
     sweep_geode_tmp(&canonical, 0);
 
     let (tx, rx) = mpsc::channel::<Vec<PathBuf>>();
-    let mut watcher = notify::recommended_watcher(
-        move |res: Result<notify::Event, notify::Error>| {
+    let mut watcher =
+        notify::recommended_watcher(move |res: Result<notify::Event, notify::Error>| {
             if let Ok(event) = res {
                 if !event.paths.is_empty() {
                     let _ = tx.send(event.paths);
                 }
             }
-        },
-    )
-    .map_err(|e| format!("create watcher: {e}"))?;
+        })
+        .map_err(|e| format!("create watcher: {e}"))?;
     watcher
         .watch(&canonical, RecursiveMode::Recursive)
         .map_err(|e| format!("watch {vault}: {e}"))?;
@@ -561,8 +583,7 @@ fn vault_plugin_files(vault: String) -> CmdResult<Vec<PluginFile>> {
             continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
-        let content =
-            fs::read_to_string(&path).map_err(|e| format!("read plugin {name}: {e}"))?;
+        let content = fs::read_to_string(&path).map_err(|e| format!("read plugin {name}: {e}"))?;
         files.push(PluginFile { name, content });
     }
     files.sort_by(|a, b| a.name.cmp(&b.name));
@@ -622,7 +643,13 @@ fn vault_obsidian_plugins(vault: String) -> CmdResult<Vec<ObsidianPluginSource>>
             eprintln!("[obsidian-plugins] {dir}: {e}");
             None
         });
-        sources.push(ObsidianPluginSource { dir, manifest_json, main_js, styles_css, data_json });
+        sources.push(ObsidianPluginSource {
+            dir,
+            manifest_json,
+            main_js,
+            styles_css,
+            data_json,
+        });
     }
     sources.sort_by(|a, b| a.dir.cmp(&b.dir));
     Ok(sources)
@@ -674,7 +701,9 @@ fn http_request(req: HttpRequest) -> CmdResult<HttpResponse> {
         None => None,
     };
 
-    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(30)).build();
+    let agent = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(30))
+        .build();
     let method = req.method.as_deref().unwrap_or("GET").to_uppercase();
     // ureq validates headers (no CR/LF) but writes the method into the request
     // line unchecked — reject anything that could smuggle CRLF
@@ -742,7 +771,10 @@ fn export_write(path: String, content: String) -> CmdResult<()> {
     }
     // sibling temp file + rename: a mid-write failure (disk full, kill) must
     // never leave a user-chosen existing file truncated
-    let mut tmp_name = abs.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+    let mut tmp_name = abs
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_default();
     tmp_name.push(".geode-export.tmp");
     let tmp = abs.with_file_name(tmp_name);
     fs::write(&tmp, content)
@@ -771,12 +803,17 @@ fn export_write_binary(path: String, data: String) -> CmdResult<()> {
     use base64::Engine as _;
     let abs = Path::new(&path);
     if !abs.is_absolute() {
-        return Err(format!("export_write_binary: path must be absolute, got '{path}'"));
+        return Err(format!(
+            "export_write_binary: path must be absolute, got '{path}'"
+        ));
     }
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(data)
         .map_err(|e| format!("export_write_binary: bad base64: {e}"))?;
-    let mut tmp_name = abs.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+    let mut tmp_name = abs
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_default();
     tmp_name.push(".geode-export.tmp");
     let tmp = abs.with_file_name(tmp_name);
     fs::write(&tmp, &bytes)
@@ -795,23 +832,37 @@ fn binary_exports() -> &'static Mutex<binary_export::Exports> {
 
 #[tauri::command(async)]
 fn export_begin_binary(path: String, expected_bytes: u64) -> CmdResult<String> {
-    binary_exports().lock().map_err(|e| e.to_string())?.begin(PathBuf::from(path), expected_bytes)
+    binary_exports()
+        .lock()
+        .map_err(|e| e.to_string())?
+        .begin(PathBuf::from(path), expected_bytes)
 }
 
 #[tauri::command(async)]
 fn export_append_binary(session: String, data: String) -> CmdResult<()> {
-    let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| e.to_string())?;
-    binary_exports().lock().map_err(|e| e.to_string())?.append(&session, &bytes)
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .map_err(|e| e.to_string())?;
+    binary_exports()
+        .lock()
+        .map_err(|e| e.to_string())?
+        .append(&session, &bytes)
 }
 
 #[tauri::command(async)]
 fn export_finish_binary(session: String) -> CmdResult<()> {
-    binary_exports().lock().map_err(|e| e.to_string())?.finish(&session)
+    binary_exports()
+        .lock()
+        .map_err(|e| e.to_string())?
+        .finish(&session)
 }
 
 #[tauri::command(async)]
 fn export_abort_binary(session: String) -> CmdResult<()> {
-    binary_exports().lock().map_err(|e| e.to_string())?.abort(&session);
+    binary_exports()
+        .lock()
+        .map_err(|e| e.to_string())?
+        .abort(&session);
     Ok(())
 }
 
@@ -822,7 +873,9 @@ fn export_abort_binary(session: String) -> CmdResult<()> {
 fn export_list_backups(dir: String) -> CmdResult<Vec<String>> {
     let abs = Path::new(&dir);
     if !abs.is_absolute() {
-        return Err(format!("export_list_backups: dir must be absolute, got '{dir}'"));
+        return Err(format!(
+            "export_list_backups: dir must be absolute, got '{dir}'"
+        ));
     }
     let rd = fs::read_dir(abs).map_err(|e| format!("export_list_backups {dir}: {e}"))?;
     let mut names: Vec<String> = Vec::new();
@@ -843,11 +896,15 @@ fn export_list_backups(dir: String) -> CmdResult<Vec<String>> {
 fn export_delete_backup(path: String) -> CmdResult<()> {
     let abs = Path::new(&path);
     if !abs.is_absolute() {
-        return Err(format!("export_delete_backup: path must be absolute, got '{path}'"));
+        return Err(format!(
+            "export_delete_backup: path must be absolute, got '{path}'"
+        ));
     }
     let name = abs.file_name().and_then(|n| n.to_str()).unwrap_or("");
     if !is_backup_name(name) {
-        return Err(format!("export_delete_backup: refusing to delete non-backup '{name}'"));
+        return Err(format!(
+            "export_delete_backup: refusing to delete non-backup '{name}'"
+        ));
     }
     fs::remove_file(abs).map_err(|e| format!("export_delete_backup {path}: {e}"))
 }
@@ -1023,7 +1080,12 @@ fn llm_stream(
         let id = req.request_id.clone();
         match outcome {
             Ok(()) => {
-                let _ = app.emit("llm:done", LlmDonePayload { request_id: id.clone() });
+                let _ = app.emit(
+                    "llm:done",
+                    LlmDonePayload {
+                        request_id: id.clone(),
+                    },
+                );
             }
             Err(message) => {
                 let _ = app.emit(
