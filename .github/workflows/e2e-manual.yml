@@ -1,7 +1,8 @@
 name: E2E (manual)
 
-# 浏览器侧回归套件，手动触发。里面依赖 .calibration 的 230 个脚本与 Playwright/Chromium，
-# 放不进 PR 门禁，所以单独成一个 workflow，需要时在 Actions 页面点 Run workflow。
+# 浏览器侧回归套件，手动触发。用例清单在 tests/e2e/smoke-suite.json，
+# 由 tests/e2e/run-selected.mjs 驱动；新增 E2E 用例必须登记到清单，否则不会被执行。
+# 这里不进 PR 门禁（要装 Playwright/Chromium/发布构建），需要时在 Actions 页面点 Run workflow。
 
 on:
   workflow_dispatch:
@@ -11,13 +12,13 @@ permissions:
 
 jobs:
   browser-e2e:
-    name: 浏览器回归（CDP）
+    name: 浏览器回归（显式 smoke 清单）
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version-file: '.nvmrc'
           cache: npm
@@ -39,7 +40,40 @@ jobs:
             sleep 1
           done
 
-      - name: 已交付轮次的用例
-        run: |
-          node .calibration/r23-e2e.mjs
-          node .calibration/r24-e2e.mjs
+      # 清单里登记了 16 个校准脚本（vault / 编辑器 / 图谱 / 搜索索引），
+      # 逐个 PASS/FAIL/SKIP，任一 FAIL 即非零退出。
+      - name: 跑已登记的 smoke suite
+        run: node tests/e2e/run-selected.mjs --suite=browser-smoke
+
+      - name: 上传 smoke 证据
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-browser-smoke-evidence
+          path: tests/e2e/evidence/
+          if-no-files-found: warn
+
+  gpu-graph:
+    # TODO(#35): GPU 图谱用例随 t063 堆叠链（PR #18 链）合并到 main 后再登记为
+    # 可执行条目。当前 main 的 tests/e2e/ 没有该脚本，runner 不会引用不存在的路径；
+    # 本 job 只产出显式 SKIPPED/TODO 证据，不做静默跳过，也不会因缺文件失败。
+    name: Windows + 真 GPU 图谱（待接入，产出 SKIPPED 证据）
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: '.nvmrc'
+
+      - name: 产出 GPU 用例待接入的 SKIPPED 证据
+        run: node tests/e2e/run-selected.mjs --suite=windows-gpu
+
+      - name: 上传 SKIPPED 证据
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-gpu-graph-skipped-evidence
+          path: tests/e2e/evidence/
+          if-no-files-found: warn

@@ -37,3 +37,6 @@ nul
 
 # 本地日志
 *.log
+
+# E2E 清单 runner 的运行证据（工作产物，不入库）
+tests/e2e/evidence/

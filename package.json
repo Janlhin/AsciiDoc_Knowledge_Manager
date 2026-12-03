@@ -50,7 +50,7 @@
     "verify:commands": "node scripts/verify-command-registry.ts"
   },
   "dependencies": {
-    "@asciidoctor/core": "^4.2.1",
+    "@asciidoctor/core": "^4.3.0",
     "@codemirror/autocomplete": "^6.20.4",
     "@codemirror/commands": "^6.11.1",
     "@codemirror/lang-markdown": "^6.5.2",
@@ -60,7 +60,7 @@
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.43.15",
     "@lezer/highlight": "^1.2.5",
-    "@lingo-reader/mobi-parser": "0.4.6",
+    "@lingo-reader/mobi-parser": "0.4.7",
     "@replit/codemirror-vim": "^6.3.0",
     "@tauri-apps/api": "^2.12.4",
     "@tauri-apps/plugin-dialog": "^2.8.4",
@@ -68,9 +68,9 @@
     "@tauri-apps/plugin-updater": "^2.14.1",
     "d3-force": "^3.0.0",
     "epubjs": "^0.3.93",
-    "js-yaml": "^4.3.0",
+    "js-yaml": "^5.5.0",
     "jszip": "^3.10.2",
-    "katex": "^0.17.0",
+    "katex": "^0.19.1",
     "mammoth": "^1.13.0",
     "markdown-it": "^14.1.0",
     "mermaid": "^11.15.0",
@@ -81,7 +81,7 @@
     "xlsx": "^0.18.5"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.12.4",
+    "@tauri-apps/cli": "^2.12.6",
     "@types/d3-force": "^3.0.10",
     "@types/katex": "^0.16.8",
     "@types/markdown-it": "^14.1.2",
@@ -95,7 +95,7 @@
     "typescript": "^7.0.2",
     "vite": "npm:@voidzero-dev/vite-plus-core@1.6.0",
     "vite-plus": "1.6.0",
-    "vitest": "^5.1.0"
+    "vitest": "^5.1.1"
   },
   "overrides": {
     "vite": "npm:@voidzero-dev/vite-plus-core@1.6.0"

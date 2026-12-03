@@ -1,13 +1,26 @@
 name: CI
 
-# 公开仓库的质量底线：类型检查、单测与生产构建。
-# 浏览器 / 桌面 E2E 是重资产校验（要装 Playwright 与 Chromium），只在手动触发时跑，
-# 见 .github/workflows/e2e-manual.yml —— 不阻塞任何人提 PR。
+# 公开仓库的质量底线：前端全量 verify + Rust 编译/单测 + Windows 未签名桌面构建。
+# 三个 job 都是 PR 门禁，任一失败即红，不存在“只绿前端”的默认通过。
+#
+# 覆盖分层：
+#   quality      —— npm run verify（typecheck / typecheck:scripts / verify:commands /
+#                   test / build）+ 其余四个 verify:* 校验脚本。
+#   rust         —— cargo fmt --check、cargo clippy -D warnings、cargo test
+#                   （含 src-tauri 与 features/index 的 Rust 单测）。
+#   windows-build—— windows-latest 上跑未签名 NSIS 构建并上传产物/日志，覆盖
+#                   Windows 路径、文件名、NSIS、WebView2 等 Linux runner 看不到的部分。
+#
+# 明确不在本 workflow 覆盖内（不要把“CI 绿”当成它们已验证，见 docs/DISTRIBUTION.md）：
+#   - 带 minisign 私钥的签名更新包与 latest.json 端到端升级链；
+#   - Windows Authenticode 代码签名 / SmartScreen；
+#   - 浏览器 E2E（重资产，手动跑 .github/workflows/e2e-manual.yml）。
 
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -18,13 +31,13 @@ concurrency:
 
 jobs:
   quality:
-    name: 类型检查 · 单测 · 构建
+    name: 前端门禁 · 全量 verify
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version-file: '.nvmrc'
           cache: npm
@@ -32,14 +45,102 @@ jobs:
       - name: 安装依赖
         run: npm ci
 
-      - name: 类型检查（前端）
-        run: npm run typecheck
+      # verify 内含 verify:commands：前端调用不存在的 command 会让 PR 变红。
+      - name: 全量 verify（类型 / command registry / 单测 / 构建）
+        run: npm run verify
 
-      - name: 类型检查（脚本）
-        run: npm run typecheck:scripts
+      # 以下四个脚本尚未纳入 package.json 的 verify，逐一进门禁，避免漏网。
+      - name: verify:llm-sse
+        run: npm run verify:llm-sse
 
-      - name: 单测
-        run: npm test
+      - name: verify:readable-width
+        run: npm run verify:readable-width
 
-      - name: 生产构建
-        run: npm run build
+      - name: verify:workspace-keys
+        run: npm run verify:workspace-keys
+
+      # npm 脚本 verify:block-scan 缺少必需的 <目录> 参数，直接传 demo-vault 作为固定语料。
+      - name: verify:block-scan（demo-vault）
+        run: node scripts/verify-block-scan.ts demo-vault
+
+  rust:
+    name: Rust · fmt / clippy / 单测
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+
+      # Tauri 在 Linux 上链接 WebKitGTK；cargo test 也要编译完整依赖树。
+      - name: 安装 Linux 构建依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            pkg-config \
+            libssl-dev \
+            librsvg2-dev \
+            libayatana-appindicator3-dev \
+            libxdo-dev \
+            curl \
+            wget \
+            file
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: cargo fmt --check
+        working-directory: src-tauri
+        run: cargo fmt --all -- --check
+
+      - name: cargo clippy -D warnings
+        working-directory: src-tauri
+        run: cargo clippy -- -D warnings
+
+      - name: cargo test
+        working-directory: src-tauri
+        run: cargo test
+
+  windows-build:
+    name: Windows · 未签名 NSIS 构建
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        # 用 Git Bash 传 JSON --config，避免 PowerShell 吞掉内层双引号。
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: '.nvmrc'
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: 安装依赖
+        run: npm ci
+
+      # 无签名密钥时关掉 createUpdaterArtifacts，与 docs/DISTRIBUTION.md 的未签名路径一致。
+      - name: Tauri 未签名构建（前端 + Rust + NSIS）
+        run: npm run tauri build -- --config '{"bundle":{"createUpdaterArtifacts":false}}'
+
+      - name: 上传 Windows 产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: adkm-windows-unsigned
+          path: |
+            src-tauri/target/release/adkm.exe
+            src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+          retention-days: 14
