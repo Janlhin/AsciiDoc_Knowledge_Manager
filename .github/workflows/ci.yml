@@ -38,6 +38,9 @@ jobs:
       - name: 类型检查（脚本）
         run: npm run typecheck:scripts
 
+      - name: 文档链接检查
+        run: npm run verify:doc-links
+
       - name: 单测
         run: npm test
 
