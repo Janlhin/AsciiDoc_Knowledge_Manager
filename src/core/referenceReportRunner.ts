@@ -74,8 +74,10 @@ export async function runReferenceCheck(deps: ReferenceCheckDeps): Promise<Refer
       SCAN_CONCURRENCY,
       async (f) => {
         const content = await vault.read(f.path);
-        const cached = metadata.getMetadata(f.path);
-        const meta = cached && cached.contentLength === content.length ? cached : parseDocument(f.path, content);
+        // Parse what we actually read. A same-length edit (e.g. `[[Old]]` ->
+        // `[[New]]`) leaves cached metadata with a matching contentLength but
+        // stale links, so length alone is not a cache-identity proof.
+        const meta = parseDocument(f.path, content);
         return { path: f.path, content, meta };
       },
     );
