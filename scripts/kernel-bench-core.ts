@@ -14,10 +14,18 @@
  * Gate posture (Issue #37): NO LONGER WARN-ONLY. With the committed baseline
  * (`docs/evidence/perf-kernel-baseline.json`) loaded, the gate fails on
  *
- *   - absolute budget breach (100k median > 300 ms / 200k median > 680 ms),
+ *   - absolute budget breach (100k median > 400 ms / 200k median > 900 ms),
  *   - relative regression: median or p95 worse than the locked baseline by
- *     more than `thresholdPct` (15%) on the same fixture,
+ *     more than `thresholdPct` (40%) on the same fixture,
  *   - the sanity guard (median >= 1000 ms).
+ *
+ * The 40% threshold and the budgets are a CROSS-MACHINE TOLERANT tier: the
+ * committed entries were locked on an AMD 9800X3D / win32 dev machine, while CI
+ * uses ephemeral ubuntu-latest runners. The observed runner-vs-dev delta was
+ * +29.54% (200k median) / +11.65% (100k median); the extra ~10pp absorbs runner
+ * noise. Anything beyond that band still fails, so this is not warn-only. The
+ * 60fps target is a separate manual GPU criterion, see
+ * `docs/perf-gate-policy.adoc`.
  *
  * If no baseline is present, the fixture does not match, or --no-baseline is
  * given, the relative check is skipped: the run is `warn` and exits 0, but the
@@ -104,6 +112,7 @@ interface Baseline {
   thresholdPct?: number;
   absoluteBudgetMs?: Record<string, number>;
   sanityMedianMs?: number;
+  calibration?: Record<string, unknown>;
   entries: BaselineEntry[];
 }
 
@@ -113,9 +122,11 @@ function pctDiff(current: number, prior: number): number | null {
   return Math.round(((current - prior) / prior) * 10000) / 100;
 }
 
-const FALLBACK_BUDGET_MS: Record<number, number> = { 100000: 300, 200000: 680 };
+// Fallbacks apply only when no baseline is loaded (warn mode); keep them in
+// sync with the cross-machine tier in docs/evidence/perf-kernel-baseline.json.
+const FALLBACK_BUDGET_MS: Record<number, number> = { 100000: 400, 200000: 900 };
 const FALLBACK_SANITY_MS = 1000;
-const FALLBACK_THRESHOLD_PCT = 15;
+const FALLBACK_THRESHOLD_PCT = 40;
 
 function loadBaseline(): Baseline | null {
   if (NO_BASELINE || LOCK_BASELINE) return null;
@@ -396,6 +407,7 @@ function main(): void {
           lockedAt: BASELINE.lockedAt ?? null,
           source: BASELINE.source ?? null,
           thresholdPct: THRESHOLD_PCT,
+          calibration: BASELINE.calibration ?? null,
         }
       : { path: BASELINE_PATH, loaded: false, mode: "warn" },
     machine: {

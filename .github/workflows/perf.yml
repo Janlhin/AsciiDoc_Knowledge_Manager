@@ -7,7 +7,7 @@ name: Perf
 # 1. `kernel-bench`：Node 侧纯 TS 布局内核微基准，无 DOM / WebGL / Worker / GPU，
 #    进 PR 门禁。Issue #37 起不再是 warn-only：带随仓库提交的锁定基线
 #    (`docs/evidence/perf-kernel-baseline.json`) 运行，绝对预算超限、相对基线
-#    恶化 > 15%、sanity 护栏命中都会让脚本返回非零退出码 → PR 变红。
+#    恶化 > 40%（跨机器宽松档）、sanity 护栏命中都会让脚本返回非零退出码 → PR 变红。
 #    无基线 / 夹具不匹配时才退化为 warn（仍要求 PR 附同夹具改前/改后 JSON）。
 #    验收口径与降级策略见 `docs/perf-gate-policy.adoc`。
 #

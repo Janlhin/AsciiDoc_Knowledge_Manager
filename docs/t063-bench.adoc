@@ -254,9 +254,10 @@ samples）、`verdicts`、`overall`、`tickProgress`、`bands`。
 `node scripts/kernel-bench.mjs --baseline ... --json`：纯 TS 内核、无 DOM /
 WebGL / Worker / GPU。
 
-- 绝对预算（fail）：100k median > 300 ms、200k median > 680 ms；sanity 护栏
-  median ≥ 1000 ms。集成树复跑：100k 251.05 ms、200k 585.37 ms，均在预算内。
-- 基线回归（fail）：同夹具下 median 或 p95 相对锁定基线恶化 > 15%，基线为
+- 绝对预算（fail）：100k median > 400 ms、200k median > 900 ms；sanity 护栏
+  median ≥ 1000 ms。开发机（9800X3D）集成树复跑：100k 251.05 ms、200k 585.37 ms；
+  CI runner 实测：100k 280.3 ms、200k 758.29 ms，均在预算内。
+- 基线回归（fail）：同夹具下 median 或 p95 相对锁定基线恶化 > 40%，基线为
   link:evidence/perf-kernel-baseline.json[perf-kernel-baseline.json]。
 - 无基线 / 夹具不匹配 → warn（退出码 0），但 PR 必须附同夹具改前/改后 JSON，
   不得静默通过；判定与差值写入每轮 JSON。
@@ -266,6 +267,22 @@ WebGL / Worker / GPU。
 本线原为 warn-only（Issue #19 #20 的过渡态）。Issue #37 拍板 200k 验收口径后
 已升级为基线回归门禁：绝对预算与相对阈值均为 fail，未超基线保持 pass。
 浏览器侧回归门禁另议：需要本机定时矩阵或固定 GPU 节点，CI 上只留痕。
+
+=== 跨机器校准（2026-12-03，PR #55 CI 假阳性修复）
+
+首版门禁把开发机（AMD 9800X3D / win32 / Node 22.23.2）上锁定的基线直接用于
+`ubuntu-latest` runner，CI 200k 实测 median 758.29 ms（+29.54%）、p95 845.25 ms
+（+27.01%）同时撞上 680 ms 绝对预算与 15% 相对阈值，PR 变红——这是机器差异，
+不是代码回归。100k 的 +11.65% 则未越线。
+
+选择「跨机器宽松档」而不是「每次运行用 artifact 自生基线」：runner 硬件不固定、
+artifact 有过期与 fork 权限问题，且用当前提交自生基线会把回归本身写进基线。
+改为按实测差值校准：40% 阈值 = 最差跨机器差值 29.54% + 约 10pp 噪声余量；
+200k 预算 900 ms ≈ CI 实测 758.29 ms × 1.19，100k 预算 400 ms ≈ 280.3 ms × 1.43。
+sanity 护栏 1000 ms 不变（失控看门狗）。超任一档仍 fail，非 warn-only。
+这是**跨机器验收带**，不等于 60 fps 目标；真正的 200k 渲染 p95 ≤ 16.7 ms 仍靠
+link:perf-gate-policy.adoc[性能门禁验收口径] 里的本机 GPU 手动基准。若后续把 CI
+固定到同一机器类，应重新锁定基线并收紧阈值（依据写在基线 JSON 的 `calibration`）。
 
 === 不进 CI 的部分
 
