@@ -262,7 +262,7 @@ fn vault_write_binary(request: tauri::ipc::Request) -> CmdResult<()> {
         .create_new(true)
         .open(&abs)
         .map_err(|e| format!("create {path}: {e}"))?;
-    if let Err(e) = f.write_all(&bytes).and_then(|_| f.sync_all()) {
+    if let Err(e) = f.write_all(bytes).and_then(|_| f.sync_all()) {
         drop(f);
         let _ = fs::remove_file(&abs);
         return Err(format!("write {path}: {e}"));
@@ -294,9 +294,11 @@ fn atomic_write(abs: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
     let tmp = abs.with_file_name(tmp_name);
     fs::write(&tmp, data)
         .and_then(|_| fs::rename(&tmp, abs))
-        .map_err(|e| {
+        // Clean up the private temp on failure without altering the original
+        // I/O error; `inspect_err` keeps the error untouched (same as the old
+        // `map_err` that returned `e` after cleanup).
+        .inspect_err(|_| {
             let _ = fs::remove_file(&tmp);
-            e
         })
 }
 
@@ -522,13 +524,9 @@ fn vault_watch(
 
     let emit_app = app.clone();
     std::thread::spawn(move || {
-        loop {
-            // Block until the first event of a burst (exit when the watcher
-            // is dropped and the channel disconnects).
-            let mut raw: Vec<PathBuf> = match rx.recv() {
-                Ok(paths) => paths,
-                Err(_) => break,
-            };
+        // Block until the first event of a burst (exit when the watcher
+        // is dropped and the channel disconnects).
+        while let Ok(mut raw) = rx.recv() {
             // Debounce: keep collecting for ~400ms after the first event.
             let deadline = Instant::now() + Duration::from_millis(400);
             let mut disconnected = false;
@@ -579,7 +577,7 @@ fn vault_plugin_files(vault: String) -> CmdResult<Vec<PluginFile>> {
     for entry in entries {
         let entry = entry.map_err(|e| e.to_string())?;
         let path = entry.path();
-        if !path.is_file() || path.extension().map_or(true, |ext| ext != "js") {
+        if !path.is_file() || path.extension().is_none_or(|ext| ext != "js") {
             continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -1271,7 +1269,7 @@ fn main() {
                     std::thread::sleep(Duration::from_millis(600));
                     let _ = win.destroy();
                     std::thread::sleep(Duration::from_millis(150));
-                    let _ = win.app_handle().exit(0);
+                    win.app_handle().exit(0);
                 });
             }
         })
