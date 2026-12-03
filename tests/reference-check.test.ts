@@ -351,4 +351,25 @@ describe("T-070 runner — attachments stay resolvable", () => {
     await Promise.all([first, second]);
     expect(reads).toBe(1);
   });
+
+  it("parses the content actually read after a same-length edit", async () => {
+    const cachedBody = "= Doc\n\n[[Old]]\n";
+    const diskBody = "= Doc\n\n[[New]]\n";
+    // The stale-cache bug was masked by an identical character count.
+    expect(diskBody.length).toBe(cachedBody.length);
+    const { vault, metadata } = await makeVault({
+      "doc.md": cachedBody,
+      "Old.md": "# Old\n",
+      "New.md": "# New\n",
+    });
+    const originalRead = (vault as unknown as { read: (p: string) => Promise<string> }).read;
+    (vault as unknown as { read: (p: string) => Promise<string> }).read = async (p: string) =>
+      p === "doc.md" ? diskBody : originalRead(p);
+
+    const workspace = { referenceReport: new Store<ReferenceReport | null>(null) };
+    const report = await runReferenceCheck({ vault, metadata, workspace });
+    const targets = report.entries.filter((e) => e.path === "doc.md").map((e) => e.target);
+    expect(targets).toContain("New");
+    expect(targets).not.toContain("Old");
+  });
 });
