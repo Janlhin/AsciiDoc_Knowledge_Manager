@@ -5,9 +5,11 @@ name: Perf
 # 分两条，不要混在一起：
 #
 # 1. `kernel-bench`：Node 侧纯 TS 布局内核微基准，无 DOM / WebGL / Worker / GPU，
-#    进 PR 门禁。Issue #37 起不再是 warn-only：带随仓库提交的锁定基线
-#    (`docs/evidence/perf-kernel-baseline.json`) 运行，绝对预算超限、相对基线
-#    恶化 > 40%（跨机器宽松档）、sanity 护栏命中都会让脚本返回非零退出码 → PR 变红。
+#    进 PR 门禁。Issue #37 起不再是 warn-only。CI 不用随仓库提交的开发机基线，
+#    而是在同一个 runner 上先检出 HEAD^ 参考树、用当前 scripts/ 即时生成参考基线
+#    （--lock-baseline --paired-gate），再跑当前 HEAD 与之比较。这样跨 runner 的
+#    CPU/负载差异被抵消，且参考来自 HEAD^，不会把本次改动写进基线。
+#    相对参考恶化 > 25% 或撞上失控护栏 → 脚本非零退出 → PR 变红。
 #    无基线 / 夹具不匹配时才退化为 warn（仍要求 PR 附同夹具改前/改后 JSON）。
 #    验收口径与降级策略见 `docs/perf-gate-policy.adoc`。
 #
@@ -41,6 +43,9 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          # 配对基线要读 HEAD^（PR 合并提交的第一父 = base 分支）
+          fetch-depth: 2
 
       - uses: actions/setup-node@v4
         with:
@@ -50,15 +55,32 @@ jobs:
       - name: 安装依赖
         run: npm ci
 
-      - name: 内核单 tick 基准（100k / 200k，对比锁定基线）
-        # 退出码即门禁结果：0 pass/warn，1 回归 fail。基线随仓库提交，
+      - name: 生成同 runner 参考基线（HEAD^ 参考树）
+        # 参考树用 HEAD^ 的 src/，脚本复制当前 HEAD 的 scripts/，
+        # 两次运行共用同一 runner 与夹具，机器差异在同一次 job 内抵消；
+        # 参考来自 HEAD^，因此不会把本次改动引入的回归写进基线。
+        run: |
+          REF_TREE="${RUNNER_TEMP}/adkm-perf-ref"
+          git worktree add --detach "$REF_TREE" HEAD^
+          cp -R scripts/. "$REF_TREE/scripts/"
+          cd "$REF_TREE"
+          node scripts/kernel-bench.mjs \
+            --sizes=100000,200000 \
+            --ticks=20 --warmup=5 \
+            --lock-baseline --paired-gate \
+            --baseline="$REF_TREE/perf-baseline.json"
+
+      - name: 内核单 tick 基准（100k / 200k，对比同 runner 参考基线）
+        # 退出码即门禁结果：0 pass/warn，1 回归 fail。
         # 阈值依据与升级路径见 docs/perf-gate-policy.adoc 与 docs/t063-bench.adoc。
-        run: >-
-          node scripts/kernel-bench.mjs
-          --sizes=100000,200000
-          --ticks=20 --warmup=5
-          --baseline=docs/evidence/perf-kernel-baseline.json
-          --json --out-dir=perf-evidence
+        run: |
+          mkdir -p perf-evidence
+          cp "${RUNNER_TEMP}/adkm-perf-ref/perf-baseline.json" perf-evidence/paired-baseline.json
+          node scripts/kernel-bench.mjs \
+            --sizes=100000,200000 \
+            --ticks=20 --warmup=5 \
+            --baseline="${RUNNER_TEMP}/adkm-perf-ref/perf-baseline.json" \
+            --json --out-dir=perf-evidence
 
       - name: 上传内核基准证据（同夹具改前/改后 JSON）
         if: always()

@@ -30,7 +30,8 @@
     },
     "thresholdBasis": "worst observed cross-machine delta (200k median +29.54%) plus ~10pp runner noise margin => 40% effective regression threshold; still fails any regression beyond that band.",
     "budgetBasis": "200k 900ms = observed CI median 758.29ms x ~1.19; 100k 400ms = observed CI median 280.3ms x ~1.43. Sanity guard stays at 1000ms as a runaway watchdog.",
-    "targetNote": "This is a cross-machine acceptance band, not the 60fps target. The 200k render p95 <= 16.7ms target remains a manual GPU bench criterion (docs/perf-gate-policy.adoc). Re-lock this baseline on a fixed CI machine class before tightening the threshold again."
+    "targetNote": "This is a local dev-machine acceptance band, not the 60fps target. The 200k render p95 <= 16.7ms target remains a manual GPU bench criterion (docs/perf-gate-policy.adoc).",
+    "ciMode": "CI does NOT use this file. It generates a same-runner paired baseline from the HEAD^ reference tree with --lock-baseline --paired-gate (threshold 25%, runaway-only guards). Two ubuntu-latest runs differed by 70%+ on the same fixture, so fixed cross-machine thresholds are not viable."
   },
   "entries": [
     {

@@ -252,15 +252,19 @@ samples）、`verdicts`、`overall`、`tickProgress`、`bands`。
 
 `.github/workflows/perf.yml` 的 `kernel-bench` job 在 PR / push / nightly 跑
 `node scripts/kernel-bench.mjs --baseline ... --json`：纯 TS 内核、无 DOM /
-WebGL / Worker / GPU。
+WebGL / Worker / GPU。CI 不用随仓库提交的开发机基线，而是在同一次 job 里：
 
-- 绝对预算（fail）：100k median > 400 ms、200k median > 900 ms；sanity 护栏
-  median ≥ 1000 ms。开发机（9800X3D）集成树复跑：100k 251.05 ms、200k 585.37 ms；
-  CI runner 实测：100k 280.3 ms、200k 758.29 ms，均在预算内。
-- 基线回归（fail）：同夹具下 median 或 p95 相对锁定基线恶化 > 40%，基线为
-  link:evidence/perf-kernel-baseline.json[perf-kernel-baseline.json]。
+. `git worktree add HEAD^` 检出参考树，`scripts/` 用当前 HEAD 覆盖；
+. 在参考树上 `--lock-baseline --paired-gate` 生成同 runner 参考基线（阈值 25%，
+  绝对预算 100k 2000 ms / 200k 4000 ms、sanity 5000 ms 仅作失控兜底）；
+. 当前 HEAD 带该基线跑基准并比较。
+
+- 基线回归（fail）：同夹具下 median 或 p95 相对同 runner 参考基线恶化 > 25%。
+- 失控护栏（fail）：绝对预算 100k > 2000 ms、200k > 4000 ms，或 median ≥ 5000 ms。
 - 无基线 / 夹具不匹配 → warn（退出码 0），但 PR 必须附同夹具改前/改后 JSON，
-  不得静默通过；判定与差值写入每轮 JSON。
+  不得静默通过；判定与差值写入每轮 JSON，配对基线 JSON 也随 artifact 上传。
+- 本机手动跑时用随仓库提交的 link:evidence/perf-kernel-baseline.json[perf-kernel-baseline.json]
+  （9800X3D 开发机基线，阈值 40%），开发机集成树复跑：100k 251.05 ms、200k 585.37 ms。
 
 === 升级记录
 
@@ -268,21 +272,24 @@ WebGL / Worker / GPU。
 已升级为基线回归门禁：绝对预算与相对阈值均为 fail，未超基线保持 pass。
 浏览器侧回归门禁另议：需要本机定时矩阵或固定 GPU 节点，CI 上只留痕。
 
-=== 跨机器校准（2026-12-03，PR #55 CI 假阳性修复）
+=== 同 runner 配对基线（2026-12-03，PR #55 CI 假阳性修复）
 
 首版门禁把开发机（AMD 9800X3D / win32 / Node 22.23.2）上锁定的基线直接用于
-`ubuntu-latest` runner，CI 200k 实测 median 758.29 ms（+29.54%）、p95 845.25 ms
-（+27.01%）同时撞上 680 ms 绝对预算与 15% 相对阈值，PR 变红——这是机器差异，
-不是代码回归。100k 的 +11.65% 则未越线。
+`ubuntu-latest` runner，两次 CI 实测差异接近一倍：
 
-选择「跨机器宽松档」而不是「每次运行用 artifact 自生基线」：runner 硬件不固定、
-artifact 有过期与 fork 权限问题，且用当前提交自生基线会把回归本身写进基线。
-改为按实测差值校准：40% 阈值 = 最差跨机器差值 29.54% + 约 10pp 噪声余量；
-200k 预算 900 ms ≈ CI 实测 758.29 ms × 1.19，100k 预算 400 ms ≈ 280.3 ms × 1.43。
-sanity 护栏 1000 ms 不变（失控看门狗）。超任一档仍 fail，非 warn-only。
-这是**跨机器验收带**，不等于 60 fps 目标；真正的 200k 渲染 p95 ≤ 16.7 ms 仍靠
-link:perf-gate-policy.adoc[性能门禁验收口径] 里的本机 GPU 手动基准。若后续把 CI
-固定到同一机器类，应重新锁定基线并收紧阈值（依据写在基线 JSON 的 `calibration`）。
+- run 47041164741：100k 280.3 ms（+11.65%）、200k 758.29 ms（+29.54%）/
+  p95 845.25 ms（+27.01%），撞上旧 680 ms 预算与 15% 阈值；
+- run 47093919821：100k 438.5 ms（+74.67%）、200k 1008.76 ms（+72.33%）/
+  p95 1118.85 ms（+68.12%），连放宽后的 400 ms 预算与 1000 ms sanity 也撞上。
+
+两者都不是代码回归。先试的「跨机器宽松档」（40% / 900 ms）只能容纳第一次样本，
+第二次仍失败；要容纳 70%+ 抖动需要 >100% 阈值，门禁会形同虚设。
+
+最终改为同 runner 配对：参考基线和当前测量在同一 job、同一 runner、同一脚本上
+完成，机器差异抵消；参考来自 HEAD^ 而非当前 HEAD，不会把本次回归写进基线；不用
+artifact 跨 run 传递（无过期、fork 不可读问题）。阈值收紧到 25%，超任一档仍 fail。
+这是 CI 验收口径，不等于 60 fps 目标；真正的 200k 渲染 p95 ≤ 16.7 ms 仍靠
+link:perf-gate-policy.adoc[性能门禁验收口径] 里的本机 GPU 手动基准。
 
 === 不进 CI 的部分
 

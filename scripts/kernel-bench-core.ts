@@ -38,7 +38,13 @@
  *   node scripts/kernel-bench.mjs --sizes=100000,200000 --ticks=20 --json
  *   node scripts/kernel-bench.mjs --baseline=<path> --json
  *   node scripts/kernel-bench.mjs --ticks=20 --lock-baseline
+ *   node scripts/kernel-bench.mjs --lock-baseline --paired-gate --baseline=<ci-ref.json>
  *   node scripts/kernel-bench.mjs --no-baseline --json   # explicit warn-only
+ *
+ * `--paired-gate` is for CI: it writes a baseline measured from the HEAD^
+ * reference tree on the same runner, with a 25% relative threshold and
+ * runaway-only absolute guards. Cross-runner CPU variance otherwise swamps
+ * the signal (two ubuntu-latest runs differed by ~33% on the same fixture).
  *
  * Exit codes: 0 pass/warn; 1 gate fail; 2 bad arguments; 3 runtime failure.
  */
@@ -80,6 +86,11 @@ const SEED = intArg("seed", 20261128);
 const JSON_OUT = process.argv.includes("--json");
 const LOCK_BASELINE = process.argv.includes("--lock-baseline");
 const NO_BASELINE = process.argv.includes("--no-baseline");
+// CI-only: generate a baseline measured on the *same runner* from the
+// reference tree (HEAD^). Same-runner comparison cancels the huge
+// cross-runner CPU/load variance that made a committed dev-machine baseline
+// unusable in CI. See docs/perf-gate-policy.adoc.
+const PAIRED_GATE = process.argv.includes("--paired-gate");
 const BASELINE_PATH = getArgv("baseline") || DEFAULT_BASELINE;
 const OUT_DIR = getArgv("out-dir") || path.join(TOOLS_DIR, "p063-bench");
 
@@ -127,6 +138,13 @@ function pctDiff(current: number, prior: number): number | null {
 const FALLBACK_BUDGET_MS: Record<number, number> = { 100000: 400, 200000: 900 };
 const FALLBACK_SANITY_MS = 1000;
 const FALLBACK_THRESHOLD_PCT = 40;
+
+// Values written into a same-runner paired baseline. Absolute budgets and
+// sanity are only runaway guards there: the meaningful gate is the 25%
+// same-runner relative regression check.
+const PAIRED_THRESHOLD_PCT = 25;
+const PAIRED_BUDGET_MS: Record<number, number> = { 100000: 2000, 200000: 4000 };
+const PAIRED_SANITY_MS = 5000;
 
 function loadBaseline(): Baseline | null {
   if (NO_BASELINE || LOCK_BASELINE) return null;
@@ -354,10 +372,13 @@ function benchSize(nodes: number): SizeResult {
 
 /** Produce a baseline JSON from the just-measured results (opt-in, not gated). */
 function writeBaseline(results: SizeResult[]): void {
+  const paired = PAIRED_GATE && LOCK_BASELINE;
   const baseline: Baseline = {
     schema: "t063-kernel-baseline/v1",
     lockedAt: new Date().toISOString(),
-    source: `kernel-bench --lock-baseline on ${gitHead().commit}`,
+    source: paired
+      ? `kernel-bench --lock-baseline --paired-gate on ${gitHead().commit} (reference tree HEAD^)`
+      : `kernel-bench --lock-baseline on ${gitHead().commit}`,
     fixture: { seed: SEED, ticks: TICKS, warmup: WARMUP, edgesPerNode: 2 },
     machine: {
       platform: process.platform,
@@ -366,11 +387,22 @@ function writeBaseline(results: SizeResult[]): void {
       logicalCores: os.cpus().length,
       cpuModel: os.cpus()[0]?.model ?? "unknown",
     },
-    thresholdPct: THRESHOLD_PCT,
-    absoluteBudgetMs: Object.fromEntries(
-      Object.entries(BASELINE?.absoluteBudgetMs ?? FALLBACK_BUDGET_MS),
-    ) as Record<string, number>,
-    sanityMedianMs: SANITY_MS,
+    thresholdPct: paired ? PAIRED_THRESHOLD_PCT : THRESHOLD_PCT,
+    absoluteBudgetMs: paired
+      ? { ...PAIRED_BUDGET_MS }
+      : (Object.fromEntries(
+          Object.entries(BASELINE?.absoluteBudgetMs ?? FALLBACK_BUDGET_MS),
+        ) as Record<string, number>),
+    sanityMedianMs: paired ? PAIRED_SANITY_MS : SANITY_MS,
+    calibration: paired
+      ? {
+          tier: "same-runner-paired",
+          reason:
+            "measured from the HEAD^ reference tree on this exact runner, immediately before the PR run; machine variance cancels out",
+          thresholdBasis: "25% same-runner relative regression; cross-runner variance is not part of this comparison",
+          budgetBasis: "absolute budgets/sanity are runaway guards only; the paired relative check is the real gate",
+        }
+      : undefined,
     entries: results.map((r) => ({
       nodes: r.nodes,
       edges: r.edges,
