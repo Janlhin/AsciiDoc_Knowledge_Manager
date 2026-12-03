@@ -32,10 +32,14 @@
       ]
     },
     "windows-gpu": {
-      "description": "Windows + 真 GPU 手动入口：GPU 图谱渲染与降级回归。无 GPU / 无发布产物时输出 SKIPPED 证据，不静默跳过。",
-      "requires": ["win32", "real-gpu", "release-exe", "vault"],
+      "description": "Windows + 真 GPU 图谱入口占位。main 上尚无该用例文件，不引用不存在的路径；runner 产出显式 TODO/SKIPPED 证据。",
+      "requires": [],
       "entries": [
-        { "id": "gpu-graph", "file": "tests/e2e/gpu-graph.e2e.mjs", "covers": "GPU 图谱渲染 / 节点像素 / 降级 / 上下文丢失", "timeoutMs": 600000 }
+        {
+          "id": "gpu-graph",
+          "covers": "GPU 图谱渲染 / 节点像素 / 降级 / 上下文丢失",
+          "skip": "TODO: GPU 图谱用例随 t063 堆叠链（PR #18 链）合并到 main 后再登记为可执行条目；当前 main 的 tests/e2e/ 没有该脚本，禁止引用不存在的路径。"
+        }
       ]
     }
   }

@@ -8,13 +8,12 @@
  *   node tests/e2e/run-selected.mjs --manifest=other.json  # 使用自定义清单
  *   node tests/e2e/run-selected.mjs --check --suite=...    # 只校验清单/前置条件，不执行脚本
  *
- * 前置条件探测可用 ADKM_E2E_SIMULATE_NO_GPU=1 模拟无真 GPU（验证 SKIPPED 证据）。
- *
  * 每个用例记录 PASS / FAIL / SKIP，写入 tests/e2e/evidence/，有 FAIL 时非零退出。
- * SKIP 必须带原因（缺文件、缺前置条件），不允许静默跳过。
+ * SKIP 必须带原因（清单显式 skip、缺文件、缺前置条件），不允许静默跳过。
+ * 尚未合入 main 的用例用 `skip` 字段写明 TODO，runner 不引用不存在的文件。
  */
 import { readFileSync, writeFileSync, mkdirSync, existsSync, statSync } from "node:fs";
-import { spawn, execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import path from "node:path";
 import net from "node:net";
 import http from "node:http";
@@ -41,7 +40,6 @@ const MANIFEST = path.resolve(REPO_ROOT, arg("--manifest") || DEFAULT_MANIFEST);
 const DEV_SERVER_URL = process.env.ADKM_E2E_BASE_URL || "http://localhost:1420";
 const CDP_PORT = Number(process.env.ADKM_E2E_CDP_PORT || 9222);
 const EXE_ENV = process.env.ADKM_EXE || process.env.GEODE_EXE || "";
-const VAULT_ENV = process.env.ADKM_E2E_VAULT || "";
 
 const LIMIT = Math.max(1, Number(process.env.ADKM_E2E_LOG_LIMIT || 4000));
 
@@ -85,62 +83,10 @@ function findReleaseExe() {
   };
 }
 
-function findVault() {
-  if (!VAULT_ENV) {
-    return { ok: false, detail: "未设置 ADKM_E2E_VAULT（GPU 用例需要真实 vault 夹具）" };
-  }
-  return { ok: existsSync(VAULT_ENV), detail: `ADKM_E2E_VAULT=${VAULT_ENV}` };
-}
-
-function execAsync(cmd, args, timeoutMs = 10000) {
-  return new Promise((resolve, reject) => {
-    execFile(cmd, args, { timeout: timeoutMs, windowsHide: true }, (err, stdout, stderr) => {
-      if (err) reject(err);
-      else resolve(String(stdout || ""));
-    });
-  });
-}
-
-/** Windows 真 GPU 探测：排除 Microsoft Basic Display / SwiftShader / 虚拟适配器。 */
-async function detectGpu() {
-  if (process.platform !== "win32") {
-    return { ok: false, detail: `platform=${process.platform}（仅 Windows 真 GPU 入口支持）` };
-  }
-  // 测试钩子：本地/CI 验证“无 GPU → SKIPPED 证据”路径时使用。
-  if (process.env.ADKM_E2E_SIMULATE_NO_GPU === "1") {
-    return { ok: false, detail: "ADKM_E2E_SIMULATE_NO_GPU=1（模拟无真 GPU）" };
-  }
-  try {
-    const out = await execAsync("powershell.exe", [
-      "-NoProfile",
-      "-Command",
-      "Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name",
-    ]);
-    const adapters = out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-    const virtual = /microsoft basic display|microsoft remote display|swiftshader|llvmpipe|virtual|vmware|vbox|hyper-v|paravirtual/i;
-    const real = adapters.filter((a) => !virtual.test(a));
-    return {
-      ok: real.length > 0,
-      detail: real.length
-        ? `真 GPU 适配器: ${real.join(" | ")}`
-        : `未发现真 GPU（适配器: ${adapters.join(" | ") || "无"}）`,
-      adapters,
-    };
-  } catch (e) {
-    return { ok: false, detail: `GPU 探测失败: ${e instanceof Error ? e.message : String(e)}` };
-  }
-}
-
 const PREREQUISITES = {
   "dev-server": async () => ({ ok: await httpUp(DEV_SERVER_URL), detail: `dev server ${DEV_SERVER_URL}` }),
   "release-exe": async () => findReleaseExe(),
   cdp: async () => ({ ok: await tcpUp(CDP_PORT), detail: `CDP :${CDP_PORT}` }),
-  vault: async () => findVault(),
-  win32: async () => ({
-    ok: process.platform === "win32",
-    detail: `platform=${process.platform}（要求 win32）`,
-  }),
-  "real-gpu": detectGpu,
 };
 
 /* ------------------------------------------------------------------ */
@@ -178,19 +124,29 @@ function validateSuites(manifest, names) {
       continue;
     }
     for (const e of suite.entries) {
-      if (!e.id || !e.file) {
-        errors.push(`suite ${name} 有条目缺少 id/file`);
+      if (!e.id) {
+        errors.push(`suite ${name} 有条目缺少 id`);
         continue;
       }
       if (seen.has(e.id)) errors.push(`重复的用例 id: ${e.id}`);
       seen.add(e.id);
+      // 显式 skip 的条目（尚未合入 main 的用例）只记录 TODO，不检查/执行脚本文件。
+      if (typeof e.skip === "string" && e.skip.trim()) continue;
+      if (e.skip !== undefined) {
+        errors.push(`用例 ${e.id} 的 skip 必须是非空字符串`);
+        continue;
+      }
+      if (!e.file) {
+        errors.push(`用例 ${e.id} 缺少 file`);
+        continue;
+      }
       if (path.isAbsolute(e.file)) errors.push(`用例 ${e.id} 的 file 必须是仓库相对路径`);
       const abs = path.resolve(REPO_ROOT, e.file);
       if (!existsSync(abs)) errors.push(`用例 ${e.id} 脚本不存在: ${e.file}`);
       else if (!statSync(abs).isFile()) errors.push(`用例 ${e.id} 不是文件: ${e.file}`);
-      for (const req of suite.requires || []) {
-        if (!PREREQUISITES[req]) errors.push(`用例 ${e.id} 引用了未知前置条件: ${req}`);
-      }
+    }
+    for (const req of suite.requires || []) {
+      if (!PREREQUISITES[req]) errors.push(`suite ${name} 引用了未知前置条件: ${req}`);
     }
   }
   return errors;
@@ -203,7 +159,8 @@ function printList(manifest) {
     console.log(`\n[${name}] ${suite.description || ""}`);
     console.log(`  前置条件: ${(suite.requires || []).join(", ") || "无"}`);
     for (const e of suite.entries) {
-      console.log(`  - ${e.id}  ${e.file}  # ${e.covers || ""}`);
+      if (e.skip) console.log(`  - ${e.id}  [SKIP/TODO]  ${e.skip}`);
+      else console.log(`  - ${e.id}  ${e.file}  # ${e.covers || ""}`);
     }
   }
 }
@@ -293,9 +250,15 @@ async function main() {
       const base = {
         suite: suiteName,
         id: entry.id,
-        file: entry.file,
+        file: entry.file || null,
         covers: entry.covers || "",
       };
+      // 清单显式声明的待接入用例：产出 TODO/SKIPPED 证据，不引用不存在的文件。
+      if (entry.skip) {
+        results.push({ ...base, status: "SKIP", reason: entry.skip, pending: true });
+        console.log(`  SKIP  ${entry.id}  — ${entry.skip}`);
+        continue;
+      }
       if (CHECK_ONLY) {
         results.push({ ...base, status: "SKIP", reason: "--check 模式（未执行脚本）", preconditions: reqResults });
         console.log(`  SKIP  ${entry.id}  — --check 模式`);

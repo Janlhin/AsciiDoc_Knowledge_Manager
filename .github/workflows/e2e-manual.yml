@@ -6,17 +6,6 @@ name: E2E (manual)
 
 on:
   workflow_dispatch:
-    inputs:
-      gpu_exe:
-        description: 'GPU 用例的 release exe 绝对路径（留空用 src-tauri/target/release/adkm.exe）'
-        required: false
-        type: string
-        default: ''
-      gpu_vault:
-        description: 'GPU 用例的 vault 夹具绝对路径（留空则 SKIP 并产出证据）'
-        required: false
-        type: string
-        default: ''
 
 permissions:
   contents: read
@@ -65,33 +54,26 @@ jobs:
           if-no-files-found: warn
 
   gpu-graph:
-    name: Windows + 真 GPU 图谱（手动入口）
+    # TODO(#35): GPU 图谱用例随 t063 堆叠链（PR #18 链）合并到 main 后再登记为
+    # 可执行条目。当前 main 的 tests/e2e/ 没有该脚本，runner 不会引用不存在的路径；
+    # 本 job 只产出显式 SKIPPED/TODO 证据，不做静默跳过，也不会因缺文件失败。
+    name: Windows + 真 GPU 图谱（待接入，产出 SKIPPED 证据）
     runs-on: windows-latest
-    timeout-minutes: 30
-    env:
-      ADKM_EXE: ${{ inputs.gpu_exe }}
-      ADKM_E2E_VAULT: ${{ inputs.gpu_vault }}
-      ADKM_TOOLS_DIR: ${{ github.workspace }}/tests/e2e/evidence/gpu
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v7
         with:
           node-version-file: '.nvmrc'
-          cache: npm
 
-      - name: 安装依赖（gpu-graph.e2e.mjs 通过 ws 直连 WebView2 CDP）
-        run: npm ci
-
-      # 无真 GPU / 未提供 exe 或 vault 时不静默跳过：runner 会写明每条前置条件
-      # 的 OK/MISSING 原因，并把 SKIPPED 证据写进 tests/e2e/evidence/。
-      - name: 跑 GPU 图谱用例（或产出 SKIPPED 证据）
+      - name: 产出 GPU 用例待接入的 SKIPPED 证据
         run: node tests/e2e/run-selected.mjs --suite=windows-gpu
 
-      - name: 上传 GPU 证据
+      - name: 上传 SKIPPED 证据
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-gpu-graph-evidence
+          name: e2e-gpu-graph-skipped-evidence
           path: tests/e2e/evidence/
           if-no-files-found: warn
