@@ -1,0 +1,46 @@
+{
+  "schema": "t063-kernel-baseline/v1",
+  "lockedAt": "2026-11-28T00:00:00Z",
+  "source": "docs/t063-bench.adoc §Node 内核单 tick 微基准（集成树复跑）；warmup 5 / 20 ticks, seed 20261128, edges = 2 * nodes",
+  "fixture": {
+    "seed": 20261128,
+    "ticks": 20,
+    "warmup": 5,
+    "edgesPerNode": 2
+  },
+  "machine": {
+    "cpuModel": "AMD 9800X3D (8C/16T)",
+    "logicalCores": 16,
+    "platform": "win32",
+    "arch": "x64",
+    "node": "v22.23.2"
+  },
+  "thresholdPct": 15,
+  "absoluteBudgetMs": {
+    "100000": 300,
+    "200000": 680
+  },
+  "sanityMedianMs": 1000,
+  "entries": [
+    {
+      "nodes": 100000,
+      "edges": 200000,
+      "medianMs": 251.05,
+      "p95Ms": 283.75,
+      "p99Ms": 286.82,
+      "low1Ms": 286.82,
+      "minMs": 205.41,
+      "maxMs": 286.82
+    },
+    {
+      "nodes": 200000,
+      "edges": 400000,
+      "medianMs": 585.37,
+      "p95Ms": 665.49,
+      "p99Ms": 666.22,
+      "low1Ms": 666.22,
+      "minMs": 463.56,
+      "maxMs": 666.22
+    }
+  ]
+}

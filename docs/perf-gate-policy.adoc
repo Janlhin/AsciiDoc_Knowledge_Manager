@@ -1,0 +1,110 @@
+= 性能门禁验收口径（200k / Issue #37）
+:revnumber: 1.0.0
+:revdate: 2026-12-03
+:status: active
+
+== 这份文档解决什么
+
+`perf.yml` 以前把「预算写进文档、门禁却 warn-only」当成过渡态：指标没达标也不会
+阻止合并。这里把 200k 的验收口径和门禁行为**显式拍板**，不再藏在 warn-only 里。
+
+关联：link:t063-bench.adoc[T-063 基准方法论]（统计口径、字段字典、实测表）、
+link:PERFORMANCE.adoc[性能基线]。
+
+== 已知数据（口径来源，尚未独立复跑）
+
+下列数字来自 PR #25 正文，属作者自报；本线脚本尚未在 CI 上独立复跑，引用时必须
+连同机器与夹具一起写清，不得拆开单独引用：
+
+- 机器：AMD 9800X3D（8C/16T）、RTX 5080（ANGLE D3D11）、有头 Edge 159、
+  Windows 10.0.26320、Node v22.23.2。
+- 夹具：synthetic 图、seed 1、600 帧、预热 4000 ms；1W / SAB off。
+- 100k 边：median / p95 / p99 / 1% low = 6.30 / 7.00 / 7.50 / 7.70 ms（约 159 fps）。
+- 200k 边：渲染 p95 = *18.74 ms*，高于 60 fps 的 16.7 ms 预算。
+  集成树 8W / SAB on 的 200k 格实测 p95 同为 18.74 ms，见
+  link:t063-bench.adoc[T-063 改后矩阵]。
+
+== 验收口径（三档，先读这一节）
+
+[cols="1,1,2,2",options="header",]
+|===
+|档 |阈值 |含义 |门禁行为
+
+|目标（target）
+|200k 渲染 p95 ≤ 16.7 ms
+|60 fps，100k 已达到；200k 的收敛目标，不是当前硬门槛
+|不阻塞；未达标必须在 PR 里写明原因与证据
+
+|当前降级预算（accepted budget）
+|200k 渲染 p95 ≤ 20 ms
+|接受 200k 暂不达 60 fps；约 50 fps。超 20 ms 必须有明确降级策略与人工确认记录
+|超预算 PR 变红；无策略/无证据不得静默通过
+
+|回归红线（regression gate）
+|内核 median 或 p95 相对锁定基线恶化 > 15%
+|纯 TS 布局内核单 tick，CI 可跑；同夹具比较
+|超阈值 fail，未超 pass
+|===
+
+=== 降级策略（200k 用，必须随 PR 记录）
+
+200k 场景当前允许以下降级，采用任意一项都要写明「为什么需要、降级到什么、证据在哪」：
+
+- 更激进的视口剔除（ viewport culling ），减少进入渲染的可见节点；
+- 降低插值分辨率 / 减少插值采样点，降低每帧插值成本；
+- 30 fps 锁帧（33.3 ms）只作为 >200k 更大规模的兜底，**不在本次 200k 预算内**。
+
+`p95 ≤ 20 ms` 是当前预算而非永久豁免：每轮复测都要记录，连续两轮越过 20 ms
+但没有新降级策略，按回归红线处理。
+
+== CI 内核门禁（已升级，不再 warn-only）
+
+`.github/workflows/perf.yml` 的 `kernel-bench` job 跑
+`node scripts/kernel-bench.mjs --baseline ... --json`，判定顺序如下：
+
+. 绝对预算：100k median > 300 ms 或 200k median > 680 ms → `fail`。
+  这两条是 link:t063-bench.adoc[T-063] 首轮基线 ×1.5 取整的临时带宽，
+  新基线锁定后随基线 JSON 一起更新。
+. 基线回归：`median` 与 `p95` 相对锁定基线恶化 > 15% → `fail`。
+  基线来自随仓库提交的 link:evidence/perf-kernel-baseline.json[perf-kernel-baseline.json]；
+  只有夹具（nodes / edges / seed / ticks / warmup）一致才比较。
+.  sanity 护栏：median ≥ 1000 ms → `fail`（对齐现有 vitest informational 测试）。
+. 无基线 / 夹具不匹配 → `warn`，退出码 0，但脚本会打印「PR 必须附同夹具改前/改后
+  JSON」提示；这是唯一仍允许 warn 的场景。
+
+判定结果（含基线值、当前值、差值百分比）写入每轮 JSON，作为该 PR 的同夹具
+改前/改后证据。未超基线保持 `pass`。
+
+=== 基线文件与锁定时机
+
+- 基线 JSON 记录 `schema`、`lockedAt`、`fixture`、`machine`、`entries`（每档
+  median/p95）、`thresholdPct` 与 `absoluteBudgetMs`。
+- 首次锁定用 `node scripts/kernel-bench.mjs --ticks=20 --lock-baseline` 生成，
+  连跑 ≥ 3 轮取 median 后提交；之后每次改渲染/内核的 PR 都复用同一份基线。
+- 基线是**机器相关**的：换 CPU / 换 CI runner 后先用 `--lock-baseline` 在新环境
+  重新锁定，再启用相对回归阈值；跨机器直接比相对值会产生假阳性。
+  绝对预算与 sanity 护栏与机器无关，始终生效。
+- 渲染帧（GPU）另有 link:evidence/perf-render-baseline.json[perf-render-baseline.json]，
+  记录 100k / 200k 的改前 p95 与 16.7 ms 目标 / 20 ms 预算，供
+  `layout-bench.mjs --baseline` 产出同夹具改前/改后 JSON；它只做证据对比，
+  不在 CI 里 gate。
+
+== GPU / soak（不进 CI，必须留证据）
+
+浏览器渲染帧、多 Worker 矩阵、30 分钟 soak 需要真 GPU 与有头 Edge，GitHub runner
+跑不了。`gpu-bench-manual` job 只在 `workflow_dispatch` 手动触发，**不做测量**，
+只固定复跑命令并留痕，因此：
+
+- 每次性能 PR 必须附 GPU/soak 的 `SKIPPED` 标记或仓外固定路径（`ADKM_TOOLS_DIR`）
+  下的证据 JSON 链接；两者都没有视为未提供证据。
+- 证据 JSON 落在仓外 `063-tools/p063-bench/`，命名与夹具见
+  link:t063-bench.adoc[T-063 字段字典]。
+- 改前/改后必须同夹具（节点数、边数、seed、帧数、预热、Worker 数、SAB 开关）
+  复测；`layout-bench.mjs --baseline=<path>` 会把基线对比写进每格 JSON。
+
+== 验收清单（PR 自查）
+
+- [ ] 200k 渲染 p95 ≤ 20 ms；若 >16.7 ms，写明降级策略（剔除 / 插值精度）。
+- [ ] `kernel-bench` 超基线未 fail 时，确认是「无基线」而非「超阈值」。
+- [ ] 附同夹具改前/改后 JSON（内核 + GPU 各一份，或 GPU 标 SKIPPED）。
+- [ ] GPU/soak 有 SKIPPED 标记或仓外证据路径，未静默跳过。

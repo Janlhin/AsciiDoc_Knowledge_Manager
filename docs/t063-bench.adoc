@@ -90,7 +90,7 @@ node scripts/layout-quality.mjs --nodes=100000 --edges=200000 --seed=1 --ticks=3
 node scripts/layout-soak.mjs --minutes=30 --interval=30 --nodes=100000 --workers=8 --sab=on
 node scripts/layout-soak.mjs --minutes=3
 
-# Node 侧内核单 tick 微基准（CI 跑的就是这条，warn-only）
+# Node 侧内核单 tick 微基准（CI 跑的就是这条，基线回归门禁）
 node scripts/kernel-bench.mjs --sizes=100000,200000 --ticks=20 --json
 
 # 自检
@@ -245,25 +245,27 @@ samples）、`verdicts`、`overall`、`tickProgress`、`bands`。
 
 == CI 门禁
 
+验收口径、降级策略与门禁判定顺序见 link:perf-gate-policy.adoc[性能门禁验收口径
+（Issue #37）]；本节只记实测数字与字段含义。
+
 === 进 CI 的只有内核微基准
 
 `.github/workflows/perf.yml` 的 `kernel-bench` job 在 PR / push / nightly 跑
-`node scripts/kernel-bench.mjs --json`：纯 TS 内核、无 DOM / WebGL / Worker / GPU。
+`node scripts/kernel-bench.mjs --baseline ... --json`：纯 TS 内核、无 DOM /
+WebGL / Worker / GPU。
 
-- **当前 warn-only**：脚本退出码恒 0，越线只在 JSON 与日志标 `warn` /
-  `error`，不阻塞合并。
-- 临时带宽（provisional，按首轮本机内核基线 median ×1.5 取整）：
-  100k median ≤ 300 ms、200k median ≤ 680 ms；绝对 sanity 护栏
-  median < 1000 ms。集成树复跑：100k 251.05 ms、200k 585.37 ms，均在带宽内。
-- **本轮判断：继续保持 warn-only**。内核轮次与改前基本持平、无回归信号；
-  浏览器 tick 距 #20 S 档差距仍大（见达标判定），且浏览器矩阵 / soak 无法在
-  CI runner 复现。fail 升级不靠单轮拍板。
+- 绝对预算（fail）：100k median > 300 ms、200k median > 680 ms；sanity 护栏
+  median ≥ 1000 ms。集成树复跑：100k 251.05 ms、200k 585.37 ms，均在预算内。
+- 基线回归（fail）：同夹具下 median 或 p95 相对锁定基线恶化 > 15%，基线为
+  link:evidence/perf-kernel-baseline.json[perf-kernel-baseline.json]。
+- 无基线 / 夹具不匹配 → warn（退出码 0），但 PR 必须附同夹具改前/改后 JSON，
+  不得静默通过；判定与差值写入每轮 JSON。
 
-=== 升级为 fail 的条件
+=== 升级记录
 
-在本机连跑 ≥ 3 轮内核基线取 median；fail 阈值定为基线 median ×1.5
-（p95 ×1.5），连续两轮越线才 fail。浏览器侧回归门禁另议：需要本机定时
-矩阵或固定 GPU 节点，CI 上只留痕。
+本线原为 warn-only（Issue #19 #20 的过渡态）。Issue #37 拍板 200k 验收口径后
+已升级为基线回归门禁：绝对预算与相对阈值均为 fail，未超基线保持 pass。
+浏览器侧回归门禁另议：需要本机定时矩阵或固定 GPU 节点，CI 上只留痕。
 
 === 不进 CI 的部分
 
