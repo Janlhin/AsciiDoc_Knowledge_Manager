@@ -462,6 +462,44 @@ describe("GpuGraphRenderer (fake WebGL2)", () => {
     renderer.destroy();
   });
 
+  it("resize() refreshes the logical viewport without rewriting an unchanged backing store", () => {
+    const fake = new FakeGL();
+    const canvas = makeCanvasWith(fake);
+    let width = canvas.width;
+    let height = canvas.height;
+    let writes = 0;
+    Object.defineProperty(canvas, "width", {
+      configurable: true,
+      get: () => width,
+      set: (value: number) => {
+        width = value;
+        writes += 1;
+      },
+    });
+    Object.defineProperty(canvas, "height", {
+      configurable: true,
+      get: () => height,
+      set: (value: number) => {
+        height = value;
+        writes += 1;
+      },
+    });
+    const renderer = new GpuGraphRenderer(canvas);
+
+    // A jsdom canvas already starts at 300x150: a DPR-1 measurement must
+    // update the logical viewport but leave the backing store alone.
+    renderer.resize(300, 150, 1);
+    expect(writes).toBe(0);
+    renderer.resize(300, 150, 1);
+    expect(writes).toBe(0);
+
+    renderer.resize(300, 200, 1);
+    expect(writes).toBe(2);
+    expect(width).toBe(300);
+    expect(height).toBe(200);
+    renderer.destroy();
+  });
+
   it("renders normal edges, broken edges and nodes (3 draw calls)", () => {
     const fake = new FakeGL();
     const renderer = new GpuGraphRenderer(makeCanvasWith(fake));
