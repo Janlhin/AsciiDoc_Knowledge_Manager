@@ -14,11 +14,11 @@
  * creation, a transient notice pill. External schemes are left to the default
  * webview behaviour (handler bails without preventDefault).
  */
-import type { Extension } from "@codemirror/state";
-import { Decoration, EditorView, MatchDecorator, ViewPlugin, type DecorationSet, type ViewUpdate } from "@codemirror/view";
+import type { Extension, Range } from "@codemirror/state";
+import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import type { GeodeApp } from "@app/AppContext";
 import { t } from "@core/i18n";
-import { findAnchorOffset, findXrefAt } from "./asciidocLanguage";
+import { findAnchorOffset, findXrefAt, type AdocXrefRef } from "./asciidocLanguage";
 
 /** xref macro + `<<…>>` short ref (link: macro is highlighted but not a click target here). */
 const XREF_DECO_RE = /xref:[^\[\s]+\[[^\]]*\]|<<[^<>\n]+>>/g;
@@ -39,6 +39,30 @@ function resolveTarget(app: GeodeApp, target: string, fromPath: string): string 
   return app.metadata.resolveMarkdownLink(target, fromPath) ?? app.metadata.resolveLink(target, fromPath);
 }
 
+/**
+ * A short target with no path syntax (`<<intro>>`, `xref:intro[]`) is a
+ * candidate same-document anchor. Explicit file targets (`intro.adoc`,
+ * `dir/intro.adoc`) and refs carrying a `#subpath` remain cross-file.
+ */
+function localAnchorTarget(ref: { target: string; subpath: string; external: boolean }): string | null {
+  if (ref.external || ref.subpath) return null;
+  const target = ref.target.trim();
+  if (!target || /[\\/]/.test(target) || /\.[a-z0-9]+$/i.test(target)) return null;
+  return target;
+}
+
+/**
+ * One resolution decision shared by link styling and clicking. `source` is
+ * the live editor document, so an unsaved anchor is treated the same in both.
+ */
+function isXrefResolved(app: GeodeApp, ref: AdocXrefRef, fromPath: string, source: string): boolean {
+  if (ref.external) return true;
+  if (!ref.target) return true; // `<<#anchor>>` stays in this file
+  const anchor = localAnchorTarget(ref);
+  if (anchor && findAnchorOffset(source, anchor) !== null) return true;
+  return resolveTarget(app, ref.target, fromPath) !== null;
+}
+
 function showUnresolvedNotice(target: string): void {
   document.querySelector("[data-testid='adoc-xref-notice']")?.remove();
   const el = document.createElement("div");
@@ -53,25 +77,45 @@ function showUnresolvedNotice(target: string): void {
 /**
  * Follow one resolved adoc xref reference. Never throws: resolution / read
  * failures fall back to "open the file without reveal" or the unresolved pill.
+ *
+ * `source` is the live editor document. Passing the same snapshot used for
+ * decoration keeps an unsaved anchor from disagreeing with its link styling.
  */
 export async function openAdocXref(
   app: GeodeApp,
   ref: { target: string; subpath: string; external: boolean },
   fromPath: string,
+  source = "",
 ): Promise<AdocXrefOutcome> {
   if (ref.external) return "external";
   if (!ref.target && !ref.subpath) return "empty";
 
+  // Short same-document anchor (`<<intro>>` / `xref:intro[]`): check the live
+  // editor document before falling back to file-name resolution.
+  const anchor = localAnchorTarget(ref);
+  if (anchor !== null) {
+    const off = findAnchorOffset(source, anchor);
+    if (off !== null) {
+      app.workspace.requestReveal(fromPath, off, off);
+      return "opened";
+    }
+  }
+
   // Intra-document anchor (`<<#anchor>>` / `xref:#anchor[]`): stay in this file.
   if (!ref.target) {
+    const off = findAnchorOffset(source, ref.subpath);
+    if (off !== null) {
+      app.workspace.requestReveal(fromPath, off, off);
+      return "opened";
+    }
     const span = app.metadata.resolveSubpath(fromPath, ref.subpath);
     if (span) {
       app.workspace.requestReveal(fromPath, span.from, span.to);
       return "opened";
     }
     const content = await safeRead(app, fromPath);
-    const off = content !== null ? findAnchorOffset(content, ref.subpath) : null;
-    if (off !== null) app.workspace.requestReveal(fromPath, off, off);
+    const diskOff = content !== null ? findAnchorOffset(content, ref.subpath) : null;
+    if (diskOff !== null) app.workspace.requestReveal(fromPath, diskOff, diskOff);
     return "opened";
   }
 
@@ -96,41 +140,57 @@ export async function openAdocXref(
 }
 
 /**
- * Decorate adoc xref refs as clickable marks. Resolved targets use the
- * wikilink accent class; unresolved ones fall back to the unresolved color.
- * Attributes carry the resolved target / subpath for the click handler.
+ * Build the full mark set from the live document. Anchor existence is global:
+ * editing an anchor can change the styling of a reference on another line, so
+ * an incremental update is not enough — every edit rebuilds all marks.
  */
-function adocXrefDecorations(app: GeodeApp, getPath: () => string): Extension {
-  const matcher = new MatchDecorator({
-    regexp: XREF_DECO_RE,
-    decoration: (m) => {
-      const ref = findXrefAt(m[0], 0, Math.floor(m[0].length / 2));
-      if (!ref) return null;
-      if (ref.external) {
-        return Decoration.mark({
+function buildDecorations(view: EditorView, app: GeodeApp, getPath: () => string): DecorationSet {
+  const source = view.state.doc.toString();
+  const path = getPath();
+  const marks: Range<Decoration>[] = [];
+  for (const m of source.matchAll(XREF_DECO_RE)) {
+    const from = m.index ?? 0;
+    const ref = findXrefAt(m[0], 0, Math.floor(m[0].length / 2));
+    if (!ref) continue;
+    if (ref.external) {
+      marks.push(
+        Decoration.mark({
           class: "cm-wikilink",
           attributes: { "data-adoc-xref": "1", "data-external": "1" },
-        });
-      }
-      const resolved = ref.target ? resolveTarget(app, ref.target, getPath()) : getPath();
-      return Decoration.mark({
+        }).range(from, from + m[0].length),
+      );
+      continue;
+    }
+    const resolved = isXrefResolved(app, ref, path, source);
+    marks.push(
+      Decoration.mark({
         class: resolved ? "cm-wikilink" : "cm-wikilink cm-wikilink-unresolved",
         attributes: {
           "data-adoc-xref": "1",
           "data-link-target": ref.target,
           ...(ref.subpath ? { "data-link-subpath": ref.subpath } : {}),
         },
-      });
-    },
-  });
+      }).range(from, from + m[0].length),
+    );
+  }
+  return Decoration.set(marks, true);
+}
+
+/**
+ * Decorate adoc xref refs as clickable marks. Resolved targets (including
+ * same-document anchors present in the live buffer) use the wikilink accent
+ * class; unresolved ones fall back to the unresolved color. Attributes carry
+ * the target / subpath for the click handler.
+ */
+function adocXrefDecorations(app: GeodeApp, getPath: () => string): Extension {
   return ViewPlugin.fromClass(
     class {
       decorations: DecorationSet;
       constructor(view: EditorView) {
-        this.decorations = matcher.createDeco(view);
+        this.decorations = buildDecorations(view, app, getPath);
       }
       update(update: ViewUpdate) {
-        this.decorations = matcher.updateDeco(update, this.decorations);
+        if (update.docChanged) this.decorations = buildDecorations(update.view, app, getPath);
       }
     },
     { decorations: (v) => v.decorations },
@@ -140,7 +200,7 @@ function adocXrefDecorations(app: GeodeApp, getPath: () => string): Extension {
 /** Ctrl/Cmd+Click an adoc xref mark → follow it (or show the unresolved pill). */
 function adocXrefClickHandler(app: GeodeApp, getPath: () => string): Extension {
   return EditorView.domEventHandlers({
-    mousedown: (event) => {
+    mousedown: (event, view) => {
       if (event.button !== 0 || !(event.ctrlKey || event.metaKey)) return false;
       const el =
         event.target instanceof HTMLElement ? event.target.closest("[data-adoc-xref]") : null;
@@ -152,7 +212,12 @@ function adocXrefClickHandler(app: GeodeApp, getPath: () => string): Extension {
       const target = el.getAttribute("data-link-target") ?? "";
       const subpath = el.getAttribute("data-link-subpath") ?? "";
       event.preventDefault();
-      void openAdocXref(app, { target, subpath, external }, getPath());
+      void openAdocXref(
+        app,
+        { target, subpath, external },
+        getPath(),
+        view.state.doc.toString(),
+      );
       return true;
     },
   });
