@@ -133,7 +133,10 @@ pub fn remove_prefix(conn: &mut Connection, prefix: &str) -> rusqlite::Result<us
         "DELETE FROM notes WHERE path LIKE ?1 ESCAPE '\\'",
         [&pattern],
     )?;
-    tx.execute("DELETE FROM notes_fts WHERE path LIKE ?1 ESCAPE '\\'", [&pattern])?;
+    tx.execute(
+        "DELETE FROM notes_fts WHERE path LIKE ?1 ESCAPE '\\'",
+        [&pattern],
+    )?;
     tx.execute(
         "DELETE FROM outlinks WHERE source LIKE ?1 ESCAPE '\\'",
         [&pattern],
@@ -150,7 +153,10 @@ pub fn remove_prefix(conn: &mut Connection, prefix: &str) -> rusqlite::Result<us
 /// the index must not disagree with the renamed file on disk.
 pub fn rename(conn: &mut Connection, from: &str, to: &str) -> rusqlite::Result<()> {
     let tx = conn.transaction()?;
-    tx.execute("UPDATE notes SET path = ?2 WHERE path = ?1", params![from, to])?;
+    tx.execute(
+        "UPDATE notes SET path = ?2 WHERE path = ?1",
+        params![from, to],
+    )?;
     tx.execute(
         "UPDATE notes_fts SET path = ?2 WHERE path = ?1",
         params![from, to],
@@ -184,9 +190,8 @@ pub fn rename_prefix(conn: &mut Connection, from: &str, to: &str) -> rusqlite::R
         tx.execute(sql, params![format!("{from_prefix}%"), to, from.len() + 1])?;
     }
     let targets: Vec<String> = {
-        let mut stmt = tx.prepare(
-            "SELECT DISTINCT target FROM outlinks WHERE target LIKE ?1 ESCAPE '\\'",
-        )?;
+        let mut stmt =
+            tx.prepare("SELECT DISTINCT target FROM outlinks WHERE target LIKE ?1 ESCAPE '\\'")?;
         let rows = stmt.query_map([format!("{from_prefix}%")], |r| r.get::<_, String>(0))?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     };
@@ -211,11 +216,7 @@ fn retarget(tx: &rusqlite::Transaction<'_>, from: &str, to: &str) -> rusqlite::R
     Ok(())
 }
 
-pub fn search(
-    conn: &Connection,
-    query: &str,
-    limit: usize,
-) -> rusqlite::Result<Vec<SearchHit>> {
+pub fn search(conn: &Connection, query: &str, limit: usize) -> rusqlite::Result<Vec<SearchHit>> {
     let match_expr = match_query(query);
     if match_expr.is_empty() {
         return Ok(Vec::new());
@@ -288,7 +289,10 @@ fn with_index<T>(
     state: &State<'_, IndexState>,
     f: impl FnOnce(&mut OpenIndex) -> Result<T, String>,
 ) -> Result<T, String> {
-    let mut guard = state.0.lock().map_err(|_| "index lock poisoned".to_string())?;
+    let mut guard = state
+        .0
+        .lock()
+        .map_err(|_| "index lock poisoned".to_string())?;
     let open = guard.as_mut().ok_or_else(|| "no index open".to_string())?;
     f(open)
 }
@@ -303,7 +307,13 @@ fn vault_slug(vault: &str) -> String {
     let stem = trimmed.rsplit('/').next().unwrap_or("vault");
     let safe: String = stem
         .chars()
-        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
         .collect();
     format!("{safe}-{:016x}", hasher.finish())
 }
@@ -324,7 +334,10 @@ pub fn index_open(
         .join(vault_slug(&vault_path));
     let db_path = dir.join("index.sqlite");
 
-    let mut guard = state.0.lock().map_err(|_| "index lock poisoned".to_string())?;
+    let mut guard = state
+        .0
+        .lock()
+        .map_err(|_| "index lock poisoned".to_string())?;
     // Re-opening the same vault keeps the existing connection (and its WAL).
     if let Some(open) = guard.as_ref() {
         if open.vault == vault_path {
@@ -349,13 +362,20 @@ pub fn index_open(
         parse_rules_version: version,
         db_path: db_path.display().to_string(),
     };
-    *guard = Some(OpenIndex { vault: vault_path, db_path, conn });
+    *guard = Some(OpenIndex {
+        vault: vault_path,
+        db_path,
+        conn,
+    });
     Ok(stats_out)
 }
 
 #[tauri::command]
 pub fn index_close(state: State<'_, IndexState>) -> Result<(), String> {
-    let mut guard = state.0.lock().map_err(|_| "index lock poisoned".to_string())?;
+    let mut guard = state
+        .0
+        .lock()
+        .map_err(|_| "index lock poisoned".to_string())?;
     *guard = None;
     Ok(())
 }
@@ -372,16 +392,16 @@ pub fn index_remove(state: State<'_, IndexState>, paths: Vec<String>) -> Result<
 
 #[tauri::command]
 pub fn index_remove_prefix(state: State<'_, IndexState>, prefix: String) -> Result<usize, String> {
-    with_index(&state, |open| remove_prefix(&mut open.conn, &prefix).map_err(err))
+    with_index(&state, |open| {
+        remove_prefix(&mut open.conn, &prefix).map_err(err)
+    })
 }
 
 #[tauri::command]
-pub fn index_rename(
-    state: State<'_, IndexState>,
-    from: String,
-    to: String,
-) -> Result<(), String> {
-    with_index(&state, |open| rename(&mut open.conn, &from, &to).map_err(err))
+pub fn index_rename(state: State<'_, IndexState>, from: String, to: String) -> Result<(), String> {
+    with_index(&state, |open| {
+        rename(&mut open.conn, &from, &to).map_err(err)
+    })
 }
 
 #[tauri::command]
@@ -390,7 +410,9 @@ pub fn index_rename_prefix(
     from: String,
     to: String,
 ) -> Result<usize, String> {
-    with_index(&state, |open| rename_prefix(&mut open.conn, &from, &to).map_err(err))
+    with_index(&state, |open| {
+        rename_prefix(&mut open.conn, &from, &to).map_err(err)
+    })
 }
 
 #[tauri::command]
@@ -445,8 +467,16 @@ mod tests {
     #[test]
     fn search_hits_title_and_body_with_bm25() {
         let mut conn = db();
-        upsert(&mut conn, &note("a.md", "Rust ownership", "borrow checker notes", &[], &[])).unwrap();
-        upsert(&mut conn, &note("b.md", "Cooking", "rust-free kitchen notes", &[], &[])).unwrap();
+        upsert(
+            &mut conn,
+            &note("a.md", "Rust ownership", "borrow checker notes", &[], &[]),
+        )
+        .unwrap();
+        upsert(
+            &mut conn,
+            &note("b.md", "Cooking", "rust-free kitchen notes", &[], &[]),
+        )
+        .unwrap();
 
         let hits = search(&conn, "rust", 10).unwrap();
         assert_eq!(hits.len(), 2, "both notes mention rust");
@@ -476,7 +506,11 @@ mod tests {
     #[test]
     fn search_tolerates_fts_syntax_characters() {
         let mut conn = db();
-        upsert(&mut conn, &note("a.md", "Q&A", "a:b \"quoted\" (paren)", &[], &[])).unwrap();
+        upsert(
+            &mut conn,
+            &note("a.md", "Q&A", "a:b \"quoted\" (paren)", &[], &[]),
+        )
+        .unwrap();
         // 这些输入在裸 MATCH 里会抛 syntax error
         for raw in ["a:b", "\"quoted\"", "(paren)", "AND OR NOT", "-dash"] {
             let hits = search(&conn, raw, 10).unwrap_or_else(|e| panic!("{raw} -> {e}"));
@@ -487,7 +521,11 @@ mod tests {
     #[test]
     fn prefix_search_matches_partial_words() {
         let mut conn = db();
-        upsert(&mut conn, &note("a.md", "Persistence", "durable storage", &[], &[])).unwrap();
+        upsert(
+            &mut conn,
+            &note("a.md", "Persistence", "durable storage", &[], &[]),
+        )
+        .unwrap();
         let hits = search(&conn, "persist", 10).unwrap();
         assert_eq!(hits.len(), 1, "prefix query should find 'Persistence'");
     }
@@ -495,7 +533,11 @@ mod tests {
     #[test]
     fn upsert_replaces_relations_instead_of_appending() {
         let mut conn = db();
-        upsert(&mut conn, &note("a.md", "T", "b", &["x", "y"], &["b.md", "c.md"])).unwrap();
+        upsert(
+            &mut conn,
+            &note("a.md", "T", "b", &["x", "y"], &["b.md", "c.md"]),
+        )
+        .unwrap();
         upsert(&mut conn, &note("a.md", "T2", "b2", &["y"], &["c.md"])).unwrap();
 
         let tags: i64 = conn
@@ -507,14 +549,22 @@ mod tests {
         let fts: i64 = conn
             .query_row("SELECT count(*) FROM notes_fts", [], |r| r.get(0))
             .unwrap();
-        assert_eq!((tags, links, fts), (1, 1, 1), "re-upsert must not duplicate");
+        assert_eq!(
+            (tags, links, fts),
+            (1, 1, 1),
+            "re-upsert must not duplicate"
+        );
     }
 
     #[test]
     fn rename_moves_the_row_and_the_links_pointing_at_it() {
         let mut conn = db();
         upsert(&mut conn, &note("old.md", "Old", "body", &["t"], &[])).unwrap();
-        upsert(&mut conn, &note("other.md", "Other", "b", &[], &["old.md", "old.md#heading"])).unwrap();
+        upsert(
+            &mut conn,
+            &note("other.md", "Other", "b", &[], &["old.md", "old.md#heading"]),
+        )
+        .unwrap();
 
         rename(&mut conn, "old.md", "new.md").unwrap();
 
@@ -524,13 +574,19 @@ mod tests {
         // 两行 notes：new.md + other.md —— 取 other 的 target 检查
         assert!(path == "new.md" || path == "other.md");
         let targets: Vec<String> = {
-            let mut stmt = conn.prepare("SELECT target FROM outlinks ORDER BY target").unwrap();
+            let mut stmt = conn
+                .prepare("SELECT target FROM outlinks ORDER BY target")
+                .unwrap();
             let rows = stmt.query_map([], |r| r.get(0)).unwrap();
             rows.collect::<rusqlite::Result<Vec<_>>>().unwrap()
         };
         assert_eq!(targets, vec!["new.md", "new.md#heading"]);
         let fts_path: String = conn
-            .query_row("SELECT path FROM notes_fts WHERE path = 'new.md'", [], |r| r.get(0))
+            .query_row(
+                "SELECT path FROM notes_fts WHERE path = 'new.md'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(fts_path, "new.md");
     }
@@ -545,7 +601,9 @@ mod tests {
 
         let removed = remove_prefix(&mut conn, "notes").unwrap();
         assert_eq!(removed, 2, "only the notes/ subtree");
-        let left: i64 = conn.query_row("SELECT count(*) FROM notes", [], |r| r.get(0)).unwrap();
+        let left: i64 = conn
+            .query_row("SELECT count(*) FROM notes", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(left, 2, "notes2/ and a_b/ must survive");
 
         // `_` is a LIKE wildcard; the escape must keep a_b/ from matching a_bc/
@@ -564,12 +622,16 @@ mod tests {
         let link = r#"{"target":"Knowledge/规范/档案/书籍化定义修订案","from":88,"to":120}"#;
         let mut meta = String::from(r#"{"path":"Knowledge/x.md","aliases":["a","b"],"headings":["#);
         for i in 0..12 {
-            if i > 0 { meta.push(','); }
+            if i > 0 {
+                meta.push(',');
+            }
             meta.push_str(heading);
         }
         meta.push_str(r#"],"links":["#);
         for i in 0..6 {
-            if i > 0 { meta.push(','); }
+            if i > 0 {
+                meta.push(',');
+            }
             meta.push_str(link);
         }
         meta.push_str(r#"],"tags":[{"tag":"规范","from":3}],"blocks":[],"footnotes":[],"footnoteRefs":[],"contentLength":20480}"#);
@@ -604,7 +666,10 @@ mod tests {
 
         let rows = known(&conn).unwrap();
         assert_eq!(rows.len(), 1);
-        assert!(rows[0].meta.contains("headings"), "meta must survive upsert");
+        assert!(
+            rows[0].meta.contains("headings"),
+            "meta must survive upsert"
+        );
 
         // A re-upsert with an empty meta clears it rather than keeping stale JSON.
         let mut n2 = note("a.md", "A2", "b2", &[], &[]);
@@ -629,9 +694,17 @@ mod tests {
     #[test]
     fn index_tokenization_is_prefix_only() {
         let mut conn = db();
-        upsert(&mut conn, &note("a.md", "Ownership", "ownership model", &[], &[])).unwrap();
+        upsert(
+            &mut conn,
+            &note("a.md", "Ownership", "ownership model", &[], &[]),
+        )
+        .unwrap();
 
-        assert_eq!(search(&conn, "owner", 10).unwrap().len(), 1, "word prefix hits");
+        assert_eq!(
+            search(&conn, "owner", 10).unwrap().len(),
+            1,
+            "word prefix hits"
+        );
         assert_eq!(
             search(&conn, "nership", 10).unwrap().len(),
             0,

@@ -125,11 +125,8 @@ mod tests {
     #[test]
     fn re_migrating_the_same_version_is_a_no_op() {
         let mut conn = fresh();
-        conn.execute(
-            "INSERT INTO notes (path, title) VALUES ('a.md', 'A')",
-            [],
-        )
-        .unwrap();
+        conn.execute("INSERT INTO notes (path, title) VALUES ('a.md', 'A')", [])
+            .unwrap();
         migrate(&mut conn).unwrap(); // same version → must not wipe
         let notes: i64 = conn
             .query_row("SELECT count(*) FROM notes", [], |r| r.get(0))
