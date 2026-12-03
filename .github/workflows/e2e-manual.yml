@@ -1,19 +1,31 @@
 name: E2E (manual)
 
-# 浏览器侧回归套件，手动触发。里面依赖 .calibration 的 230 个脚本与 Playwright/Chromium，
-# 放不进 PR 门禁，所以单独成一个 workflow，需要时在 Actions 页面点 Run workflow。
+# 浏览器侧回归套件，手动触发。用例清单在 tests/e2e/smoke-suite.json，
+# 由 tests/e2e/run-selected.mjs 驱动；新增 E2E 用例必须登记到清单，否则不会被执行。
+# 这里不进 PR 门禁（要装 Playwright/Chromium/发布构建），需要时在 Actions 页面点 Run workflow。
 
 on:
   workflow_dispatch:
+    inputs:
+      gpu_exe:
+        description: 'GPU 用例的 release exe 绝对路径（留空用 src-tauri/target/release/adkm.exe）'
+        required: false
+        type: string
+        default: ''
+      gpu_vault:
+        description: 'GPU 用例的 vault 夹具绝对路径（留空则 SKIP 并产出证据）'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
 
 jobs:
   browser-e2e:
-    name: 浏览器回归（CDP）
+    name: 浏览器回归（显式 smoke 清单）
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
 
@@ -39,7 +51,47 @@ jobs:
             sleep 1
           done
 
-      - name: 已交付轮次的用例
-        run: |
-          node .calibration/r23-e2e.mjs
-          node .calibration/r24-e2e.mjs
+      # 清单里登记了 16 个校准脚本（vault / 编辑器 / 图谱 / 搜索索引），
+      # 逐个 PASS/FAIL/SKIP，任一 FAIL 即非零退出。
+      - name: 跑已登记的 smoke suite
+        run: node tests/e2e/run-selected.mjs --suite=browser-smoke
+
+      - name: 上传 smoke 证据
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-browser-smoke-evidence
+          path: tests/e2e/evidence/
+          if-no-files-found: warn
+
+  gpu-graph:
+    name: Windows + 真 GPU 图谱（手动入口）
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      ADKM_EXE: ${{ inputs.gpu_exe }}
+      ADKM_E2E_VAULT: ${{ inputs.gpu_vault }}
+      ADKM_TOOLS_DIR: ${{ github.workspace }}/tests/e2e/evidence/gpu
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: '.nvmrc'
+          cache: npm
+
+      - name: 安装依赖（gpu-graph.e2e.mjs 通过 ws 直连 WebView2 CDP）
+        run: npm ci
+
+      # 无真 GPU / 未提供 exe 或 vault 时不静默跳过：runner 会写明每条前置条件
+      # 的 OK/MISSING 原因，并把 SKIPPED 证据写进 tests/e2e/evidence/。
+      - name: 跑 GPU 图谱用例（或产出 SKIPPED 证据）
+        run: node tests/e2e/run-selected.mjs --suite=windows-gpu
+
+      - name: 上传 GPU 证据
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-gpu-graph-evidence
+          path: tests/e2e/evidence/
+          if-no-files-found: warn

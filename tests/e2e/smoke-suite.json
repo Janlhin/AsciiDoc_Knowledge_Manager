@@ -1,0 +1,42 @@
+{
+  "schema": "adkm-e2e-smoke/v1",
+  "description": "显式 E2E smoke suite 清单。runner: tests/e2e/run-selected.mjs。新增 E2E 用例必须登记到这里，否则不会被执行。",
+  "suites": {
+    "browser-smoke": {
+      "description": "浏览器模式回归：dev server :1420 + Playwright Chromium。覆盖打开 vault、编辑器读写、图谱渲染、搜索/索引。",
+      "requires": ["dev-server"],
+      "entries": [
+        { "id": "r23-templates", "file": ".calibration/r23-e2e.mjs", "covers": "打开 vault / 模板", "timeoutMs": 120000 },
+        { "id": "r24-unlinked-mentions", "file": ".calibration/r24-e2e.mjs", "covers": "编辑器读写 / 反向链接", "timeoutMs": 120000 },
+        { "id": "r33-format-commands", "file": ".calibration/r33-e2e.mjs", "covers": "编辑器读写 / Markdown 格式化命令", "timeoutMs": 120000 },
+        { "id": "r34-find-replace", "file": ".calibration/r34-e2e.mjs", "covers": "编辑器读写 / 查找替换", "timeoutMs": 120000 },
+        { "id": "r41-tags-pane", "file": ".calibration/r41-e2e.mjs", "covers": "搜索/索引 / 标签补齐", "timeoutMs": 120000 },
+        { "id": "r68-search-operators", "file": ".calibration/r68-e2e.mjs", "covers": "搜索/索引 / 搜索操作符", "timeoutMs": 120000 },
+        { "id": "r71-markdown-links", "file": ".calibration/r71-e2e.mjs", "covers": "编辑器读写 / 内链渲染与导航", "timeoutMs": 120000 },
+        { "id": "r78-graph-settings", "file": ".calibration/r78-e2e.mjs", "covers": "图谱渲染 / 设置", "timeoutMs": 120000 },
+        { "id": "r84-graph-filters", "file": ".calibration/r84-e2e.mjs", "covers": "图谱渲染 / 过滤器", "timeoutMs": 120000 },
+        { "id": "r90-graph-colors", "file": ".calibration/r90-e2e.mjs", "covers": "图谱渲染 / 颜色分组", "timeoutMs": 120000 },
+        { "id": "r99-tags-as-nodes", "file": ".calibration/r99-e2e.mjs", "covers": "图谱渲染 / 标签节点", "timeoutMs": 120000 },
+        { "id": "r101-attachments-as-nodes", "file": ".calibration/r101-e2e.mjs", "covers": "图谱渲染 / 附件节点", "timeoutMs": 120000 },
+        { "id": "r143-search-match-case", "file": ".calibration/r143-e2e.mjs", "covers": "搜索/索引 / Match case", "timeoutMs": 120000 },
+        { "id": "r228-rebuild-cache", "file": ".calibration/r228-e2e.mjs", "covers": "搜索/索引 / 重建 vault 缓存", "timeoutMs": 120000 },
+        { "id": "r243-index-image-embeds", "file": ".calibration/r243-e2e.mjs", "covers": "搜索/索引 / 图片嵌入索引", "timeoutMs": 120000 },
+        { "id": "r276-graph-layout", "file": ".calibration/r276-e2e.mjs", "covers": "图谱渲染 / 力导向布局", "timeoutMs": 120000 }
+      ]
+    },
+    "release-e2e": {
+      "description": "发布构建回归：tests/e2e/run.mjs 的 24 个用例覆盖 AsciiDoc / DOCX / XLSX / EPUB 预览、编辑器读写、搜索。需要 release exe + CDP :9222。",
+      "requires": ["release-exe", "cdp"],
+      "entries": [
+        { "id": "release-core", "file": "tests/e2e/run.mjs", "args": ["--port=9222"], "covers": "AsciiDoc/DOCX/XLSX/EPUB 预览、编辑器读写、搜索/索引", "timeoutMs": 600000 }
+      ]
+    },
+    "windows-gpu": {
+      "description": "Windows + 真 GPU 手动入口：GPU 图谱渲染与降级回归。无 GPU / 无发布产物时输出 SKIPPED 证据，不静默跳过。",
+      "requires": ["win32", "real-gpu", "release-exe", "vault"],
+      "entries": [
+        { "id": "gpu-graph", "file": "tests/e2e/gpu-graph.e2e.mjs", "covers": "GPU 图谱渲染 / 节点像素 / 降级 / 上下文丢失", "timeoutMs": 600000 }
+      ]
+    }
+  }
+}
