@@ -21,7 +21,7 @@
 [options="header"]
 |===
 |字段 |内容
-|名称 |ADKM（本地优先 Markdown 知识库）
+|名称 |ADKM（本地优先 AsciiDoc/Markdown 知识库）
 |来源 URL |https://github.com/AlexHercules/geode
 |版本 |0.269.0
 |校验值 |源码仓库，无二进制 SHA256。完整性锚点为 *commit `7a8ce22cb6fd289913c1032e7ecdc3667033748e`* 与 *tree `09a6f647b1fad36d17942bed7fa74602ca405ba1`*，可用 `git cat-file -p 7a8ce22` 与 `git ls-tree` 复核
