@@ -702,7 +702,9 @@ export class GpuGraphRenderer {
 
   private bindNodeVao(vao: WebGLVertexArrayObject | null): void {
     const gl = this.gl;
-    if (!gl || !vao || !this.buffers.quad || !this.buffers.from || !this.buffers.to || !this.buffers.meta) return;
+    // Guard the indexed quad draw (quadIndex) as well as the motion buffers
+    // (from/to). Both are required by the combined #18 + #25 renderer.
+    if (!gl || !vao || !this.buffers.quad || !this.buffers.quadIndex || !this.buffers.from || !this.buffers.to || !this.buffers.meta) return;
     gl.bindVertexArray(vao);
 
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffers.quad);
