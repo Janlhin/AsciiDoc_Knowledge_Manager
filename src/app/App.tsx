@@ -18,6 +18,7 @@ import { resolveAttachmentDeletion } from "@core/attachmentDeletion";
 import { MIN_PANE_FRACTION, allTabs, findTabLeaf, isFilelessSingletonView } from "@core/workspace";
 import { getCommandName } from "@core/commands";
 import { startSearchIndex } from "@core/indexer";
+import { workerPool } from "@core/workers/workerPool";
 import type { PaneLeaf, PaneNode, PaneSplit, TabState } from "@core/types";
 import type { SidebarPanelContribution } from "@core/plugins";
 import { Icon } from "./icons";
@@ -25,11 +26,16 @@ import { Explorer } from "@features/explorer/Explorer";
 import { SearchPanel } from "@features/search/SearchPanel";
 import { EditorPane } from "@features/editor/EditorPane";
 import { GraphView } from "@features/graph/GraphView";
+import { GpuGraphView } from "@features/graph/gpu/GpuGraphView";
 import { AttachmentView } from "@features/attachment/AttachmentView";
 import { AllPropertiesPanel } from "@features/allproperties/AllPropertiesPanel";
 import { BacklinksPanel } from "@features/backlinks/BacklinksPanel";
 import { DocAuditView } from "@features/docaudit/DocAuditView";
 import { runDocAudit } from "@core/docAuditRunner";
+import { BilingualAlignView } from "@features/bilingualalign/BilingualAlignView";
+import { runBilingualAlign } from "@core/bilingualAlignRunner";
+import { RefCheckView } from "@features/refcheck/RefCheckView";
+import { runReferenceCheck } from "@core/referenceReportRunner";
 import { startProofread } from "@core/llm/proofreadRunner";
 import { BookmarksPanel } from "@features/bookmarks/BookmarksPanel";
 import { OutlinePanel } from "@features/outline/OutlinePanel";
@@ -333,6 +339,12 @@ export function App() {
         callback: () => workspace.openGraph(),
       }),
       commands.register({
+        // T-063: standalone GPU-accelerated graph view (separate singleton tab).
+        id: "app:open-gpu-graph",
+        name: () => t("cmd.openGpuGraph"),
+        callback: () => workspace.openGpuGraph(),
+      }),
+      commands.register({
         // R240: open the graph anchored to the active note (Obsidian "Open local graph").
         // GraphView already supports local mode (R103/R110); this opens it + flips to local.
         id: "graph:open-local",
@@ -447,6 +459,28 @@ export function App() {
         callback: () => {
           workspace.openDocAudit();
           void runDocAudit(app);
+        },
+      }),
+      commands.register({
+        // T-066: pair bilingual documents and compare versions / heading
+        // counts / section structure / line counts, then focus the singleton
+        // alignment view. Async by nature (reads every note).
+        id: "tools:bilingual-align",
+        name: () => t("cmd.bilingualAlign"),
+        callback: () => {
+          workspace.openBilingualAlign();
+          void runBilingualAlign(app);
+        },
+      }),
+      commands.register({
+        // T-070: resolve every reference against the index into the charter
+        // three states, then focus the singleton check view. Async by nature
+        // (reads every note).
+        id: "tools:reference-check",
+        name: () => t("cmd.referenceCheck"),
+        callback: () => {
+          workspace.openReferenceCheck();
+          void runReferenceCheck(app);
         },
       }),
       commands.register({
@@ -1285,7 +1319,12 @@ export function App() {
 
   /* ---- flush pending editor saves on close ---- */
   useEffect(() => {
-    const flush = () => void app.workspace.flushAll();
+    const flush = () => {
+      void app.workspace.flushAll();
+      // T-063: release every pooled worker when the app goes away; in-flight
+      // tasks are rejected so no message listener is left orphaned.
+      workerPool.terminateAll();
+    };
     window.addEventListener("beforeunload", flush);
     window.addEventListener("pagehide", flush);
 
@@ -1425,6 +1464,7 @@ export function App() {
             }
           />
           <RibbonButton icon="graph" title={t("app.ribbonGraph")} onClick={() => app.workspace.openGraph()} />
+          <RibbonButton icon="graph" title={t("app.ribbonGpuGraph")} onClick={() => app.workspace.openGpuGraph()} />
           <RibbonButton
             icon="command"
             title={t("app.ribbonPalette")}
@@ -2039,6 +2079,8 @@ function PaneLeafView({ leaf }: { leaf: PaneLeaf }) {
   const renderTab = (tab: TabState, autoFocus: boolean) =>
     tab.viewType === "graph" ? (
       <GraphView />
+    ) : tab.viewType === "graphgpu" ? (
+      <GpuGraphView />
     ) : tab.viewType === "backlinks" ? (
       <div className="main-backlinks-view markdown-reading-view"><BacklinksPanel /></div>
     ) : tab.viewType === "outgoinglinks" ? (
@@ -2047,6 +2089,10 @@ function PaneLeafView({ leaf }: { leaf: PaneLeaf }) {
       <div className="main-outline-view markdown-reading-view"><OutlinePanel /></div>
     ) : tab.viewType === "docaudit" ? (
       <DocAuditView />
+    ) : tab.viewType === "bilingualalign" ? (
+      <BilingualAlignView />
+    ) : tab.viewType === "refcheck" ? (
+      <RefCheckView />
     ) : tab.viewType === "attachment" ? (
       <AttachmentView key={tab.id} tab={tab} />
     ) : (
@@ -2256,10 +2302,13 @@ function TabBar({ leaf }: { leaf: PaneLeaf }) {
            file tabs keep the basename verbatim */
         const title =
           tab.viewType === "graph" ? t("app.graphTab")
+          : tab.viewType === "graphgpu" ? t("app.gpuGraphTab")
           : tab.viewType === "backlinks" ? t("app.backlinksTab")
           : tab.viewType === "outgoinglinks" ? t("app.outgoingLinksTab")
           : tab.viewType === "outline" ? t("app.outlineTab")
           : tab.viewType === "docaudit" ? t("app.docAuditTab")
+          : tab.viewType === "bilingualalign" ? t("app.bilingualAlignTab")
+          : tab.viewType === "refcheck" ? t("app.refcheckTab")
           : tab.title;
         return (
         <div
@@ -2289,10 +2338,13 @@ function TabBar({ leaf }: { leaf: PaneLeaf }) {
           title={tab.filePath ?? title}
         >
           {tab.viewType === "graph" && <Icon name="graph" size={14} />}
+          {tab.viewType === "graphgpu" && <Icon name="graph" size={14} />}
           {tab.viewType === "backlinks" && <Icon name="link" size={14} />}
           {tab.viewType === "outgoinglinks" && <Icon name="external-link" size={14} />}
           {tab.viewType === "outline" && <Icon name="list" size={14} />}
           {tab.viewType === "docaudit" && <Icon name="file-text" size={14} />}
+          {tab.viewType === "bilingualalign" && <Icon name="list-tree" size={14} />}
+          {tab.viewType === "refcheck" && <Icon name="list" size={14} />}
           {tab.viewType === "attachment" && <Icon name="file-text" size={14} />}
           {tab.pinned && (
             <span className="tab-pin" aria-label={t("app.pinnedTab")} title={t("app.pinnedTab")}>
@@ -2459,6 +2511,7 @@ function EmptyState() {
           <button onClick={() => app.commands.execute("app:new-note")}>{t("app.emptyNewNote")}</button>
           <button onClick={() => app.workspace.openModal("switcher")}>{t("app.emptySwitcher")}</button>
           <button onClick={() => app.workspace.openGraph()}>{t("app.emptyGraph")}</button>
+          <button onClick={() => app.workspace.openGpuGraph()}>{t("app.emptyGpuGraph")}</button>
         </div>
       </div>
     </div>

@@ -1,0 +1,58 @@
+{
+  "schema": "t063-kernel-baseline/v1",
+  "lockedAt": "2026-11-28T00:00:00Z",
+  "source": "docs/t063-bench.adoc §Node 内核单 tick 微基准（集成树复跑）；warmup 5 / 20 ticks, seed 20261128, edges = 2 * nodes",
+  "fixture": {
+    "seed": 20261128,
+    "ticks": 20,
+    "warmup": 5,
+    "edgesPerNode": 2
+  },
+  "machine": {
+    "cpuModel": "AMD 9800X3D (8C/16T)",
+    "logicalCores": 16,
+    "platform": "win32",
+    "arch": "x64",
+    "node": "v22.23.2"
+  },
+  "thresholdPct": 40,
+  "absoluteBudgetMs": {
+    "100000": 400,
+    "200000": 900
+  },
+  "sanityMedianMs": 1000,
+  "calibration": {
+    "tier": "cross-machine-tolerant",
+    "reason": "entries below are locked on the AMD 9800X3D dev machine; CI runs on ephemeral ubuntu-latest runners with a different, noisier CPU. Comparing raw cross-machine deltas against the 15% same-machine threshold produced false positives.",
+    "observedCiDeltaPct": {
+      "100000": { "median": 11.65, "p95": 10.35 },
+      "200000": { "median": 29.54, "p95": 27.01 }
+    },
+    "thresholdBasis": "worst observed cross-machine delta (200k median +29.54%) plus ~10pp runner noise margin => 40% effective regression threshold; still fails any regression beyond that band.",
+    "budgetBasis": "200k 900ms = observed CI median 758.29ms x ~1.19; 100k 400ms = observed CI median 280.3ms x ~1.43. Sanity guard stays at 1000ms as a runaway watchdog.",
+    "targetNote": "This is a local dev-machine acceptance band, not the 60fps target. The 200k render p95 <= 16.7ms target remains a manual GPU bench criterion (docs/perf-gate-policy.adoc).",
+    "ciMode": "CI does NOT use this file. It generates a same-runner paired baseline from the HEAD^ reference tree with --lock-baseline --paired-gate (threshold 25%, runaway-only guards). Two ubuntu-latest runs differed by 70%+ on the same fixture, so fixed cross-machine thresholds are not viable."
+  },
+  "entries": [
+    {
+      "nodes": 100000,
+      "edges": 200000,
+      "medianMs": 251.05,
+      "p95Ms": 283.75,
+      "p99Ms": 286.82,
+      "low1Ms": 286.82,
+      "minMs": 205.41,
+      "maxMs": 286.82
+    },
+    {
+      "nodes": 200000,
+      "edges": 400000,
+      "medianMs": 585.37,
+      "p95Ms": 665.49,
+      "p99Ms": 666.22,
+      "low1Ms": 666.22,
+      "minMs": 463.56,
+      "maxMs": 666.22
+    }
+  ]
+}

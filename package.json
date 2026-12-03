@@ -31,7 +31,7 @@
   "type": "module",
   "scripts": {
     "dev": "vp dev",
-    "build": "tsc --noEmit && vp build",
+    "build": "tsc --noEmit && vp build && node scripts/check-worker-assets.mjs",
     "preview": "vp preview",
     "tauri": "tauri",
     "typecheck": "tsc --noEmit",
