@@ -1286,14 +1286,20 @@ mod watcher_tests {
     fn maps_inside_vault_to_forward_slash_relative() {
         let root = "C:/vault";
         let abs = PathBuf::from("C:/vault/notes/a.md");
-        assert_eq!(to_vault_relative(root, &abs), Some("notes/a.md".to_string()));
+        assert_eq!(
+            to_vault_relative(root, &abs),
+            Some("notes/a.md".to_string())
+        );
     }
 
     #[test]
     fn windows_backslashes_become_forward_slash() {
         let root = "C:\\vault";
         let abs = PathBuf::from("C:\\vault\\notes\\a.md");
-        assert_eq!(to_vault_relative(root, &abs), Some("notes/a.md".to_string()));
+        assert_eq!(
+            to_vault_relative(root, &abs),
+            Some("notes/a.md".to_string())
+        );
     }
 
     #[test]
@@ -1325,7 +1331,10 @@ mod watcher_tests {
     #[test]
     fn outside_vault_and_root_are_filtered() {
         let root = "C:/vault";
-        assert_eq!(to_vault_relative(root, &PathBuf::from("C:/other/a.md")), None);
+        assert_eq!(
+            to_vault_relative(root, &PathBuf::from("C:/other/a.md")),
+            None
+        );
         assert_eq!(to_vault_relative(root, &PathBuf::from("C:/vault")), None);
     }
 }
