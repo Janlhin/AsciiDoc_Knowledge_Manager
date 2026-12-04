@@ -6,7 +6,7 @@
  * controller owns the interpolation clock only:
  *
  *  - on every applied tick the current display position becomes the new `from`,
- *    the fresh `targets` arrays become `to`, and the clock restarts at `t = 0`;
+ *    target values are copied into owned `to` buffers, and the clock restarts;
  *  * the per-frame work is one scalar (`t`) handed to the GPU; the vertex shader
  *    does `mix(a_from, a_to, u_t)` — no per-node JS interpolation, no springs;
  *  - the CPU mirror (`snapshotDisplay` / `displayX`) exists only for the low-
@@ -61,8 +61,8 @@ export class MotionController {
   readonly count: number;
   private readonly fromX: Float32Array;
   private readonly fromY: Float32Array;
-  private toX: Float32Array;
-  private toY: Float32Array;
+  private readonly toX: Float32Array;
+  private readonly toY: Float32Array;
   /** CPU mirror of the last sampled display position (low-frequency consumers). */
   private readonly curX: Float32Array;
   private readonly curY: Float32Array;
@@ -86,12 +86,14 @@ export class MotionController {
     this.fromY = new Float32Array(this.count);
     this.curX = new Float32Array(this.count);
     this.curY = new Float32Array(this.count);
-    this.toX = targets.x;
-    this.toY = targets.y;
+    this.toX = new Float32Array(this.count);
+    this.toY = new Float32Array(this.count);
 
     for (let i = 0; i < this.count; i++) {
       const tx = targets.x[i] ?? 0;
       const ty = targets.y[i] ?? 0;
+      this.toX[i] = tx;
+      this.toY[i] = ty;
       // reduced motion: land on the targets immediately, no intro scatter.
       const fx = this.reducedMotion ? tx : tx * INTRO_SCATTER;
       const fy = this.reducedMotion ? ty : ty * INTRO_SCATTER;
@@ -112,23 +114,23 @@ export class MotionController {
 
   /**
    * Apply a fresh layout tick. A new `targets.version` rewinds the interpolation:
-   * current display becomes `from`, the new arrays become `to`, clock restarts.
+   * current display becomes `from`, target values are copied, clock restarts.
    * Called from the tick subscriber (layout cadence), never per render frame.
    */
   syncTargets(targets: MotionTargets, now: number): void {
     if (targets.version === this.lastVersion) return;
     this.lastVersion = targets.version;
-    // capture the previous target arrays before rebinding: the rewind mixes the
-    // current display toward the OLD target, not the new one.
+    // Producer arrays may already be overwritten or shared across ticks.
+    // Rewind from our previous snapshot before copying the new target values.
     const oldToX = this.toX;
     const oldToY = this.toY;
-    this.toX = targets.x;
-    this.toY = targets.y;
 
     if (this.reducedMotion) {
       for (let i = 0; i < this.count; i++) {
         const tx = targets.x[i] ?? 0;
         const ty = targets.y[i] ?? 0;
+        this.toX[i] = tx;
+        this.toY[i] = ty;
         this.fromX[i] = tx;
         this.fromY[i] = ty;
         this.curX[i] = tx;
@@ -146,6 +148,8 @@ export class MotionController {
       const fy = this.fromY[i];
       this.fromX[i] = fx + (oldToX[i] - fx) * t;
       this.fromY[i] = fy + (oldToY[i] - fy) * t;
+      this.toX[i] = targets.x[i] ?? 0;
+      this.toY[i] = targets.y[i] ?? 0;
     }
     this.start = now;
   }
