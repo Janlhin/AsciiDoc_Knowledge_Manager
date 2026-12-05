@@ -22,6 +22,11 @@ export interface StreamChatOptions {
   signal?: AbortSignal;
 }
 
+/** How long to wait for a terminal `llm:done`/`llm:error` after `llm_stream`
+ *  itself resolved. The command returning means the backend stopped streaming, so
+ *  a lost event must not hang the caller forever. */
+const STREAM_SETTLE_GRACE_MS = 1500;
+
 /** Append `/chat/completions` unless the user already pasted a full endpoint. */
 export function chatCompletionsUrl(baseUrl: string): string {
   const trimmed = baseUrl.trim().replace(/\/+$/, "");
@@ -141,7 +146,24 @@ async function streamViaTauri(
         bodyText: request.body,
       },
     });
-    await finished;
+    // `llm_stream` resolving means the backend is done. Wait (briefly) for the
+    // terminal event so the last chunks land, then settle unconditionally: if
+    // `llm:done`/`llm:error` was lost, `finished` would otherwise never settle and
+    // the caller's promise would hang forever.
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(resolve, STREAM_SETTLE_GRACE_MS);
+      finished.then(
+        () => {
+          clearTimeout(timer);
+          resolve();
+        },
+        (err: unknown) => {
+          clearTimeout(timer);
+          reject(err instanceof Error ? err : new Error(String(err)));
+        },
+      );
+    });
+    settle(resolveDone);
   } finally {
     signal?.removeEventListener("abort", onAbort);
     cleanup();
