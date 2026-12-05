@@ -233,8 +233,13 @@ export function XlsxPreview({ path }: { path: string }) {
       const instance = sheetRef.current;
       const XLSX = await import("xlsx");
       const data = instance?.getData?.() as any[] | undefined;
+      // Never overwrite the user's file with an empty workbook: a transient
+      // getData() failure (or a grid with no sheets) would destroy every sheet.
+      if (!Array.isArray(data) || data.length === 0) {
+        throw new Error(t("attachment.xlsxNoData"));
+      }
       const wb = XLSX.utils.book_new();
-      (data ?? []).forEach((sheet) => {
+      data.forEach((sheet) => {
         const aoa = sheetToAoa(sheet);
         const ws = XLSX.utils.aoa_to_sheet(aoa);
         XLSX.utils.book_append_sheet(
@@ -256,6 +261,11 @@ export function XlsxPreview({ path }: { path: string }) {
 
   return (
     <div className="format-xlsx" data-testid="xlsx-preview">
+      {error ? (
+        <div className="format-xlsx-error" role="alert" data-testid="xlsx-error">
+          {error}
+        </div>
+      ) : null}
       <div className="format-xlsx-toolbar">
         <button
           className={"mod-cta" + (savedFlash ? " is-saved" : "")}
