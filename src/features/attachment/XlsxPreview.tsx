@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useApp } from "@app/AppContext";
 import { useI18n } from "@core/i18n";
+import { workerPool, TaskCanceledError } from "@core/workers/workerPool";
 // x-data-spreadsheet's source (`src/index.js`, the package `main`) imports its own
 // `.less` stylesheet; `less` is installed as a devDependency so Vite compiles it.
 // No explicit CSS import is needed here.
@@ -79,60 +80,40 @@ function sheetToAoa(sheet: any): unknown[][] {
 }
 
 /*
- * P1-2: SheetJS parsing runs in a Worker; only the x-data-spreadsheet grid and
- * the explicit Save serialization stay on the main thread (DOM / user action).
+ * T-063: SheetJS parsing runs through the shared WorkerPool (P1-2); only the
+ * x-data-spreadsheet grid and the explicit Save serialization stay on the main
+ * thread (DOM / user action).
  */
-interface WorkerResponse {
-  id: number;
-  sheets?: unknown[];
-  error?: string;
-}
-
-let worker: Worker | null = null;
-let workerBroken = false;
-let nextId = 1;
-const pending = new Map<number, { resolve: (sheets: unknown[]) => void; reject: (err: Error) => void }>();
-
-function ensureWorker(): Worker | null {
-  if (workerBroken) return null;
-  if (worker) return worker;
-  if (typeof Worker === "undefined") return null;
-  try {
-    worker = new Worker(new URL("./xlsx.worker.ts", import.meta.url), { type: "module" });
-    worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
-      const req = pending.get(event.data.id);
-      if (!req) return;
-      pending.delete(event.data.id);
-      if (Array.isArray(event.data.sheets)) req.resolve(event.data.sheets);
-      else req.reject(new Error(event.data.error ?? "XLSX worker returned no sheets"));
-    };
-    worker.onerror = () => {
-      workerBroken = true;
-      worker?.terminate();
-      worker = null;
-      for (const req of pending.values()) req.reject(new Error("XLSX worker failed"));
-      pending.clear();
-    };
-    return worker;
-  } catch {
-    workerBroken = true;
-    return null;
-  }
-}
-
-async function parseInWorker(bytes: Uint8Array): Promise<unknown[]> {
-  const w = ensureWorker();
-  if (!w) throw new Error("worker unavailable");
-  const id = nextId;
-  nextId += 1;
-  return new Promise<unknown[]>((resolve, reject) => {
-    pending.set(id, { resolve, reject });
-    w.postMessage({ id, bytes });
+async function parseInWorker(bytes: Uint8Array, signal?: AbortSignal): Promise<unknown[]> {
+  // Transfer the buffer only when the view owns the whole backing store; a
+  // view over a larger pooled buffer must stay a structured clone.
+  const backing = bytes.buffer;
+  const transfer: Transferable[] =
+    bytes.byteOffset === 0 && bytes.byteLength === backing.byteLength ? [backing] : [];
+  return workerPool.submit<unknown[]>({
+    spec: {
+      kind: "xlsx",
+      url: new URL("./xlsx.worker.ts", import.meta.url),
+      create: () => new Worker(new URL("./xlsx.worker.ts", import.meta.url), { type: "module" }),
+    },
+    payload: { bytes },
+    transfer,
+    priority: "visible",
+    signal,
+    decode: (reply) => {
+      if (Array.isArray(reply.sheets)) return reply.sheets as unknown[];
+      throw new Error(
+        typeof reply.error === "string" && reply.error !== ""
+          ? reply.error
+          : "XLSX worker returned no sheets",
+      );
+    },
   });
 }
 
-async function parseInPage(bytes: Uint8Array): Promise<unknown[]> {
+async function parseInPage(bytes: Uint8Array, signal?: AbortSignal): Promise<unknown[]> {
   const XLSX = await import("xlsx");
+  if (signal?.aborted) throw new TaskCanceledError();
   const wb = XLSX.read(bytes, { type: "array" });
   return wb.SheetNames.map((name: string) =>
     aoaToSheet(
@@ -148,15 +129,17 @@ async function parseInPage(bytes: Uint8Array): Promise<unknown[]> {
 }
 
 export function isXlsxWorkerActive(): boolean {
-  return worker !== null && !workerBroken;
+  return workerPool.hasActiveKind("xlsx");
 }
 
-export async function parseXlsx(bytes: Uint8Array, options: { forceInPage?: boolean } = {}): Promise<unknown[]> {
-  if (options.forceInPage) return parseInPage(bytes);
+export async function parseXlsx(bytes: Uint8Array, options: { forceInPage?: boolean; signal?: AbortSignal } = {}): Promise<unknown[]> {
+  if (options.signal?.aborted) throw new TaskCanceledError();
+  if (options.forceInPage) return parseInPage(bytes, options.signal);
   try {
-    return await parseInWorker(bytes);
-  } catch {
-    return parseInPage(bytes);
+    return await parseInWorker(bytes, options.signal);
+  } catch (error) {
+    if (options.signal?.aborted || error instanceof TaskCanceledError) throw error;
+    return parseInPage(bytes, options.signal);
   }
 }
 
@@ -172,19 +155,23 @@ export function XlsxPreview({ path }: { path: string }) {
 
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
     let instance: XSpreadsheet | null = null;
     setReady(false);
     setError(null);
     void (async () => {
       try {
         const bytes = await app.vault.readBinary(path);
-        const data = await parseXlsx(bytes);
+        if (controller.signal.aborted) return;
+        const data = await parseXlsx(bytes, { signal: controller.signal });
+        if (controller.signal.aborted) return;
         const el = containerRef.current;
         if (!el) return;
         const Spreadsheet = (await import("x-data-spreadsheet")).default as new (
           el: HTMLElement,
           opts?: any,
         ) => XSpreadsheet;
+        if (controller.signal.aborted) return;
         instance = new Spreadsheet(el, {
           showToolbar: true,
           showGrid: true,
@@ -208,6 +195,7 @@ export function XlsxPreview({ path }: { path: string }) {
     })();
     return () => {
       cancelled = true;
+      controller.abort();
       try {
         instance?.destroy?.();
       } catch {
