@@ -63,7 +63,7 @@
     "@lingo-reader/mobi-parser": "0.4.7",
     "@replit/codemirror-vim": "^6.3.0",
     "@tauri-apps/api": "^2.13.0",
-    "@tauri-apps/plugin-dialog": "^2.8.4",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
     "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-updater": "^2.14.1",
     "d3-force": "^3.0.0",
