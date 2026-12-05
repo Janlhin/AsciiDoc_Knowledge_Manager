@@ -77,6 +77,11 @@ struct WatcherState(Mutex<Option<RecommendedWatcher>>);
 #[derive(Default)]
 struct LlmCancels(Mutex<HashMap<String, Arc<AtomicBool>>>);
 
+/// Serialises vault mutations that check-then-act on the filesystem (currently
+/// rename's "does the target exist?" probe), so two commands from this app cannot
+/// interleave between the check and the move.
+static VAULT_MUTATION_LOCK: Mutex<()> = Mutex::new(());
+
 type CmdResult<T> = Result<T, String>;
 
 /// Join a vault-relative path onto the vault root, rejecting traversal.
@@ -362,6 +367,11 @@ fn vault_mkdir(vault: String, path: String) -> CmdResult<()> {
 fn vault_rename(vault: String, old_path: String, new_path: String) -> CmdResult<()> {
     let from = safe_join(&vault, &old_path)?;
     let to = safe_join(&vault, &new_path)?;
+    // The existence probe and the move must not interleave with another in-app
+    // mutation, otherwise the probe can go stale and rename clobbers the target.
+    let _guard = VAULT_MUTATION_LOCK
+        .lock()
+        .map_err(|_| "vault mutation lock poisoned".to_string())?;
     if to.exists() {
         return Err(format!("target already exists: {new_path}"));
     }
