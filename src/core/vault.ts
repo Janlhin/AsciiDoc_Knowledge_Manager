@@ -126,7 +126,7 @@ function assertSafeRelPath(path: string): void {
       throw new Error(`unsafe vault path (control char): "${path}"`);
     }
   }
-  for (const seg of path.split("/")) {
+  for (const seg of path.split(/[/\\]/)) {
     if (seg === "..") throw new Error(`unsafe vault path ("..") : "${path}"`);
   }
 }
@@ -427,6 +427,7 @@ export class Vault {
   }
 
   async modify(path: string, content: string): Promise<void> {
+    assertSafeRelPath(path); // plugins reach modify() with their own paths
     // record BEFORE awaiting the write — the echo can arrive mid-write.
     // The fingerprint hashes the RAW bytes (echo suppression re-reads the
     // adapter); the cache stores the NORMALIZED form so it always mirrors
@@ -494,6 +495,8 @@ export class Vault {
   }
 
   async rename(oldPath: string, newPath: string): Promise<void> {
+    assertSafeRelPath(oldPath);
+    assertSafeRelPath(newPath);
     await this.adapter.rename(oldPath, newPath);
     // remap cache entries under this path (file or folder rename)
     for (const key of [...this.contentCache.keys()]) {
@@ -509,6 +512,7 @@ export class Vault {
   }
 
   async remove(path: string): Promise<void> {
+    assertSafeRelPath(path);
     await this.adapter.remove(path);
     // drop cache entries under this path (file or folder)
     for (const key of [...this.contentCache.keys()]) {
@@ -522,6 +526,7 @@ export class Vault {
   /** R42: move a path to the local `.trash/` (recoverable delete). Returns the
    *  trash-relative path. Emits file:deleted (the file leaves the visible vault). */
   async trash(path: string): Promise<string> {
+    assertSafeRelPath(path);
     const trashPath = await this.adapter.trash(path);
     for (const key of [...this.contentCache.keys()]) {
       if (key === path || key.startsWith(path + "/")) this.cacheDelete(key);
@@ -545,6 +550,8 @@ export class Vault {
    *  R42 review). file:renamed does not rewrite link text (that lives in the
    *  explicit renameWithLinkUpdate, not in any file:renamed listener). */
   async restoreFromTrash(trashRelPath: string, targetPath: string): Promise<void> {
+    assertSafeRelPath(trashRelPath);
+    assertSafeRelPath(targetPath); // a restore target is user/plugin supplied
     await this.adapter.rename(trashRelPath, targetPath);
     await this.refreshTree();
     this.events.emit("file:renamed", { oldPath: trashRelPath, newPath: targetPath });
