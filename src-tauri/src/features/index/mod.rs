@@ -20,6 +20,11 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, State};
 
+/// Serialises concurrent opens (and therefore migrations) of an index file.
+/// Deliberately separate from the state mutex: an open no longer blocks ordinary
+/// reads and writes, but two opens still cannot migrate the same file at once.
+static OPEN_LOCK: Mutex<()> = Mutex::new(());
+
 /// One note as the frontend understands it. `body` is the searchable text;
 /// `links`/`tags` are already extracted, so Rust never re-parses Markdown.
 #[derive(Debug, Clone, Deserialize)]
@@ -349,11 +354,50 @@ pub fn index_open(
         .join(vault_slug(&vault_path));
     let db_path = dir.join("index.sqlite");
 
+    // Fast path: this vault is already open, so no disk work is needed.
+    {
+        let guard = state
+            .0
+            .lock()
+            .map_err(|_| "index lock poisoned".to_string())?;
+        if let Some(open) = guard.as_ref() {
+            if open.vault == vault_path {
+                let (notes, links, tags) = stats(&open.conn).map_err(err)?;
+                return Ok(IndexStats {
+                    notes,
+                    links,
+                    tags,
+                    parse_rules_version: schema::stored_rules_version(&open.conn).map_err(err)?,
+                    db_path: open.db_path.display().to_string(),
+                });
+            }
+        }
+    }
+
+    // Slow path: opening the database and running migrations touches the disk. Do it
+    // outside the state lock — holding the global index mutex across a cold open
+    // stalled every index read/write behind it — but under the open lock, so two
+    // callers cannot migrate the same file concurrently.
+    let _open_guard = OPEN_LOCK
+        .lock()
+        .map_err(|_| "index open lock poisoned".to_string())?;
+    let conn = schema::open(&db_path).map_err(err)?;
+    let (notes, links, tags) = stats(&conn).map_err(err)?;
+    let version = schema::stored_rules_version(&conn).map_err(err)?;
+    let stats_out = IndexStats {
+        notes,
+        links,
+        tags,
+        parse_rules_version: version,
+        db_path: db_path.display().to_string(),
+    };
+
     let mut guard = state
         .0
         .lock()
         .map_err(|_| "index lock poisoned".to_string())?;
-    // Re-opening the same vault keeps the existing connection (and its WAL).
+    // Another caller may have opened the same vault while we were connecting: keep
+    // that connection and drop ours rather than leaving two on the same file.
     if let Some(open) = guard.as_ref() {
         if open.vault == vault_path {
             let (notes, links, tags) = stats(&open.conn).map_err(err)?;
@@ -366,17 +410,6 @@ pub fn index_open(
             });
         }
     }
-
-    let conn = schema::open(&db_path).map_err(err)?;
-    let (notes, links, tags) = stats(&conn).map_err(err)?;
-    let version = schema::stored_rules_version(&conn).map_err(err)?;
-    let stats_out = IndexStats {
-        notes,
-        links,
-        tags,
-        parse_rules_version: version,
-        db_path: db_path.display().to_string(),
-    };
     *guard = Some(OpenIndex {
         vault: vault_path,
         db_path,
