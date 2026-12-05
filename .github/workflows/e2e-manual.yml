@@ -34,11 +34,18 @@ jobs:
 
       - name: 起开发服务
         run: |
-          npm run dev &
+          npm run dev > /tmp/dev-server.log 2>&1 &
+          ready=0
           for i in $(seq 1 60); do
-            curl -sf http://localhost:1420 >/dev/null && { echo "dev server up"; break; }
+            if curl -sf http://localhost:1420 >/dev/null; then echo "dev server up"; ready=1; break; fi
             sleep 1
           done
+          # 不设失败分支的话，服务没起来也会继续跑，最后只看到一堆连接拒绝。
+          if [ "$ready" -ne 1 ]; then
+            echo "::error::dev server did not answer on :1420 within 60s"
+            tail -n 200 /tmp/dev-server.log
+            exit 1
+          fi
 
       # 清单里登记了 16 个校准脚本（vault / 编辑器 / 图谱 / 搜索索引），
       # 逐个 PASS/FAIL/SKIP，任一 FAIL 即非零退出。

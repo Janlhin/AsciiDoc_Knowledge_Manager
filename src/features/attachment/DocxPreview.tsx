@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useApp } from "@app/AppContext";
 import { useI18n } from "@core/i18n";
 import type { DocxConversionRequest } from "./docxWorkerProtocol";
+import { sanitizeDocxHtml } from "./docxSanitize";
 
 /**
  * DOCX preview (ADKM L4) — mammoth converts the .docx OOXML package to semantic
@@ -109,7 +110,9 @@ export function DocxPreview({ path }: { path: string }) {
         // larger buffer; slice() yields a fresh, exact-size buffer)
         const arrayBuffer = bytes.slice().buffer;
         const value = await convertDocx(arrayBuffer);
-        if (!cancelled) setHtml(value);
+        // mammoth is a converter, not a sanitizer — a malicious .docx can carry
+        // raw HTML / javascript: links / external images through to innerHTML.
+        if (!cancelled) setHtml(sanitizeDocxHtml(value));
       } catch (err) {
         if (!cancelled) {
           setError(err instanceof Error ? err.message : String(err));

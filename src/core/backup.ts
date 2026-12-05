@@ -86,8 +86,26 @@ export function isAbsoluteDir(dir: string): boolean {
   return d.startsWith("/");
 }
 
+/** Lower-case, "/"-separated and SEGMENT-normalised: "." is dropped and ".." pops
+ *  the previous segment, so `C:/vault/../vault/sub` cannot pass a lexical
+ *  containment check against `C:/vault`. */
 function normalizeDir(dir: string): string {
-  return dir.trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  const parts = dir.trim().replace(/\\/g, "/").split("/");
+  const out: string[] = [];
+  for (const part of parts) {
+    if (part === "" || part === ".") {
+      if (out.length === 0 && part === "") out.push(""); // keep a leading root slash
+      continue;
+    }
+    if (part === "..") {
+      if (out.length > 1) out.pop();
+      continue;
+    }
+    out.push(part.toLowerCase());
+  }
+  const joined = out.join("/");
+  if (joined === "") return "/";
+  return joined.replace(/\/+$/, "") || "/";
 }
 
 /**

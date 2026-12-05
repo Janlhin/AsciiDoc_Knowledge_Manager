@@ -114,6 +114,12 @@ export interface AuditEnv {
    */
   files?: ReadonlyArray<string>;
   /**
+   * Pre-built index for `files`. `auditVault` builds it once; without it every
+   * audited note would rebuild the whole vault index just for the xref/include
+   * checks (O(n²) on a real vault).
+   */
+  docIndex?: DocIndex;
+  /**
    * Antora component/version index (T-045 slice 2). When present, explicit
    * resource ids are resolved against `antora.yml` descriptors instead of the
    * unique-basename heuristic. Absent = plain AsciiDoc vault, behaviour of
@@ -271,8 +277,8 @@ export function auditNote(note: AuditNoteInput, env: AuditEnv): AuditIssue[] {
   }
 
   // 2b. xref / include (T-045) ---------------------------------------------
-  if (env.files !== undefined) {
-    const index: DocIndex = buildDocIndex(env.files);
+  if (env.files !== undefined || env.docIndex !== undefined) {
+    const index: DocIndex = env.docIndex ?? buildDocIndex(env.files ?? []);
     for (const link of meta.links) {
       const syntax = link.syntax;
       if (syntax !== "xref" && syntax !== "xref-short" && syntax !== "include") continue;
@@ -354,13 +360,13 @@ export function auditNote(note: AuditNoteInput, env: AuditEnv): AuditIssue[] {
 /** Audit a whole vault. Pure; `notes` are pre-read by the caller. */
 export function auditVault(notes: readonly AuditNoteInput[], env: AuditEnv): AuditReport {
   const files = notes.map((n) => n.path);
-  const noteEnv: AuditEnv = { ...env, files };
+  const index = buildDocIndex(files);
+  const noteEnv: AuditEnv = { ...env, files, docIndex: index };
   const issues: AuditIssue[] = [];
   for (const note of notes) issues.push(...auditNote(note, noteEnv));
 
   // Include cycles span notes: detect once over the whole graph and report the
   // issue on the edge that closes the loop (the author's editable line).
-  const index = buildDocIndex(files);
   const edges = includeEdges(notes.map((n) => ({ path: n.path, links: n.meta.links })), index, env.antora);
   if (edges.length > 0) {
     const byPath = new Map(notes.map((n) => [n.path, n]));
