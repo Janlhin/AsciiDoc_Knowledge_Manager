@@ -31,7 +31,7 @@ keyring = { version = "3", features = ["apple-native", "windows-native"] }
 # dependency) explicitly unlocked by the user 2026-11-15 for the derived search
 # index only — the vault stays plain files, the database lives in app data and
 # is always rebuildable from the vault.
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
 
 [profile.release]
 panic = "abort"
