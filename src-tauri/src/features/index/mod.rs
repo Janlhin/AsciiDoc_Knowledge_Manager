@@ -177,17 +177,22 @@ pub fn rename(conn: &mut Connection, from: &str, to: &str) -> rusqlite::Result<(
 /// any path inside it.
 pub fn rename_prefix(conn: &mut Connection, from: &str, to: &str) -> rusqlite::Result<usize> {
     let from_prefix = format!("{}/", escape_like(from));
+    // SQLite substr() counts CHARACTERS, so the offset to skip `from` + "/" must
+    // be the char count, never `str::len()` (bytes). With a multibyte folder name
+    // (e.g. "知识" = 6 bytes, 2 chars) the byte offset over-skips and truncates
+    // every shifted path.
+    let offset = from.chars().count() as i64 + 1;
     let tx = conn.transaction()?;
     let affected = tx.execute(
         "UPDATE notes SET path = ?2 || substr(path, ?3) WHERE path LIKE ?1 ESCAPE '\\'",
-        params![format!("{from_prefix}%"), to, from.len() + 1],
+        params![format!("{from_prefix}%"), to, offset],
     )?;
     for sql in [
         "UPDATE notes_fts SET path = ?2 || substr(path, ?3) WHERE path LIKE ?1 ESCAPE '\\'",
         "UPDATE outlinks SET source = ?2 || substr(source, ?3) WHERE source LIKE ?1 ESCAPE '\\'",
         "UPDATE note_tags SET path = ?2 || substr(path, ?3) WHERE path LIKE ?1 ESCAPE '\\'",
     ] {
-        tx.execute(sql, params![format!("{from_prefix}%"), to, from.len() + 1])?;
+        tx.execute(sql, params![format!("{from_prefix}%"), to, offset])?;
     }
     let targets: Vec<String> = {
         let mut stmt =
@@ -196,7 +201,12 @@ pub fn rename_prefix(conn: &mut Connection, from: &str, to: &str) -> rusqlite::R
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     };
     for target in targets {
-        let shifted = format!("{}{}", to, &target[from.len()..]);
+        // strip_prefix (not `&target[from.len()..]`): byte slicing panics when the
+        // index lands mid-codepoint for a multibyte folder name.
+        let shifted = match target.strip_prefix(from) {
+            Some(suffix) => format!("{to}{suffix}"),
+            None => target.clone(),
+        };
         retarget(&tx, &target, &shifted)?;
     }
     tx.commit()?;
@@ -211,7 +221,12 @@ fn retarget(tx: &rusqlite::Transaction<'_>, from: &str, to: &str) -> rusqlite::R
     )?;
     tx.execute(
         "UPDATE outlinks SET target = ?2 || substr(target, ?3) WHERE target LIKE ?1 ESCAPE '\\'",
-        params![format!("{}#%", escape_like(from)), to, from.len() + 1],
+        // char count again — substr() is character-based, `str::len()` is bytes.
+        params![
+            format!("{}#%", escape_like(from)),
+            to,
+            from.chars().count() as i64 + 1
+        ],
     )?;
     Ok(())
 }
@@ -589,6 +604,65 @@ mod tests {
             )
             .unwrap();
         assert_eq!(fts_path, "new.md");
+    }
+
+    /// Regression: SQLite `substr()` counts characters while `str::len()` counts
+    /// bytes, so a multibyte folder name used to over-skip and truncate every
+    /// shifted path (and `&target[from.len()..]` could panic mid-codepoint).
+    #[test]
+    fn rename_prefix_handles_multibyte_folder_names() {
+        let mut conn = db();
+        upsert(&mut conn, &note("知识/甲.md", "甲", "b", &["标签"], &[])).unwrap();
+        upsert(&mut conn, &note("知识/子/乙.md", "乙", "b", &[], &[])).unwrap();
+        upsert(
+            &mut conn,
+            &note(
+                "其它/丙.md",
+                "丙",
+                "b",
+                &[],
+                &["知识/甲.md", "知识/子/乙.md#小节"],
+            ),
+        )
+        .unwrap();
+
+        let moved = rename_prefix(&mut conn, "知识", "新知").unwrap();
+        assert_eq!(moved, 2, "only the 知识/ subtree moves");
+
+        let paths: Vec<String> = {
+            let mut stmt = conn
+                .prepare("SELECT path FROM notes ORDER BY path")
+                .unwrap();
+            let rows = stmt.query_map([], |r| r.get(0)).unwrap();
+            rows.collect::<rusqlite::Result<Vec<_>>>().unwrap()
+        };
+        assert!(
+            paths.contains(&"新知/甲.md".to_string()),
+            "shifted path must keep the whole file name, got {paths:?}"
+        );
+        assert!(
+            paths.contains(&"新知/子/乙.md".to_string()),
+            "nested path must keep the whole subtree, got {paths:?}"
+        );
+
+        let targets: Vec<String> = {
+            let mut stmt = conn
+                .prepare("SELECT target FROM outlinks ORDER BY target")
+                .unwrap();
+            let rows = stmt.query_map([], |r| r.get(0)).unwrap();
+            rows.collect::<rusqlite::Result<Vec<_>>>().unwrap()
+        };
+        assert_eq!(targets.len(), 2, "exactly the two moved targets");
+        assert!(
+            targets.contains(&"新知/甲.md".to_string())
+                && targets.contains(&"新知/子/乙.md#小节".to_string()),
+            "links (including #subpath form) must follow the renamed folder, got {targets:?}"
+        );
+
+        let tag_path: String = conn
+            .query_row("SELECT path FROM note_tags", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(tag_path, "新知/甲.md", "note_tags paths shift too");
     }
 
     #[test]
