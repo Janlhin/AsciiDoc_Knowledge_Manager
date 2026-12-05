@@ -54,7 +54,7 @@ jobs:
 
       - name: 上传 smoke 证据
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: e2e-browser-smoke-evidence
           path: tests/e2e/evidence/
@@ -79,7 +79,7 @@ jobs:
 
       - name: 上传 SKIPPED 证据
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: e2e-gpu-graph-skipped-evidence
           path: tests/e2e/evidence/
