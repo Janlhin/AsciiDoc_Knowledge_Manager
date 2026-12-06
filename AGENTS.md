@@ -4,7 +4,7 @@
 
 **本文件是目录，不是手册。** 不放规范正文，只放命令入口、禁止清单、条款索引与项目特有约定。深层内容一律链接过去。
 
-> 条款索引按**章节标题**检索而非 URL 锚点：`.adoc` 在 GitHub 上不渲染，锚点不可达；标题文本可 `grep` 校验，且改标题时会在 diff 中暴露。
+> 条款索引按**章节标题**检索而非 URL 锚点：GitHub 支持渲染 `.adoc`（见 [github/markup 的标记语言清单](https://github.com/github/markup#markups)），但渲染结果不受本仓控制、锚点也不保证稳定；标题文本可 `grep` 校验，且改标题时会在 diff 中暴露。根目录保留 `README.md` 作 Markdown 落地页是项目选择，不是平台限制。
 
 ## 强制命令入口
 
@@ -61,7 +61,7 @@
 | [`docs/t063-worker-pool.adoc`](docs/t063-worker-pool.adoc) | T-063 全应用线程池：优先级、四档、预览收编与重活例外台账（#21 / D-052） |
 | [`docs/t063-bench.adoc`](docs/t063-bench.adoc) | T-063 性能基准体系：帧时间四件套、Worker×SAB 矩阵、soak、质量对比、CI 门禁（D-053） |
 
-文档格式：除本文件、`CLAUDE.md`、`.claude/` 约定、`demo-vault/` 与 `compat-fixtures/` 测试载荷、`docs/CONTRIBUTING.md`、`docs/SECURITY.md`、`.github/pull_request_template.md` 外，项目文档一律 AsciiDoc（`.adoc`）；根 `README.md` 只作 GitHub 首页入口指针，因为 GitHub 不渲染 AsciiDoc。迁移理由见 `DECISIONS.adoc` D-048。
+文档格式：除本文件、`CLAUDE.md`、`.claude/` 约定、`demo-vault/` 与 `compat-fixtures/` 测试载荷、`docs/CONTRIBUTING.md`、`docs/SECURITY.md`、`.github/pull_request_template.md` 外，项目文档一律 AsciiDoc（`.adoc`）；根 `README.md` 只作 GitHub 首页入口指针，GitHub 支持渲染 `.adoc`，保留 `.md` 是首页入口策略，不是平台限制。迁移理由见 `DECISIONS.adoc` D-048。
 
 ## 禁止事项
 

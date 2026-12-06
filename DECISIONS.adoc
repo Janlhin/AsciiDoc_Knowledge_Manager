@@ -158,7 +158,7 @@
 ** _写进 `TASKS.adoc` 的任务正文_：否决理由——任务队列应保持一屏可扫，设计正文会把条目撑到数百行，且完成判据会被正文淹没。T-012 现只保留目标、计划链接、完成判据三行。
 ** _写进 `docs/decisions/` 与 ADR 同目录_：否决理由——ADR 记录的是「已决定的取舍」，计划记录的是「打算怎么做」。前者不可变，后者随实施修正，混放会让 ADR 的稳定性失效。
 ** _沿用仓库外的桌面项目目录_：否决理由——违反规范的可达性要求，换机器即断链。
-* *格式选择*：Markdown 而非 AsciiDoc。理由：`.adoc` 在 GitHub 不渲染，锚点失效，而计划文档需要被反复跳转与在上下文内读取。ADR 保持 `.adoc`（数量固定、以标题而非锚点引用），两种格式并存不构成「同一文档双格式」。
+* *格式选择*：Markdown 而非 AsciiDoc。理由：早期认为 GitHub 只显示 AsciiDoc 生源码的判断已过时——GitHub 已支持渲染 AsciiDoc，但渲染结果与锚点不受本仓控制，而计划文档需要被反复跳转与在上下文内读取。ADR 保持 `.adoc`（数量固定、以标题而非锚点引用），两种格式并存不构成「同一文档双格式」。
 * *影响范围*：`docs/` 目录结构；`AGENTS.md` 与 `README.md` 的文档索引各增一条。
 * *复审条件*：若某层计划膨胀到需要拆分子文档，改为 `docs/plans/L<n>/` 目录并在本文件追加说明。
 
@@ -824,13 +824,13 @@
 
 * *日期*：2026-11-27
 * *决策*：受版本控制的 40 个 `.md` 中，21 个迁移为 `.adoc`（根台账 4 篇、`docs/` 顶层 9 篇、`docs/plans/` 2 篇、`docs/internal/` 5 篇、`archive/adkm-web/README`、`.calibration/README`），`README.md` 拆成「入口指针 + `README.adoc` 正文」；其余 18 个保持 `.md`。转换不引入任何仓库依赖：pandoc 只用来取 GFM AST，AsciiDoc 由一次性脚本渲染，脚本留在仓库外。
-* *背景*：依据：用户 2026-11-27 指示（T-065，仅限本仓库）。此前 `docs/` 已长期 adoc 化，但根台账与施工日志仍是 Markdown，两套语法并存导致 `\xref:` 与相对链接互相指向不存在文件。GitHub 不渲染 AsciiDoc，因此首页落地页若只剩 `.adoc`，访客看到的是生源码。
+* *背景*：依据：用户 2026-11-27 指示（T-065，仅限本仓库）。此前 `docs/` 已长期 adoc 化，但根台账与施工日志仍是 Markdown，两套语法并存导致 `\xref:` 与相对链接互相指向不存在文件。GitHub 支持渲染 AsciiDoc；保留 `.md` 首页入口是项目选择，不是平台限制。
 * *白名单理由（逐条可查）*：
 ** `AGENTS.md` / `CLAUDE.md`：智能体约定的固定文件名，改名即失效。
 ** `.claude/agents/*`、`.claude/commands/*`、`.claude/skills/*/SKILL.md`：工具链按这些路径装配，扩展名不在我们手里。
 ** `demo-vault/`（7 篇）、`compat-fixtures/README.md`：测试载荷，改名要同步改断言与夹具，且它们模拟的是用户库里的 Markdown 文档。
 ** `docs/CONTRIBUTING.md`、`docs/SECURITY.md`：GitHub 社区文件约定（贡献指南与安全策略按 `.md` 识别）。
-** 根 `README.md`：只留「标题 + 一句正文见 `README.adoc` + 相对链接」的入口指针——GitHub 首页不渲染 AsciiDoc，正文直接放 `.md` 位置会显示成生源码；正文与文档表全部进 `README.adoc`。
+** 根 `README.md`：只留「标题 + 一句正文见 `README.adoc` + 相对链接」的入口指针——GitHub 支持渲染 AsciiDoc；保留 `.md` 首页入口是项目选择，不是平台限制；正文与文档表全部进 `README.adoc`。
 * *被采纳方案*：
 ** 分批推进，每批一个原子提交（batch 1 顶层 docs 11 篇 → batch 2 `docs/internal` + archive + `.calibration` 7 篇 → batch 3 根台账 4 篇含 README 拆分 → batch 4 全仓引用收口与台账）。
 ** 转换链路：`pandoc -f gfm -t json` 取 AST → 自写 `md2adoc.mjs` 渲染（标题、`[quote]`+`____`、`[options="header"]`+`|===`、`[source,lang]`+`----`、`xref:`/`link:`、`footnote:[]`、原始 HTML 用 `++++`/`+++` 透传）。

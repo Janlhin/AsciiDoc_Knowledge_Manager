@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useApp } from "@app/AppContext";
 import { useI18n } from "@core/i18n";
-import { workerPool } from "@core/workers/workerPool";
+import { workerPool, TaskCanceledError } from "@core/workers/workerPool";
 
 /**
  * DOCX preview (ADKM L4) — mammoth converts the .docx OOXML package to semantic
@@ -20,7 +20,7 @@ import { workerPool } from "@core/workers/workerPool";
  * off-thread (tier C / spawn failure) the caller falls back to the in-page
  * import, exactly like the former dedicated worker.
  */
-async function convertInWorker(arrayBuffer: ArrayBuffer): Promise<string> {
+async function convertInWorker(arrayBuffer: ArrayBuffer, signal?: AbortSignal): Promise<string> {
   return workerPool.submit<string>({
     spec: {
       kind: "docx",
@@ -30,6 +30,7 @@ async function convertInWorker(arrayBuffer: ArrayBuffer): Promise<string> {
     payload: { arrayBuffer },
     transfer: [arrayBuffer],
     priority: "visible",
+    signal,
     decode: (reply) => {
       if (typeof reply.html === "string") return reply.html;
       throw new Error(
@@ -41,10 +42,11 @@ async function convertInWorker(arrayBuffer: ArrayBuffer): Promise<string> {
   });
 }
 
-async function convertInPage(arrayBuffer: ArrayBuffer): Promise<string> {
+async function convertInPage(arrayBuffer: ArrayBuffer, signal?: AbortSignal): Promise<string> {
   const mammoth = (await import("mammoth")).default as unknown as {
     convertToHtml(input: { arrayBuffer: ArrayBuffer }): Promise<{ value: string }>;
   };
+  if (signal?.aborted) throw new TaskCanceledError();
   return (await mammoth.convertToHtml({ arrayBuffer })).value;
 }
 
@@ -56,13 +58,15 @@ export function isDocxWorkerActive(): boolean {
 /** Probe-only entry point; normal callers use the component effect below. */
 export async function convertDocx(
   arrayBuffer: ArrayBuffer,
-  options: { forceInPage?: boolean } = {},
+  options: { forceInPage?: boolean; signal?: AbortSignal } = {},
 ): Promise<string> {
-  if (options.forceInPage) return convertInPage(arrayBuffer);
+  if (options.signal?.aborted) throw new TaskCanceledError();
+  if (options.forceInPage) return convertInPage(arrayBuffer, options.signal);
   try {
-    return await convertInWorker(arrayBuffer);
-  } catch {
-    return convertInPage(arrayBuffer);
+    return await convertInWorker(arrayBuffer, options.signal);
+  } catch (error) {
+    if (options.signal?.aborted || error instanceof TaskCanceledError) throw error;
+    return convertInPage(arrayBuffer, options.signal);
   }
 }
 
@@ -74,15 +78,17 @@ export function DocxPreview({ path }: { path: string }) {
 
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
     setHtml(null);
     setError(null);
     void (async () => {
       try {
         const bytes = await app.vault.readBinary(path);
+        if (controller.signal.aborted) return;
         // copy into a standalone ArrayBuffer (adapter bytes may be a view over a
         // larger buffer; slice() yields a fresh, exact-size buffer)
         const arrayBuffer = bytes.slice().buffer;
-        const value = await convertDocx(arrayBuffer);
+        const value = await convertDocx(arrayBuffer, { signal: controller.signal });
         if (!cancelled) setHtml(value);
       } catch (err) {
         if (!cancelled) {
@@ -92,6 +98,7 @@ export function DocxPreview({ path }: { path: string }) {
     })();
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [app, path]);
 

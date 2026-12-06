@@ -56,6 +56,9 @@ jobs:
       - name: verify:readable-width
         run: npm run verify:readable-width
 
+      - name: 文档链接检查
+        run: npm run verify:doc-links
+
       - name: verify:workspace-keys
         run: npm run verify:workspace-keys
 

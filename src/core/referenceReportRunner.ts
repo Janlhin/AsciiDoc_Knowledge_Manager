@@ -17,6 +17,35 @@ import type { Vault } from "./vault";
  *  in-flight result instead of launching a second vault scan. Session-only. */
 export const referenceReportRunning = new Store<boolean>(false);
 
+/** Single-flight promise: set before the first await, cleared in `finally`. */
+let inFlight: Promise<ReferenceReport> | null = null;
+
+/** Maximum concurrent file reads / parses during one vault scan. */
+const SCAN_CONCURRENCY = 4;
+
+/** Run `fn` over `items` with a fixed worker count, preserving result order. */
+async function mapLimit<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const workers = Array.from(
+    { length: Math.min(Math.max(1, limit), items.length) },
+    async () => {
+      while (true) {
+        const index = next;
+        next += 1;
+        if (index >= items.length) return;
+        out[index] = await fn(items[index], index);
+      }
+    },
+  );
+  await Promise.all(workers);
+  return out;
+}
+
 export interface ReferenceCheckDeps {
   vault: Vault;
   metadata: MetadataIndex;
@@ -28,20 +57,29 @@ export interface ReferenceCheckDeps {
 /** Scan the whole vault and publish the three-state reference report. */
 export async function runReferenceCheck(deps: ReferenceCheckDeps): Promise<ReferenceReport> {
   const { vault, metadata, workspace } = deps;
-  if (referenceReportRunning.get()) {
-    const current = workspace.referenceReport.get();
-    if (current !== null) return current;
-  }
+
+  // A second caller must join the scan that is already running, not start a
+  // second `Promise.all` over the whole vault. The old check only returned an
+  // *already published* report, so two commands during the first scan (or an
+  // auto-run plus a click) could both pass the `null` check and scan twice.
+  if (inFlight !== null) return inFlight;
+  const current = workspace.referenceReport.get();
+  if (referenceReportRunning.get() && current !== null) return current;
+
   referenceReportRunning.set(true);
-  try {
+  const scan = (async (): Promise<ReferenceReport> => {
     const files = vault.getIndexableFiles();
-    const notes: ReferenceReportNote[] = await Promise.all(
-      files.map(async (f) => {
+    const notes: ReferenceReportNote[] = await mapLimit(
+      files,
+      SCAN_CONCURRENCY,
+      async (f) => {
         const content = await vault.read(f.path);
-        const cached = metadata.getMetadata(f.path);
-        const meta = cached && cached.contentLength === content.length ? cached : parseDocument(f.path, content);
+        // Parse what we actually read. A same-length edit (e.g. `[[Old]]` ->
+        // `[[New]]`) leaves cached metadata with a matching contentLength but
+        // stale links, so length alone is not a cache-identity proof.
+        const meta = parseDocument(f.path, content);
         return { path: f.path, content, meta };
-      }),
+      },
     );
 
     const allPaths = vault.getFiles().map((f) => f.path);
@@ -50,12 +88,20 @@ export async function runReferenceCheck(deps: ReferenceCheckDeps): Promise<Refer
 
     const report = buildReferenceReport(notes, {
       resolveByKind: (link, fromPath) => metadata.resolveByKind(link, fromPath),
-      files: files.map((f) => f.path),
+      // Resolve against every vault path (attachments included); only the
+      // scanned *bodies* stay limited to indexable files.
+      files: allPaths,
       antora,
     });
     workspace.referenceReport.set(report);
     return report;
+  })();
+
+  inFlight = scan;
+  try {
+    return await scan;
   } finally {
+    inFlight = null;
     referenceReportRunning.set(false);
   }
 }

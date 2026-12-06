@@ -26,6 +26,8 @@ import {
   type ReferenceReport,
   type ReferenceReportNote,
 } from "@core/referenceReport";
+import { runReferenceCheck } from "@core/referenceReportRunner";
+import { Store } from "@core/store";
 import {
   classifyReferenceStatus,
   hasUnresolvedAttribute,
@@ -314,5 +316,60 @@ describe("T-070 graph edges — kind only on broken edges", () => {
     const ghost = graph.edges.find((e) => e.target.startsWith("unresolved:"));
     expect(aToB?.kind).toBeUndefined();
     expect(ghost?.kind).toBe("broken");
+  });
+});
+
+describe("T-070 runner — attachments stay resolvable", () => {
+  it("resolves an adoc link to an existing attachment", async () => {
+    const { vault, metadata } = await makeVault({
+      "docs/guide.adoc": "= Guide\n\nlink:manual.pdf[Manual]\n",
+      "manual.pdf": "%PDF-1.4",
+    });
+    const workspace = { referenceReport: new Store<ReferenceReport | null>(null) };
+    const report = await runReferenceCheck({ vault, metadata, workspace });
+    const entry = report.entries.find(
+      (e) => e.path === "docs/guide.adoc" && e.target === "manual.pdf",
+    );
+    expect(entry?.status).toBe("resolved");
+  });
+
+  it("joins the in-flight scan instead of starting a second one", async () => {
+    const { vault, metadata } = await makeVault({
+      "docs/guide.adoc": "= Guide\n\nlink:manual.pdf[Manual]\n",
+      "manual.pdf": "%PDF-1.4",
+    });
+    const originalRead = (vault as unknown as { read: (p: string) => Promise<string> }).read;
+    let reads = 0;
+    (vault as unknown as { read: (p: string) => Promise<string> }).read = async (p: string) => {
+      reads += 1;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      return originalRead(p);
+    };
+    const workspace = { referenceReport: new Store<ReferenceReport | null>(null) };
+    const first = runReferenceCheck({ vault, metadata, workspace });
+    const second = runReferenceCheck({ vault, metadata, workspace });
+    await Promise.all([first, second]);
+    expect(reads).toBe(1);
+  });
+
+  it("parses the content actually read after a same-length edit", async () => {
+    const cachedBody = "= Doc\n\n[[Old]]\n";
+    const diskBody = "= Doc\n\n[[New]]\n";
+    // The stale-cache bug was masked by an identical character count.
+    expect(diskBody.length).toBe(cachedBody.length);
+    const { vault, metadata } = await makeVault({
+      "doc.md": cachedBody,
+      "Old.md": "# Old\n",
+      "New.md": "# New\n",
+    });
+    const originalRead = (vault as unknown as { read: (p: string) => Promise<string> }).read;
+    (vault as unknown as { read: (p: string) => Promise<string> }).read = async (p: string) =>
+      p === "doc.md" ? diskBody : originalRead(p);
+
+    const workspace = { referenceReport: new Store<ReferenceReport | null>(null) };
+    const report = await runReferenceCheck({ vault, metadata, workspace });
+    const targets = report.entries.filter((e) => e.path === "doc.md").map((e) => e.target);
+    expect(targets).toContain("New");
+    expect(targets).not.toContain("Old");
   });
 });

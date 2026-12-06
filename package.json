@@ -38,7 +38,7 @@
     "typecheck:scripts": "tsc -p scripts/tsconfig.json",
     "test": "vitest run",
     "test:e2e": "node tests/e2e/run.mjs --port=9222",
-    "verify": "npm run typecheck && npm run typecheck:scripts && npm run verify:commands && npm test && npm run build",
+    "verify": "npm run typecheck && npm run typecheck:scripts && npm run verify:commands && npm run verify:doc-links && npm test && npm run build",
     "bench:graph-scale": "node scripts/graph-scale-bench.ts",
     "profile:hotspots": "node scripts/profile-hotspots.ts",
     "profile:bigfile": "node scripts/profile-bigfile.ts",
@@ -47,7 +47,8 @@
     "verify:llm-sse": "node scripts/verify-llm-sse.ts",
     "verify:readable-width": "node scripts/verify-readable-width.ts",
     "verify:workspace-keys": "node scripts/verify-workspace-keys.ts",
-    "verify:commands": "node scripts/verify-command-registry.ts"
+    "verify:commands": "node scripts/verify-command-registry.ts",
+    "verify:doc-links": "node scripts/verify-doc-links.ts"
   },
   "dependencies": {
     "@asciidoctor/core": "^4.3.0",
