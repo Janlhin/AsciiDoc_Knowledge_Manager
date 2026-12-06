@@ -62,6 +62,12 @@ jobs:
         run: |
           REF_TREE="${RUNNER_TEMP}/adkm-perf-ref"
           git worktree add --detach "$REF_TREE" HEAD^
+          mkdir -p perf-evidence
+          if [ ! -f "$REF_TREE/src/features/graph/gpu/layout.ts" ]; then
+            echo '::warning::Reference tree has no graph kernel; measuring current code without a regression comparison.'
+            printf '%s\n' '{"status":"not-comparable","reason":"reference-kernel-absent","reference":"HEAD^"}' > perf-evidence/reference-status.json
+            exit 0
+          fi
           cp -R scripts/. "$REF_TREE/scripts/"
           cd "$REF_TREE"
           node scripts/kernel-bench.mjs \
@@ -75,7 +81,9 @@ jobs:
         # 阈值依据与升级路径见 docs/perf-gate-policy.adoc 与 docs/t063-bench.adoc。
         run: |
           mkdir -p perf-evidence
-          cp "${RUNNER_TEMP}/adkm-perf-ref/perf-baseline.json" perf-evidence/paired-baseline.json
+          if [ -f "${RUNNER_TEMP}/adkm-perf-ref/perf-baseline.json" ]; then
+            cp "${RUNNER_TEMP}/adkm-perf-ref/perf-baseline.json" perf-evidence/paired-baseline.json
+          fi
           node scripts/kernel-bench.mjs \
             --sizes=100000,200000 \
             --ticks=20 --warmup=5 \
