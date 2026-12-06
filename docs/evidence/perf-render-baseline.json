@@ -1,0 +1,55 @@
+{
+  "schema": "t063-render-baseline/v1",
+  "lockedAt": "2026-11-28T00:00:00Z",
+  "source": "docs/t063-bench.adoc §改后矩阵实测（集成树）；PR #25 自报数据，未在 CI 独立复跑",
+  "machine": {
+    "cpuModel": "AMD 9800X3D (8C/16T)",
+    "gpu": "RTX 5080 (ANGLE D3D11)",
+    "browser": "headful Edge 159",
+    "platform": "win32",
+    "node": "v22.23.2"
+  },
+  "fixture": {
+    "seed": 1,
+    "frames": 600,
+    "warmupMs": 4000,
+    "edgesPerNode": 2,
+    "rng": "xorshift32"
+  },
+  "budgetsMs": {
+    "targetP95": 16.7,
+    "acceptedP95": 20
+  },
+  "entries": [
+    {
+      "nodes": 100000,
+      "workers": 1,
+      "sab": "off",
+      "medianMs": 6.18,
+      "p95Ms": 7.48,
+      "p99Ms": 7.83,
+      "low1Ms": 8.84,
+      "frames": 600
+    },
+    {
+      "nodes": 200000,
+      "workers": 1,
+      "sab": "off",
+      "medianMs": 12.76,
+      "p95Ms": 15.88,
+      "p99Ms": 16.16,
+      "low1Ms": 16.47,
+      "frames": 600
+    },
+    {
+      "nodes": 200000,
+      "workers": 8,
+      "sab": "on",
+      "medianMs": 12.86,
+      "p95Ms": 18.74,
+      "p99Ms": 26.88,
+      "low1Ms": 37.51,
+      "frames": 600
+    }
+  ]
+}

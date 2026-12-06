@@ -2,7 +2,7 @@
 
 Thanks for taking the time to improve ADKM.
 
-ADKM is still in active alpha, so the best contributions are focused, well-scoped changes that preserve the local-first markdown contract.
+ADKM is still in active alpha, so the best contributions are focused, well-scoped changes that preserve the local-first AsciiDoc + Markdown vault contract.
 
 ## Good first contribution areas
 
@@ -17,10 +17,10 @@ ADKM is still in active alpha, so the best contributions are focused, well-scope
 
 Please read:
 
-- [README.md](README.md)
-- [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)
-- [docs/internal/ARCHITECTURE.md](docs/internal/ARCHITECTURE.md)
-- [docs/internal/OBSIDIAN-COMPAT.md](docs/internal/OBSIDIAN-COMPAT.md), if your change touches plugin compatibility
+- [README.adoc](../README.adoc)
+- [DEVELOPMENT.adoc](DEVELOPMENT.adoc)
+- [internal/ARCHITECTURE.adoc](internal/ARCHITECTURE.adoc)
+- [internal/OBSIDIAN-COMPAT.adoc](internal/OBSIDIAN-COMPAT.adoc), if your change touches plugin compatibility
 
 ## Local setup
 
@@ -55,7 +55,7 @@ node .calibration/r78-e2e.mjs
 - `src/core` must stay framework-free and must not import feature or app code.
 - Feature modules should not import other feature modules.
 - `src/compat` is isolated compatibility code and must not be imported by first-party features.
-- User notes are plain markdown files. Be extremely conservative around file writes, rename propagation, editor transactions, and vault IO.
+- User notes are plain `.md` or `.adoc` files sharing one local vault. Be extremely conservative around file writes, rename propagation, editor transactions, and vault IO.
 - Add or preserve `data-testid` attributes for UI that needs E2E coverage.
 
 ## Legal and compatibility boundaries

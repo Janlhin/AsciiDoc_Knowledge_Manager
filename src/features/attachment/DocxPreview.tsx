@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useApp } from "@app/AppContext";
 import { useI18n } from "@core/i18n";
-import type { DocxConversionRequest } from "./docxWorkerProtocol";
+import { workerPool, TaskCanceledError } from "@core/workers/workerPool";
 import { sanitizeDocxHtml } from "./docxSanitize";
 
 /**
@@ -15,81 +15,59 @@ import { sanitizeDocxHtml } from "./docxSanitize";
  * stays in its own chunk and only downloads when a Word file is opened.
  */
 /*
- * P1-1: mammoth runs in a dedicated Worker. The bridge keeps one pending map
- * (id-routed so overlapping opens cannot cross-answer) and falls back to the
- * original in-page import when Worker is unavailable or fails.
+ * T-063: mammoth runs through the shared WorkerPool (P1-1). The pool keeps the
+ * id-routed pending map, lane reuse and fallback; this bridge only supplies the
+ * worker URL, the payload and the reply decoder. If the pool cannot run
+ * off-thread (tier C / spawn failure) the caller falls back to the in-page
+ * import, exactly like the former dedicated worker.
  */
-interface WorkerResponse {
-  id: number;
-  html?: string;
-  error?: string;
-}
-
-let worker: Worker | null = null;
-let workerBroken = false;
-let nextId = 1;
-const pending = new Map<number, { resolve: (html: string) => void; reject: (err: Error) => void }>();
-
-function ensureWorker(): Worker | null {
-  if (workerBroken) return null;
-  if (worker) return worker;
-  if (typeof Worker === "undefined") return null;
-  try {
-    worker = new Worker(new URL("./docx.worker.ts", import.meta.url), { type: "module" });
-    worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
-      const req = pending.get(event.data.id);
-      if (!req) return;
-      pending.delete(event.data.id);
-      if (typeof event.data.html === "string") req.resolve(event.data.html);
-      else req.reject(new Error(event.data.error ?? "DOCX worker returned no HTML"));
-    };
-    worker.onerror = () => {
-      workerBroken = true;
-      worker?.terminate();
-      worker = null;
-      for (const req of pending.values()) req.reject(new Error("DOCX worker failed"));
-      pending.clear();
-    };
-    return worker;
-  } catch {
-    workerBroken = true;
-    return null;
-  }
-}
-
-async function convertInWorker(arrayBuffer: ArrayBuffer): Promise<string> {
-  const w = ensureWorker();
-  if (!w) throw new Error("worker unavailable");
-  const id = nextId;
-  nextId += 1;
-  return new Promise<string>((resolve, reject) => {
-    pending.set(id, { resolve, reject });
-    w.postMessage({ id, arrayBuffer } satisfies DocxConversionRequest);
+async function convertInWorker(arrayBuffer: ArrayBuffer, signal?: AbortSignal): Promise<string> {
+  return workerPool.submit<string>({
+    spec: {
+      kind: "docx",
+      url: new URL("./docx.worker.ts", import.meta.url),
+      create: () => new Worker(new URL("./docx.worker.ts", import.meta.url), { type: "module" }),
+    },
+    payload: { arrayBuffer },
+    transfer: [arrayBuffer],
+    priority: "visible",
+    signal,
+    decode: (reply) => {
+      if (typeof reply.html === "string") return reply.html;
+      throw new Error(
+        typeof reply.error === "string" && reply.error !== ""
+          ? reply.error
+          : "DOCX worker returned no HTML",
+      );
+    },
   });
 }
 
-async function convertInPage(arrayBuffer: ArrayBuffer): Promise<string> {
+async function convertInPage(arrayBuffer: ArrayBuffer, signal?: AbortSignal): Promise<string> {
   const mammoth = (await import("mammoth")).default as unknown as {
     convertToHtml(input: { arrayBuffer: ArrayBuffer }): Promise<{ value: string }>;
   };
+  if (signal?.aborted) throw new TaskCanceledError();
   return (await mammoth.convertToHtml({ arrayBuffer })).value;
 }
 
-/** Exposed for the perf probe: is the active converter a Worker? */
+/** Exposed for the perf probe: has a pooled Worker lane for DOCX been spawned? */
 export function isDocxWorkerActive(): boolean {
-  return worker !== null && !workerBroken;
+  return workerPool.hasActiveKind("docx");
 }
 
 /** Probe-only entry point; normal callers use the component effect below. */
 export async function convertDocx(
   arrayBuffer: ArrayBuffer,
-  options: { forceInPage?: boolean } = {},
+  options: { forceInPage?: boolean; signal?: AbortSignal } = {},
 ): Promise<string> {
-  if (options.forceInPage) return convertInPage(arrayBuffer);
+  if (options.signal?.aborted) throw new TaskCanceledError();
+  if (options.forceInPage) return convertInPage(arrayBuffer, options.signal);
   try {
-    return await convertInWorker(arrayBuffer);
-  } catch {
-    return convertInPage(arrayBuffer);
+    return await convertInWorker(arrayBuffer, options.signal);
+  } catch (error) {
+    if (options.signal?.aborted || error instanceof TaskCanceledError) throw error;
+    return convertInPage(arrayBuffer, options.signal);
   }
 }
 
@@ -101,15 +79,17 @@ export function DocxPreview({ path }: { path: string }) {
 
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
     setHtml(null);
     setError(null);
     void (async () => {
       try {
         const bytes = await app.vault.readBinary(path);
+        if (controller.signal.aborted) return;
         // copy into a standalone ArrayBuffer (adapter bytes may be a view over a
         // larger buffer; slice() yields a fresh, exact-size buffer)
         const arrayBuffer = bytes.slice().buffer;
-        const value = await convertDocx(arrayBuffer);
+        const value = await convertDocx(arrayBuffer, { signal: controller.signal });
         // mammoth is a converter, not a sanitizer — a malicious .docx can carry
         // raw HTML / javascript: links / external images through to innerHTML.
         if (!cancelled) setHtml(sanitizeDocxHtml(value));
@@ -121,6 +101,7 @@ export function DocxPreview({ path }: { path: string }) {
     })();
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [app, path]);
 
