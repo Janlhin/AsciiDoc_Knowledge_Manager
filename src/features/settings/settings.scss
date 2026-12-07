@@ -410,6 +410,62 @@
   user-select: none;
 }
 
+/* ---------- plugin warning / failure recovery (issue #71/#72) ---------- */
+
+/* Scoped under .modal-panel.settings-panel so the later compat stylesheet's
+   generic `.setting-item` rules cannot re-centre these rows. */
+.modal-panel.settings-panel .settings-content > .settings-plugin-issue-banner,
+.modal-panel.settings-panel .settings-content > .settings-plugin-reset-notice {
+  max-width: 690px;
+  margin: 0 0 18px;
+  padding: 12px 14px;
+  border-radius: 7px;
+  font-size: 13px;
+}
+
+.modal-panel.settings-panel .settings-content > .settings-plugin-issue-banner {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  border: 1px solid var(--text-warning, #e5b567);
+  background: rgba(229, 181, 103, 0.08);
+  color: var(--text-normal);
+}
+
+.modal-panel.settings-panel .settings-content > .settings-plugin-reset-notice {
+  border: 1px solid var(--interactive-accent);
+  color: var(--text-normal);
+}
+
+.settings-plugin-issue-info {
+  min-width: 0;
+}
+
+.settings-plugin-issue-title {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.settings-plugin-issue-detail {
+  color: var(--text-muted);
+  word-break: break-word;
+}
+
+.modal-panel.settings-panel .settings-content .settings-plugin-warning-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  margin-bottom: 14px;
+}
+
+.settings-plugin-reset-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 14px;
+}
+
 /* ---------- core plugins ---------- */
 
 .core-plugins-search {

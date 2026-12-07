@@ -120,6 +120,7 @@ import { sortAndFilterLinks } from "@core/linkPanel";
 import { setNewNoteLocation, setNewNoteFolder, resolveNewNoteFolder, createNewNote } from "@core/newNote";
 import type { ThemeKind } from "@core/types";
 import { BUILTIN_PLUGINS } from "./plugins";
+import { builtinDefaultEnabledMap } from "@features/settings/corePluginRows";
 import "./styles/app.scss";
 import "./styles/adoc-preview.scss";
 
@@ -1655,6 +1656,9 @@ async function bootstrap() {
   // Awaited here; the vault:changed re-read below keeps it fresh on a vault-root switch.
   await bookmarks.init(vault);
 
+  // Issue #72: defaults come from the same CORE_PLUGIN_ROWS the settings UI
+  // renders, so a reset restores exactly what the UI calls "default".
+  plugins.setBuiltinDefaults(builtinDefaultEnabledMap());
   for (const plugin of BUILTIN_PLUGINS) {
     try {
       await plugins.register(plugin);

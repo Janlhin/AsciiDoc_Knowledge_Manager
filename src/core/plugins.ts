@@ -54,6 +54,14 @@ export interface GeodePlugin {
  */
 export type PluginSource = "builtin" | "external" | "obsidian";
 
+/** Issue #71: a plugin whose last onload failed. The settings banner renders
+ *  these even when the disable warning preference is muted. */
+export interface PluginIssue {
+  plugin: GeodePlugin;
+  source: PluginSource;
+  message: string;
+}
+
 /** Per-record registration options (R4). */
 export interface RegisterOptions {
   /** Initial enabled state, overriding the localStorage enabled-set. */
@@ -194,6 +202,9 @@ export class PluginManager {
   private records = new Map<string, PluginRecord>();
   /** ids of plugins loaded from <vault>/.geode/plugins — unloaded on every reload */
   private externalIds = new Set<string>();
+  /** Issue #72: compiled-in plugin id → default enabled flag, supplied by the
+   *  settings row definitions. Core never imports the settings feature. */
+  private builtinDefaults = new Map<string, boolean>();
 
   constructor(private app: Omit<AppHandle, "ui">) {}
 
@@ -312,6 +323,59 @@ export class PluginManager {
     record.enabled = false;
     this.persistRecord(record);
     this.revision.update((n) => n + 1);
+  }
+
+  /**
+   * Issue #72: supply the default enabled flag for compiled-in plugins. The
+   * map comes from CORE_PLUGIN_ROWS via the settings feature; ids not present
+   * here are ignored by resetToDefaults() rather than guessed at.
+   */
+  setBuiltinDefaults(defaults: Record<string, boolean>): void {
+    this.builtinDefaults = new Map(Object.entries(defaults));
+  }
+
+  /**
+   * Issue #72: restore every registered builtin whose id has a known default.
+   * Only touches the `enabled` flag and `lastError` on builtin records — never
+   * user notes, external `.geode/plugins` scripts or `.obsidian/plugins` files.
+   * Returns the number of builtins actually back at their default state.
+   */
+  async resetToDefaults(): Promise<number> {
+    const builtins = [...this.records.values()].filter((r) => r.source === "builtin");
+    for (const record of builtins) record.lastError = undefined;
+
+    let restored = 0;
+    for (const record of builtins) {
+      const desired = this.builtinDefaults.get(record.plugin.id);
+      if (desired === undefined) continue;
+      if (desired === record.enabled) {
+        this.persistRecord(record);
+        continue;
+      }
+      if (desired) await this.enable(record.plugin.id);
+      else this.disable(record.plugin.id);
+
+      const current = this.records.get(record.plugin.id);
+      if (current?.enabled === desired && !current.lastError) restored++;
+    }
+
+    this.persistEnabled(); // re-merge (external/obsidian flags stay untouched)
+    this.revision.update((n) => n + 1);
+    return restored;
+  }
+
+  /**
+   * Issue #71: plugins with a recorded onload failure. Independent of the
+   * warning preference — muting confirmations must not hide broken plugins.
+   */
+  getIssues(): PluginIssue[] {
+    return [...this.records.values()]
+      .filter((r) => r.lastError !== undefined)
+      .map((r) => ({
+        plugin: r.plugin,
+        source: r.source,
+        message: r.lastError as string,
+      }));
   }
 
   /** Persist one record's enabled flag — external hook wins over localStorage. */
