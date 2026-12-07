@@ -123,7 +123,6 @@ import { loadPinnedCommands, setPinnedCommands } from "@core/commandMru";
 import {
   pagePreviewEnabled,
   pagePreviewRequireModifier,
-  setPagePreviewEnabled,
   setPagePreviewRequireModifier,
 } from "@core/hover";
 import { localePref, setLocale, useI18n, type I18nKey, type LocalePref } from "@core/i18n";
@@ -1909,9 +1908,13 @@ function NoteComposerSection() {
 }
 
 function PagePreviewSection() {
+  const app = useApp();
   const t = useI18n();
-  /* R25: page preview (hover) — settings Stores from core/hover */
+  /* R25: page preview (hover) — settings Stores from core/hover.
+     Issue #70: the toggle writes through the plugin registry; the hover store
+     is a derived view updated by the plugin's onload/onunload. */
   const pagePreview = useStore(pagePreviewEnabled);
+  useStore(app.plugins.revision); // mirror Core-plugins toggle changes
   const pagePreviewModifier = useStore(pagePreviewRequireModifier);
 
   return (
@@ -1929,7 +1932,10 @@ function PagePreviewSection() {
           aria-checked={pagePreview}
           aria-label={t("settings.pagePreview")}
           data-testid="settings-page-preview"
-          onClick={() => setPagePreviewEnabled(!pagePreview)}
+          onClick={() => {
+            if (pagePreview) app.plugins.disable("page-preview");
+            else void app.plugins.enable("page-preview", { userAction: true });
+          }}
         >
           <span className="settings-toggle-thumb" />
         </button>

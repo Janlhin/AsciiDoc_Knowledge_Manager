@@ -4,6 +4,7 @@ import { dailyNotePlugin } from "./daily-note";
 import { randomNotePlugin } from "./random-note";
 import { uniqueNotePlugin } from "./unique-note";
 import { wordCountPlugin } from "./word-count";
+import { pagePreviewPlugin } from "./page-preview";
 
 /**
  * Built-in plugins, compiled into the app and registered at startup.
@@ -15,4 +16,5 @@ export const BUILTIN_PLUGINS: GeodePlugin[] = [
   dailyNotePlugin,
   randomNotePlugin,
   uniqueNotePlugin,
+  pagePreviewPlugin,
 ];

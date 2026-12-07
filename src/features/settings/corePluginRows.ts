@@ -159,6 +159,7 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     nameKey: "settings.pagePreviewHeading",
     descKey: "settings.pagePreviewDesc",
     defaultEnabled: true,
+    pluginId: "page-preview",
     settingsSection: "page-preview",
   },
 ];

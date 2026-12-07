@@ -47,6 +47,11 @@ function readRequireModifier(): boolean {
 /** 启用页面预览（geode.pagePreviewEnabled，默认 true——官方默认开）。 */
 export const pagePreviewEnabled = new Store<boolean>(readEnabled());
 
+/**
+ * Issue #70: after boot, the `page-preview` plugin lifecycle is the only
+ * caller — the plugin registry owns the enabled flag and this store is its
+ * derived view consumed by the hover controller.
+ */
 export function setPagePreviewEnabled(v: boolean): void {
   pagePreviewEnabled.set(v);
   try {
