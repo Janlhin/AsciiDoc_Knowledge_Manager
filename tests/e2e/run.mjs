@@ -1024,6 +1024,22 @@ async function main() {
         8000,
         "startup radios",
       );
+      // issue #69: both radio labels must share the same left edge regardless
+      // of description length (the generic compat `.setting-item` used to
+      // override `.setting-item-choice` and push the shorter title right).
+      const layout = JSON.parse(await c.evaluate(`(() => {
+        const rows = [...document.querySelectorAll('[data-testid^="settings-startup-"]')]
+          .filter(el => el.matches('.setting-item-choice'));
+        return JSON.stringify({
+          justify: rows.length ? getComputedStyle(rows[0]).justifyContent : null,
+          titleLefts: rows.map(el => el.querySelector('.setting-name').getBoundingClientRect().left),
+        });
+      })()`));
+      assert(layout.justify === "flex-start",
+        `startup radio rows must be left-aligned, got ${layout.justify}`);
+      assert(layout.titleLefts.length === 2 &&
+        Math.abs(layout.titleLefts[0] - layout.titleLefts[1]) < 1,
+        `startup radio titles misaligned: ${JSON.stringify(layout.titleLefts)}`);
       assert(await c.click(`[data-testid="settings-startup-radio-${mode}"]`), `could not pick ${mode}`);
       const saved = await c.evaluate(`localStorage.getItem("adkm.startupMode")`);
       assert(saved === mode, `startup mode not persisted (got ${saved})`);
