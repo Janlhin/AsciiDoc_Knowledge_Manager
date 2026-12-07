@@ -38,7 +38,7 @@ ADKM 已有 `PluginManager` 与 5 个真 builtin，但 `CORE_PLUGIN_ROWS` 中大
 |1
 |*格式契约*：定义 `.adoc` 与 Obsidian 插件假定的 `.md` 如何映射；短路径链接在 AsciiDoc 下如何解析；何时自动转换、何时拒绝
 |无
-|#73
+|#73（契约已定义 → xref:format-contract.adoc[]）
 
 |2
 |*插件适配层*：把 Obsidian 的 `main.js` / `onload` 包成统一 `GeodePlugin`，内核只认一种插件模型，开关/错误/重置走统一入口
