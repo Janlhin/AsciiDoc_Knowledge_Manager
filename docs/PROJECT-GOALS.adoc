@@ -1,0 +1,75 @@
+= ADKM 项目目标
+:revnumber: 1.0.0
+:revdate: 2026-12-07
+:status: accepted
+:toc:
+:toclevels: 2
+
+== 一句话目标
+
+*AsciiDoc 优先的「Obsidian 式」本地知识库，采用 DSH 式「万物皆插件」架构，并兼容 Obsidian 插件与主题。*
+
+三个定语不是并列清单，而是有先后依赖的产品决策。顺序错了会造成插件能加载却读写错文件。
+
+== 三个目标
+
+=== 1. AsciiDoc 优先的 Obsidian 式体验
+
+`.adoc` 与 `.md` 收进同一个本地库，共用一套索引、图谱、反链与交叉引用校验；界面形态对标 Obsidian（vault、三模式编辑器、关系图谱、命令面板）。差异在于 ADKM 补上文档工程的校验能力：`xref:` / `include::` 三态引用校验、属性别名、条件包含、双语对齐。
+
+现状见 `README.adoc`「现在能用的」。
+
+=== 2. DSH 式万物插件架构
+
+参考 DeepSeek Harness（DSH，标题即 "Everything is a Plugin"）的微内核：核心只保留机制（事件、依赖注入、生命周期），产品功能逐个拆成插件，靠 capability seam 与 feature→mechanism map 保证「核心循环不被功能改动」。
+
+ADKM 已有 `PluginManager` 与 5 个真 builtin，但 `CORE_PLUGIN_ROWS` 中大部分是 disabled 的假开关。全量插件化见 #70。
+
+=== 3. 兼容 Obsidian 插件与主题
+
+从 `<vault>/.obsidian/plugins/` 加载社区插件、从 `.obsidian/themes/` 加载主题，让已有 Obsidian vault 不被迁移就能接管。兼容层已写 10,397 行，但 README 自述状态为 in progress。
+
+== 实施顺序（拍板）
+
+[options="header"]
+|===
+|阶段 |内容 |前置 |对应 issue
+
+|1
+|*格式契约*：定义 `.adoc` 与 Obsidian 插件假定的 `.md` 如何映射；短路径链接在 AsciiDoc 下如何解析；何时自动转换、何时拒绝
+|无
+|#73
+
+|2
+|*插件适配层*：把 Obsidian 的 `main.js` / `onload` 包成统一 `GeodePlugin`，内核只认一种插件模型，开关/错误/重置走统一入口
+|阶段 1
+|#74
+
+|3
+|*全量插件化*：把 `CORE_PLUGIN_ROWS` 的每个功能做成真插件，假开关全部变真开关
+|阶段 2
+|#70
+
+|4
+|*安全 UX*：关闭官方插件警告 + 警告开关；一键重置官方插件为默认 + 失效恢复入口
+|阶段 3
+|#71, #72
+|===
+
+*为什么格式契约必须第一*：Obsidian 插件 API 假定笔记是 `.md`、短路径后缀链接、`vault/` 结构；插件直接读写文件，不认 `NoteMetadata` 抽象。ADKM 已转 AsciiDoc-first，两者并存。若不先定契约就放行插件，结果是插件能加载但读写错文件——比不兼容更糟。
+
+*为什么适配层第二*：DSH 的 `apply(ctx)` / `inject` 与 Obsidian 的 `onload/onunload` 是两套模型。两者并存就是 `docs/obsidian-clone-report.adoc` 批评的「双轨」，且会让 #71 / #72 的统一警告与重置无法实现。
+
+== 明确不做的事
+
+* 不追求「最像 Obsidian」——那是 Opensidian 的目标（且 GPL-3.0、只发 Linux）。ADKM 的差异化是文档工程校验能力 + Apache-2.0 + Windows 已实测构建。
+* 不把 Obsidian 兼容层当成核心——它是 capability provider，可被替换；核心不依赖它的具体实现。
+* 不在契约未定前放开社区插件的写入——只允许只读加载用于验证。
+
+== 依据
+
+* `docs/obsidian-clone-report.adoc`：六个模仿品的代码级核查，三个维度排名，ADKM 底座结论。
+* `docs/clone-code-survey.adoc`：同类开源实现的代码级调研，技术栈、Rust 侧职责边界、索引与持久化。
+* DSH 架构文档：微内核 + Cordis、capability seam、feature→mechanism map、bundle/profile 分层。
+
+本目标为产品决策记录（accepted），变更需新开 ADR 或修订本文档并说明依据。

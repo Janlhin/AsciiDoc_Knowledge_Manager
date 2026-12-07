@@ -1,6 +1,6 @@
 = ADKM
 
-*本地优先的 AsciiDoc 知识库* · Local-first AsciiDoc knowledge base
+*本地优先的 AsciiDoc 知识库* · Local-first AsciiDoc knowledge base · link:docs/PROJECT-GOALS.adoc[项目目标]（AsciiDoc 优先 + 万物插件 + 兼容 Obsidian 插件）
 
 版本 `0.0.1` · 预发布 · 暂无已发布的安装包，源码可直接构建运行
 
