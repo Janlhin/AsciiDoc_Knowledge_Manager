@@ -7,6 +7,13 @@ import type { Vault as GeodeVault } from "@core/vault";
 import { Events, type EventRef } from "./events";
 import { FileRegistry, TAbstractFile, TFile, TFolder } from "./files";
 import { reportGap } from "./gaps";
+import {
+  assertBinaryWriteAllowed,
+  assertDeleteAllowed,
+  assertRenameAllowed,
+  assertTextWriteAllowed,
+  readOldText,
+} from "./write-gate";
 
 export interface DataWriteOptions {
   ctime?: number;
@@ -86,7 +93,9 @@ export class CompatDataAdapter {
       await this.geode.adapter.writeConfig(rel, data);
       return;
     }
-    if (this.geode.fileExists(normalizedPath)) await this.geode.modify(normalizedPath, data);
+    const old = await readOldText(this.geode, normalizedPath);
+    assertTextWriteAllowed(normalizedPath, data, old.content, old.existed);
+    if (old.existed) await this.geode.modify(normalizedPath, data);
     else await this.geode.create(normalizedPath, data);
   }
 
@@ -95,10 +104,12 @@ export class CompatDataAdapter {
   }
 
   async remove(normalizedPath: string): Promise<void> {
+    assertDeleteAllowed(normalizedPath);
     await this.geode.remove(normalizedPath);
   }
 
   async rename(normalizedPath: string, normalizedNewPath: string): Promise<void> {
+    assertRenameAllowed(normalizedPath, normalizedNewPath);
     await this.geode.rename(normalizedPath, normalizedNewPath);
   }
 
@@ -157,6 +168,7 @@ export class CompatDataAdapter {
   // branch is its own atomic write). A path-guard / IO failure surfaces from the modifyBinary
   // re-attempt, which re-runs assertSafeRelPath and rejects.
   async writeBinary(normalizedPath: string, data: ArrayBuffer): Promise<void> {
+    assertBinaryWriteAllowed(normalizedPath);
     const bytes = new Uint8Array(data);
     try {
       await this.geode.createBinary(normalizedPath, bytes);
@@ -268,6 +280,7 @@ export class Vault extends Events {
   }
 
   async create(path: string, data: string, _options?: DataWriteOptions): Promise<TFile> {
+    assertTextWriteAllowed(path, data);
     await this._geode.create(path, data);
     // the registry handler (file:created) fires synchronously during create
     return this._registry.getFile(path) ?? this._registry.ensureFile(path, true);
@@ -279,6 +292,8 @@ export class Vault extends Events {
   }
 
   async modify(file: TFile, data: string, _options?: DataWriteOptions): Promise<void> {
+    const old = await readOldText(this._geode, file.path);
+    assertTextWriteAllowed(file.path, data, old.content, old.existed);
     await this._geode.modify(file.path, data);
   }
 
@@ -288,6 +303,7 @@ export class Vault extends Events {
   }
 
   async createBinary(path: string, data: ArrayBuffer, _options?: DataWriteOptions): Promise<TFile> {
+    assertBinaryWriteAllowed(path);
     await this._geode.createBinary(path, new Uint8Array(data));
     return this._registry.getFile(path) ?? this._registry.ensureFile(path, true);
   }
@@ -295,11 +311,13 @@ export class Vault extends Events {
   // R120: real — overwrite an existing binary atomically (core modifyBinary = tmp + rename,
   // so a mid-write crash never truncates the file). Supersedes the R111 create-only gap.
   async modifyBinary(file: TFile, data: ArrayBuffer, _options?: DataWriteOptions): Promise<void> {
+    assertBinaryWriteAllowed(file.path);
     await this._geode.modifyBinary(file.path, new Uint8Array(data));
   }
 
   async append(file: TFile, data: string, _options?: DataWriteOptions): Promise<void> {
     const current = await this._geode.read(file.path);
+    assertTextWriteAllowed(file.path, current + data, current, true);
     await this._geode.modify(file.path, current + data);
   }
 
@@ -315,6 +333,7 @@ export class Vault extends Events {
       .then(async () => {
         const data = await this._geode.read(file.path);
         const next = fn(data);
+        assertTextWriteAllowed(file.path, next, data, true);
         if (next !== data) await this._geode.modify(file.path, next);
         return next;
       });
@@ -327,6 +346,7 @@ export class Vault extends Events {
   }
 
   async delete(file: TAbstractFile, _force?: boolean): Promise<void> {
+    assertDeleteAllowed(file.path);
     await this._geode.remove(file.path);
   }
 
@@ -339,16 +359,19 @@ export class Vault extends Events {
     if (system) {
       reportGap("Vault", "trash(system)", "no system trash — uses local .trash/ instead");
     }
+    assertDeleteAllowed(file.path);
     await this._geode.trash(file.path);
   }
 
   async rename(file: TAbstractFile, newPath: string): Promise<void> {
+    assertRenameAllowed(file.path, newPath);
     await this._geode.rename(file.path, newPath);
   }
 
   async copy<T extends TAbstractFile>(file: T, newPath: string): Promise<T> {
     if (file instanceof TFile) {
       const data = await this._geode.read(file.path);
+      assertTextWriteAllowed(newPath, data);
       await this._geode.create(newPath, data);
       return (this._registry.getFile(newPath) ??
         this._registry.ensureFile(newPath, true)) as unknown as T;

@@ -560,23 +560,16 @@ export class Workspace extends Events {
     const { path: linkpath, subpath } = parseLinktext(linktext.split("|")[0]);
     const bareLink = linkpath.trim();
     if (!bareLink) return;
-    let path = this.handle.metadata.resolveLink(bareLink, sourcePath);
+    const path = this.handle.metadata.resolveLink(bareLink, sourcePath);
     if (!path) {
-      const candidates = [`${bareLink}.md`];
-      if (bareLink.includes("/")) candidates.push(`${bareLink.split("/").pop()}.md`);
-      for (const candidate of candidates) {
-        try {
-          await this.handle.vault.create(candidate, "");
-          path = candidate;
-          break;
-        } catch {
-          /* folder missing / already exists — try the next candidate */
-        }
-      }
-      if (!path) {
-        console.error(`[obsidian-compat] openLinkText could not create "${bareLink}.md"`);
-        return;
-      }
+      // Issue #74 / docs/format-contract.adoc §6: the old Obsidian-parity
+      // fallback created a ghost "<bareLink>.md" for an unresolved link. In a
+      // mixed .adoc/.md vault that silently creates the WRONG file, so the
+      // contract forbids auto-creation; report the unresolved link instead.
+      console.warn(
+        `[obsidian-compat] openLinkText: unresolved link "${bareLink}" — no note auto-created (format contract §6)`,
+      );
+      return;
     }
     this.handle.workspace.openFile(path, { newTab: wantsNewTab(newLeaf) });
     // Subpath reveal AFTER openFile so the target pane already holds `path` (R14),
