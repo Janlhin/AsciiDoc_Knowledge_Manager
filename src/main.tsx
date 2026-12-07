@@ -120,6 +120,7 @@ import { sortAndFilterLinks } from "@core/linkPanel";
 import { setNewNoteLocation, setNewNoteFolder, resolveNewNoteFolder, createNewNote } from "@core/newNote";
 import type { ThemeKind } from "@core/types";
 import { BUILTIN_PLUGINS } from "./plugins";
+import { pagePreviewInitiallyEnabled } from "./plugins/page-preview";
 import { builtinDefaultEnabledMap } from "@features/settings/corePluginRows";
 import "./styles/app.scss";
 import "./styles/adoc-preview.scss";
@@ -1661,7 +1662,15 @@ async function bootstrap() {
   plugins.setBuiltinDefaults(builtinDefaultEnabledMap());
   for (const plugin of BUILTIN_PLUGINS) {
     try {
-      await plugins.register(plugin);
+      // Issue #70: page-preview used to persist its own localStorage flag.
+      // Seed the plugin flag from it once so an existing "off" preference is
+      // not silently turned back on by pluginification; afterwards the plugin
+      // registry is the single source of truth.
+      const opts =
+        plugin.id === "page-preview"
+          ? { enabled: pagePreviewInitiallyEnabled() }
+          : undefined;
+      await plugins.register(plugin, "builtin", opts);
     } catch (err) {
       console.error(`[boot] failed to register plugin "${plugin.id}"`, err);
     }
