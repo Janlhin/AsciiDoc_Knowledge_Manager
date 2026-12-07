@@ -21,9 +21,11 @@ function makeStore<T>(value: T) {
 
 const rendererSpy = { ctor: vi.fn(), destroy: vi.fn() };
 const handleSpy = { destroy: vi.fn(), start: vi.fn(), stop: vi.fn(), pin: vi.fn(), unpin: vi.fn() };
+const cameraSpy = { fitBounds: vi.fn() };
 
 type ViewportCall = { w: number; h: number; dpr: number };
 let rendererAvailable = false;
+let handleSettled = true;
 let rendererInstances: Array<{ resize: ViewportCall[] }> = [];
 let lastRendererCallbacks: {
   onContextLost?: () => void;
@@ -67,7 +69,7 @@ function stubHandle() {
     pin: handleSpy.pin,
     unpin: handleSpy.unpin,
     onTick: () => () => undefined,
-    settled: () => true,
+    settled: () => handleSettled,
     destroy: handleSpy.destroy,
   };
 }
@@ -92,6 +94,7 @@ let host: HTMLDivElement;
 let act: typeof import("react").act;
 let createElement: typeof import("react").createElement;
 let pendingRaf = new Set<number>();
+let rafCallbacks = new Map<number, FrameRequestCallback>();
 let rafCounter = 0;
 const originalRaf = globalThis.requestAnimationFrame;
 const originalCancel = globalThis.cancelAnimationFrame;
@@ -108,15 +111,21 @@ beforeEach(async () => {
   handleSpy.stop.mockClear();
   handleSpy.pin.mockClear();
   handleSpy.unpin.mockClear();
+  cameraSpy.fitBounds.mockClear();
+  cameraSpy.fitBounds.mockImplementation(() => ({ x: 0, y: 0, k: 1 }));
+  handleSettled = true;
   pendingRaf = new Set<number>();
+  rafCallbacks = new Map<number, FrameRequestCallback>();
 
   globalThis.requestAnimationFrame = (cb: FrameRequestCallback) => {
     const id = ++rafCounter;
     pendingRaf.add(id);
+    rafCallbacks.set(id, cb);
     return id;
   };
   globalThis.cancelAnimationFrame = (id: number) => {
     pendingRaf.delete(id);
+    rafCallbacks.delete(id);
   };
 
   vi.doMock("@app/AppContext", () => ({ useApp: () => fakeApp }));
@@ -134,7 +143,7 @@ beforeEach(async () => {
     screenToWorld: (_c: unknown, _vp: unknown, sx: number, sy: number) => ({ x: sx, y: sy }),
     worldToScreen: (_c: unknown, _vp: unknown, wx: number, wy: number) => ({ x: wx, y: wy }),
     zoomAtCursor: (c: unknown) => c,
-    fitBounds: () => ({ x: 0, y: 0, k: 1 }),
+    fitBounds: cameraSpy.fitBounds,
     panBy: (c: unknown) => c,
   }));
   vi.doMock("@features/graph/gpu/lod", () => ({ selectLabels: () => [] }));
@@ -232,6 +241,44 @@ async function remountWithRenderer() {
     root.render(createElement(GpuGraphViewComponent));
   });
 }
+
+/** Execute the currently queued rAF callbacks (the view re-queues one per frame). */
+async function flushRaf() {
+  const callbacks = [...rafCallbacks.values()];
+  rafCallbacks.clear();
+  pendingRaf.clear();
+  await act(async () => {
+    for (const cb of callbacks) cb(performance.now());
+  });
+}
+
+describe("gpu-graph settle autofit", () => {
+  it("bbox-fits once when the async layout settles", async () => {
+    await remountWithRenderer();
+    expect(cameraSpy.fitBounds).not.toHaveBeenCalled();
+    await flushRaf();
+    expect(cameraSpy.fitBounds).toHaveBeenCalledTimes(1);
+    expect(handleSpy.stop).toHaveBeenCalledTimes(1);
+    await flushRaf();
+    expect(cameraSpy.fitBounds).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the user viewport if the user interacted before settle", async () => {
+    handleSettled = false;
+    await remountWithRenderer();
+    const canvas = host.querySelector<HTMLCanvasElement>('[data-testid="gpu-canvas"]');
+    expect(canvas).not.toBeNull();
+    await act(async () => {
+      canvas!.dispatchEvent(
+        new WheelEvent("wheel", { deltaY: -120, bubbles: true, cancelable: true }),
+      );
+    });
+    handleSettled = true;
+    await flushRaf();
+    expect(cameraSpy.fitBounds).not.toHaveBeenCalled();
+    expect(handleSpy.stop).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe("gpu-graph viewport initialization", () => {
   it("seeds a fresh renderer with the measured 300x150 DPR-1 panel on first mount", async () => {

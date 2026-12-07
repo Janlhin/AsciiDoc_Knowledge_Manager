@@ -639,6 +639,10 @@ export function GpuGraphView() {
         if (!settledRef.current && handle.settled()) {
           settledRef.current = true;
           handle.stop();
+          // The settled bbox is neither centered at the origin nor 1:1 with
+          // the viewport. Bbox-fit once here, matching GraphView's first
+          // settle, unless the user already panned/zoomed/fit manually.
+          if (!interactedRef.current) fitView();
         }
         renderer.setLayout(handle.layout);
         renderer.setCamera(cameraRef.current);
