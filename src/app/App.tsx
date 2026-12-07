@@ -62,7 +62,6 @@ import { registerTableCommands } from "@features/editor/tableCommands";
 import { registerAttachCommand } from "@features/editor/attachCommand";
 import { togglePropertiesFold } from "@features/editor/foldProperties";
 import { registerBlockRefCommands } from "@features/editor/blockRefCommands";
-import { registerComposerCommands } from "@features/editor/noteComposerCommands";
 import { registerEditorMotionCommands } from "@features/editor/editorMotionCommands";
 import { registerEditorEditCommands } from "@features/editor/editorEditCommands";
 import { registerSearchCommands } from "@features/editor/searchCommands";
@@ -1133,10 +1132,12 @@ export function App() {
     // R33 markdown formatting commands (bold/italic/link + toggle heading/quote/
     // code/callout/list). getView resolves the ACTIVE-FILE view only (R23 DS-1):
     // a format command never mutates a background/non-active file.
+    // Issue #70: note-composer commands are owned by the note-composer plugin
+    // (registered at boot by PluginManager), NOT by this effect — registering
+    // both would replace/duplicate the same ids.
     disposers.push(
       ...registerFormatCommands(app, () => getActiveFileEditorView(app)?.view ?? null),
       ...registerBlockRefCommands(app, () => getActiveFileEditorView(app)?.view ?? null),
-      ...registerComposerCommands(app, () => getActiveFileEditorView(app)?.view ?? null),
       ...registerEditorMotionCommands(app, () => getActiveFileEditorView(app)?.view ?? null),
       ...registerEditorEditCommands(app, () => getActiveFileEditorView(app)?.view ?? null),
       // R201: follow-link (⌥Enter) / open-link-in-new-leaf (⌘Enter) — need the path too

@@ -33,6 +33,7 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     nameKey: "settings.section.noteComposer",
     descKey: "settings.corePlugin.noteComposerDesc",
     defaultEnabled: true,
+    pluginId: "note-composer",
     settingsSection: "note-composer",
   },
   {

@@ -23,6 +23,14 @@ import { headingSectionAt } from "@core/moveHeading";
 import { basename, parentPath, stripExtension } from "@core/vault";
 
 /**
+ * Only the app slices the composer commands need. Keeping this structural
+ * subset lets the same registrar be called from App.tsx (a full GeodeApp) and
+ * from the note-composer plugin's onload (a PluginManager AppHandle), without
+ * either side casting through the whole app shape. Issue #70.
+ */
+export type ComposerApp = Pick<GeodeApp, "vault" | "workspace" | "commands">;
+
+/**
  * Move the doc range [from, to) into a new note (named from its first line) and splice a
  * wikilink in its place. Shared by editor:extract-selection (range = selection) and
  * editor:move-heading (range = the section under the cursor). DATA SAFETY: create-before-
@@ -31,7 +39,7 @@ import { basename, parentPath, stripExtension } from "@core/vault";
  * a concurrent edit could shift the captured offsets; re-verify the span still holds the
  * captured text before splicing, else keep the new note and skip the edit.
  */
-async function extractRange(app: GeodeApp, view: EditorView, from: number, to: number): Promise<void> {
+async function extractRange(app: ComposerApp, view: EditorView, from: number, to: number): Promise<void> {
   const activePath = app.workspace.getActiveFile();
   if (!activePath) return;
   const content = view.state.doc.sliceString(from, to);
@@ -81,7 +89,7 @@ async function extractRange(app: GeodeApp, view: EditorView, from: number, to: n
   view.focus();
 }
 
-async function extractSelection(app: GeodeApp, view: EditorView): Promise<void> {
+async function extractSelection(app: ComposerApp, view: EditorView): Promise<void> {
   const main = view.state.selection.main;
   if (main.empty) return;
   await extractRange(app, view, main.from, main.to);
@@ -89,7 +97,7 @@ async function extractSelection(app: GeodeApp, view: EditorView): Promise<void> 
 
 /** R216: move the section under the cursor (heading line + body, through the next
  *  same-or-higher heading) into a new note named from the heading. */
-async function moveHeading(app: GeodeApp, view: EditorView): Promise<void> {
+async function moveHeading(app: ComposerApp, view: EditorView): Promise<void> {
   const section = headingSectionAt(view.state.doc.toString(), view.state.selection.main.head);
   if (!section) return; // cursor not inside any heading section
   await extractRange(app, view, section.from, section.to);
@@ -101,7 +109,7 @@ async function moveHeading(app: GeodeApp, view: EditorView): Promise<void> {
  * unavailable when there's no view or the selection is empty. Returns disposers.
  */
 export function registerComposerCommands(
-  app: GeodeApp,
+  app: ComposerApp,
   getView: () => EditorView | null,
 ): Array<() => void> {
   return [
