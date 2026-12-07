@@ -143,7 +143,9 @@ import {
   type PluginSettingsSection,
   type PluginSource,
 } from "@core/plugins";
+import { pluginWarningsMuted, setPluginWarningsMuted } from "@core/pluginWarnings";
 import { useStore } from "@core/store";
+import { CORE_PLUGIN_ROWS, corePluginRowForBuiltin } from "./corePluginRows";
 import { testProvider } from "@core/llm/client";
 import { listSecretNames, secretDelete, secretExists, secretSet } from "@core/llm/secrets";
 import {
@@ -262,8 +264,19 @@ export function SettingsModal() {
   const [section, setSection] = useState<string>(
     pendingAutoCheck ? "about" : (peekSettingsSection() ?? "appearance"),
   );
+  const [pluginResetNotice, setPluginResetNotice] = useState<string | null>(null);
   const close = () => app.workspace.closeModal();
   const panelRef = useRef<HTMLDivElement>(null);
+
+  const resetBuiltins = async () => {
+    const ok = await confirmAction(
+      t("settings.pluginResetConfirm"),
+      t("settings.pluginResetConfirmTitle"),
+    );
+    if (!ok) return;
+    const restored = await app.plugins.resetToDefaults();
+    setPluginResetNotice(t("settings.pluginResetDone", { n: restored }));
+  };
 
   // Consume the deep-link request so a later open starts on the default section.
   useEffect(() => {
@@ -357,6 +370,12 @@ export function SettingsModal() {
         </nav>
 
         <div className="settings-content" data-testid={`settings-section-${section}`}>
+          <PluginIssueBanner onReset={() => void resetBuiltins()} />
+          {pluginResetNotice !== null && (
+            <div className="settings-plugin-reset-notice" data-testid="settings-plugin-reset-notice">
+              {pluginResetNotice}
+            </div>
+          )}
           {section === "about" && <AboutSection />}
           {section === "editor" && <EditorSection />}
           {section === "files-and-links" && <FilesAndLinksSection />}
@@ -365,7 +384,9 @@ export function SettingsModal() {
           {section === "hotkeys" && <HotkeysSection />}
           {section === "keychain" && <KeychainSection />}
           {section === "ai" && <AiSection />}
-          {section === "core-plugins" && <CorePluginsSection setSection={setSection} />}
+          {section === "core-plugins" && (
+            <CorePluginsSection setSection={setSection} onReset={() => void resetBuiltins()} />
+          )}
           {section === "plugins" && <PluginsSection />}
           {section === "command-palette" && <CommandPaletteSection />}
           {section === "quick-switcher" && <QuickSwitcherSection />}
@@ -2330,161 +2351,55 @@ function ProviderEditor({ provider }: { provider: LlmProvider }) {
   );
 }
 
-/* ---------------- Core plugins ---------------- */
+/* ---------------- Plugin failure banner (issue #71/#72) ---------------- */
 
-type CorePluginRowDef = {
-  id: string;
-  nameKey: I18nKey;
-  descKey: I18nKey;
-  defaultEnabled: boolean;
-  pluginId?: string;
-  settingsSection?: SectionId;
-};
-
-const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
-  {
-    id: "canvas",
-    nameKey: "settings.corePlugin.canvas",
-    descKey: "settings.corePlugin.canvasDesc",
-    defaultEnabled: false,
-  },
-  {
-    id: "note-composer",
-    nameKey: "settings.section.noteComposer",
-    descKey: "settings.corePlugin.noteComposerDesc",
-    defaultEnabled: true,
-    settingsSection: "note-composer",
-  },
-  {
-    id: "tags",
-    nameKey: "settings.corePlugin.tags",
-    descKey: "settings.corePlugin.tagsDesc",
-    defaultEnabled: true,
-  },
-  {
-    id: "outgoing-links",
-    nameKey: "cmdSource.outgoingLinks",
-    descKey: "settings.corePlugin.outgoingLinksDesc",
-    defaultEnabled: true,
-  },
-  {
-    id: "outline",
-    nameKey: "cmdSource.outline",
-    descKey: "settings.corePlugin.outlineDesc",
-    defaultEnabled: true,
-  },
-  {
-    id: "publish",
-    nameKey: "settings.corePlugin.publish",
-    descKey: "settings.corePlugin.publishDesc",
-    defaultEnabled: false,
-  },
-  {
-    id: "backlinks",
-    nameKey: "cmdSource.backlinks",
-    descKey: "settings.corePlugin.backlinksDesc",
-    defaultEnabled: true,
-  },
-  {
-    id: "workspaces",
-    nameKey: "settings.corePlugin.workspaces",
-    descKey: "settings.corePlugin.workspacesDesc",
-    defaultEnabled: false,
-  },
-  {
-    id: "graph",
-    nameKey: "cmdSource.graph",
-    descKey: "settings.corePlugin.graphDesc",
-    defaultEnabled: true,
-  },
-  {
-    id: "slides",
-    nameKey: "cmdSource.slides",
-    descKey: "settings.corePlugin.slidesDesc",
-    defaultEnabled: false,
-  },
-  {
-    id: "quick-switcher",
-    nameKey: "settings.section.quickSwitcher",
-    descKey: "settings.corePlugin.quickSwitcherDesc",
-    defaultEnabled: true,
-    settingsSection: "quick-switcher",
-  },
-  {
-    id: "audio-recorder",
-    nameKey: "settings.corePlugin.audioRecorder",
-    descKey: "settings.corePlugin.audioRecorderDesc",
-    defaultEnabled: false,
-  },
-  {
-    id: "random-note",
-    nameKey: "plugin.randomNote.name",
-    descKey: "plugin.randomNote.desc",
-    defaultEnabled: true,
-    pluginId: "random-note",
-  },
-  {
-    id: "command-palette",
-    nameKey: "settings.section.commandPalette",
-    descKey: "settings.corePlugin.commandPaletteDesc",
-    defaultEnabled: true,
-    settingsSection: "command-palette",
-  },
-  {
-    id: "templates",
-    nameKey: "settings.templates",
-    descKey: "settings.corePlugin.templatesDesc",
-    defaultEnabled: true,
-    settingsSection: "templates",
-  },
-  {
-    id: "daily-notes",
-    nameKey: "settings.dailyNotes",
-    descKey: "plugin.dailyNote.desc",
-    defaultEnabled: true,
-    pluginId: "daily-note",
-    settingsSection: "daily-notes",
-  },
-  {
-    id: "unique-notes",
-    nameKey: "settings.uniqueNotes",
-    descKey: "plugin.uniqueNote.desc",
-    defaultEnabled: false,
-    pluginId: "unique-note",
-    settingsSection: "unique-notes",
-  },
-  {
-    id: "word-count",
-    nameKey: "plugin.wordCount.name",
-    descKey: "plugin.wordCount.desc",
-    defaultEnabled: false,
-    pluginId: "word-count",
-  },
-  {
-    id: "file-recovery",
-    nameKey: "settings.corePlugin.fileRecovery",
-    descKey: "settings.corePlugin.fileRecoveryDesc",
-    defaultEnabled: true,
-  },
-  {
-    id: "file-explorer",
-    nameKey: "settings.corePlugin.fileExplorer",
-    descKey: "settings.corePlugin.fileExplorerDesc",
-    defaultEnabled: true,
-  },
-  {
-    id: "page-preview",
-    nameKey: "settings.pagePreviewHeading",
-    descKey: "settings.pagePreviewDesc",
-    defaultEnabled: true,
-    settingsSection: "page-preview",
-  },
-];
-
-function CorePluginsSection({ setSection }: { setSection: (section: string) => void }) {
+/**
+ * Persistent recovery entry for failed plugins. Intentionally independent of
+ * `pluginWarningsMuted`: muting the disable confirmation must never hide the
+ * failure signal or the one-click reset.
+ */
+function PluginIssueBanner({ onReset }: { onReset: () => void }) {
   const app = useApp();
   const t = useI18n();
   useStore(app.plugins.revision);
+  const issues = app.plugins.getIssues();
+  if (issues.length === 0) return null;
+
+  return (
+    <div className="settings-plugin-issue-banner" data-testid="settings-plugin-issue-banner">
+      <div className="settings-plugin-issue-info">
+        <div className="settings-plugin-issue-title" data-testid="settings-plugin-issue-count">
+          {t("settings.pluginIssueBanner", { n: issues.length })}
+        </div>
+        <div className="settings-plugin-issue-detail" data-testid="settings-plugin-issue-detail">
+          {issues.map((issue) => `${getPluginName(issue.plugin)}: ${issue.message}`).join(" · ")}
+        </div>
+      </div>
+      <button
+        className="settings-action-btn"
+        type="button"
+        data-testid="settings-plugin-issue-reset"
+        onClick={onReset}
+      >
+        {t("settings.resetCorePlugins")}
+      </button>
+    </div>
+  );
+}
+
+/* ---------------- Core plugins ---------------- */
+
+function CorePluginsSection({
+  setSection,
+  onReset,
+}: {
+  setSection: (section: string) => void;
+  onReset: () => void;
+}) {
+  const app = useApp();
+  const t = useI18n();
+  useStore(app.plugins.revision);
+  const warningsMuted = useStore(pluginWarningsMuted);
   const [query, setQuery] = useState("");
   const entries = app.plugins.list();
   const entryById = new Map(entries.map((e) => [e.plugin.id, e]));
@@ -2500,6 +2415,32 @@ function CorePluginsSection({ setSection }: { setSection: (section: string) => v
   return (
     <section>
       <h2 className="settings-heading">{t("settings.section.corePlugins")}</h2>
+      <div className="setting-item settings-plugin-warning-row">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.pluginWarnMuted")}</div>
+          <div className="setting-desc">{t("settings.pluginWarnMutedDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${warningsMuted ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={warningsMuted}
+          aria-label={t("settings.pluginWarnMuted")}
+          data-testid="settings-plugin-warnings-muted"
+          onClick={() => setPluginWarningsMuted(!warningsMuted)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+      <div className="settings-plugin-reset-row">
+        <button
+          className="settings-action-btn"
+          type="button"
+          data-testid="settings-reset-core-plugins"
+          onClick={onReset}
+        >
+          {t("settings.resetCorePlugins")}
+        </button>
+      </div>
       <div className="core-plugins-search">
         <Icon name="search" size={15} />
         <input
@@ -2561,9 +2502,28 @@ function CorePluginsSection({ setSection }: { setSection: (section: string) => v
                   disabled={!wired}
                   aria-disabled={!wired}
                   onClick={() => {
-                    if (!entry || !row.pluginId) return;
-                    if (entry.enabled) app.plugins.disable(row.pluginId);
-                    else void app.plugins.enable(row.pluginId, { userAction: true });
+                    const id = row.pluginId;
+                    if (!entry || !id) return;
+                    if (!entry.enabled) {
+                      void app.plugins.enable(id, { userAction: true });
+                      return;
+                    }
+                    // Issue #71: only compiled-in plugins get the dependency
+                    // warning. External/compat plugins keep their own UX.
+                    if (entry.source !== "builtin" || pluginWarningsMuted.get()) {
+                      app.plugins.disable(id);
+                      return;
+                    }
+                    const impactKey = corePluginRowForBuiltin(id)?.descKey;
+                    void confirmAction(
+                      t("settings.pluginDisableWarning", {
+                        name: getPluginName(entry.plugin),
+                        impact: impactKey ? t(impactKey) : t("settings.corePluginGenericImpact"),
+                      }),
+                      t("settings.pluginDisableWarningTitle"),
+                    ).then((ok) => {
+                      if (ok) app.plugins.disable(id);
+                    });
                   }}
                 >
                   <span className="settings-toggle-thumb" />
