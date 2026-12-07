@@ -173,10 +173,15 @@
   border-bottom: none;
 }
 
-/* T-058: radio rows (startup behaviour) — label text next to the control,
-   left-aligned like a browser's startup page picker instead of the usual
-   text-left / control-right split. */
-.setting-item-choice {
+/* T-058 / issue #69: radio rows (startup behaviour and heavy-load mode) — label
+   text next to the control, left-aligned like a browser's startup page picker
+   instead of the usual text-left / control-right split.
+   compat/obsidian/compat.scss defines the generic `.setting-item` with
+   `justify-content: space-between` and is loaded AFTER this file, so a
+   single-class selector loses the cascade (titles drifted right by description
+   length). Scope the override to these rows so it wins without changing the
+   global setting-item layout used everywhere else. */
+.settings-card > .setting-item.setting-item-choice {
   justify-content: flex-start;
   align-items: flex-start;
   gap: 10px;
