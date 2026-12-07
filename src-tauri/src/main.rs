@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 mod binary_export;
 mod features;
 use tauri::{Emitter, Manager};
+use ureq::RequestExt;
 
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -687,8 +688,8 @@ struct HttpResponse {
 
 /// CORS-free HTTP for the frontend, backing the compat layer's `requestUrl`.
 /// GET by default, 30s timeout, redirects followed (ureq default). HTTP error
-/// statuses (4xx/5xx) are NOT command errors — `ureq::Error::Status` maps to a
-/// normal response; only transport failures (DNS, TLS, timeout, ...) are Err.
+/// statuses (4xx/5xx) are NOT command errors — they are returned as normal
+/// response; only transport failures (DNS, TLS, timeout, ...) are Err.
 /// `(async)`: blocking ureq I/O must run off the main thread — a plain sync
 /// command executes ON the main thread in Tauri 2 and would stall the event
 /// loop (and every queued vault_* command) for up to the full 30s timeout.
@@ -709,9 +710,13 @@ fn http_request(req: HttpRequest) -> CmdResult<HttpResponse> {
         None => None,
     };
 
-    let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(30))
-        .build();
+    let agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(30)))
+        // ureq 3 turns 4xx/5xx into Error::StatusCode by default; keep the
+        // original contract where the caller receives the response instead.
+        .http_status_as_error(false)
+        .build()
+        .new_agent();
     let method = req.method.as_deref().unwrap_or("GET").to_uppercase();
     // ureq validates headers (no CR/LF) but writes the method into the request
     // line unchecked — reject anything that could smuggle CRLF
@@ -721,34 +726,57 @@ fn http_request(req: HttpRequest) -> CmdResult<HttpResponse> {
             method.escape_default()
         ));
     }
-    let mut request = agent.request(&method, &req.url);
+    let mut request_headers = ureq::http::HeaderMap::new();
     if let Some(headers) = &req.headers {
         for (name, value) in headers {
-            request = request.set(name, value);
+            let name = ureq::http::HeaderName::try_from(name.as_str())
+                .map_err(|e| format!("http_request: invalid header name: {e}"))?;
+            let value = ureq::http::HeaderValue::try_from(value.as_str())
+                .map_err(|e| format!("http_request: invalid header value: {e}"))?;
+            request_headers.insert(name, value);
         }
     }
 
-    let response = match body {
-        Some(bytes) => request.send_bytes(&bytes),
-        None => request.call(),
-    };
-    let response = match response {
-        Ok(r) => r,
-        // 4xx/5xx — a real response the caller decides what to do with
-        Err(ureq::Error::Status(_, r)) => r,
-        Err(e) => return Err(format!("http_request: {e}")),
-    };
+    let response = match &body {
+        Some(bytes) => {
+            let mut request = ureq::http::Request::builder()
+                .method(method.as_str())
+                .uri(req.url.as_str())
+                .body(bytes.as_slice())
+                .map_err(|e| format!("http_request: invalid request: {e}"))?;
+            *request.headers_mut() = request_headers;
+            request.with_agent(&agent).run()
+        }
+        None => {
+            let mut request = ureq::http::Request::builder()
+                .method(method.as_str())
+                .uri(req.url.as_str())
+                .body(())
+                .map_err(|e| format!("http_request: invalid request: {e}"))?;
+            *request.headers_mut() = request_headers;
+            request.with_agent(&agent).run()
+        }
+    }
+    .map_err(|e| format!("http_request: {e}"))?;
 
-    let status = response.status();
+    // 4xx/5xx are a real response the caller decides what to do with.
+    let status = response.status().as_u16();
     let mut headers = HashMap::new();
-    for name in response.headers_names() {
+    let response_headers = response.headers();
+    for name in response_headers.keys() {
         // duplicate response headers (e.g. Set-Cookie) join with ", "
-        let joined = response.all(&name).join(", ");
-        headers.insert(name, joined);
+        let joined = response_headers
+            .get_all(name)
+            .iter()
+            .map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned())
+            .collect::<Vec<_>>()
+            .join(", ");
+        headers.insert(name.as_str().to_owned(), joined);
     }
 
     let mut bytes: Vec<u8> = Vec::new();
     response
+        .into_body()
         .into_reader()
         .take(HTTP_BODY_LIMIT + 1)
         .read_to_end(&mut bytes)
@@ -1121,27 +1149,41 @@ fn run_llm_stream(
 ) -> CmdResult<()> {
     // Rolling timeouts, not a total cap: a healthy stream may run for minutes,
     // but must never hang forever on a dead connection.
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(20))
-        .timeout_read(Duration::from_secs(180))
-        .timeout_write(Duration::from_secs(30))
-        .build();
-    let mut request = agent.post(&req.url);
+    let agent = ureq::Agent::config_builder()
+        .timeout_connect(Some(Duration::from_secs(20)))
+        .timeout_recv_response(Some(Duration::from_secs(180)))
+        .timeout_recv_body(Some(Duration::from_secs(180)))
+        .timeout_send_request(Some(Duration::from_secs(30)))
+        .timeout_send_body(Some(Duration::from_secs(30)))
+        // Keep 4xx/5xx as responses so the provider's error body is readable.
+        .http_status_as_error(false)
+        .build()
+        .new_agent();
+    let mut request = ureq::http::Request::builder()
+        .method("POST")
+        .uri(req.url.as_str())
+        .body(req.body_text.as_str())
+        .map_err(|e| format!("llm: invalid request: {e}"))?;
     for (key, value) in &req.headers {
-        request = request.set(key, value);
+        let name = ureq::http::HeaderName::try_from(key.as_str())
+            .map_err(|e| format!("llm: invalid header name: {e}"))?;
+        let value = ureq::http::HeaderValue::try_from(value.as_str())
+            .map_err(|e| format!("llm: invalid header value: {e}"))?;
+        request.headers_mut().insert(name, value);
     }
-    let response = match request.send_string(&req.body_text) {
-        Ok(response) => response,
-        Err(ureq::Error::Status(code, response)) => {
-            // Surface the provider's JSON error text: "401 invalid api key" is
-            // what the user needs to see, not a bare status code.
-            let body = response.into_string().unwrap_or_default();
-            let body: String = body.chars().take(800).collect();
-            return Err(format!("HTTP {code}: {body}"));
-        }
-        Err(e) => return Err(format!("transport: {e}")),
-    };
-    let mut reader = BufReader::new(response.into_reader());
+    let mut response = request
+        .with_agent(&agent)
+        .run()
+        .map_err(|e| format!("transport: {e}"))?;
+    let code = response.status().as_u16();
+    if (400..600).contains(&code) {
+        // Surface the provider's JSON error text: "401 invalid api key" is
+        // what the user needs to see, not a bare status code.
+        let body = response.body_mut().read_to_string().unwrap_or_default();
+        let body: String = body.chars().take(800).collect();
+        return Err(format!("HTTP {code}: {body}"));
+    }
+    let mut reader = BufReader::new(response.into_body().into_reader());
     let mut line = String::new();
     let mut total = 0usize;
     loop {
