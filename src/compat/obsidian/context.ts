@@ -27,6 +27,7 @@
 import type { AppHandle, PluginManager } from "@core/plugins";
 import type { Vault as GeodeVault } from "@core/vault";
 import { registerEditorExtension as registerCoreEditorExtension } from "@core/editorExtensions";
+import { isIndexable } from "@core/parsers/indexable";
 import { editorContextMenuExtension } from "./editorMenu";
 import { editorFieldsExtension } from "./editorFields";
 import { FileRegistry } from "./files";
@@ -47,7 +48,13 @@ export interface CompatContext {
   dispose(): void;
 }
 
-const isMarkdown = (path: string): boolean => path.toLowerCase().endsWith(".md");
+/**
+ * Issue #74 / format contract §8: `.adoc` (and `.txt`) edits must reach plugin
+ * metadata listeners too. Core MetadataIndex already reindexes all indexable
+ * files on file:created/file:modified; the compat bridge used to forward only
+ * `.md`, leaving plugin caches stale for AsciiDoc notes.
+ */
+const isMetadataEventPath = (path: string): boolean => isIndexable(path);
 
 export function createCompatContext(
   handle: Omit<AppHandle, "ui">,
@@ -79,7 +86,7 @@ export function createCompatContext(
   disposers.push(
     ev.on("file:created", ({ path }) => {
       registry.handleCreated(path);
-      if (isMarkdown(path)) {
+      if (isMetadataEventPath(path)) {
         pendingChanged.add(path);
         // a new basename can resolve other files' unresolved links
         metadataCache._invalidateLinkTables();
@@ -107,7 +114,7 @@ export function createCompatContext(
   disposers.push(
     ev.on("file:modified", ({ path }) => {
       registry.handleModified(path);
-      if (isMarkdown(path)) {
+      if (isMetadataEventPath(path)) {
         pendingChanged.add(path);
         metadataCache._markLinkSourceDirty(path);
       }

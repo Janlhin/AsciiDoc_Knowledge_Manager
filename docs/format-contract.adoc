@@ -11,7 +11,7 @@
 
 == 0. 效力与现状（先读这一节）
 
-* 本契约定义后，*社区插件仍不得写入 vault*；只允许只读加载用于验证。写入准入由 #74 适配层实现后才生效，见 <<write-gate>>。
+* 本契约定义后，*社区插件仍不得写入 vault*；只允许只读加载用于验证。写入准入由 #74 在 compat shim 实现后才生效，见 <<write-gate>>（该闸门是 API 级契约，不是安全沙箱：插件是未沙箱化的本地代码，仍能绕过 shim 直接调用底层 API）。
 * 当前代码*没有*写入格式闸门：`src/compat/obsidian/vault.ts:262-304` 的 `read` / `modify` / `create` / `process` 直接把插件传入的字符串交给 `src/core/vault.ts:447-465`，后者只做路径安全校验（`assertSafeRelPath`），不校验内容格式。
 * 当前兼容层已能加载插件却不认 AsciiDoc 语义：`src/compat/obsidian/loader.ts:3-11` 从 `<vault>/.obsidian/plugins/` 加载，`docs/obsidian-clone-report.adoc:225-235` 记录 10,397 行兼容层、双轨体系与「In progress」状态。因此「能加载」不等于「能安全读写」。
 
@@ -189,7 +189,8 @@ Obsidian 插件按下列假定的集合编写。兼容层目前「部分照做�
 . *契约定义不等于放行写入*：在 #74 交付写入闸门之前，社区插件只允许只读加载用于验证；不得启用会写 vault 的社区插件。
 . 不得把 `.adoc` 伪装成 `.md`（扩展名、路径、链接文本均不伪装）。
 . 不得用 Markdown 解析器/transform 改写 `.adoc`，不得跨格式 rename 而不走显式转换。
-. 不得让插件在链接未解析时自动创建 `.md`。
+. 不得让插件在链接未解析时自动创建 `.md`（含 `workspace.openLinkText` 的兜底创建）。
+. 插件不得删除 `.adoc` 源文件（它可能是其它文件的 include/xref 目标）；删除走宿主文件管理器。
 . 不得把未定义属性、条件包含、include 越界产生的「未解析」当作「断链」处理。
 . 不得绕过 `assertSafeRelPath` 或 `.obsidian/` 的 config IO 边界。
 
@@ -204,9 +205,9 @@ Obsidian 插件按下列假定的集合编写。兼容层目前「部分照做�
 [[events]]
 == 8. 未决问题（留给 #74 或后续 ADR）
 
-. *事件补偿*：`.adoc` 变更是否补发 `metadataCache.changed` / `resolve`？补发更符合插件预期，但会改变当前「只有 md 触发」的冻结行为；不补发则必须提供替代 API 并在文档中告知插件作者。
+. *事件补偿（#74 已定）*：补发。`src/compat/obsidian/context.ts` 现在对所有 `isIndexable(path)`（`.md` / `.adoc` / `.txt`）的 create/modify 都进 `pendingChanged`，在既有 `metadata:updated` 里每文件触发一次 `changed` + `resolve`；不新增额外的 `resolved` 触发（loader 启动时已有一次），避免逐 revision 重复广播。
 . *只读投影 API*：是否需要 `adoc → markdown` 的有损视图？若做，锚点（`<<id>>` ↔ `#heading`）、属性别名与 include 的映射规则需单独定义；本契约只规定「不隐式投影」。
 . *条件包含求值*：索引阶段是否求值 `ifdef::`？当前明确不求值，三态中的相关「未解析」只能按保守规则归类；求值会改变索引结果，需新 ADR。
 . *Antora 资源 ID*：`component:module:page.adoc` 与 `partial$` 在插件 linktext 中没有对应物，需要决定是否暴露宿主特有 API。
-. *写入闸门落点*：放在 compat shim（插件可见层）还是 core `Vault`（所有写入者）？前者不限制宿主功能，后者更彻底但影响面大。
+. *写入闸门落点（#74 已定）*：放在 compat shim（`src/compat/obsidian/write-gate.ts` + `vault.ts`），不进 core `Vault`，宿主功能不受影响。残留风险：插件是未沙箱化的本地 JS，可经 `app.vault._geode` 或 Tauri IPC 绕过；本闸门只保证通过 Obsidian 兼容 API 的写入符合契约，不是安全边界。
 . *验收插件选择*：选哪个真实 Obsidian 插件做混合 vault 读写验证（需覆盖 `getMarkdownFiles()` / `modify` / 链接解析三条路径）。
