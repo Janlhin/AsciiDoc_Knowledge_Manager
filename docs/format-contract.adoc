@@ -1,0 +1,212 @@
+= ADKM 格式契约：AsciiDoc-first 与 Obsidian 插件共处
+:revnumber: 1.0.0
+:revdate: 2026-12-08
+:status: accepted
+:toc:
+:toclevels: 3
+
+本文是 xref:PROJECT-GOALS.adoc[项目目标]中「阶段 1：格式契约」的交付物，也是 #74 插件适配层的实现依据。它只规定*格式边界与读写准入*，不改产品代码；不解决插件安全沙箱、主题桥接或 UI 统一。
+
+契约的目的不是让 Obsidian 插件「以为自己在 Obsidian 里」，而是让它们在混合格式库里*看见真实的文件、写出不会损坏文件的内容*。做不到的事必须显式失败，不能静默猜测。
+
+== 0. 效力与现状（先读这一节）
+
+* 本契约定义后，*社区插件仍不得写入 vault*；只允许只读加载用于验证。写入准入由 #74 适配层实现后才生效，见 <<write-gate>>。
+* 当前代码*没有*写入格式闸门：`src/compat/obsidian/vault.ts:262-304` 的 `read` / `modify` / `create` / `process` 直接把插件传入的字符串交给 `src/core/vault.ts:447-465`，后者只做路径安全校验（`assertSafeRelPath`），不校验内容格式。
+* 当前兼容层已能加载插件却不认 AsciiDoc 语义：`src/compat/obsidian/loader.ts:3-11` 从 `<vault>/.obsidian/plugins/` 加载，`docs/obsidian-clone-report.adoc:225-235` 记录 10,397 行兼容层、双轨体系与「In progress」状态。因此「能加载」不等于「能安全读写」。
+
+== 1. 证据基线：双方真实契约
+
+以下每条都是代码或文档事实，不是设计愿景。
+
+[cols="2,5,5"]
+|===
+|议题 |ADKM 实际行为 |证据
+
+|可索引格式
+|`.md` / `.adoc` / `.txt` 同库同索引；`stripDocExtension` 对三者去后缀，解析优先级 `.md` → `.adoc` → `.txt`
+|`src/core/parsers/indexable.ts:8-31`
+
+|统一抽象
+|`parseDocument` 按扩展名分派，产出同一种 `NoteMetadata`；图谱/反链/搜索/兼容层只看这个抽象
+|`src/core/metadata.ts:224-237`、`docs/obsidian-clone-report.adoc:235`
+
+|AsciiDoc 引用语法
+|识别 `\xref:`、`\<<>>`、`link:`、`include::`；属性别名只取文档头连续 `:name: value` 并递归替换；条件包含不求值
+|`src/core/parsers/asciidoc.ts:10-11,59-91,150-219`、xref:../README.adoc[README]「现在能用的」
+
+|引用三态
+|有效 / 断链 / *未解析*（属性未定义、动态目标、include 越界）；锚点存在性与条件求值仍缺
+|`src/core/referenceStatus.ts:11-20,65-99`、`src/core/referenceReport.ts:140-157`、xref:../README.adoc[README]「还不能用的」
+
+|AsciiDoc 路径语义
+|`\xref:` 先相对当前文件再回退库根；`include::` 严格相对当前文件（`/` 为库根），无 basename 猜测
+|`src/core/docsAsCode.ts:8-17,185-252`
+
+|插件可见文件
+|`TFile.extension` 来自真实路径；兼容层读写的就是这些原始字节，没有格式投影
+|`src/compat/obsidian/files.ts:153-166`、`src/compat/obsidian/vault.ts:262-304`
+
+|短路径解析
+|`getFirstLinkpathDest` 直接委托核心 `resolveLink`：显式后缀优先；无后缀先试 `.md`，再按来源格式偏好消除同名歧义
+|`src/compat/obsidian/metadata.ts:544-550`、`src/core/metadata.ts:755-801`
+
+|已记录的偏差
+|`getMarkdownFiles()` 只返回 `extension === "md"`；`fileToLinktext` 只省略 `.md`；`metadataCache` 的 changed/resolve 只对 `.md` 触发；`openLinkText` 找不到目标时会创建 `.md`
+|`src/compat/obsidian/vault.ts:232-234`、`src/compat/obsidian/metadata.ts:552-560`、`src/compat/obsidian/context.ts:50,80-115`、`src/compat/obsidian/workspace.ts:560-581`
+|===
+
+== 2. 插件视角的隐含契约表
+
+Obsidian 插件按下列假定的集合编写。兼容层目前「部分照做、部分做不到」，这张表是 #74 必须显式处理的清单。
+
+[cols="3,4,4,3"]
+|===
+|插件假定 |典型调用/行为 |ADKM 实际 |裁决
+
+|笔记就是 `.md`
+|`vault.getMarkdownFiles()` 遍历全部笔记；`\[[Note]]` / `Note.md` 当作笔记路径
+|`.adoc` 与 `.md` 同索引，但 `getMarkdownFiles()` 看不到 `.adoc`
+|*不兼容*；`adoc` 通过 `getFiles()` 可见，不得伪装成 `.md`（见 <<read-adoc>>）
+
+|路径是 vault 相对 POSIX 路径，配置在 `<vault>/.obsidian/`
+|`vault.adapter.read("folder/Note.md")`；`configDir`
+|路径规则一致（`/` 分隔、禁止绝对/`..`/控制字符），`configDir = ".obsidian"`
+|*兼容*；不定义 `vault/` 前缀剥离映射——若库里真有名为 `vault` 的文件夹，它就是普通文件夹
+
+|\[[wikilink]] 与短路径后缀链接
+|`getFirstLinkpathDest("Note", sourcePath)`、`\[[Note#Heading\|Alias]]`
+|核心解析器可解析到 `.adoc`；但 `fileToLinktext` 对 `.adoc` 不省略后缀，`openLinkText` 兜底创建 `.md`
+|*需适配*；见 <<short-links>>
+
+|Frontmatter 是文件头 YAML
+|`metadataCache.getFileCache(file).frontmatter`、`getFrontMatterInfo(content)`
+|只有 Markdown 解析 frontmatter；AsciiDoc 文档头是 `:name: value` 属性行
+|*不兼容*；`.adoc` 的 frontmatter 为 null，属性不是 frontmatter（见 <<frontmatter>>）
+
+|插件渲染器只说 Markdown
+|`MarkdownRenderer.render(app, content, el, path, component)`、`registerMarkdownPostProcessor`
+|渲染走 markdown-it（`src/compat/obsidian/util.ts:503-532`），没有 AsciiDoc 渲染分支
+|*不兼容*；不得把 `.adoc` 原文交给 Markdown 渲染后当作正确预览
+
+|附件按路径读写二进制
+|`vault.adapter.readBinary("assets/a.png")`、`resolveAttachment`
+|二进制桥接可用；非文档扩展名由 `resolveAttachment` 按路径/basename 解析
+|*兼容*；附件路径不做格式转换
+
+|`modify` 写回的是同一份文本
+|`vault.process(file, transform)`、`adapter.write`
+|写回的是原始字节，核心不重写引用、不重算属性、不做格式转换
+|*高风险*；Markdown 语义的 transform 会把 `.adoc` 写坏（见 <<write-gate>>）
+
+|文件变更会触发元数据事件
+|`metadataCache.on("changed" / "resolve")` 建索引
+|只有 `.md` 变更进 `pendingChanged`；`.adoc` 变更不触发
+|*需适配*；依赖该事件的插件对 `.adoc` 会读到陈旧缓存（见 <<events>>）
+|===
+
+[[adkm-contract]]
+== 3. ADKM 的真实契约（规范性）
+
+. *文件身份*：库内路径就是插件看到的路径，扩展名原样暴露。`.adoc` 是 AsciiDoc 源文件，`.md` 是 Markdown 源文件，`.txt` 是无结构文本；三者共用索引，但*不是同一种语法*。
+. *链接语义*：`.adoc` 内的 `\xref:` / `\<<>>` / `link:` / `include::` 由 AsciiDoc 解析器解释，文档头属性别名参与求值；`.md` 内的 `\[[wikilink]]` / `[text](href)` 由 Markdown 解析器解释。`src/core/metadata.ts:224-237` 统一的是*元数据结构*，不是*语法*。
+. *路径语义*：`\xref:` 相对当前文件优先、库根兜底；`include::` 严格相对当前文件；Antora 资源 ID 需要索引才能判定；越界 include 判为「未解析」而不是「断链」。
+. *状态语义*：三态不可混同：`resolved` = 目标在索引内；`broken` = 路径解析完成但文件不存在；`unresolved` = 语法层无法判定（未定义属性、动态目标、include 越界）。插件不得把 `unresolved` 当成 `broken` 并自动建文件。
+. *写入语义*：核心对插件写入只做路径安全校验，不做格式校验；因此「插件写出的内容是否仍是合法 AsciiDoc/Markdown」必须由适配层在写前判定，判不了就拒绝。
+
+[[read-adoc]]
+== 4. 映射策略
+
+[cols="2,5,5"]
+|===
+|策略 |规则 |理由/实现依据
+
+|唯一路径空间
+|插件路径 == vault 相对路径（`/` 分隔）。不做 `vault/` 前缀剥离——该前缀若出现就是一个真实文件夹；绝对/`..`/控制字符路径按现有规则拒绝
+|`src/core/vault.ts:111-133` 的 `assertSafeRelPath`
+
+|读取 `.adoc`
+|*v1 不把 `.adoc` 投影成 `.md`*。`getMarkdownFiles()` 保持只返回 `.md`；`.adoc` 通过 `getFiles()` 以 `extension === "adoc"` 暴露，内容原样返回。需要 Markdown 视图的插件必须显式调用 #74 提供的只读投影 API（若届时实现），投影结果必须标注「有损、只读、非源文件」
+|`src/compat/obsidian/vault.ts:232-242,262-268`；Markdown 投影会丢失 xref/include/属性语义，`src/compat/obsidian/util.ts:503-532`
+
+|渲染 `.adoc`
+|`MarkdownRenderer.render` 对 `.adoc` 内容只输出「原文未按 AsciiDoc 渲染」的降级视图或拒绝；不得把 `\xref:` / `include::` 当作 Markdown 链接/图片处理。插件自定义视图若要渲染 AsciiDoc，必须走宿主预览通道
+|兼容层只有 markdown-it 渲染分支；README「现在能用的」第 34 行说明宿主有 Asciidoctor.js 阅读视图
+
+[[short-links]]
+|短路径链接解析
+|插件调用 `getFirstLinkpathDest("Note", src)` 时沿用核心 `resolveLink`：显式 `.adoc` 后缀优先；无后缀先试 `.md` 再 `.adoc`；同名时优先来源文件同格式。`.adoc` 文中的 `\xref:` 走 `resolveXref`（相对→库根），`include::` 走 `resolveInclude`（严格相对，无 basename 猜测）
+|`src/core/metadata.ts:755-801`、`src/core/docsAsCode.ts:185-252`
+
+|链接生成
+|指向 `.adoc` 的链接必须带完整 `.adoc` 后缀；只有 `.md` 可省略后缀。`fileToLinktext` 的 `.md` 专用省略规则对 `.adoc` 不得推广
+|`src/compat/obsidian/metadata.ts:552-560`
+
+|自动转换
+|插件*不得*因链接未解析就自动创建 `.md`（`openLinkText` 现有兜底属于待修缺口）；格式转换只能由用户显式发起的迁移流程完成。插件创建笔记时使用的扩展名必须与其声明的目标格式一致，且创建后内容必须以该格式书写
+|`src/compat/obsidian/workspace.ts:560-581` 目前会创建 `<bareLink>.md`
+
+[[write-gate]]
+|写入准入
+|默认拒绝插件写入任何 vault 笔记，直到 #74 实现闸门。闸门规则：目标 `.md` 且内容为 Markdown（不含 AsciiDoc-only 构造）→ 允许；目标 `.adoc` 且内容保留 AsciiDoc 构造语义 → 允许；`.txt` 允许；跨格式 rename / 用 Markdown transform 改写 `.adoc` / 写回包含被替换掉的 `{attr}` 或 `include::` 指令 → 拒绝并给出具体原因。`.obsidian/` 写入仍只走 config IO
+|`src/core/vault.ts:447-465`（现仅路径校验）、`docs/PROJECT-GOALS.adoc`「明确不做的事」
+
+|事件补偿
+|插件依赖的 metadata 事件需覆盖 `.adoc`：要么由 #74 在 `.adoc` 的 create/modify 上发出 `changed`/`resolve`，要么明确声明「不支持」并让插件改用 core 索引 API；不得静默无事件
+|`src/compat/obsidian/context.ts:50,80-115`
+|===
+
+[[frontmatter]]
+== 5. 降级规则（插件不认的格式）
+
+[cols="2,5,5"]
+|===
+|构造 |插件视角（降级后） |禁止行为
+
+|属性别名
+|`.adoc` 文档头 `:spec: foo.adoc` 对 `metadataCache.getFileCache(file).frontmatter` 是*不可见*的（frontmatter 为 null）；原文中 `\xref:{spec}[]` 保持占位符形态。核心索引会替换别名并解析，未定义的 `{attr}` 归入「未解析」
+|不得把 `{spec}` 当成模板变量求值后写回，也不得把未替换的占位符当成字面链接或自动建同名文件。依据：`src/core/parsers/asciidoc.ts:59-91`、`src/core/referenceStatus.ts:29-35`
+
+|条件包含
+|`ifdef::` / `ifndef::` 等条件块按文本原样索引，插件看到的是源码行，不是「条件成立后的内容」；核心声明索引结果不等同渲染结果
+|不得删除/展开条件块，不得把条件块内引用当成最终文档结构。依据：`src/core/parsers/asciidoc.ts:10-11`、xref:../README.adoc[README]「还不能用的」
+
+|`include::` 组装
+|插件读到的始终是包含指令所在的源文件；核心只记录 include 边、校验目标与环，不把被包含文本内联进 `NoteMetadata`。图谱/文档体检能看到组装关系，插件 API 看不到
+|不得把 `include::path[]` 改写成 Markdown 链接或附件引用，不得把被包含文件当成独立笔记「修复」路径。依据：`src/core/docsAsCode.ts:225-252,267-294`、`src/core/parsers/asciidoc.ts:206-219`
+
+|三态引用
+|插件的 `resolvedLinks` / `unresolvedLinks` 只覆盖核心解析出的链接；「未解析」由宿主「引用校验」面板呈现，Obsidian API 无对应字段
+|不得把未解析条目折叠成断链、不得批量「修复」未解析引用。依据：`src/core/referenceStatus.ts:65-99`、`src/core/referenceReport.ts:140-157`
+
+|Frontmatter（`.md`）
+|Markdown 的 YAML frontmatter 继续按 Obsidian 形状暴露（typed 值、tags/aliases 辅助函数）
+|不得把 AsciiDoc 属性行伪装成 frontmatter 写回。依据：`src/core/metadata.ts:87-134`、`src/compat/obsidian/metadata.ts:682-688`
+|===
+
+== 6. 明确禁止
+
+. *契约定义不等于放行写入*：在 #74 交付写入闸门之前，社区插件只允许只读加载用于验证；不得启用会写 vault 的社区插件。
+. 不得把 `.adoc` 伪装成 `.md`（扩展名、路径、链接文本均不伪装）。
+. 不得用 Markdown 解析器/transform 改写 `.adoc`，不得跨格式 rename 而不走显式转换。
+. 不得让插件在链接未解析时自动创建 `.md`。
+. 不得把未定义属性、条件包含、include 越界产生的「未解析」当作「断链」处理。
+. 不得绕过 `assertSafeRelPath` 或 `.obsidian/` 的 config IO 边界。
+
+== 7. 验收标准
+
+. 本文落地，xref:PROJECT-GOALS.adoc[项目目标] 实施顺序表将 #73 标为「契约已定义」。xref:../README.adoc[README] 与 xref:../MANIFEST.adoc[MANIFEST] 的目标定位引用本文为 issue #73 的验收项，当前 PR 只交付契约与状态行，该引用另行处理。
+. #74 适配层按 <<write-gate>> 实现写入准入，并按 <<short-links>> 修正链接生成与自动建文件兜底；`getMarkdownFiles()` 与事件补偿按 <<adkm-contract>>、<<events>> 有明确行为。
+. 至少一个真实 Obsidian 插件在含 `.adoc` 的混合 vault 上完成读/写验证，不损坏 `.adoc` 内容、不产生幽灵 `.md`、不把未解析引用写成断链。
+. `npx tsx scripts/verify-doc-links.ts` 无死链；`npm run verify` 全绿。
+. 拒绝路径必须可被用户观察到（loader 报告或可见错误），不允许静默跳过写入。
+
+[[events]]
+== 8. 未决问题（留给 #74 或后续 ADR）
+
+. *事件补偿*：`.adoc` 变更是否补发 `metadataCache.changed` / `resolve`？补发更符合插件预期，但会改变当前「只有 md 触发」的冻结行为；不补发则必须提供替代 API 并在文档中告知插件作者。
+. *只读投影 API*：是否需要 `adoc → markdown` 的有损视图？若做，锚点（`<<id>>` ↔ `#heading`）、属性别名与 include 的映射规则需单独定义；本契约只规定「不隐式投影」。
+. *条件包含求值*：索引阶段是否求值 `ifdef::`？当前明确不求值，三态中的相关「未解析」只能按保守规则归类；求值会改变索引结果，需新 ADR。
+. *Antora 资源 ID*：`component:module:page.adoc` 与 `partial$` 在插件 linktext 中没有对应物，需要决定是否暴露宿主特有 API。
+. *写入闸门落点*：放在 compat shim（插件可见层）还是 core `Vault`（所有写入者）？前者不限制宿主功能，后者更彻底但影响面大。
+. *验收插件选择*：选哪个真实 Obsidian 插件做混合 vault 读写验证（需覆盖 `getMarkdownFiles()` / `modify` / 链接解析三条路径）。
