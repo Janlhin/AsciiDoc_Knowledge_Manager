@@ -28,10 +28,7 @@ fn is_absolute_any_platform(rel: &str) -> bool {
     let b = rel.as_bytes();
     // Windows drive letter: "C:/...", "C:\\...", "C:////..." — the separator
     // count is irrelevant for a drive-qualified path.
-    if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
-        return true;
-    }
-    false
+    b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':'
 }
 
 /// Lexical part of the vault gate: reject absolute paths, prefixes, root
