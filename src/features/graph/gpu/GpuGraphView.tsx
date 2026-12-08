@@ -441,7 +441,9 @@ export function GpuGraphView() {
       count,
       targets,
       performance.now(),
-      { reducedMotion },
+      // Initial value only: live changes go through setReducedMotion below, so a
+      // preference switch snaps the existing controller instead of rebuilding the layout.
+      { reducedMotion: reducedMotionRef.current },
     );
     motionRef.current = motion;
 
@@ -513,7 +515,7 @@ export function GpuGraphView() {
       blockLayoutRef.current = null;
       rewindRef.current = null;
     };
-  }, [displayGraph, rebuildPick, refreshCullBounds, reducedMotion]);
+  }, [displayGraph, rebuildPick, refreshCullBounds]);
 
   /* ---------- reduced-motion live switch ---------- */
 
