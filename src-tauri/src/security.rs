@@ -14,11 +14,31 @@ pub fn strip_verbatim(s: &str) -> &str {
     s.trim_start_matches(r"\\?\")
 }
 
+/// Platform-independent absolute-path check.
+///
+/// `Path::is_absolute()` reflects only the HOST platform: on the Linux CI
+/// runner `C:/Windows` is a relative path (POSIX roots are `/`), so a gate
+/// built solely on it accepts Windows drive paths when compiled on Linux.
+/// ADKM ships for Windows, so reject both spellings explicitly and keep the
+/// gate identical on every build host.
+fn is_absolute_any_platform(rel: &str) -> bool {
+    if rel.starts_with('/') || rel.starts_with('\\') {
+        return true; // POSIX root / UNC (\\host\share)
+    }
+    let b = rel.as_bytes();
+    // Windows drive letter: "C:/...", "C:\\...", "C:////..." — the separator
+    // count is irrelevant for a drive-qualified path.
+    if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
+        return true;
+    }
+    false
+}
+
 /// Lexical part of the vault gate: reject absolute paths, prefixes, root
 /// components and `..`. Returns a relative path with only Normal/CurDir parts.
 pub fn lexical_rel(rel: &str) -> Result<PathBuf, String> {
     let path = Path::new(rel);
-    if path.as_os_str().is_empty() || path.is_absolute() {
+    if path.as_os_str().is_empty() || is_absolute_any_platform(rel) {
         return Err(format!("illegal vault-relative path: '{rel}'"));
     }
     for comp in path.components() {
@@ -223,6 +243,9 @@ mod tests {
         assert!(lexical_rel("").is_err());
         assert!(lexical_rel(".").is_err());
         assert!(lexical_rel("C:/Windows").is_err());
+        assert!(lexical_rel("C:////Windows////win.ini").is_err());
+        assert!(lexical_rel(r"\\server\share\secret.txt").is_err());
+        assert!(lexical_rel("/etc/passwd").is_err());
         assert!(lexical_rel("ok/note.md").is_ok());
     }
 
