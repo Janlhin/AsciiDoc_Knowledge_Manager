@@ -1,3 +1,4 @@
+import DOMPurify from "dompurify";
 import { workerPool } from "./workers/workerPool";
 
 /**
@@ -61,61 +62,169 @@ async function convertInPage(source: string): Promise<string> {
   }));
 }
 
-function escapeAttr(value: string): string {
+/* ------------------------------------------------------------------------- *
+ * Issue #31 — HTML sanitization / link localization
+ *
+ * `safe: "secure"` disables includes, but Asciidoctor's raw HTML passthrough
+ * still emits arbitrary markup: `pass:[<a href='javascript:alert(1)'>x</a>]`
+ * survives with a SINGLE-quoted href. The previous regex sanitizer only
+ * matched double quotes, and `localizeLinks` only matched double quotes too.
+ *
+ * We now use DOMPurify (a real allowlist HTML parser) before anything touches
+ * the DOM, then rewrite vault-local links on the sanitized DOM. The parser
+ * decodes HTML entities and normalizes single/double/unquoted attributes, so
+ * `&#x6a;avascript:`, `JaVaScRiPt:` and whitespace-prefixed variants are all
+ * handled as the same value instead of being matched by string regexes.
+ * ------------------------------------------------------------------------- */
+
+/** Tags that can execute script or navigate/replace the page. */
+const FORBIDDEN_TAGS = [
+  "script",
+  "iframe",
+  "object",
+  "embed",
+  "form",
+  "input",
+  "button",
+  "select",
+  "textarea",
+  "meta",
+  "base",
+  "link",
+  // SVG/MathML animation can rewrite an already-sanitized href after load
+  // (mutation-XSS), so drop those elements as well.
+  "animate",
+  "animateMotion",
+  "animateTransform",
+  "set",
+];
+
+/** Attributes that carry a URL and therefore need scheme filtering. */
+const URL_ATTRIBUTES = new Set([
+  "href",
+  "src",
+  "xlink:href",
+  "action",
+  "formaction",
+  "poster",
+  "background",
+  "cite",
+  "longdesc",
+]);
+
+function fromCodePointSafe(code: number): string {
+  if (!Number.isFinite(code) || code < 0 || code > 0x10ffff) return "";
+  try {
+    return String.fromCodePoint(code);
+  } catch {
+    return "";
+  }
+}
+
+/** Defense-in-depth entity decoding (DOMPurify's parser already decodes once). */
+function decodeCharacterReferences(value: string): string {
   return value
-    .replace(/&/g, "&amp;")
-    .replace(/"/g, "&quot;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
+    .replace(/&#x([0-9a-fA-F]+);?/g, (_full, hex: string) =>
+      fromCodePointSafe(Number.parseInt(hex, 16)),
+    )
+    .replace(/&#([0-9]+);?/g, (_full, dec: string) =>
+      fromCodePointSafe(Number.parseInt(dec, 10)),
+    )
+    .replace(/&(?:tab|newline|colon|sol|ast|amp);/gi, (full) => {
+      switch (full.toLowerCase()) {
+        case "&tab;":
+        case "&newline;":
+          return "\t";
+        case "&colon;":
+          return ":";
+        case "&sol;":
+          return "/";
+        case "&ast;":
+          return "*";
+        default:
+          return "&";
+      }
+    });
 }
 
 /**
- * Asciidoctor's HTML backend assumes published `.html` files, so
- * `xref:Foo.adoc[]` becomes `href="Foo.html"` and the link is dead inside the
- * vault. `outfilesuffix: ".adoc"` (set below) keeps source suffixes intact;
- * this pass then rewrites every vault-local anchor into the same
- * `a.internal-link[data-target]` shape the Markdown pipeline emits, so the
- * existing click handler in EditorPane can open it (and `#anchor` becomes
- * `data-subpath`).
+ * Return an allowlisted URL, or `null` for a dangerous scheme.
  *
- * External schemes, protocol-relative URLs and `data:`/`javascript:` links are
- * left alone (or neutralised by sanitizeHtml).
+ * Browsers strip ASCII control characters while parsing URLs, so
+ * `" \tjava\nscript:alert(1)"` is still `javascript:` to the click handler.
+ * We compact those characters before looking at the scheme.
  */
-function localizeLinks(html: string): string {
-  return html.replace(/<a\s+[^>]*?href="([^"]+)"[^>]*>/gi, (full, href: string) => {
-    // Same-document anchor (AsciiDoc :toc: / intra-page xref): keep the
-    // fragment. Rewriting it into internal-link + data-subpath made the click
-    // resolve as a note link, and Asciidoctor ids ("_xxx") are not resolvable
-    // subpaths — the click then did nothing.
-    if (href.startsWith("#")) return full;
-    // scheme or protocol-relative → external, keep as-is
-    if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(href)) return full;
+function normalizeAttributeUrl(raw: string, attrName: string): string | null {
+  const decoded = decodeCharacterReferences(raw);
+  const compact = decoded.replace(/[\u0000-\u0020\u007f]/g, "");
+  const lower = compact.toLowerCase();
+  if (lower === "" || lower === "#") return "#";
+  // Same-document anchor and protocol-relative network URL: no script scheme.
+  if (lower.startsWith("#") || lower.startsWith("//")) return compact;
+  const schemeMatch = /^([a-z][a-z0-9+.-]*):/.exec(lower);
+  // No scheme => app-relative path / vault xref, which is safe.
+  if (!schemeMatch) return compact;
+  const scheme = schemeMatch[1];
+  if (scheme === "http" || scheme === "https" || scheme === "mailto") return compact;
+  // Raster data images are inert in WebView2; SVG/HTML data URIs are not.
+  if (
+    scheme === "data" &&
+    (attrName === "src" || attrName === "poster") &&
+    /^data:image\/(?:png|gif|jpe?g|webp);base64,/i.test(compact)
+  ) {
+    return compact;
+  }
+  // javascript:, vbscript:, data:text/html, file:, about:, blob:, ...
+  return null;
+}
 
+let urlHookInstalled = false;
+
+function installUrlHook(): void {
+  if (urlHookInstalled) return;
+  DOMPurify.addHook("uponSanitizeAttribute", (_node, data) => {
+    const name = data.attrName.toLowerCase();
+    if (!URL_ATTRIBUTES.has(name)) return;
+    const normalized = normalizeAttributeUrl(data.attrValue, name);
+    // Downgrade to an inert fragment rather than leaving a clickable link.
+    data.attrValue = normalized ?? "#";
+  });
+  urlHookInstalled = true;
+}
+
+/**
+ * Sanitize Asciidoctor output with a real HTML parser, then rewrite
+ * vault-local xrefs on the resulting DOM (never on the raw string).
+ * Exported for the issue #31 regression suite.
+ */
+export function sanitizeAsciiDocHtml(html: string): string {
+  if (typeof window === "undefined" || typeof DOMParser === "undefined") {
+    throw new Error("AsciiDoc preview sanitization requires a DOM environment");
+  }
+  installUrlHook();
+  const clean = DOMPurify.sanitize(html, {
+    FORBID_TAGS: FORBIDDEN_TAGS,
+    FORBID_ATTR: ["srcdoc"],
+    ALLOW_DATA_ATTR: true,
+    ADD_ATTR: ["data-target", "data-subpath", "target", "rel"],
+  });
+  const doc = new DOMParser().parseFromString(clean, "text/html");
+  for (const anchor of Array.from(doc.body.querySelectorAll<HTMLAnchorElement>("a[href]"))) {
+    const href = anchor.getAttribute("href") ?? "";
+    // Same-document anchor (AsciiDoc :toc: / intra-page xref): keep as-is.
+    if (href.startsWith("#")) continue;
+    // External scheme or protocol-relative URL: keep as-is.
+    if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(href)) continue;
     const hash = href.indexOf("#");
     const path = hash >= 0 ? href.slice(0, hash) : href;
     const subpath = hash >= 0 ? href.slice(hash + 1) : "";
-    // decode nothing: Asciidoctor already emits the raw target for .adoc with
-    // outfilesuffix, and `resolveMarkdownLink` handles %xx when needed.
-    const attrs = [
-      'class="internal-link"',
-      `data-target="${escapeAttr(path)}"`,
-      subpath ? `data-subpath="${escapeAttr(subpath)}"` : "",
-      'href="#"',
-    ]
-      .filter(Boolean)
-      .join(" ");
-    return `<a ${attrs}>`;
-  });
-}
-
-/** Minimal hardening before the fragment is assigned to innerHTML.
- *  `safe: "secure"` already disables includes; this covers raw HTML passthrough. */
-function sanitizeHtml(html: string): string {
-  return html
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
-    .replace(/\son\w+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
-    .replace(/href\s*=\s*"javascript:[^"]*"/gi, 'href="#"')
-    .replace(/<iframe\b[^>]*>[\s\S]*?<\/iframe>/gi, "");
+    anchor.classList.add("internal-link");
+    anchor.setAttribute("data-target", path);
+    if (subpath) anchor.setAttribute("data-subpath", subpath);
+    else anchor.removeAttribute("data-subpath");
+    anchor.setAttribute("href", "#");
+  }
+  return doc.body.innerHTML;
 }
 
 export interface AsciiDocPreviewResult {
@@ -144,7 +253,7 @@ export async function renderAsciiDocPreview(
     // must still render (with the old thread profile) rather than show an error.
     raw = await convertInPage(source);
   }
-  const html = localizeLinks(sanitizeHtml(raw));
+  const html = sanitizeAsciiDocHtml(raw);
   lastSource = source;
   lastHtml = html;
   return { html, elapsedMs: performance.now() - t0 };
