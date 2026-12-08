@@ -4,7 +4,7 @@ import { CommandRegistry } from "./commands";
 import { DocumentManager } from "./documents";
 import { MetadataIndex } from "./metadata";
 import { Store } from "./store";
-import { Vault } from "./vault";
+import { isTauri, Vault } from "./vault";
 import { Workspace } from "./workspace";
 
 /**
@@ -180,10 +180,39 @@ export function getPluginDescription(p: GeodePlugin): string | undefined {
 }
 
 const ENABLED_KEY = "geode.plugins.enabled.v1";
+/** #40: per-vault, per-file trust. Values are `name@hash` strings. */
+const TRUST_KEY = "geode.plugins.trusted.v1";
+
+export interface PendingExternalPlugin {
+  name: string;
+  hash: string;
+  trusted: boolean;
+}
+
+function pluginHash(content: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < content.length; i++) {
+    h ^= content.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
+
+function readTrustMap(): Record<string, string[]> {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(TRUST_KEY) ?? "{}");
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
+    return parsed as Record<string, string[]>;
+  } catch {
+    return {};
+  }
+}
 
 export class PluginManager {
   /** plugin list + enabled flags; bump-driven */
   readonly revision = new Store(0);
+  /** #40: external scripts discovered in the vault but NOT yet trusted. */
+  readonly pendingExternal = new Store<ReadonlyArray<PendingExternalPlugin>>([]);
   /** status bar items contributed by plugins (id -> text) */
   readonly statusBarItems = new Store<ReadonlyMap<string, string>>(new Map());
   /** element-based status bar items (compat addStatusBarItem); shell hosts the els */
@@ -461,19 +490,12 @@ export class PluginManager {
   }
 
   /**
-   * Load external plugins from `<vault>/.geode/plugins/*.js`.
-   *
-   * Idempotent: previously loaded external plugins are unloaded (and their
-   * records removed) first, so calling this again performs a clean reload.
-   *
-   * Each script is evaluated with `new Function("geode", "module", "exports")`
-   * and may register a plugin either by calling `geode.registerPlugin(obj)` or
-   * by assigning `module.exports = obj` (or `exports.default = obj`). Scripts
-   * are user-owned local code — same trust model as Obsidian plugins, no
-   * sandbox. One bad script never breaks the rest.
+   * #40: DISCOVER external plugins without executing them. Opening a vault is
+   * not consent to run its code. Only files explicitly trusted by the user
+   * (per vault root + file hash) are evaluated; a new/changed script is listed
+   * in Settings → Plugins and requires a native confirmation to enable.
    */
   async loadExternal(vault: Vault): Promise<void> {
-    // unload everything from the previous round first
     for (const id of [...this.externalIds]) this.removeRecord(id);
     this.externalIds.clear();
 
@@ -482,59 +504,109 @@ export class PluginManager {
       files = await vault.adapter.listPluginFiles();
     } catch (err) {
       console.error("[plugins] failed to list external plugin files", err);
+      this.pendingExternal.set([]);
       return;
     }
-
+    const root = vault.adapter.getVaultPath() ?? "";
+    const pending: PendingExternalPlugin[] = files.map((file) => ({
+      name: file.name,
+      hash: pluginHash(file.content),
+      trusted: this.isTrusted(root, file.name, pluginHash(file.content)),
+    }));
+    this.pendingExternal.set(pending);
     for (const file of files) {
+      const hash = pluginHash(file.content);
+      if (!this.isTrusted(root, file.name, hash)) continue;
       try {
-        const collected: unknown[] = [];
-        const geode = {
-          registerPlugin: (p: unknown) => {
-            collected.push(p);
-          },
-        };
-        const moduleObj: { exports: unknown } = { exports: {} };
-        // Plugins are local user-owned code (see docs/PLUGINS.adoc) — evaluated
-        // unsandboxed, like Obsidian does.
-        const run = new Function("geode", "module", "exports", file.content);
-        run(geode, moduleObj, moduleObj.exports);
-
-        // module.exports convention (direct assignment or exports.default)
-        if (collected.length === 0) {
-          const ex = moduleObj.exports;
-          if (isGeodePlugin(ex)) {
-            collected.push(ex);
-          } else if (typeof ex === "object" && ex !== null && "default" in ex) {
-            collected.push((ex as { default: unknown }).default);
-          }
-        }
-
-        if (collected.length === 0) {
-          console.error(
-            `[plugins] ${file.name}: no plugin registered — call geode.registerPlugin(...) or set module.exports`,
-          );
-          continue;
-        }
-
-        for (const candidate of collected) {
-          if (!isGeodePlugin(candidate)) {
-            console.error(
-              `[plugins] ${file.name}: invalid plugin shape (need string id, string-or-function name, onload function)`,
-            );
-            continue;
-          }
-          if (this.records.has(candidate.id)) {
-            console.error(
-              `[plugins] ${file.name}: id "${candidate.id}" collides with an existing plugin — skipped`,
-            );
-            continue;
-          }
-          await this.register(candidate, "external");
-          this.externalIds.add(candidate.id);
-        }
+        await this.evaluateExternalFile(file, root, false);
       } catch (err) {
-        console.error(`[plugins] failed to evaluate ${file.name}`, err);
+        console.error(`[plugins] failed to load trusted ${file.name}`, err);
       }
+    }
+  }
+
+  /** Explicit user action: native prompt → remember trust → evaluate once. */
+  async trustExternalFile(vault: Vault, name: string): Promise<void> {
+    const files = await vault.adapter.listPluginFiles();
+    const file = files.find((f) => f.name === name);
+    if (!file) return;
+    const root = vault.adapter.getVaultPath() ?? "";
+    const hash = pluginHash(file.content);
+    if (isTauri()) {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const ok = await invoke<boolean>("plugin_trust_prompt", { names: [name] });
+      if (!ok) return;
+    }
+    this.recordTrust(root, name, hash);
+    await this.evaluateExternalFile(file, root, true);
+    this.pendingExternal.update((list) =>
+      list.map((p) => (p.name === name && p.hash === hash ? { ...p, trusted: true } : p)),
+    );
+  }
+
+  private isTrusted(root: string, name: string, hash: string): boolean {
+    return (readTrustMap()[root] ?? []).includes(`${name}@${hash}`);
+  }
+
+  private recordTrust(root: string, name: string, hash: string): void {
+    try {
+      const map = readTrustMap();
+      const key = `${name}@${hash}`;
+      map[root] = [...new Set([...(map[root] ?? []), key])];
+      localStorage.setItem(TRUST_KEY, JSON.stringify(map));
+    } catch {
+      /* localStorage unavailable — trust lasts for this session only */
+    }
+  }
+
+  /** ONLY called for previously trusted files, or after an explicit prompt. */
+  private async evaluateExternalFile(
+    file: { name: string; content: string },
+    vaultRoot: string,
+    userAction: boolean,
+  ): Promise<void> {
+    const collected: unknown[] = [];
+    const geode = {
+      registerPlugin: (p: unknown) => {
+        collected.push(p);
+      },
+    };
+    const moduleObj: { exports: unknown } = { exports: {} };
+    // Trusted, user-approved local code — still unsandboxed by design.
+    const run = new Function("geode", "module", "exports", file.content);
+    run(geode, moduleObj, moduleObj.exports);
+    if (collected.length === 0) {
+      const ex = moduleObj.exports;
+      if (isGeodePlugin(ex)) {
+        collected.push(ex);
+      } else if (typeof ex === "object" && ex !== null && "default" in ex) {
+        collected.push((ex as { default: unknown }).default);
+      }
+    }
+    if (collected.length === 0) {
+      console.error(
+        `[plugins] ${file.name}: no plugin registered — call geode.registerPlugin(...) or set module.exports`,
+      );
+      return;
+    }
+    for (const candidate of collected) {
+      if (!isGeodePlugin(candidate)) {
+        console.error(
+          `[plugins] ${file.name}: invalid plugin shape (need string id, string-or-function name, onload function)`,
+        );
+        continue;
+      }
+      if (this.records.has(candidate.id)) {
+        console.error(
+          `[plugins] ${file.name}: id "${candidate.id}" collides with an existing plugin — skipped`,
+        );
+        continue;
+      }
+      // A user who disabled a trusted plugin stays disabled on later opens.
+      const enabled = this.loadEnabledSet()[candidate.id] !== false;
+      await this.register(candidate, "external", { enabled });
+      this.externalIds.add(candidate.id);
+      if (userAction) this.enable(candidate.id, { userAction: true });
     }
   }
 

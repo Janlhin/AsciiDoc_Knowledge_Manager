@@ -61,11 +61,23 @@ export async function secretSet(name: string, value: string): Promise<void> {
   rememberName(name);
 }
 
+/**
+ * #39: a script in the renderer cannot be trusted to gate itself, so the
+ * Rust side requires a native dialog approval before any credential read.
+ */
+async function ensureSecretAccess(): Promise<void> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  if (await invoke<boolean>("secret_is_unlocked")) return;
+  const ok = await invoke<boolean>("secret_unlock");
+  if (!ok) throw new Error("Access to stored API keys was not approved");
+}
+
 /** Returns null when no value is stored (not an error). */
 export async function secretGet(name: string): Promise<string | null> {
   if (name === "") return null;
   if (isTauri()) {
     const { invoke } = await import("@tauri-apps/api/core");
+    await ensureSecretAccess();
     return invoke<string | null>("secret_get", { name });
   }
   return localStorage.getItem(BROWSER_PREFIX + name);

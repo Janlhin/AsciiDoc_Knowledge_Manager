@@ -2598,7 +2598,9 @@ function VaultSwitcherModal() {
 }
 
 async function openVaultFlow(app: ReturnType<typeof useApp>) {
-  const picked = await app.vault.adapter.pickVaultFolder();
+  // #39: the native dialog result is recorded by Rust as the only trusted
+  // vault root; the renderer can no longer choose an arbitrary IPC root.
+  const picked = await app.vault.adapter.openVaultDialog();
   if (!picked) return;
   await switchToVault(app, picked);
 }
@@ -2618,14 +2620,18 @@ async function switchToVault(app: ReturnType<typeof useApp>, picked: string) {
   // relative paths from the OLD vault must never anchor the local graph in the
   // new one (same-named files would silently collide)
   app.workspace.lastActiveFile.set(null);
-  app.vault.adapter.setVaultPath(picked);
+  let root = picked;
+  if (app.vault.adapter.kind === "tauri") {
+    root = await app.vault.adapter.openVaultRecent(picked);
+  }
+  app.vault.adapter.setVaultPath(root);
   try {
-    localStorage.setItem(LAST_VAULT_KEY, picked);
+    localStorage.setItem(LAST_VAULT_KEY, root);
   } catch {
     /* ignore */
   }
   await app.vault.load();
-  pushRecentVault(picked); // only after a successful load (a bad path throws above)
+  pushRecentVault(root); // only after a successful load (a bad path throws above)
   // tabs persisted from the previous vault point at files the new vault does
   // not have — close them before plugins reload against the new vault
   app.workspace.closeMissingFileTabs((p) => app.vault.fileExists(p));

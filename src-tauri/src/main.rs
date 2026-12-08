@@ -17,7 +17,10 @@ use std::time::{Duration, Instant};
 
 mod binary_export;
 mod features;
+mod security;
+use security::{resolve_under, strip_verbatim, validate_url, UrlPolicy};
 use tauri::{Emitter, Manager};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use ureq::RequestExt;
 
 #[derive(Serialize)]
@@ -78,34 +81,84 @@ struct WatcherState(Mutex<Option<RecommendedWatcher>>);
 #[derive(Default)]
 struct LlmCancels(Mutex<HashMap<String, Arc<AtomicBool>>>);
 
+/// #39: the ONLY authority for "which vault is open". The root is canonical
+/// and can only be set by a command that either receives a CLI argument or a
+/// path selected through a native dialog / already in the persisted allowlist.
+/// Renderer code can never pass an arbitrary root to a file command.
+#[derive(Default)]
+struct VaultState(Mutex<Option<PathBuf>>);
+
+impl VaultState {
+    fn root(&self) -> CmdResult<PathBuf> {
+        self.0
+            .lock()
+            .map_err(|_| "vault state poisoned".to_string())?
+            .clone()
+            .ok_or_else(|| "no vault is open".to_string())
+    }
+
+    fn set(&self, root: PathBuf) -> CmdResult<()> {
+        *self
+            .0
+            .lock()
+            .map_err(|_| "vault state poisoned".to_string())? = Some(root);
+        Ok(())
+    }
+
+    /// Resolve a vault-relative path against the backend-owned root (#39/#41).
+    fn resolve(&self, rel: &str) -> CmdResult<PathBuf> {
+        resolve_under(&self.root()?, rel)
+    }
+
+    /// Resolve a path under `<vault>/.obsidian`.
+    fn resolve_config(&self, rel: &str) -> CmdResult<PathBuf> {
+        let config_rel = format!(".obsidian/{}", rel.trim_start_matches(['/', '\\']));
+        self.resolve(&config_rel)
+    }
+}
+
+/// Persisted backend-side vault trust: the canonical current root plus the
+/// canonical roots the user has actually chosen in a native dialog. Stored in
+/// app data, NOT localStorage (which renderer script can forge).
+#[derive(Default, Serialize, Deserialize)]
+struct SecurityState {
+    current: Option<String>,
+    allowlist: Vec<String>,
+    /// LLM hosts explicitly approved in a native dialog (#42).
+    #[serde(default)]
+    llm_hosts: Vec<String>,
+}
+
+fn security_state_path(app: &tauri::AppHandle) -> CmdResult<PathBuf> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("app_data_dir: {e}"))?;
+    fs::create_dir_all(&dir).map_err(|e| format!("mkdir app data: {e}"))?;
+    Ok(dir.join("security-state.json"))
+}
+
+fn load_security_state(app: &tauri::AppHandle) -> CmdResult<SecurityState> {
+    let path = security_state_path(app)?;
+    match fs::read_to_string(&path) {
+        Ok(s) => serde_json::from_str(&s).map_err(|e| format!("security state: {e}")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(SecurityState::default()),
+        Err(e) => Err(format!("read security state: {e}")),
+    }
+}
+
+fn save_security_state(app: &tauri::AppHandle, state: &SecurityState) -> CmdResult<()> {
+    let path = security_state_path(app)?;
+    let json = serde_json::to_string_pretty(state).map_err(|e| format!("security state: {e}"))?;
+    fs::write(&path, json).map_err(|e| format!("write security state: {e}"))
+}
+
 /// Serialises vault mutations that check-then-act on the filesystem (currently
 /// rename's "does the target exist?" probe), so two commands from this app cannot
 /// interleave between the check and the move.
 static VAULT_MUTATION_LOCK: Mutex<()> = Mutex::new(());
 
 type CmdResult<T> = Result<T, String>;
-
-/// Join a vault-relative path onto the vault root, rejecting traversal.
-fn safe_join(vault: &str, rel: &str) -> CmdResult<PathBuf> {
-    let rel_path = Path::new(rel);
-    if rel_path.is_absolute() {
-        return Err("absolute paths are not allowed".into());
-    }
-    for comp in rel_path.components() {
-        match comp {
-            Component::Normal(_) | Component::CurDir => {}
-            _ => return Err(format!("illegal path component in '{rel}'")),
-        }
-    }
-    Ok(Path::new(vault).join(rel_path))
-}
-
-/// Join a path relative to `<vault>/.obsidian` onto that config root, with the
-/// same traversal rejection as `safe_join`. Config IO is confined to `.obsidian/`.
-fn safe_join_obsidian(vault: &str, rel: &str) -> CmdResult<PathBuf> {
-    let config_root = Path::new(vault).join(".obsidian");
-    safe_join(&config_root.to_string_lossy(), rel)
-}
 
 fn node_name(p: &Path) -> String {
     p.file_name()
@@ -120,30 +173,150 @@ fn system_time_ms(t: std::time::SystemTime) -> f64 {
         .unwrap_or(0.0)
 }
 
-fn read_dir_recursive(abs: &Path, rel: &str) -> CmdResult<Vec<Node>> {
+/// #39: the CLI folder is trusted input, but still canonicalized and written
+/// into the backend-owned state. Never accept a vault root from renderer code.
+fn canonical_vault_dir(raw: &str) -> CmdResult<PathBuf> {
+    let abs = fs::canonicalize(raw)
+        .map_err(|e| format!("vault folder not found or not accessible: {raw}: {e}"))?;
+    if !abs.is_dir() {
+        return Err(format!("vault folder is not a directory: {raw}"));
+    }
+    Ok(PathBuf::from(strip_verbatim(&abs.to_string_lossy())))
+}
+
+fn remember_root(app: &tauri::AppHandle, root: &Path) -> CmdResult<()> {
+    let value = root.to_string_lossy().into_owned();
+    let mut state = load_security_state(app)?;
+    if !state.allowlist.iter().any(|p| Path::new(p) == root) {
+        state.allowlist.push(value.clone());
+    }
+    state.current = Some(value);
+    save_security_state(app, &state)
+}
+
+/// Boot the backend vault state from the CLI argument or the persisted (native
+/// dialog-approved) root. Returns the canonical path for the frontend cache.
+#[tauri::command(async)]
+fn vault_boot(app: tauri::AppHandle, state: tauri::State<'_, VaultState>) -> Option<String> {
+    let cli = std::env::args().nth(1);
+    let candidate = cli
+        .as_deref()
+        .and_then(|p| canonical_vault_dir(p).ok())
+        .or_else(|| {
+            let saved = load_security_state(&app).ok()?.current?;
+            canonical_vault_dir(&saved).ok()
+        })?;
+    if cli.is_some() {
+        let _ = remember_root(&app, &candidate);
+    }
+    let path = candidate.to_string_lossy().into_owned();
+    state.set(candidate).ok()?;
+    Some(path)
+}
+
+/// Native folder picker. A script in the renderer can invoke this command, but
+/// it cannot choose the returned path without the user picking it in the OS
+/// dialog — this is the trust anchor for "which vault is open" (#39).
+#[tauri::command(async)]
+fn vault_open_dialog(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, VaultState>,
+) -> CmdResult<Option<String>> {
+    let Some(picked) = app
+        .dialog()
+        .file()
+        .set_title("Open vault folder")
+        .blocking_pick_folder()
+    else {
+        return Ok(None);
+    };
+    let picked = picked
+        .into_path()
+        .map_err(|e| format!("vault dialog returned an invalid path: {e}"))?;
+    let root = canonical_vault_dir(&picked.to_string_lossy())?;
+    remember_root(&app, &root)?;
+    state.set(root.clone())?;
+    Ok(Some(root.to_string_lossy().into_owned()))
+}
+
+/// Reopen a vault previously approved through the native dialog. `path` is
+/// accepted only when its canonical form is in the backend allowlist, so a
+/// forged `C://` (or a localStorage-injected path) is rejected (#39).
+#[tauri::command(async)]
+fn vault_open_recent(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, VaultState>,
+    path: String,
+) -> CmdResult<String> {
+    let root = canonical_vault_dir(&path)?;
+    let saved = load_security_state(&app)?;
+    if !saved
+        .allowlist
+        .iter()
+        .any(|p| Path::new(p) == root.as_path())
+    {
+        return Err(format!("vault is not in the trusted vault list: {path}"));
+    }
+    let mut saved = saved;
+    saved.current = Some(root.to_string_lossy().into_owned());
+    save_security_state(&app, &saved)?;
+    state.set(root.clone())?;
+    Ok(root.to_string_lossy().into_owned())
+}
+
+#[tauri::command(async)]
+fn vault_current(state: tauri::State<'_, VaultState>) -> Option<String> {
+    state
+        .0
+        .lock()
+        .ok()?
+        .clone()
+        .map(|p| p.to_string_lossy().into_owned())
+}
+
+#[tauri::command(async)]
+fn vault_list(state: tauri::State<'_, VaultState>) -> CmdResult<Node> {
+    let root = state.root()?;
+    Ok(Node::Folder {
+        path: String::new(),
+        name: node_name(&root),
+        children: read_dir_recursive(&root, &root, "")?,
+    })
+}
+
+/// Recursive tree read that never follows symlinks/junctions out of the vault.
+fn read_dir_recursive(abs: &Path, root: &Path, rel: &str) -> CmdResult<Vec<Node>> {
     let mut children = Vec::new();
     let entries = fs::read_dir(abs).map_err(|e| format!("read_dir {}: {e}", abs.display()))?;
     for entry in entries {
         let entry = entry.map_err(|e| e.to_string())?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        // hide dotfiles and common noise directories
         if name.starts_with('.') || name == "node_modules" || name == "target" {
             continue;
+        }
+        let path = entry.path();
+        let meta = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+        if meta.file_type().is_symlink() {
+            continue; // never descend into a link out of the vault
         }
         let child_rel = if rel.is_empty() {
             name.clone()
         } else {
             format!("{rel}/{name}")
         };
-        let path = entry.path();
-        let ftype = entry.file_type().map_err(|e| e.to_string())?;
-        if ftype.is_dir() {
+        if meta.is_dir() {
+            let canonical = fs::canonicalize(&path)
+                .map_err(|e| format!("canonicalize {}: {e}", path.display()))?;
+            let canonical = PathBuf::from(strip_verbatim(&canonical.to_string_lossy()));
+            if !canonical.starts_with(root) {
+                continue;
+            }
             children.push(Node::Folder {
                 path: child_rel.clone(),
                 name,
-                children: read_dir_recursive(&path, &child_rel)?,
+                children: read_dir_recursive(&canonical, root, &child_rel)?,
             });
-        } else if ftype.is_file() {
+        } else if meta.is_file() {
             let basename = path
                 .file_stem()
                 .map(|s| s.to_string_lossy().into_owned())
@@ -152,20 +325,9 @@ fn read_dir_recursive(abs: &Path, rel: &str) -> CmdResult<Vec<Node>> {
                 .extension()
                 .map(|s| s.to_string_lossy().to_lowercase())
                 .unwrap_or_default();
-            // R265: TFile.stat — real ctime/mtime/size from FS metadata (read-only, faithful
-            // to Obsidian). created() is unsupported on some Linux FS → fall back to mtime.
-            let meta = entry.metadata().ok();
-            let size = meta.as_ref().map(|m| m.len() as f64).unwrap_or(0.0);
-            let mtime = meta
-                .as_ref()
-                .and_then(|m| m.modified().ok())
-                .map(system_time_ms)
-                .unwrap_or(0.0);
-            let ctime = meta
-                .as_ref()
-                .and_then(|m| m.created().ok())
-                .map(system_time_ms)
-                .unwrap_or(mtime);
+            let size = meta.len() as f64;
+            let mtime = meta.modified().map(system_time_ms).unwrap_or(0.0);
+            let ctime = meta.created().map(system_time_ms).unwrap_or(mtime);
             children.push(Node::File {
                 path: child_rel,
                 name,
@@ -180,44 +342,19 @@ fn read_dir_recursive(abs: &Path, rel: &str) -> CmdResult<Vec<Node>> {
     Ok(children)
 }
 
-/// Vault folder passed on the command line (`geode.exe <folder>`), if any.
 #[tauri::command(async)]
-fn initial_vault() -> Option<String> {
-    std::env::args()
-        .nth(1)
-        .filter(|p| Path::new(p).is_dir())
-        .map(|p| {
-            fs::canonicalize(&p)
-                .map(|c| c.to_string_lossy().trim_start_matches(r"\\?\").to_string())
-                .unwrap_or(p)
-        })
-}
-
-#[tauri::command(async)]
-fn vault_list(vault: String) -> CmdResult<Node> {
-    let root = Path::new(&vault);
-    if !root.is_dir() {
-        return Err(format!("vault folder not found: {vault}"));
-    }
-    Ok(Node::Folder {
-        path: String::new(),
-        name: node_name(root),
-        children: read_dir_recursive(root, "")?,
-    })
-}
-
-#[tauri::command(async)]
-fn vault_read(vault: String, path: String) -> CmdResult<String> {
-    let abs = safe_join(&vault, &path)?;
+fn vault_read(state: tauri::State<'_, VaultState>, path: String) -> CmdResult<String> {
+    let abs = state.resolve(&path)?;
     fs::read_to_string(&abs).map_err(|e| format!("read {path}: {e}"))
 }
 
 // async — file IO must stay off the main thread (R6 lesson); images can be MBs.
-// T-062/P0-1: raw bytes via ipc::Response. The old base64 String made a 144 MB
-// file cost ~322 ms of extra main-thread work in JS (atob + per-byte loop).
 #[tauri::command(async)]
-fn vault_read_binary(vault: String, path: String) -> CmdResult<tauri::ipc::Response> {
-    let abs = safe_join(&vault, &path)?;
+fn vault_read_binary(
+    state: tauri::State<'_, VaultState>,
+    path: String,
+) -> CmdResult<tauri::ipc::Response> {
+    let abs = state.resolve(&path)?;
     let bytes = fs::read(&abs).map_err(|e| format!("read {path}: {e}"))?;
     Ok(tauri::ipc::Response::new(bytes))
 }
@@ -244,25 +381,19 @@ fn raw_body<'a>(request: &'a tauri::ipc::Request<'a>) -> CmdResult<&'a [u8]> {
     }
 }
 
-// async — file IO off the main thread (R6 lesson); pasted images can be MBs.
-// Mirror of vault_read_binary; NEW files only (ingestion path never overwrites).
+// #39: no x-adkm-vault header — the root is backend state, never the renderer.
 #[tauri::command(async)]
-fn vault_write_binary(request: tauri::ipc::Request) -> CmdResult<()> {
+fn vault_write_binary(
+    request: tauri::ipc::Request,
+    state: tauri::State<'_, VaultState>,
+) -> CmdResult<()> {
     use std::io::Write as _;
-    let vault = binary_path_header(&request, "x-adkm-vault")?;
     let path = binary_path_header(&request, "x-adkm-path")?;
     let bytes = raw_body(&request)?;
-    let abs = safe_join(&vault, &path)?;
+    let abs = state.resolve(&path)?;
     if let Some(parent) = abs.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("mkdir parents for {path}: {e}"))?;
     }
-    // R17 (review fix): create_new is the exclusivity authority. The earlier
-    // exists()-check + shared tmp + rename was check-then-act: two concurrent
-    // imports of the same name passed the check together, clobbered each
-    // other's tmp, and Windows rename REPLACES the target — silently losing
-    // the first file. create_new reserves the destination atomically (also on
-    // case-insensitive filesystems); a crash mid-write can only truncate this
-    // brand-new attachment, never existing user data.
     let mut f = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -300,23 +431,19 @@ fn atomic_write(abs: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
     let tmp = abs.with_file_name(tmp_name);
     fs::write(&tmp, data)
         .and_then(|_| fs::rename(&tmp, abs))
-        // Clean up the private temp on failure without altering the original
-        // I/O error; `inspect_err` keeps the error untouched (same as the old
-        // `map_err` that returned `e` after cleanup).
         .inspect_err(|_| {
             let _ = fs::remove_file(&tmp);
         })
 }
 
-// async — binary overwrite off the main thread (R6); the bytes can be MBs. Unlike
-// vault_write_binary (create-only, exclusivity via create_new), this REPLACES an existing
-// binary file (Obsidian modifyBinary, R120) via the atomic create-or-overwrite helper.
 #[tauri::command(async)]
-fn vault_modify_binary(request: tauri::ipc::Request) -> CmdResult<()> {
-    let vault = binary_path_header(&request, "x-adkm-vault")?;
+fn vault_modify_binary(
+    request: tauri::ipc::Request,
+    state: tauri::State<'_, VaultState>,
+) -> CmdResult<()> {
     let path = binary_path_header(&request, "x-adkm-path")?;
     let bytes = raw_body(&request)?;
-    let abs = safe_join(&vault, &path)?;
+    let abs = state.resolve(&path)?;
     if let Some(parent) = abs.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("mkdir parents for {path}: {e}"))?;
     }
@@ -324,27 +451,26 @@ fn vault_modify_binary(request: tauri::ipc::Request) -> CmdResult<()> {
 }
 
 #[tauri::command(async)]
-fn vault_write(vault: String, path: String, content: String) -> CmdResult<()> {
-    let abs = safe_join(&vault, &path)?;
+fn vault_write(
+    state: tauri::State<'_, VaultState>,
+    path: String,
+    content: String,
+) -> CmdResult<()> {
+    let abs = state.resolve(&path)?;
     atomic_write(&abs, content.as_bytes()).map_err(|e| format!("write {path}: {e}"))
 }
 
 #[tauri::command(async)]
-fn vault_create(vault: String, path: String, content: String) -> CmdResult<()> {
+fn vault_create(
+    state: tauri::State<'_, VaultState>,
+    path: String,
+    content: String,
+) -> CmdResult<()> {
     use std::io::Write as _;
-    let abs = safe_join(&vault, &path)?;
+    let abs = state.resolve(&path)?;
     if let Some(parent) = abs.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("mkdir parents for {path}: {e}"))?;
     }
-    // R43 (review fix): create_new is the exclusivity authority — the SAME root
-    // cause R17 hardened for vault_write_binary, missed here. The old exists()-check
-    // + fs::write was check-then-act: between the check and the write an external
-    // process (sync client, another instance) could land a same-named note that
-    // fs::write would TRUNCATE, silently losing user content. openOrCreateDailyNote
-    // (Mod+D / calendar click) puts this on the hot path. create_new reserves the
-    // path atomically (also on case-insensitive filesystems) and returns EEXIST
-    // instead of clobbering; a failed write rolls back so a crash mid-write can only
-    // truncate this brand-new stub, never existing user data.
     let mut f = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -359,17 +485,19 @@ fn vault_create(vault: String, path: String, content: String) -> CmdResult<()> {
 }
 
 #[tauri::command(async)]
-fn vault_mkdir(vault: String, path: String) -> CmdResult<()> {
-    let abs = safe_join(&vault, &path)?;
+fn vault_mkdir(state: tauri::State<'_, VaultState>, path: String) -> CmdResult<()> {
+    let abs = state.resolve(&path)?;
     fs::create_dir_all(&abs).map_err(|e| format!("mkdir {path}: {e}"))
 }
 
 #[tauri::command(async)]
-fn vault_rename(vault: String, old_path: String, new_path: String) -> CmdResult<()> {
-    let from = safe_join(&vault, &old_path)?;
-    let to = safe_join(&vault, &new_path)?;
-    // The existence probe and the move must not interleave with another in-app
-    // mutation, otherwise the probe can go stale and rename clobbers the target.
+fn vault_rename(
+    state: tauri::State<'_, VaultState>,
+    old_path: String,
+    new_path: String,
+) -> CmdResult<()> {
+    let from = state.resolve(&old_path)?;
+    let to = state.resolve(&new_path)?;
     let _guard = VAULT_MUTATION_LOCK
         .lock()
         .map_err(|_| "vault mutation lock poisoned".to_string())?;
@@ -382,16 +510,14 @@ fn vault_rename(vault: String, old_path: String, new_path: String) -> CmdResult<
     fs::rename(&from, &to).map_err(|e| format!("rename {old_path} -> {new_path}: {e}"))
 }
 
-#[tauri::command(async)]
-fn vault_delete(vault: String, path: String) -> CmdResult<()> {
-    // Dot-only paths resolve to the vault itself, never a deletable child.
-    if !Path::new(&path)
+fn vault_delete_inner(state: &VaultState, path: &str) -> CmdResult<()> {
+    if !Path::new(path)
         .components()
         .any(|c| matches!(c, Component::Normal(_)))
     {
         return Err("cannot delete the vault root".into());
     }
-    let abs = safe_join(&vault, &path)?;
+    let abs = state.resolve(path)?;
     if abs.is_dir() {
         fs::remove_dir_all(&abs).map_err(|e| format!("delete folder {path}: {e}"))
     } else {
@@ -400,21 +526,24 @@ fn vault_delete(vault: String, path: String) -> CmdResult<()> {
 }
 
 #[tauri::command(async)]
-fn vault_trash(vault: String, path: String) -> CmdResult<String> {
-    // R42 review: never trash the vault root itself (empty / "." resolves to root).
+fn vault_delete(state: tauri::State<'_, VaultState>, path: String) -> CmdResult<()> {
+    vault_delete_inner(&state, &path)
+}
+
+#[tauri::command(async)]
+fn vault_trash(state: tauri::State<'_, VaultState>, path: String) -> CmdResult<String> {
     let trimmed = path.trim();
     if trimmed.is_empty() || trimmed == "." || trimmed == "./" {
         return Err("cannot trash the vault root".into());
     }
-    let abs = safe_join(&vault, &path)?;
-    let trash_dir = Path::new(&vault).join(".trash");
+    let abs = state.resolve(&path)?;
+    let trash_dir = state.resolve(".trash")?;
     fs::create_dir_all(&trash_dir).map_err(|e| format!("mkdir .trash: {e}"))?;
     let base = abs
         .file_name()
         .ok_or_else(|| format!("no file name in '{path}'"))?
         .to_string_lossy()
         .to_string();
-    // collision-safe name under .trash: append " <n>" before the extension
     let (stem, ext) = match base.rfind('.') {
         Some(i) if i > 0 => (base[..i].to_string(), base[i..].to_string()),
         _ => (base.clone(), String::new()),
@@ -431,8 +560,8 @@ fn vault_trash(vault: String, path: String) -> CmdResult<String> {
 }
 
 #[tauri::command(async)]
-fn vault_list_trash(vault: String) -> CmdResult<Vec<String>> {
-    let trash_dir = Path::new(&vault).join(".trash");
+fn vault_list_trash(state: tauri::State<'_, VaultState>) -> CmdResult<Vec<String>> {
+    let trash_dir = state.resolve(".trash")?;
     let mut out = Vec::new();
     if let Ok(entries) = fs::read_dir(&trash_dir) {
         for entry in entries.flatten() {
@@ -441,11 +570,6 @@ fn vault_list_trash(vault: String) -> CmdResult<Vec<String>> {
         }
     }
     Ok(out)
-}
-
-/// Strip the Windows verbatim prefix that `canonicalize` adds.
-fn strip_verbatim(s: &str) -> &str {
-    s.trim_start_matches(r"\\?\")
 }
 
 /// Best-effort removal of orphaned atomic-write temp files
@@ -503,14 +627,11 @@ fn to_vault_relative(root: &str, abs: &Path) -> Option<String> {
 fn vault_watch(
     app: tauri::AppHandle,
     state: tauri::State<'_, WatcherState>,
-    vault: String,
+    vault_state: tauri::State<'_, VaultState>,
 ) -> CmdResult<()> {
-    let root_path = Path::new(&vault);
-    if !root_path.is_dir() {
-        return Err(format!("vault folder not found: {vault}"));
-    }
-    let canonical =
-        fs::canonicalize(root_path).map_err(|e| format!("canonicalize {vault}: {e}"))?;
+    let root_path = vault_state.root()?;
+    let canonical = fs::canonicalize(&root_path)
+        .map_err(|e| format!("canonicalize {}: {e}", root_path.display()))?;
     let root = strip_verbatim(&canonical.to_string_lossy()).to_string();
 
     // R16: best-effort sweep of atomic-write temp residue (".{name}.geode-tmp"
@@ -531,7 +652,7 @@ fn vault_watch(
         .map_err(|e| format!("create watcher: {e}"))?;
     watcher
         .watch(&canonical, RecursiveMode::Recursive)
-        .map_err(|e| format!("watch {vault}: {e}"))?;
+        .map_err(|e| format!("watch {}: {e}", root_path.display()))?;
 
     let emit_app = app.clone();
     std::thread::spawn(move || {
@@ -578,8 +699,8 @@ fn vault_watch(
 /// List `<vault>/.geode/plugins/*.js` as {name, content}, sorted by name.
 /// A missing plugins directory is not an error — returns an empty list.
 #[tauri::command(async)]
-fn vault_plugin_files(vault: String) -> CmdResult<Vec<PluginFile>> {
-    let dir = Path::new(&vault).join(".geode").join("plugins");
+fn vault_plugin_files(state: tauri::State<'_, VaultState>) -> CmdResult<Vec<PluginFile>> {
+    let dir = state.resolve(".geode/plugins")?;
     if !dir.is_dir() {
         return Ok(Vec::new());
     }
@@ -588,7 +709,15 @@ fn vault_plugin_files(vault: String) -> CmdResult<Vec<PluginFile>> {
     for entry in entries {
         let entry = entry.map_err(|e| e.to_string())?;
         let path = entry.path();
-        if !path.is_file() || path.extension().is_none_or(|ext| ext != "js") {
+        let meta = match fs::symlink_metadata(&path) {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        // A linked plugin script would execute outside the trust boundary.
+        if !meta.is_file() || meta.file_type().is_symlink() {
+            continue;
+        }
+        if path.extension().is_none_or(|ext| ext != "js") {
             continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -597,6 +726,29 @@ fn vault_plugin_files(vault: String) -> CmdResult<Vec<PluginFile>> {
     }
     files.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(files)
+}
+
+/// #40: explicit native confirmation before ANY `.geode/plugins/*.js` from a
+/// vault is evaluated. The renderer decides which files are untrusted, but a
+/// script in the renderer cannot answer the dialog on the user's behalf.
+#[tauri::command(async)]
+fn plugin_trust_prompt(app: tauri::AppHandle, names: Vec<String>) -> bool {
+    if names.is_empty() {
+        return true;
+    }
+    let list = names
+        .iter()
+        .take(20)
+        .map(|n| format!("• {n}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    native_confirm(
+        &app,
+        "Untrusted vault plugins",
+        &format!(
+            "This vault contains executable JavaScript plugins:\n{list}\n\nOpening a vault does not run them. Allow ADKM to run these scripts? You can disable them later in Settings → Plugins."
+        ),
+    )
 }
 
 /// Read an optional UTF-8 file. Ok(None) when missing, Err(reason) on a real
@@ -614,8 +766,10 @@ fn read_optional(path: &Path) -> Result<Option<String>, String> {
 /// read as UTF-8; unreadable/incomplete dirs are skipped (logged), never fatal.
 /// A missing plugins directory is not an error — returns an empty list.
 #[tauri::command(async)]
-fn vault_obsidian_plugins(vault: String) -> CmdResult<Vec<ObsidianPluginSource>> {
-    let plugins_dir = Path::new(&vault).join(".obsidian").join("plugins");
+fn vault_obsidian_plugins(
+    state: tauri::State<'_, VaultState>,
+) -> CmdResult<Vec<ObsidianPluginSource>> {
+    let plugins_dir = state.resolve(".obsidian/plugins")?;
     if !plugins_dir.is_dir() {
         return Ok(Vec::new());
     }
@@ -625,7 +779,11 @@ fn vault_obsidian_plugins(vault: String) -> CmdResult<Vec<ObsidianPluginSource>>
     for entry in entries {
         let entry = entry.map_err(|e| e.to_string())?;
         let path = entry.path();
-        if !path.is_dir() {
+        let meta = match fs::symlink_metadata(&path) {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        if !meta.is_dir() || meta.file_type().is_symlink() {
             continue;
         }
         let dir = entry.file_name().to_string_lossy().into_owned();
@@ -686,21 +844,127 @@ struct HttpResponse {
     body_base64: String,
 }
 
+/// #42: pin DNS at connection time. ureq resolves again for every redirect /
+/// retry, so checking only the initial URL would still allow DNS rebinding.
+#[derive(Debug)]
+struct GuardedResolver {
+    policy: UrlPolicy,
+}
+
+impl ureq::unversioned::resolver::Resolver for GuardedResolver {
+    fn resolve(
+        &self,
+        uri: &ureq::http::Uri,
+        config: &ureq::config::Config,
+        timeout: ureq::unversioned::transport::NextTimeout,
+    ) -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
+        use ureq::unversioned::resolver::DefaultResolver;
+        let addrs = DefaultResolver::default().resolve(uri, config, timeout)?;
+        if self.policy == UrlPolicy::Public {
+            for addr in addrs.iter() {
+                if !security::is_public_ip(addr.ip()) {
+                    return Err(ureq::Error::HostNotFound);
+                }
+            }
+        }
+        Ok(addrs)
+    }
+}
+
+fn guarded_agent(policy: UrlPolicy, timeout_secs: u64) -> ureq::Agent {
+    use ureq::unversioned::transport::{Connector, RustlsConnector, TcpConnector};
+    let connector = ().chain(TcpConnector::default()).chain(RustlsConnector::default());
+    let config = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(timeout_secs)))
+        .http_status_as_error(false)
+        // Redirects are followed manually, validating EVERY hop (#42).
+        .max_redirects(0)
+        .build();
+    ureq::Agent::with_parts(config, connector, GuardedResolver { policy })
+}
+
+/// Native yes/no confirmation. Renderer script can request it, but cannot
+/// answer it — used to gate secret reads and private LLM endpoints (#39/#42).
+fn native_confirm(app: &tauri::AppHandle, title: &str, message: &str) -> bool {
+    app.dialog()
+        .message(message)
+        .title(title)
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::YesNo)
+        .blocking_show()
+}
+
+const MAX_HTTP_REDIRECTS: usize = 4;
+
+/// Send a request with the URL policy enforced on the initial URL and on every
+/// redirect hop. Redirects are manual so a 302 to 127.0.0.1 is rejected.
+fn send_guarded(
+    url: &str,
+    method: &str,
+    headers: Option<&HashMap<String, String>>,
+    body: Option<&[u8]>,
+    policy: UrlPolicy,
+) -> CmdResult<ureq::http::Response<ureq::Body>> {
+    let agent = guarded_agent(policy, 30);
+    let mut current = url::Url::parse(url).map_err(|e| format!("invalid URL: {e}"))?;
+    for _hop in 0..=MAX_HTTP_REDIRECTS {
+        validate_url(current.as_str(), policy)?;
+        let mut request_headers = ureq::http::HeaderMap::new();
+        if let Some(headers) = headers {
+            for (name, value) in headers {
+                let name = ureq::http::HeaderName::try_from(name.as_str())
+                    .map_err(|e| format!("invalid header name: {e}"))?;
+                let value = ureq::http::HeaderValue::try_from(value.as_str())
+                    .map_err(|e| format!("invalid header value: {e}"))?;
+                request_headers.insert(name, value);
+            }
+        }
+        let response = match body {
+            Some(bytes) => {
+                let mut request = ureq::http::Request::builder()
+                    .method(method)
+                    .uri(current.as_str())
+                    .body(bytes)
+                    .map_err(|e| format!("invalid request: {e}"))?;
+                *request.headers_mut() = request_headers;
+                request.with_agent(&agent).run()
+            }
+            None => {
+                let mut request = ureq::http::Request::builder()
+                    .method(method)
+                    .uri(current.as_str())
+                    .body(())
+                    .map_err(|e| format!("invalid request: {e}"))?;
+                *request.headers_mut() = request_headers;
+                request.with_agent(&agent).run()
+            }
+        }
+        .map_err(|e| format!("transport: {e}"))?;
+
+        let code = response.status().as_u16();
+        if matches!(code, 301 | 302 | 303 | 307 | 308) {
+            let location = response
+                .headers()
+                .get("location")
+                .and_then(|v| v.to_str().ok())
+                .ok_or_else(|| "redirect without Location header".to_string())?
+                .to_owned();
+            current = current
+                .join(&location)
+                .map_err(|e| format!("invalid redirect target: {e}"))?;
+            continue;
+        }
+        return Ok(response);
+    }
+    Err(format!("too many redirects (max {MAX_HTTP_REDIRECTS})"))
+}
+
 /// CORS-free HTTP for the frontend, backing the compat layer's `requestUrl`.
-/// GET by default, 30s timeout, redirects followed (ureq default). HTTP error
-/// statuses (4xx/5xx) are NOT command errors — they are returned as normal
-/// response; only transport failures (DNS, TLS, timeout, ...) are Err.
-/// `(async)`: blocking ureq I/O must run off the main thread — a plain sync
-/// command executes ON the main thread in Tauri 2 and would stall the event
-/// loop (and every queued vault_* command) for up to the full 30s timeout.
+/// GET by default, 30s timeout. Generic requests are https + public hosts
+/// only; every redirect hop is revalidated (#42). HTTP error statuses (4xx/5xx)
+/// are returned as normal responses, not command errors.
 #[tauri::command(async)]
 fn http_request(req: HttpRequest) -> CmdResult<HttpResponse> {
-    if !(req.url.starts_with("http://") || req.url.starts_with("https://")) {
-        return Err(format!(
-            "http_request: only http/https URLs are allowed, got '{}'",
-            req.url
-        ));
-    }
     let body = match &req.body_base64 {
         Some(b64) => Some(
             base64::engine::general_purpose::STANDARD
@@ -709,14 +973,6 @@ fn http_request(req: HttpRequest) -> CmdResult<HttpResponse> {
         ),
         None => None,
     };
-
-    let agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(30)))
-        // ureq 3 turns 4xx/5xx into Error::StatusCode by default; keep the
-        // original contract where the caller receives the response instead.
-        .http_status_as_error(false)
-        .build()
-        .new_agent();
     let method = req.method.as_deref().unwrap_or("GET").to_uppercase();
     // ureq validates headers (no CR/LF) but writes the method into the request
     // line unchecked — reject anything that could smuggle CRLF
@@ -726,37 +982,13 @@ fn http_request(req: HttpRequest) -> CmdResult<HttpResponse> {
             method.escape_default()
         ));
     }
-    let mut request_headers = ureq::http::HeaderMap::new();
-    if let Some(headers) = &req.headers {
-        for (name, value) in headers {
-            let name = ureq::http::HeaderName::try_from(name.as_str())
-                .map_err(|e| format!("http_request: invalid header name: {e}"))?;
-            let value = ureq::http::HeaderValue::try_from(value.as_str())
-                .map_err(|e| format!("http_request: invalid header value: {e}"))?;
-            request_headers.insert(name, value);
-        }
-    }
-
-    let response = match &body {
-        Some(bytes) => {
-            let mut request = ureq::http::Request::builder()
-                .method(method.as_str())
-                .uri(req.url.as_str())
-                .body(bytes.as_slice())
-                .map_err(|e| format!("http_request: invalid request: {e}"))?;
-            *request.headers_mut() = request_headers;
-            request.with_agent(&agent).run()
-        }
-        None => {
-            let mut request = ureq::http::Request::builder()
-                .method(method.as_str())
-                .uri(req.url.as_str())
-                .body(())
-                .map_err(|e| format!("http_request: invalid request: {e}"))?;
-            *request.headers_mut() = request_headers;
-            request.with_agent(&agent).run()
-        }
-    }
+    let response = send_guarded(
+        &req.url,
+        &method,
+        req.headers.as_ref(),
+        body.as_deref(),
+        UrlPolicy::Public,
+    )
     .map_err(|e| format!("http_request: {e}"))?;
 
     // 4xx/5xx are a real response the caller decides what to do with.
@@ -800,10 +1032,17 @@ fn http_request(req: HttpRequest) -> CmdResult<HttpResponse> {
 /// guarantees the parent directory exists. Relative paths are rejected.
 /// `(async)`: file IO runs off the main thread (R6 lesson).
 #[tauri::command(async)]
-fn export_write(path: String, content: String) -> CmdResult<()> {
+fn export_write(app: tauri::AppHandle, path: String, content: String) -> CmdResult<()> {
     let abs = Path::new(&path);
     if !abs.is_absolute() {
         return Err(format!("export_write: path must be absolute, got '{path}'"));
+    }
+    if !native_confirm(
+        &app,
+        "Confirm file export",
+        &format!("ADKM is about to write to://n{path}//n//nAllow this export?"),
+    ) {
+        return Err("export_write: cancelled by user".into());
     }
     // sibling temp file + rename: a mid-write failure (disk full, kill) must
     // never leave a user-chosen existing file truncated
@@ -835,13 +1074,20 @@ fn is_backup_name(name: &str) -> bool {
 /// Same guarantees as `export_write`: relative paths rejected, sibling temp
 /// file + rename so a half-written archive can never replace a good one.
 #[tauri::command(async)]
-fn export_write_binary(path: String, data: String) -> CmdResult<()> {
+fn export_write_binary(app: tauri::AppHandle, path: String, data: String) -> CmdResult<()> {
     use base64::Engine as _;
     let abs = Path::new(&path);
     if !abs.is_absolute() {
         return Err(format!(
             "export_write_binary: path must be absolute, got '{path}'"
         ));
+    }
+    if !native_confirm(
+        &app,
+        "Confirm file export",
+        &format!("ADKM is about to write binary data to://n{path}//n//nAllow this export?"),
+    ) {
+        return Err("export_write_binary: cancelled by user".into());
     }
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(data)
@@ -867,7 +1113,18 @@ fn binary_exports() -> &'static Mutex<binary_export::Exports> {
 }
 
 #[tauri::command(async)]
-fn export_begin_binary(path: String, expected_bytes: u64) -> CmdResult<String> {
+fn export_begin_binary(
+    app: tauri::AppHandle,
+    path: String,
+    expected_bytes: u64,
+) -> CmdResult<String> {
+    if !native_confirm(
+        &app,
+        "Confirm backup export",
+        &format!("ADKM is about to write a backup to://n{path}//n//nAllow this export?"),
+    ) {
+        return Err("export_begin_binary: cancelled by user".into());
+    }
     binary_exports()
         .lock()
         .map_err(|e| e.to_string())?
@@ -929,12 +1186,19 @@ fn export_list_backups(dir: String) -> CmdResult<Vec<String>> {
 /// Delete ONE old backup archive. Refuses any path whose file name does not match
 /// the backup-name contract — this command must never become a general `rm`.
 #[tauri::command(async)]
-fn export_delete_backup(path: String) -> CmdResult<()> {
+fn export_delete_backup(app: tauri::AppHandle, path: String) -> CmdResult<()> {
     let abs = Path::new(&path);
     if !abs.is_absolute() {
         return Err(format!(
             "export_delete_backup: path must be absolute, got '{path}'"
         ));
+    }
+    if !native_confirm(
+        &app,
+        "Confirm backup deletion",
+        &format!("ADKM is about to delete://n{path}//n//nAllow this?"),
+    ) {
+        return Err("export_delete_backup: cancelled by user".into());
     }
     let name = abs.file_name().and_then(|n| n.to_str()).unwrap_or("");
     if !is_backup_name(name) {
@@ -947,16 +1211,22 @@ fn export_delete_backup(path: String) -> CmdResult<()> {
 
 /// Read a config file under `<vault>/.obsidian/`. Ok(None) when missing.
 #[tauri::command(async)]
-fn vault_read_config(vault: String, path: String) -> CmdResult<Option<String>> {
-    let abs = safe_join_obsidian(&vault, &path)?;
+fn vault_read_config(
+    state: tauri::State<'_, VaultState>,
+    path: String,
+) -> CmdResult<Option<String>> {
+    let abs = state.resolve_config(&path)?;
     read_optional(&abs)
 }
 
 /// List entries directly under `<vault>/.obsidian/<path>` (non-recursive).
 /// A missing directory is not an error — returns an empty list.
 #[tauri::command(async)]
-fn vault_list_config_dir(vault: String, path: String) -> CmdResult<Vec<ConfigDirEntry>> {
-    let abs = safe_join_obsidian(&vault, &path)?;
+fn vault_list_config_dir(
+    state: tauri::State<'_, VaultState>,
+    path: String,
+) -> CmdResult<Vec<ConfigDirEntry>> {
+    let abs = state.resolve_config(&path)?;
     if !abs.is_dir() {
         return Ok(Vec::new());
     }
@@ -965,7 +1235,7 @@ fn vault_list_config_dir(vault: String, path: String) -> CmdResult<Vec<ConfigDir
     for entry in entries {
         let entry = entry.map_err(|e| e.to_string())?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        let is_dir = entry.path().is_dir();
+        let is_dir = entry.metadata().map(|m| m.is_dir()).unwrap_or(false);
         out.push(ConfigDirEntry { name, is_dir });
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
@@ -974,8 +1244,12 @@ fn vault_list_config_dir(vault: String, path: String) -> CmdResult<Vec<ConfigDir
 
 /// Write a config file under `<vault>/.obsidian/`, creating parent directories.
 #[tauri::command(async)]
-fn vault_write_config(vault: String, path: String, content: String) -> CmdResult<()> {
-    let abs = safe_join_obsidian(&vault, &path)?;
+fn vault_write_config(
+    state: tauri::State<'_, VaultState>,
+    path: String,
+    content: String,
+) -> CmdResult<()> {
+    let abs = state.resolve_config(&path)?;
     if let Some(parent) = abs.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("mkdir parents for {path}: {e}"))?;
     }
@@ -983,28 +1257,31 @@ fn vault_write_config(vault: String, path: String, content: String) -> CmdResult
 }
 
 /// R218: reveal a vault file in the OS file manager (Finder/Explorer). The
-/// webview passes a vault-RELATIVE path; `safe_join` confines it to the vault
-/// root (rejects `..` traversal — the same vetted gate as every vault_* IO
-/// command), so absolute paths never leave the shell. Read-only OS action: no
-/// vault write, no data-safety surface. `tauri-plugin-opener` Rust API only —
-/// the frontend never invokes the opener's JS commands (no capability needed).
+/// webview passes only a vault-RELATIVE path; the backend-owned root and
+/// canonical check confine it (same gate as every vault_* IO command).
 #[tauri::command(async)]
-fn reveal_in_system(app: tauri::AppHandle, vault: String, path: String) -> CmdResult<()> {
+fn reveal_in_system(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, VaultState>,
+    path: String,
+) -> CmdResult<()> {
     use tauri_plugin_opener::OpenerExt;
-    let abs = safe_join(&vault, &path)?;
+    let abs = state.resolve(&path)?;
     app.opener()
         .reveal_item_in_dir(&abs)
         .map_err(|e| format!("reveal {path}: {e}"))
 }
 
-/// R218: open a vault file with the OS default application. Same vault
-/// confinement as `reveal_in_system`; the opener is handed the `safe_join`'d
-/// absolute path, NEVER an arbitrary URL (R218 scope = vault files only).
-/// Read-only OS action.
+/// R218: open a vault file with the OS default application. Same backend
+/// confinement as `reveal_in_system`; never an arbitrary URL.
 #[tauri::command(async)]
-fn open_in_default_app(app: tauri::AppHandle, vault: String, path: String) -> CmdResult<()> {
+fn open_in_default_app(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, VaultState>,
+    path: String,
+) -> CmdResult<()> {
     use tauri_plugin_opener::OpenerExt;
-    let abs = safe_join(&vault, &path)?;
+    let abs = state.resolve(&path)?;
     app.opener()
         .open_path(abs.to_string_lossy().into_owned(), None::<&str>)
         .map_err(|e| format!("open {path}: {e}"))
@@ -1015,6 +1292,35 @@ fn open_in_default_app(app: tauri::AppHandle, vault: String, path: String) -> Cm
 /// Keychain namespace for every ADKM secret (Windows Credential Manager target
 /// prefix / macOS Keychain service). Stable — changing it orphans stored keys.
 const SECRET_SERVICE: &str = "adkm";
+
+/// #39: renderer script cannot be distinguished from "app code" in one
+/// webview, so `secret_get` is gated behind a native confirmation that only a
+/// human can answer. No silent enumeration of the credential store.
+static SECRETS_UNLOCKED: AtomicBool = AtomicBool::new(false);
+
+#[tauri::command(async)]
+fn secret_is_unlocked() -> bool {
+    SECRETS_UNLOCKED.load(Ordering::Relaxed)
+}
+
+#[tauri::command(async)]
+fn secret_unlock(app: tauri::AppHandle) -> bool {
+    let ok = native_confirm(
+        &app,
+        "Access stored API keys",
+        "ADKM is asking to read API keys from the OS credential store. Only allow this if you triggered an AI action yourself.",
+    );
+    if ok {
+        SECRETS_UNLOCKED.store(true, Ordering::Relaxed);
+    }
+    ok
+}
+
+/// Test-only shortcut: the real gate always requires a native dialog answer.
+#[cfg(test)]
+fn unlock_secrets_for_test() {
+    SECRETS_UNLOCKED.store(true, Ordering::Relaxed);
+}
 
 /// Store (or overwrite) a secret in the OS credential store. Values never touch
 /// the vault or localStorage: they live in Credential Manager / Keychain.
@@ -1033,6 +1339,9 @@ fn secret_set(name: String, value: String) -> CmdResult<()> {
 /// can distinguish "no key configured" from a real credential-store failure.
 #[tauri::command(async)]
 fn secret_get(name: String) -> CmdResult<Option<String>> {
+    if !SECRETS_UNLOCKED.load(Ordering::Relaxed) {
+        return Err("secret_get: access is locked; confirm in the native dialog first".into());
+    }
     let entry =
         keyring::Entry::new(SECRET_SERVICE, &name).map_err(|e| format!("secret_get: {e}"))?;
     match entry.get_password() {
@@ -1091,18 +1400,39 @@ const LLM_STREAM_LIMIT: usize = 4 * 1024 * 1024;
 /// Start an SSE request and return immediately. Deltas are pushed as
 /// `llm:chunk` events; termination is exactly one `llm:done` or `llm:error`,
 /// all keyed by `requestId` so concurrent panels cannot cross-talk.
-#[tauri::command]
+#[tauri::command(async)]
 fn llm_stream(
     app: tauri::AppHandle,
     state: tauri::State<'_, LlmCancels>,
     req: LlmStreamRequest,
 ) -> CmdResult<()> {
-    if !(req.url.starts_with("http://") || req.url.starts_with("https://")) {
-        return Err(format!(
-            "llm_stream: only http/https URLs are allowed, got '{}'",
-            req.url
-        ));
+    let (scheme, host) =
+        validate_url(&req.url, UrlPolicy::LlmApproved).map_err(|e| format!("llm_stream: {e}"))?;
+    if scheme != "http" && scheme != "https" {
+        return Err(format!("llm_stream: unsupported scheme '{scheme}'"));
     }
+    // A private/local LLM endpoint is fine only after the user approves this
+    // exact host in a native dialog (#42). The approval is persisted in app
+    // data, never in localStorage where renderer script could forge it.
+    let mut saved = load_security_state(&app)?;
+    let blocked = security::host_has_blocked_address(&host)?;
+    // A public host is still pinned to public DNS answers at connect time:
+    // without this, a rebinding to 127.0.0.1 would bypass the approval gate.
+    let policy = if blocked {
+        if !saved.llm_hosts.contains(&host) {
+            let message = format!(
+                "ADKM wants to send an AI request to {scheme}://{host}, which is on localhost or a private network. Allow this endpoint?"
+            );
+            if !native_confirm(&app, "Approve LLM endpoint", &message) {
+                return Err(format!("llm_stream: endpoint '{host}' was not approved"));
+            }
+            saved.llm_hosts.push(host.clone());
+            save_security_state(&app, &saved)?;
+        }
+        UrlPolicy::LlmApproved
+    } else {
+        UrlPolicy::Public
+    };
     let flag = Arc::new(AtomicBool::new(false));
     {
         let mut map = state
@@ -1112,7 +1442,7 @@ fn llm_stream(
         map.insert(req.request_id.clone(), flag.clone());
     }
     std::thread::spawn(move || {
-        let outcome = run_llm_stream(&app, &req, &flag);
+        let outcome = run_llm_stream(&app, &req, &flag, policy);
         let id = req.request_id.clone();
         match outcome {
             Ok(()) => {
@@ -1146,19 +1476,11 @@ fn run_llm_stream(
     app: &tauri::AppHandle,
     req: &LlmStreamRequest,
     flag: &AtomicBool,
+    policy: UrlPolicy,
 ) -> CmdResult<()> {
-    // Rolling timeouts, not a total cap: a healthy stream may run for minutes,
-    // but must never hang forever on a dead connection.
-    let agent = ureq::Agent::config_builder()
-        .timeout_connect(Some(Duration::from_secs(20)))
-        .timeout_recv_response(Some(Duration::from_secs(180)))
-        .timeout_recv_body(Some(Duration::from_secs(180)))
-        .timeout_send_request(Some(Duration::from_secs(30)))
-        .timeout_send_body(Some(Duration::from_secs(30)))
-        // Keep 4xx/5xx as responses so the provider's error body is readable.
-        .http_status_as_error(false)
-        .build()
-        .new_agent();
+    // Guarded resolver re-checks DNS on every connection; no automatic
+    // redirects (an SSE stream must not be redirected into private networks).
+    let agent = guarded_agent(policy, 180);
     let mut request = ureq::http::Request::builder()
         .method("POST")
         .uri(req.url.as_str())
@@ -1251,10 +1573,14 @@ fn main() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_opener::init())
         .manage(WatcherState(Mutex::new(None)))
+        .manage(VaultState::default())
         .manage(LlmCancels::default())
         .manage(features::index::IndexState::default())
         .invoke_handler(tauri::generate_handler![
-            initial_vault,
+            vault_boot,
+            vault_open_dialog,
+            vault_open_recent,
+            vault_current,
             vault_list,
             vault_read,
             vault_read_binary,
@@ -1269,6 +1595,7 @@ fn main() {
             vault_list_trash,
             vault_watch,
             vault_plugin_files,
+            plugin_trust_prompt,
             vault_obsidian_plugins,
             vault_read_config,
             vault_write_config,
@@ -1286,6 +1613,8 @@ fn main() {
             export_delete_backup,
             secret_set,
             secret_get,
+            secret_is_unlocked,
+            secret_unlock,
             secret_delete,
             llm_stream,
             llm_cancel,
@@ -1393,7 +1722,7 @@ mod watcher_tests {
 
 #[cfg(test)]
 mod ai_tests {
-    use super::{secret_delete, secret_get, secret_set, sse_data_payload};
+    use super::{secret_delete, secret_get, secret_set, sse_data_payload, unlock_secrets_for_test};
 
     #[test]
     fn sse_frames() {
@@ -1411,6 +1740,7 @@ mod ai_tests {
     #[test]
     #[ignore = "writes to the OS credential store"]
     fn credential_store_roundtrip() {
+        unlock_secrets_for_test();
         // Second name mirrors the real `defaultSecretName()` shape (`llm:<id>`),
         // which contains a colon — prove the store accepts it.
         for name in [
@@ -1451,9 +1781,6 @@ mod vault_delete_regression_tests {
             fs::write(p.join("keep.txt"), b"synthetic note").unwrap();
             Self(p)
         }
-        fn vault(&self) -> String {
-            self.0.to_str().unwrap().to_owned()
-        }
     }
     impl Drop for Fixture {
         fn drop(&mut self) {
@@ -1471,7 +1798,7 @@ mod vault_delete_regression_tests {
         }
         for rel in aliases {
             let f = Fixture::new();
-            let result = vault_delete(f.vault(), rel.into());
+            let result = vault_delete_inner(&state(&f), rel);
             assert_eq!(
                 result,
                 Err("cannot delete the vault root".into()),
@@ -1486,12 +1813,30 @@ mod vault_delete_regression_tests {
         fs::create_dir(f.0.join("child")).unwrap();
         fs::write(f.0.join("child/note.txt"), b"dummy").unwrap();
         fs::write(f.0.join("remove.txt"), b"dummy").unwrap();
-        vault_delete(f.vault(), "./child".into()).unwrap();
-        vault_delete(f.vault(), "remove.txt".into()).unwrap();
+        vault_delete_inner(&state(&f), "./child").unwrap();
+        vault_delete_inner(&state(&f), "remove.txt").unwrap();
         assert!(!f.0.join("child").exists());
         assert!(!f.0.join("remove.txt").exists());
         assert!(f.0.join("keep.txt").exists());
     }
+    fn state(f: &Fixture) -> VaultState {
+        let state = VaultState::default();
+        state.set(f.0.clone()).unwrap();
+        state
+    }
+
+    #[test]
+    fn root_is_backend_owned_and_forged_root_is_ignored() {
+        let f = Fixture::new();
+        let state = state(&f);
+        // The renderer no longer has a `vault` parameter to forge: an absolute
+        // path passed where a vault-relative path is expected is rejected (#39).
+        assert!(state.resolve("C:////Windows////win.ini").is_err());
+        assert!(state.resolve("C:////").is_err());
+        assert!(state.resolve("notes/ok.md").is_ok());
+        assert_eq!(state.root().unwrap(), f.0);
+    }
+
     #[test]
     fn traversal_and_absolute_paths_remain_rejected() {
         let f = Fixture::new();
@@ -1499,7 +1844,7 @@ mod vault_delete_regression_tests {
             "../keep.txt".to_owned(),
             f.0.join("keep.txt").to_string_lossy().into_owned(),
         ] {
-            assert!(vault_delete(f.vault(), rel).is_err());
+            assert!(vault_delete_inner(&state(&f), &rel).is_err());
             assert!(f.0.join("keep.txt").exists());
         }
     }
