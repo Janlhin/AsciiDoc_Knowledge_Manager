@@ -313,7 +313,7 @@ PR 号与竞品来源清单见 <<appendix-sources>>。
 [#appendix-sources]
 == 15. 附录：PR 与来源清单
 
-* PR：PR_LINK_PLACEHOLDER；base `main`，head `docs/issue-17-folder-graph-design`。
+* PR：https://github.com/Janlhin/AsciiDoc_Knowledge_Manager/pull/88[#88]；base `main`，head `docs/issue-17-folder-graph-design`。
 * 竞品来源（核实日期均为 2026-12-09，除非另标）：
 ** https://obsidian.md/plugins?id=folders2graph[Obsidian 官方插件目录 · Folders to Graph]（社区插件，官方目录页确认）
 ** https://community.obsidian.md/plugins/folder-graph-view[Folder Graph View] / https://plugins.semiautonomous.org/plugin/grape-clusters[Grape Clusters] / https://community.obsidian.md/plugins/smart-cluster-graph[Smart Cluster Graph] / https://plugins.semiautonomous.org/plugin/vicinity-graph[Vicinity Graph] / https://community.obsidian.md/plugins/fast-graph[Fast 3D Graph]（来自 issue 作者 2026-11-27 评论，未逐项实测，**待核实**）
