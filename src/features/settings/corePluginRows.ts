@@ -91,6 +91,7 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     nameKey: "settings.section.quickSwitcher",
     descKey: "settings.corePlugin.quickSwitcherDesc",
     defaultEnabled: true,
+    pluginId: "quick-switcher",
     settingsSection: "quick-switcher",
   },
   {
