@@ -23,6 +23,12 @@ export interface VaultAdapter {
   readonly kind: "tauri" | "memory";
   /** show folder picker; returns absolute path or null if cancelled */
   pickVaultFolder(): Promise<string | null>;
+  /** #39: restore the backend-owned vault root (CLI arg or persisted choice). */
+  bootVault(): Promise<string | null>;
+  /** #39: native dialog selects the root; Rust records it as trusted. */
+  openVaultDialog(): Promise<string | null>;
+  /** #39: reopen only a vault already in the backend allowlist. */
+  openVaultRecent(absPath: string): Promise<string>;
   /** point the adapter at a vault root (absolute path; ignored by memory) */
   setVaultPath(absPath: string): void;
   getVaultPath(): string | null;
@@ -922,6 +928,16 @@ export class MemoryVaultAdapter implements VaultAdapter {
     return null; // memory vault is always "open"
   }
 
+  async bootVault(): Promise<string | null> {
+    return null;
+  }
+  async openVaultDialog(): Promise<string | null> {
+    return this.pickVaultFolder();
+  }
+  async openVaultRecent(absPath: string): Promise<string> {
+    this.setVaultPath(absPath);
+    return absPath;
+  }
   setVaultPath(_absPath: string): void {}
 
   getVaultPath(): string | null {
@@ -1253,22 +1269,22 @@ export function isTauri(): boolean {
 
 /**
  * Talks to the Rust backend. Command contract (implemented in src-tauri):
- *   vault_list(vault: string) -> FolderNode (serde JSON, same shape as types.ts)
- *   vault_read(vault, path) -> string
- *   vault_write(vault, path, content)
- *   vault_create(vault, path, content)
- *   vault_mkdir(vault, path)
- *   vault_rename(vault, old_path, new_path)
- *   vault_delete(vault, path)
- *   vault_trash(vault, path) -> string   (move into <vault>/.trash/, returns trash-relative path)
- *   vault_list_trash(vault) -> Vec<String>   (top-level entries under .trash/)
- *   vault_watch(vault) -> starts/replaces a debounced fs watcher; the backend
+ *   vault_list() -> FolderNode (serde JSON, same shape as types.ts)
+ *   vault_read(path) -> string
+ *   vault_write(path, content)
+ *   vault_create(path, content)
+ *   vault_mkdir(path)
+ *   vault_rename(old_path, new_path)
+ *   vault_delete(path)
+ *   vault_trash(path) -> string   (move into <vault>/.trash/, returns trash-relative path)
+ *   vault_list_trash() -> Vec<String>   (top-level entries under .trash/)
+ *   vault_watch() -> starts/replaces a debounced fs watcher; the backend
  *     emits the Tauri event "vault:fs-change" with Vec<String> of changed
  *     vault-relative paths (forward slashes)
- *   vault_plugin_files(vault) -> Vec<{ name, content }> of .geode/plugins/*.js
- *   vault_obsidian_plugins(vault) -> Vec<ObsidianPluginSource> (serde camelCase)
- *   vault_read_config(vault, path) -> Option<String>   (path relative to .obsidian/)
- *   vault_write_config(vault, path, content)           (creates parent dirs)
+ *   vault_plugin_files() -> Vec<{ name, content }> of .geode/plugins/*.js
+ *   vault_obsidian_plugins() -> Vec<ObsidianPluginSource> (serde camelCase)
+ *   vault_read_config(path) -> Option<String>   (path relative to .obsidian/)
+ *   vault_write_config(path, content)           (creates parent dirs)
  */
 export class TauriVaultAdapter implements VaultAdapter {
   readonly kind = "tauri" as const;
@@ -1298,33 +1314,45 @@ export class TauriVaultAdapter implements VaultAdapter {
    * file path travel in headers as base64 so arbitrary UTF-8 names survive; only
    * these two short strings are encoded, never the file content.
    */
-  private async invokeBinary(cmd: string, data: Uint8Array, vault: string, path: string): Promise<void> {
+  private async invokeBinary(cmd: string, data: Uint8Array, path: string): Promise<void> {
     const { invoke } = await import("@tauri-apps/api/core");
     await invoke<void>(
       cmd,
       data,
-      { headers: { "x-adkm-vault": this.toBase64(new TextEncoder().encode(vault)), "x-adkm-path": this.toBase64(new TextEncoder().encode(path)) } },
+      { headers: { "x-adkm-path": this.toBase64(new TextEncoder().encode(path)) } },
     );
   }
 
   async pickVaultFolder(): Promise<string | null> {
-    const { open } = await import("@tauri-apps/plugin-dialog");
-    const picked = await open({ directory: true, multiple: false, title: "Open vault folder" });
-    return typeof picked === "string" ? picked : null;
+    // Kept for API compatibility, but desktop vault switching must use
+    // openVaultDialog() so the native dialog result is also recorded in Rust.
+    return this.openVaultDialog();
+  }
+
+  async bootVault(): Promise<string | null> {
+    return this.invoke<string | null>("vault_boot", {});
+  }
+
+  async openVaultDialog(): Promise<string | null> {
+    return this.invoke<string | null>("vault_open_dialog", {});
+  }
+
+  async openVaultRecent(absPath: string): Promise<string> {
+    return this.invoke<string>("vault_open_recent", { path: absPath });
   }
 
   async listTree(): Promise<FolderNode> {
-    return this.invoke<FolderNode>("vault_list", { vault: this.root });
+    return this.invoke<FolderNode>("vault_list", {});
   }
 
   async readFile(path: string): Promise<string> {
-    return this.invoke<string>("vault_read", { vault: this.root, path });
+    return this.invoke<string>("vault_read", { path });
   }
 
   async readBinary(path: string): Promise<Uint8Array> {
     // P0-1: Tauri returns raw bytes as an ArrayBuffer. The previous base64 string
     // cost 106 ms (atob) + 216 ms (per-byte loop) for a 144 MB file on this machine.
-    const buf = await this.invoke<ArrayBuffer>("vault_read_binary", { vault: this.root, path });
+    const buf = await this.invoke<ArrayBuffer>("vault_read_binary", { path });
     return new Uint8Array(buf);
   }
 
@@ -1339,39 +1367,39 @@ export class TauriVaultAdapter implements VaultAdapter {
   }
 
   async writeBinary(path: string, data: Uint8Array): Promise<void> {
-    await this.invokeBinary("vault_write_binary", data, this.root, path);
+    await this.invokeBinary("vault_write_binary", data, path);
   }
 
   async modifyBinary(path: string, data: Uint8Array): Promise<void> {
-    await this.invokeBinary("vault_modify_binary", data, this.root, path);
+    await this.invokeBinary("vault_modify_binary", data, path);
   }
 
   async writeFile(path: string, content: string): Promise<void> {
-    await this.invoke("vault_write", { vault: this.root, path, content });
+    await this.invoke("vault_write", { path, content });
   }
 
   async createFile(path: string, content: string): Promise<void> {
-    await this.invoke("vault_create", { vault: this.root, path, content });
+    await this.invoke("vault_create", { path, content });
   }
 
   async createFolder(path: string): Promise<void> {
-    await this.invoke("vault_mkdir", { vault: this.root, path });
+    await this.invoke("vault_mkdir", { path });
   }
 
   async rename(oldPath: string, newPath: string): Promise<void> {
-    await this.invoke("vault_rename", { vault: this.root, oldPath, newPath });
+    await this.invoke("vault_rename", { oldPath, newPath });
   }
 
   async remove(path: string): Promise<void> {
-    await this.invoke("vault_delete", { vault: this.root, path });
+    await this.invoke("vault_delete", { path });
   }
 
   async trash(path: string): Promise<string> {
-    return this.invoke<string>("vault_trash", { vault: this.root, path });
+    return this.invoke<string>("vault_trash", { path });
   }
 
   async listTrash(): Promise<string[]> {
-    return this.invoke<string[]>("vault_list_trash", { vault: this.root });
+    return this.invoke<string[]>("vault_list_trash", {});
   }
 
   async startWatch(onChange: (paths: string[]) => void): Promise<void> {
@@ -1382,30 +1410,27 @@ export class TauriVaultAdapter implements VaultAdapter {
     this.unlistenWatch = await listen<string[]>("vault:fs-change", (e) => {
       if (Array.isArray(e.payload) && e.payload.length > 0) onChange(e.payload);
     });
-    await this.invoke("vault_watch", { vault: this.root });
+    await this.invoke("vault_watch", {});
   }
 
   async listPluginFiles(): Promise<Array<{ name: string; content: string }>> {
-    return this.invoke<Array<{ name: string; content: string }>>("vault_plugin_files", {
-      vault: this.root,
-    });
+    return this.invoke<Array<{ name: string; content: string }>>("vault_plugin_files", {});
   }
 
   async listObsidianPlugins(): Promise<ObsidianPluginSource[]> {
-    return this.invoke<ObsidianPluginSource[]>("vault_obsidian_plugins", { vault: this.root });
+    return this.invoke<ObsidianPluginSource[]>("vault_obsidian_plugins", {});
   }
 
   async readConfig(relPath: string): Promise<string | null> {
-    return this.invoke<string | null>("vault_read_config", { vault: this.root, path: relPath });
+    return this.invoke<string | null>("vault_read_config", { path: relPath });
   }
 
   async writeConfig(relPath: string, content: string): Promise<void> {
-    await this.invoke("vault_write_config", { vault: this.root, path: relPath, content });
+    await this.invoke("vault_write_config", { path: relPath, content });
   }
 
   async listConfigDir(relPath: string): Promise<ConfigDirEntry[]> {
     return this.invoke<ConfigDirEntry[]>("vault_list_config_dir", {
-      vault: this.root,
       path: relPath,
     });
   }

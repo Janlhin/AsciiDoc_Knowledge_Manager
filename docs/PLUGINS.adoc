@@ -133,4 +133,8 @@ Reloading is idempotent: all previously loaded external plugins are unloaded (th
 
 === Trust model
 
-External plugins are *not sandboxed*. They are evaluated as ordinary JavaScript in the app and get the full `AppHandle` — the same trust model as Obsidian community plugins. These are local files inside your own vault: you own them, you put them there. Only add plugin files you have read or whose author you trust.
+External plugins are *not sandboxed*. When executed they get the full `AppHandle` — the same trust model as Obsidian community plugins.
+
+*Opening a vault does not execute its plugins.* On first discovery a script is only listed in *Settings → Plugins → Untrusted vault plugins* with its file name and content hash. Evaluation happens only after you press *Trust & enable* and confirm the native dialog. Trust is remembered per vault root and file hash; editing the file requires a new confirmation. You can disable a trusted plugin at any time in Settings → Plugins, and it stays disabled on later opens.
+
+Only trust plugin files you have read or whose author you trust.

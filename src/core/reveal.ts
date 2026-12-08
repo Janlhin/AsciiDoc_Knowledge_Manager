@@ -5,20 +5,20 @@
 // (the TauriVaultAdapter already does).
 //
 // Security: the webview passes the vault-RELATIVE path only; the Rust command
-// safe_join's it onto the vault root (rejecting `..` traversal), so absolute
+// backend resolves it against the backend-owned canonical vault root (rejecting `..` and links), so absolute
 // paths never leave the shell. Scope is vault files — never arbitrary URLs.
 import { isTauri } from "@core/vault";
 
 /** Reveal a vault file in the OS file manager (Finder/Explorer). No-op in browser. */
-export async function revealInSystem(vaultRoot: string, relPath: string): Promise<void> {
+export async function revealInSystem(_vaultRoot: string, relPath: string): Promise<void> {
   if (!isTauri()) return;
   const { invoke } = await import("@tauri-apps/api/core");
-  await invoke("reveal_in_system", { vault: vaultRoot, path: relPath });
+  await invoke("reveal_in_system", { path: relPath });
 }
 
 /** Open a vault file with the OS default application. No-op in browser. */
-export async function openInDefaultApp(vaultRoot: string, relPath: string): Promise<void> {
+export async function openInDefaultApp(_vaultRoot: string, relPath: string): Promise<void> {
   if (!isTauri()) return;
   const { invoke } = await import("@tauri-apps/api/core");
-  await invoke("open_in_default_app", { vault: vaultRoot, path: relPath });
+  await invoke("open_in_default_app", { path: relPath });
 }

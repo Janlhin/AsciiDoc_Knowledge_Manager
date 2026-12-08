@@ -2556,6 +2556,7 @@ function PluginsSection() {
   const app = useApp();
   const t = useI18n();
   useStore(app.plugins.revision); // re-render on enable/disable/register
+  const pendingExternal = useStore(app.plugins.pendingExternal);
   const obsidianReport = useStore(app.obsidianLoadReport);
   const entries = app.plugins.list();
   const builtin = entries.filter((e) => e.source === "builtin");
@@ -2625,6 +2626,31 @@ function PluginsSection() {
         {t("settings.pluginPathHint4")}
       </p>
       <PluginList entries={external} group="external" />
+      {pendingExternal.filter((p) => !p.trusted).length > 0 && (
+        <div className="plugin-list" data-testid="settings-untrusted-plugins">
+          <p className="settings-note">
+            This vault contains JavaScript plugins that have NOT been approved.
+            They are registered but not executed. Review and trust them explicitly:
+          </p>
+          {pendingExternal
+            .filter((p) => !p.trusted)
+            .map((p) => (
+              <div className="plugin-item" key={`${p.name}@${p.hash}`}>
+                <div>
+                  <strong>{p.name}</strong>
+                  <div className="plugin-meta">hash {p.hash}</div>
+                </div>
+                <button
+                  className="btn-accent"
+                  data-testid={`settings-trust-plugin-${p.name}`}
+                  onClick={() => void app.plugins.trustExternalFile(app.vault, p.name)}
+                >
+                  Trust &amp; enable
+                </button>
+              </div>
+            ))}
+        </div>
+      )}
 
       <div className="plugin-group-header">
         <h3 className="plugin-group-title">{t("settings.pluginGroupObsidian")}</h3>

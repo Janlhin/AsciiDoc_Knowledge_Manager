@@ -670,11 +670,11 @@ mod tests {
             rows.collect::<rusqlite::Result<Vec<_>>>().unwrap()
         };
         assert!(
-            paths.contains(&"新知/甲.md".to_string()),
+            paths.iter().any(|i| i == "新知/甲.md"),
             "shifted path must keep the whole file name, got {paths:?}"
         );
         assert!(
-            paths.contains(&"新知/子/乙.md".to_string()),
+            paths.iter().any(|i| i == "新知/子/乙.md"),
             "nested path must keep the whole subtree, got {paths:?}"
         );
 
@@ -687,8 +687,8 @@ mod tests {
         };
         assert_eq!(targets.len(), 2, "exactly the two moved targets");
         assert!(
-            targets.contains(&"新知/甲.md".to_string())
-                && targets.contains(&"新知/子/乙.md#小节".to_string()),
+            targets.iter().any(|i| i == "新知/甲.md")
+                && targets.iter().any(|i| i == "新知/子/乙.md#小节"),
             "links (including #subpath form) must follow the renamed folder, got {targets:?}"
         );
 

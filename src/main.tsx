@@ -1614,33 +1614,46 @@ async function bootstrap() {
   if (adapter.kind === "memory") {
     await vault.load();
   } else {
-    // CLI takes precedence: `geode.exe <folder>` opens that folder as the vault
-    let initial: string | null = null;
+    // #39: the backend restores the CLI folder or its persisted, dialog-
+    // approved root. localStorage is only a fallback label, never an authority.
+    let backendRoot: string | null = null;
     try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      initial = (await invoke<string | null>("initial_vault")) ?? null;
-    } catch {
-      /* command unavailable — fall through to last-vault restore */
+      backendRoot = await adapter.bootVault();
+    } catch (err) {
+      console.warn("[boot] backend vault restore failed", err);
     }
-    const last = initial ?? localStorage.getItem(LAST_VAULT_KEY);
+    const stored = localStorage.getItem(LAST_VAULT_KEY);
+    const last = backendRoot ?? stored;
     if (last) {
-      adapter.setVaultPath(last);
-      // T-039: MetadataIndex subscribes to `vault:changed(load)` in its
-      // constructor and rebuilds immediately on that event — earlier than the
-      // React mount where startSearchIndex() lives. Prime the hydration cache
-      // now, while the vault path is known but before load() fires, otherwise
-      // the hydrator is still null and every boot re-reads the whole vault.
-      try {
-        await primeIndexHydration(app);
-      } catch {
-        /* derived store unavailable — boot still reads + parses normally */
+      let root = last;
+      if (adapter.kind === "tauri") {
+        try {
+          root = await adapter.openVaultRecent(last);
+        } catch (err) {
+          console.warn("[boot] stored vault is not in the trusted list", err);
+          localStorage.removeItem(LAST_VAULT_KEY);
+          root = "";
+        }
       }
-      try {
-        await vault.load();
-        pushRecentVault(last); // R203: seed the recents list with the booted vault
-      } catch (err) {
-        console.warn("[boot] failed to reopen last vault", err);
-        localStorage.removeItem(LAST_VAULT_KEY);
+      if (root) {
+        adapter.setVaultPath(root);
+        // T-039: MetadataIndex subscribes to `vault:changed(load)` in its
+        // constructor and rebuilds immediately on that event — earlier than the
+        // React mount where startSearchIndex() lives. Prime the hydration cache
+        // now, while the vault path is known but before load() fires, otherwise
+        // the hydrator is still null and every boot re-reads the whole vault.
+        try {
+          await primeIndexHydration(app);
+        } catch {
+          /* derived store unavailable — boot still reads + parses normally */
+        }
+        try {
+          await vault.load();
+          pushRecentVault(root); // R203: seed the recents list with the booted vault
+        } catch (err) {
+          console.warn("[boot] failed to reopen last vault", err);
+          localStorage.removeItem(LAST_VAULT_KEY);
+        }
       }
     }
   }
