@@ -85,6 +85,7 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     nameKey: "cmdSource.slides",
     descKey: "settings.corePlugin.slidesDesc",
     defaultEnabled: false,
+    pluginId: "slides",
   },
   {
     id: "quick-switcher",

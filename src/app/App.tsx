@@ -294,12 +294,6 @@ export function App() {
         callback: () => workspace.toggleStacked(workspace.getActivePane().id),
       }),
       commands.register({
-        id: "slides:start",
-        name: () => t("cmd.startPresentation"),
-        available: () => workspace.getActiveFile() !== null,
-        callback: () => workspace.openModal("slides"),
-      }),
-      commands.register({
         // R180 (G4-b): Obsidian "Reveal active file in navigation"
         id: "file-explorer:reveal-active-file",
         name: () => t("cmd.revealActiveFile"),
