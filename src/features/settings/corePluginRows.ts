@@ -111,6 +111,7 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     nameKey: "settings.section.commandPalette",
     descKey: "settings.corePlugin.commandPaletteDesc",
     defaultEnabled: true,
+    pluginId: "command-palette",
     settingsSection: "command-palette",
   },
   {

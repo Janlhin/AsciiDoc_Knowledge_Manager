@@ -209,12 +209,6 @@ export function App() {
     const { workspace, vault, commands } = app;
     const disposers = [
       commands.register({
-        id: "app:command-palette",
-        name: () => t("cmd.commandPalette"),
-        hotkey: "Mod+P",
-        callback: () => workspace.openModal("palette"),
-      }),
-      commands.register({
         id: "app:quick-switcher",
         name: () => t("cmd.quickSwitcher"),
         hotkey: "Mod+O",
