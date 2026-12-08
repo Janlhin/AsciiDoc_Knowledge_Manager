@@ -1,0 +1,429 @@
+= 议题 #44 方案：阅读视图文本朗读（TTS）
+:revnumber: 1.0.0
+:revdate: 2026-12-09
+:status: 提案（TASK_REVIEW；未批准实施，未合并，未关闭 issue）
+:toc:
+:toclevels: 3
+:icons: font
+:description: 阅读视图朗读的方案、证据、边界与待人类裁决问题；本轮不含功能代码
+
+CAUTION: 本文只定义「怎么做」与「需要谁裁决」。按分发规范 §分析与执行分离（10b2g_AI_Dispatch_Progression.adoc，484–486 行），未经人类批准不得把本方案付诸实现；按 §权限边界（176–181 行），PR 合并与 issue 关闭均需人类授权。
+
+== 0. 统一提交格式（规范 §方案输出格式，451–482 行）
+
+[cols="1,3",options="header"]
+|===
+|项目 |内容
+
+|来源
+|GitHub Issue https://github.com/Janlhin/AsciiDoc_Knowledge_Manager/issues/44[#44] — `feat(reader): 阅读视图增加文本朗读（TTS）`
+
+|问题类型
+|Enhancement（阅读视图新能力）
+
+|问题状态
+|待处理。本 PR 只提交方案；不写 TTS 功能代码，不关闭 issue，不合并 PR。
+
+|严重程度
+|Medium（不影响既有数据/索引，但影响长文可用性与无障碍体验）
+
+|规范依据
+|`10b2g_AI_Dispatch_Progression.adoc` rev 1.0.6 §多 Agent 协作与执行报告（185–206 行）、§权限边界（176–181 行）、§GitHub Issues 与 Pull Requests／信息采集与分析（443–449 行）、§方案输出格式（451–453 行）、§分析与执行分离（484–486 行）、§闭环（512–522 行）；`docs/CONTRIBUTING.md` §Architecture rules（53–59 行）；`AGENTS.md` §强制命令入口（9–19 行）、§禁止事项（66–75 行）；`docs/PROJECT-GOALS.adoc` §三个目标（14–30 行）与 §实施顺序（32–57 行）
+
+|问题分析
+|仓库对 `speechSynthesis` / `SpeechSynthesisUtterance` / `tts` 零命中（在 main HEAD `224cd34` 上核实）。落点 `EditorPane.tsx` 的预览容器与工具条、`SettingsModal.tsx`、`dict.views.ts` 均已存在，但朗读涉及 WebView2 能力不确定性、单例语音队列、预览重渲染锚点失效、多窗格生命周期，不能按普通 UI 按钮处理。
+
+|推荐方案
+|有条件采纳 Web Speech API（`speechSynthesis`，WebView2 内），以预览 DOM 为文本源、章节/段落/句子三级分段、逐块 utterance 排队、生成代际号防串扰；不引入依赖、不改 `src-tauri/**`。若打包应用探针失败或中文语音缺失不可接受，回到 §10 重新裁决原生 SAPI 桥。
+
+|实施步骤
+|见 §6（授权后按阶段执行，先门禁探针再写代码）。
+
+|风险
+|见 §8（中文嗓音缺失、打包应用行为未验证、离线边界未证明、单例队列与多窗格冲突、预览重渲染丢锚点）。
+
+|验收标准
+|见 §9（功能、i18n、生命周期、隐私、`npm run verify` 退出码 0）。
+
+|所需权限
+|见 §10.2；本轮已授予只读分析 + 开 PR + issue 留言；合并 PR、关闭 issue、安装系统语音包、修改插件架构均需人类授权。
+|===
+
+== 1. 问题定义
+
+Issue #44 要求：在阅读（预览）视图增加朗读入口，支持「读全文 / 读选中段落」、暂停 / 继续 / 停止、按章节或段落上一段 / 下一段、朗读高亮并滚动跟随、按文档语言选嗓音、语速/音量可选、切换笔记/关闭标签/退出应用时立即停止。issue 明确写「Settle the approach before writing code」，并要求先做三选一调研（Web Speech / 系统 SAPI 桥 / 外部服务），结论落成文档。
+
+本轮交付范围只有**方案与待裁决问题**。不写功能代码，不改产品行为，不改依赖。
+
+.Non-goals（沿用 issue 原文边界）
+* 不接云 TTS、不上传笔记内容；外部服务需另开决策。
+* 不做录音、不做附件音频管理（保留 `src/features/attachment/AttachmentView.tsx` 职责）。
+* 不改索引、图谱、引用校验管线。
+
+== 2. 规范依据
+
+[cols="2,2,3,3",options="header"]
+|===
+|文件 |章节／位置 |条款要点 |本方案如何遵守
+
+|`10b2g_AI_Dispatch_Progression.adoc` rev 1.0.6
+|§多 Agent 协作与执行报告（185–206 行）
+|多个 Agent 共享事实与任务状态；重要结论附证据；冲突优先报告；交接含进度／剩余／风险；八项执行报告
+|本文逐项给出代码位置与 issue 评论证据；报告见交付消息；不把其他 Agent 的未验证输出当事实
+
+|同上
+|§GitHub Issues 与 Pull Requests／信息采集与分析（443–449 行）
+|必须读完整 issue、评论、关联源码与项目文档；区分已确认事实／官方要求／技术解释／个人意见／未确认信息
+|已读 issue #44 全文与唯一评论（nqble 的 WebView2 探针），并明确标注「初步、非功能验收」
+
+|同上
+|§方案输出格式（451–453 行）
+|十项内容；引用需具体文件+章节+条款；未覆盖处标「规范空缺」
+|§1–§10 覆盖十项；§2.2 与 §10.1 标出规范空缺
+
+|同上
+|§分析与执行分离（484–486 行）、§闭环（512–522 行）
+|分析→提案→授权执行三阶段分离；未经批准不得实施；提交方案≠问题解决
+|本 PR 停在提案阶段；验收与关闭留给人类
+
+|同上
+|§权限边界（176–181 行）
+|批准或合并 PR、关闭 Issue、对外上传私有数据需人类授权
+|不合并、不关闭、不上传；隐私边界采用本地嗓音
+
+|同上
+|§并行协作（249–251 行）
+|明确各 Agent 文件范围，不未经协调修改同一文件
+|只写 `docs/plans/issue-44-tts-design.adoc`，不碰 `package.json`/lock、`src/core/plugins.ts`、`src/plugins/*`、`src/app/App.tsx`、`src-tauri/**`
+
+|`AGENTS.md`
+|§强制命令入口（9–19 行）、§禁止事项（66–75 行）、§项目文档（43–64 行）
+|`npm run verify` 退出码 0；禁止 `--no-verify`、禁止 `any`/`@ts-ignore`；项目文档一律 `.adoc`
+|本文为 `.adoc`；§9 把 `npm run verify` 列为验收；实施阶段不得绕过门禁
+
+|`docs/CONTRIBUTING.md`
+|§Architecture rules（53–59 行）
+|`src/core` 框架无关且不反向依赖 feature；feature 之间不得互导；新 UI 保留 `data-testid`
+|§5.8 的模块边界把纯逻辑放 core/feature-local，跨模块只经 `EditorPane` 集成；E2E 控件带 `data-testid`
+
+|`docs/PROJECT-GOALS.adoc`
+|§三个目标（14–30 行）、§实施顺序（32–57 行）、§明确不做的事（63–67 行）
+|AsciiDoc 优先的 Obsidian 式体验；DSH 式万物插件；兼容 Obsidian 插件/主题；顺序为格式契约→适配层→全量插件化→安全 UX
+|朗读是阅读视图增强，不改格式契约与索引，与 AsciiDoc-first 一致；是否做成插件属目标 2，但 #70 正在并行实施，列为待裁决（§11）
+
+|`10b2g_AI_Dispatch_Progression.adoc`
+|§变更、交付与收尾／需求变更与技术决策（526–529 行）
+|影响架构/兼容性的变更需记录原因、原方案、新方案、影响与批准人；重大决策建议 ADR
+|本文即决策记录；若选定路线从 Web Speech 改为 SAPI 桥，须另开 ADR 或修订本文
+|===
+
+[[norm-gap]]
+=== 2.1 规范空缺（规范 §方案输出格式要求显式标记）
+* 仓库规范与项目目标**未规定** TTS 技术路线、分段粒度、语言混排口径、嗓音持久化格式；这些属于本方案新增建议，不是既有强制规则。
+* 仓库规范**未覆盖** WebView2 的 `speechSynthesis` 支持矩阵、系统语音包安装、离线验证方法；只能以 MDN 规范、外部兼容数据与 issue #44 评论中的实测证据为依据，且需打包应用复测。
+* `docs/PROJECT-GOALS.adoc` 未把朗读列入四个阶段的任何阶段；它既不是前置依赖，也不得阻塞 #73/#74/#70/#71/#72。
+* 规范未说明本方案文档是否必须登记到 `AGENTS.md` §项目文档表（该文件 87 行要求「新增文档必须同时在上表增加一行」）；本任务未获该文件授权，列为 §10.2 待办。
+
+== 3. 原因分析
+
+为什么不能按「加一个按钮 + `speak(text)`」处理：
+
+* **API 是单例且异步**。MDN 记载 `getVoices()` 的列表会随 `voiceschanged` 变化，`speak()` 只是把 utterance 加进全局队列，`cancel()` 清空整队；`paused` / `pending` / `speaking` 是三个独立状态。issue #44 评论的探针也观察到首次查询为空、随后才拿到 3 个 `en-US` 本地嗓音。任何「停止后不留悬空队列」的验收都要求显式代际号与清理。
+* **预览与 CodeMirror 互斥**。`EditorPane.tsx:529–660` 在 `isPreview` 时直接 `return`，不创建 `EditorView`；退出预览时 `view.destroy()`。因此阅读视图里没有 CM 选区可联动，「读选中段落」只能取预览 DOM 的 `window.getSelection()`（既有右键菜单已在 `EditorPane.tsx:1118–1124` 这么做）。反过来，朗读期间不应向 CM 派发选区或 decoration。
+* **结构化元数据不足以直接当分段表**。`NoteMetadata.headings` 只有 `level` / `text` / `from`（`src/core/types.ts:73–78`），没有 `to`；`blocks` 只收 `^block-id` 目标（`types.ts:86–93`），不是全段索引；`footnotes` / `footnoteRefs` 适合去重而非朗读顺序。章节边界可由相邻标题推导，但段落边界需要 DOM。
+* **两种格式的 DOM 锚点不对称**。Markdown 阅读视图通过 `sourcePos: true`（`EditorPane.tsx:1003`）在顶层块输出 `data-line` / `data-line-end`（`src/core/markdown.ts:1142–1156`）；AsciiDoc 走 `renderAsciiDocPreview()`（`asciidoctorPreview.ts:49–63`），不输出源码行号。因此「高亮跟随」可以统一做 DOM 锚点，但「回写编辑器选区」只能对 Markdown 做尽力而为。
+* **预览会重渲染**。`previewHtml` 依赖 `metaRevision` / `previewBump` / `strict` / `adocResult`（`EditorPane.tsx:981–1008`），`innerHTML` 被整体替换；持有元素引用会失效。
+* **多窗格共享一个 WebView2 语音上下文**。同一应用内两个 pane 同时朗读会互相插话；窗格激活状态由 `app.workspace.state` 订阅（`EditorPane.tsx:830–841`），需要仲裁。
+
+== 4. 解决目标
+
+.MUST（对应 issue 验收）
+. 中文笔记点朗读：从首段开始，当前段落高亮且滚动跟随；暂停 / 继续 / 停止可用；停止后无残留队列。
+. 英文笔记自动选英文嗓音；无匹配嗓音时回退默认，并在设置中可见「当前语音」。
+. 切换笔记、关闭标签、离开预览、退出应用时立即停止。
+. 语速 / 嗓音改动即时生效；`editor.*` / `settings.*` 中英文案齐全（本片段 `zh` 按 `en` 键类型约束，见 `dict.views.ts:540`）。
+. 代码块、链接 URL、脚注按定好的口径处理，不逐字念 URL。
+. `npm run verify` 退出码 0；单测覆盖分段、语言选嗓、生命周期清理；冒烟覆盖朗读 / 暂停 / 停止 / 切标签。
+
+.SHOULD
+* 朗读入口只在预览工具条出现，不改变编辑模式交互。
+* 无本地匹配嗓音或 API 不可用时显示可见降级提示，不静默失败。
+* 不新增运行时依赖、不写 vault 文件、不产生网络请求。
+
+.NON-GOAL（本轮）
+* 不做音频导出、录音、附件音频管理；不做逐词高亮；不做插件化改造。
+
+== 5. 实施方案
+
+=== 5.1 三选一路线裁决
+
+[cols="1,2,2,2",options="header"]
+|===
+|路线 |代价 |离线与隐私 |裁决
+
+|Web Speech API（WebView2 内）
+|零依赖；仅前端状态机与分段逻辑；需打包应用复测
+|嗓音由 OS 提供；可用 `SpeechSynthesisVoice.localService`（MDN）只接受本地嗓音，避免云端朗读
+|*推荐，有条件采纳*；门禁探针通过后再实施
+
+|系统 SAPI 桥（Rust 侧）
+|需改 `src-tauri/**`、加原生依赖与 IPC；本轮文件边界禁止，且会扩大构建/签名面
+|离线最强；音质取决于已安装语音包
+|*不采纳为首选*；作为 Web Speech 门禁失败后的备选，需另开 ADR + 人类授权
+
+|外部云 TTS
+|需密钥、网络、费用与账号；新增依赖与上传链路
+|违反 issue 非目标（不上传笔记内容）；隐私边界不可接受
+|*拒绝*；如要做需另开决策，不在本方案授权范围
+|===
+
+=== 5.2 WebView2 可用性证据（已确认事实 / 未确认边界）
+
+[cols="2,4",options="header"]
+|===
+|证据 |内容
+
+|issue #44 唯一评论（nqble，collaborator，明确标注「初步结果，非功能验收」）
+|独立 WinForms/WebView2 主机，WebView2 `158.0.4370.45`、Windows `22631.6199`：首次 `getVoices()` 返回 0，随后 `voiceschanged` 暴露 3 个本地 `en-US` 嗓音（David / Mark / Zira）；496 字符 utterance、暂停/恢复、暂停态取消后显式恢复、再次发声均按 API 事件完成；取消后 `pending` / `speaking` / `paused` 采样为 false。未枚举到中文嗓音；未做中文播放、听音质量、断网、打包应用、生命周期与高亮检查。20 秒超时是探针时限，同文本 60 秒内完成，不能据此断言引擎截断。
+
+|MDN `SpeechSynthesis`
+|`getVoices()` 返回设备可用嗓音；`voiceschanged` 在列表变化时触发；`speak()` 把 utterance 加入队列；`cancel()` 移除队列全部 utterance；`paused` / `pending` / `speaking` 语义各自独立。
+
+|MDN `SpeechSynthesisUtterance`
+|提供 `lang` / `rate` / `pitch` / `volume` / `voice` / `text` 与 `start` / `end` / `error` / `pause` / `resume` / `boundary` 事件；可据此驱动高亮与状态机。
+
+|MDN `SpeechSynthesisVoice.localService`
+|布尔值区分本地嗓音（`true`）与远程嗓音（`false`）；本方案只接受本地嗓音以满足隐私边界。
+
+|caniwebview「Speech synthesis」条目
+|WebView2 / Windows 标记为支持，但站点总述为「Widely available in browsers but not in WebViews」。这进一步说明**打包应用必须复测**，不能把独立探针当验收。
+|===
+
+结论：`speechSynthesis` 在测试机 WebView2 上可用且事件可控；*中文嗓音、打包应用行为、离线运行、生命周期清理仍是未确认项*。因此方案内置降级提示与门禁探针（§6 步骤 1），不把「可用」写成已验收事实。
+
+=== 5.3 朗读文本来源与分段口径
+
+* **文本源**：只读 `.preview-content` 的渲染后 DOM（`EditorPane.tsx:1444–1454`），不直接读 adoc 源串。理由：落点是阅读视图；用户听到的是所见内容；嵌入与插件后处理的结果自然纳入；避免重复实现 AsciiDoc 语义剥离。
+* **分段单元**：按 DOM 顺序收集顶层块（`h1`–`h6`、`p`、`li`、`blockquote`、`pre`、表格标题、callout 内容等）。标题块作为章节锚点并记录层级；正文块按 `。！？；.!?;` 切成句子，再按约 400–600 字符聚合为一个 utterance，避免整篇一个超长串。每段一个 `data-tts-chunk` 序号（内存索引，不写回源码）。
+* **特殊内容口径**：`pre` / `code` / 公式 / SVG / 脚注回跳链接跳过；链接读显示文本而非 `href`；脚注定义按 `NoteMetadata.footnotes` 的位置读一次并在引用处不重复；图片读 `alt`，`alt` 为空则跳过。此口径落实 issue 的「不把一串 URL 字母念出来」。
+* **元数据复用**：
+** `NoteMetadata.headings`（`types.ts:73–78`）提供章节名与 `from`，用于段前标签、上一段/下一段的章节跳转，以及复用现有 `scrollPreviewToSource()`（`EditorPane.tsx:872–908`）做 Markdown 标题滚动；章节结束由下一标题推导。
+** `NoteMetadata.blocks` 仅用于 `^block-id` 段落的优先定位，不当作全段索引。
+** `frontmatter` 的 `lang` / `language` 作为语言提示（若存在）。
+** `footnotes` / `footnoteRefs` 用于脚注去重；`contentLength` 不参与分段。
+* **Markdown 与 AsciiDoc 差异**：Markdown 顶层块可用 `data-line` / `data-line-end`（`markdown.ts:1142–1156`）做「DOM 块 → 源码行」的尽力映射；AsciiDoc 预览无此属性（`asciidoctorPreview.ts:49–63`），只做 DOM 锚点，不承诺编辑器选区联动。
+* **读选中段落**：取预览 DOM 的 `window.getSelection()`，向上找最近顶层块作为起始 chunk；无选区则从首块开始。
+
+=== 5.4 嗓音与语言策略
+
+* 嗓音源：`getVoices()` + `voiceschanged` 重取；只保留 `localService === true` 的嗓音作为可选列表，远程嗓音不进入设置下拉。
+* 语言判定：优先 frontmatter `lang` / `language`；否则按当前 UI locale（`zh` / `en`）；对混排段落按 CJK 字符比例逐 chunk 判定，选 `lang.startsWith("zh")` 或 `en`。逐句切换嗓音列为 §11 待裁决，默认按段落级判定。
+* 回退：无匹配嗓音 → 系统默认嗓音，并在设置里显示「当前语音：name (lang)」与降级提示；不静默用语言不匹配的嗓音读中文。
+* 偏好：语速 0.5–2（默认 1）、音量 0–1（默认 1）、`voiceURI`、语言策略；落 localStorage（§5.7）。偏好变更对下一个 chunk 生效；为满足「即时生效」，朗读中变更时取消当前 chunk 并从段首重念（此为建议口径，见 §11）。
+
+=== 5.5 高亮跟随与 CodeMirror 6 联动
+
+* 高亮只在预览 DOM 上做：当前 chunk 元素加 `.tts-active`（配套 `data-tts-chunk`），`scrollIntoView({ block: "center" })`；`end` / `stop` / 重渲染时移除。不改 `dangerouslySetInnerHTML` 的源字节。
+* **不与 CM 编辑互扰**：预览模式下 `EditorView` 已销毁（`EditorPane.tsx:529–660`），朗读期间不对 CM 派发选区、不做 decoration、不切模式；「上一段/下一段」只滚动预览 DOM。若未来增加编辑模式朗读入口，只在启动那一刻只读 `view.state.selection.main`，且仅对 Markdown 用 `data-line` 尽力映射，绝不写回。
+* 重渲染：`previewBump` / `metaRevision` / `strict` / `adocResult` 变化会替换 `previewHtml`（`EditorPane.tsx:981–1008`），使 chunk 列表失效；处理口径为停止朗读并清空高亮（或重建 chunk 且代际号 +1），禁止保留旧元素引用。
+* 多窗格：`speechSynthesis` 是单例；仅 workspace 激活标签所属 pane 可持有朗读会话，订阅 `app.workspace.state`（`EditorPane.tsx:830–841`）在失活时停止其他 pane。
+
+=== 5.6 状态机与清理（disposer）
+
+[source,text]
+----
+idle --start(chunks)--> reading
+reading --pause--> paused
+paused --resume--> reading
+reading --chunk end--> reading (next chunk) | idle (last chunk)
+reading|paused --stop | tab.id 变化 | filepath 变化 | 离开预览 | unmount | pagehide--> idle
+reading|paused --onerror | 无本地嗓音 | API 缺失--> degraded（可见提示，无残留队列）
+----
+
+* 每次 `start()` 生成 `generation` 号，`onend` / `onerror` / `onboundary` 回调先校验代际号，丢弃被取消 utterance 的迟到事件。
+* `stop()` / disposer 顺序：`generation++` → 移除所有 utterance 事件监听 → `speechSynthesis.cancel()` → 清高亮与滚动状态 → 本地状态回 `idle`。issue #44 评论的探针已观察到 cancel 后三个标志均为 false，但仍需在打包应用中复测。
+* 清理触发：`tab.id`、`tab.filePath`、`tab.mode !== "preview"`、`handle` 变化、组件卸载、`pagehide` / `beforeunload`。Tauri 退出时进程结束即队列消失，`beforeunload` 是尽力而为。
+* 一个 pane 一个 session 对象，disposer 由 `useEffect` cleanup 持有；不使用全局可变单例会话。
+
+=== 5.7 偏好存储与设置页
+
+* 新增 `src/core/ttsSettings.ts`（沿用 `src/core/appearance.ts:1–33` 的 `Store` + localStorage 读写 + try/catch 回退模式），键名 `geode.tts.voiceURI` / `geode.tts.rate` / `geode.tts.volume` / `geode.tts.langPolicy`。只写 localStorage，不写 vault。
+* 设置 UI 放进现有 `EditorSection`（`src/features/settings/SettingsModal.tsx:867`），新增「朗读 / Text to speech」小节；不新增左侧导航组，因此不改 `core/settingsNav.ts`，降低与并行 Agent 的冲突面。
+* 文案：`editor.tts.*` / `settings.tts.*` 加到 `src/core/i18n/dict.views.ts` 的 `en` 与 `zh`；该文件 `zh` 声明为 `Record<keyof typeof en, string>`（540 行），漏译会在 `tsc --noEmit` 报类型错误，满足 issue 验收。
+
+=== 5.8 模块边界（建议，不创建）
+
+[cols="2,4",options="header"]
+|===
+|位置 |职责
+
+|`src/core/ttsSettings.ts`
+|偏好 Store；框架无关，不导入 feature/app
+
+|`src/features/tts/segment.ts`
+|纯函数：DOM/文本 → chunk 列表、章节边界、特殊内容过滤；可单测
+
+|`src/features/tts/voice.ts`
+|纯函数：嗓音过滤、语言匹配、回退
+
+|`src/features/tts/session.ts`
+|状态机、代际号、事件监听与 disposer；依赖 `speechSynthesis`，可注入假实现单测
+
+|`src/features/tts/TtsToolbar.tsx` + `tts.scss`
+|预览工具条按钮与高亮样式；控件带 `data-testid`
+
+|`src/features/editor/EditorPane.tsx` / `src/features/settings/SettingsModal.tsx` / `src/core/i18n/dict.views.ts`
+|唯一集成点；不碰 `src/core/plugins.ts`、`src/plugins/*`、`src/app/App.tsx`、`src-tauri/**`、`package.json`/lock
+
+|`src/features/attachment/AttachmentView.tsx`
+|职责不变：只放用户挂载的音频，不合成朗读
+|===
+
+考虑 `docs/PROJECT-GOALS.adoc` 目标 2（万物皆插件），长期可把朗读做成插件；但 #70 全量插件化正由 DEVELOPER 并行实施，且本轮文件边界禁止触碰插件核心，故本方案先做 feature-local，插件化列入 §11 裁决。
+
+== 6. 执行步骤（仅在人类批准后）
+
+[cols="1,3,2",options="header"]
+|===
+|步骤 |任务 |门禁／产出
+
+|1
+|*门禁探针*：在打包后的 ADKM（非独立 WebView2 主机）上安装/确认中文语音包，实测 `getVoices()`、`voiceschanged`、中文朗读、断网朗读、取消后标志、预览切换清理
+|若失败或中文不可接受 → 停止，回到 §10 重开 SAPI 桥方案；不强行实现
+
+|2
+|纯逻辑与单测：`segment.ts` / `voice.ts` / `session.ts` 的用例先写（分段、URL/代码/脚注口径、语言回退、代际号与 disposer）
+|`npm test` 通过；不改产品行为
+
+|3
+|`ttsSettings.ts` + `dict.views.ts` 双语键 + 设置页朗读小节
+|`npm run typecheck` 0（漏译即报错）
+
+|4
+|`EditorPane.tsx` 接入工具条、session、高亮与生命周期清理；`tts.scss` 样式；带 `data-testid`
+|手动冒烟：读/暂停/继续/停止/上一段/下一段/切标签
+
+|5
+|E2E 冒烟与全量门禁：`npm run verify`
+|退出码 0；`verify:doc-links` 检查本文 xref（本文只用外链与代码路径，避免死链）
+
+|6
+|提交合规审查记录，等待人工批准；*不合并 PR、不关闭 issue*
+|按 §结论映射：REVIEW_PASS 也只进入合并审批流程
+|===
+
+== 7. 影响分析
+
+* *文件面*：新增 `src/core/ttsSettings.ts` 与 `src/features/tts/*`，改 `EditorPane.tsx`、`SettingsModal.tsx`、`dict.views.ts`；另需（经授权）在 `AGENTS.md` 项目文档表补一行指向本文。
+* *数据面*：零 vault 写；零索引/图谱/引用校验改动；偏好只进 localStorage。
+* *依赖面*：零新增运行时依赖，`package.json` / lock 不变（sec33 正在改，本轮不碰）。
+* *UI 面*：预览工具条新增按钮，设置页 Editor 区新增小节；不改变既有模式切换与右键菜单。
+* *性能面*：分段为 O(n)，仅在预览渲染/启动朗读时执行；utterance 长度设上限；DOM 高亮是单元素 class 切换；停止时清空引用，避免持有已卸载节点。
+* *并发面*：单例语音队列需仅激活标签持有；该仲裁依赖 `app.workspace.state`，不得引入跨 feature 直接互导（遵守 `docs/CONTRIBUTING.md:53–59`）。
+
+== 8. 风险分析
+
+[cols="2,1,3",options="header"]
+|===
+|风险 |等级 |应对
+
+|测试机未枚举中文嗓音，中文笔记无法按语言选嗓
+|High
+|设置可见降级提示 + 安装语音包指引；门禁探针必须在打包应用上验证；不可用时暂停实施并裁决 SAPI 桥
+
+|独立 WebView2 探针通过但打包应用行为不同
+|High
+|§6 步骤 1 设为硬门禁；caniwebview 总述提示 WebView 支持参差，不得用独立探针替代验收
+
+|离线边界无法证明（本地嗓音分类 ≠ 断网验收）
+|Medium
+|只选 `localService === true`；在断网环境跑冒烟；在文档里把「未证明 OS 层零流量」明确写为已知缺口
+
+|`onend` 在 cancel 后不触发或迟到，导致队列残留/高亮卡住
+|Medium
+|代际号 + 显式移除监听 + `cancel()` + 清高亮；单测覆盖
+
+|预览重渲染使高亮锚点失效
+|Medium
+|把 chunk 列表与渲染代际绑定；重渲染即停止或重建，禁止持有旧元素
+
+|两个窗格同时朗读互相插话
+|Medium
+|仅激活标签可持有 session；失活即 dispose
+
+|长文本被截断或卡顿
+|Medium
+|句子/长度双阈值分段，逐块排队；issue 评论中的 20 秒超时已证实为探针限制，不写成引擎缺陷
+
+|语速/嗓音「即时生效」在各引擎表现不一致
+|Medium
+|建议口径为「取消当前块并从段首重念」，需人类确认（§11）
+
+|本方案文档未登记进 `AGENTS.md` 项目文档表
+|Low
+|由协调 Agent/人类补一行；本任务未获该文件授权
+|===
+
+== 9. 验证标准
+
+. 功能：打开中文笔记点朗读 → 首段开始、段落高亮并跟随滚动；暂停/继续/停止可用；停止后 `pending` / `speaking` / `paused` 均为 false（打包应用复测）。
+. 语言：英文笔记自动选 `en-*` 嗓音；无匹配回退默认且在设置页显示当前嗓音；只出现 `localService === true` 的嗓音。
+. 生命周期：切换笔记、关闭标签、离开预览、退出应用时立即停止；无悬空队列与高亮。
+. 文本口径：代码块、公式、链接 URL、脚注、图片 `alt` 按 §5.3 处理；URL 不被逐字母念出。
+. i18n：中英文案齐全；在 `dict.views.ts` 漏一条 `zh` 时 `npm run typecheck` 报错。
+. 偏好：语速/嗓音改动即时生效（按 §11 裁决后的口径）；重启后偏好保留；不写 vault。
+. 单测：分段、语言选嗓、状态机/清理各有用例；`npm test` 通过。
+. 门禁：`npm run verify` 退出码 0（含 `verify:doc-links` 与构建）。
+. 隐私：断网冒烟通过；无新增网络请求；不上传笔记内容。
+. 流程：PR 未被合并、issue #44 未被关闭；需人类批准后才进入执行阶段。
+
+== 10. 替代方案与所需权限
+
+=== 10.1 替代方案（与 §5.1 对应）
+
+* *系统 SAPI 桥*：离线与嗓音可控性更强，但要改 `src-tauri/**`、加原生依赖与 IPC，超出本轮文件边界；仅在 Web Speech 门禁失败后以新 ADR 重提。
+* *外部云 TTS*：音质与中文可用性最好，但违反 issue 非目标与隐私边界；除非人类另开决策，否则不进入实施。
+* *仅做「读选中文本」的最小版*：范围小、风险低，但不满足「全文/分段/高亮跟随」验收；不推荐。
+* *按句子逐句切嗓音*：混排体验更自然，但 utterance 数翻倍、状态机复杂；默认段落级判定，列为 §11 裁决。
+
+=== 10.2 所需权限
+
+[cols="2,3",options="header"]
+|===
+|事项 |状态
+
+|只读分析、建 worktree、写 `docs/plans/issue-44-tts-design.adoc`、开 PR、在 issue #44 留言
+|本轮已授予，已执行
+
+|合并 PR、关闭 issue #44
+|*需人类授权*；本轮明确不执行
+
+|安装/确认系统中文语音包、在打包应用上做门禁探针
+|需人类提供环境或授权；本 Agent 不安装系统组件
+
+|修改 `src/core/plugins.ts` / `src/plugins/*` / `src/app/App.tsx` / `package.json` / lock / `src-tauri/**`
+|本轮禁止；若方案变更需重新授权
+
+|在 `AGENTS.md` §项目文档表补一行指向本文
+|需协调 Agent/人类授权（该文件不在本任务文件边界内）
+
+|把朗读改造成插件（对齐目标 2）
+|需人类裁决，并等待 #70 插件化落地后另开任务
+|===
+
+== 11. 待人类裁决问题（最需要拍板的点）
+
+. *路线门禁*：是否接受「Web Speech 有条件采纳」？若打包应用 + 中文嗓音探针失败，是直接转 SAPI 桥，还是先接受仅英文/降级朗读上线？
+. *架构归属*：朗读先做 feature-local（本方案），还是等 #70 完成后作为插件接入？后者会改变文件边界与排期。
+. *混排与即时生效口径*：中英混排按段落判定还是逐句切嗓音？语速/嗓音变更时「重念当前块」是否可接受（替代「下一段生效」）？
+. *文档命名*：issue #44 原文要求 `docs/tts-research.adoc`；本任务按 ARCHITECT 分发要求写 `docs/plans/issue-44-tts-design.adoc`。是否需要再补一份 research 文件或改名？
+
+== 附：证据索引
+
+* Issue #44：https://github.com/Janlhin/AsciiDoc_Knowledge_Manager/issues/44
+* issue #44 评论（nqble，WebView2 初步探针）：同一链接的评论页
+* MDN SpeechSynthesis：https://developer.mozilla.org/en-US/docs/Web/API/SpeechSynthesis
+* MDN SpeechSynthesisUtterance：https://developer.mozilla.org/en-US/docs/Web/API/SpeechSynthesisUtterance
+* MDN SpeechSynthesisVoice.localService：https://developer.mozilla.org/en-US/docs/Web/API/SpeechSynthesisVoice/localService
+* caniwebview Speech synthesis：https://caniwebview.com/features/web-feature-speech-synthesis/
+* 分发规范：`10b2g_AI_Dispatch_Progression.adoc` rev 1.0.6（本地只读镜像）
