@@ -64,6 +64,9 @@ function stubHandle() {
   return {
     mode: "main" as const,
     layout: stubLayout(),
+    // AsyncLayoutHandle contract (layout-api.ts): every real handle exposes
+    // stable `targets`; the motion layer reads them on settle.
+    targets: { count: 0, x: new Float32Array(0), y: new Float32Array(0), version: 0 },
     start: handleSpy.start,
     stop: handleSpy.stop,
     pin: handleSpy.pin,
