@@ -120,6 +120,7 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     nameKey: "settings.templates",
     descKey: "settings.corePlugin.templatesDesc",
     defaultEnabled: true,
+    pluginId: "templates",
     settingsSection: "templates",
   },
   {

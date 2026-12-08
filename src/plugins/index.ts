@@ -8,6 +8,7 @@ import { pagePreviewPlugin } from "./page-preview";
 import { noteComposerPlugin } from "./note-composer";
 import { commandPalettePlugin } from "./command-palette";
 import { quickSwitcherPlugin } from "./quick-switcher";
+import { templatesPlugin } from "./templates";
 
 /**
  * Built-in plugins, compiled into the app and registered at startup.
@@ -23,4 +24,5 @@ export const BUILTIN_PLUGINS: GeodePlugin[] = [
   noteComposerPlugin,
   commandPalettePlugin,
   quickSwitcherPlugin,
+  templatesPlugin,
 ];
