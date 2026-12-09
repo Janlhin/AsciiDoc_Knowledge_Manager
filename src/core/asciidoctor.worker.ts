@@ -12,11 +12,19 @@ interface ConversionRequest {
   options?: { attributes?: Record<string, string> };
 }
 
+/**
+ * A4 Tier 2 reservation only: the response may carry AST-derived anchors
+ * back to the caller. The worker does NOT populate this field yet — no
+ * `getCatalog().getRefs()` / `sourcemap` run in this slice. The channel is
+ * optional on both ends, so old callers and old workers keep working.
+ */
 interface ConversionResponse {
   id: number;
   html?: string;
   error?: string;
   computeMs?: number;
+  /** Reserved for the Tier 2 exact-anchor backfill; `undefined` for now. */
+  anchors?: unknown[];
 }
 
 interface AdocModule {
