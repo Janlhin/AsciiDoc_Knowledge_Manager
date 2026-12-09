@@ -1,0 +1,79 @@
+/* A3: save-conflict resolution dialog. Reuses the shared .modal-overlay /
+   .modal-panel scaffolding; colors go through the app CSS variables. */
+
+.modal-panel.conflict-panel {
+  width: min(520px, 92vw);
+  max-height: 70vh;
+}
+
+.conflict-header {
+  padding: 14px 16px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-normal);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.conflict-body {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+
+.conflict-path {
+  font-size: 12.5px;
+  color: var(--text-normal);
+  word-break: break-word;
+}
+
+.conflict-summary {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.conflict-error {
+  font-size: 12px;
+  color: var(--danger);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  word-break: break-word;
+}
+
+.conflict-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px 14px;
+  border-top: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.conflict-btn {
+  font-size: 12.5px;
+  padding: 5px 12px;
+  border-radius: 5px;
+  background: var(--bg-input);
+  color: var(--text-normal);
+  border: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.conflict-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.conflict-btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--text-on-accent, #fff);
+}
+
+.conflict-btn-cancel {
+  margin-right: auto;
+}

@@ -52,6 +52,7 @@ import { SettingsModal, requestUpdateAutoCheck, APP_VERSION } from "@features/se
 import { buildDebugInfo } from "@core/debugInfo";
 import { WorkspacesModal } from "@features/workspaces";
 import { RecoveryModal } from "@features/recovery";
+import { ConflictHost } from "@features/conflict";
 import { SlidesOverlay } from "@features/slides";
 import { HoverPreview } from "@features/hover/HoverPreview";
 import { exportActiveNoteHtml, printActiveNote } from "@features/export/export";
@@ -1729,6 +1730,9 @@ export function App() {
 
       {/* hover preview card (R25) — mounts the document-level hover controller */}
       <HoverPreview />
+
+      {/* A3: blocked save-conflict resolution dialog (event-driven, one per path) */}
+      <ConflictHost />
     </div>
   );
 }
