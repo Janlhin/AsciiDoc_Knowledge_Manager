@@ -1,0 +1,54 @@
+= ADR：ADKM 吸收批次的关键决策
+:toc: left
+:toclevels: 2
+:lang: zh-CN
+
+本文件记录 A1–A13 落地过程中不可逆或跨模块的决策。状态与验收见同目录 `README.adoc`。
+
+[[adr-save]]
+== ADR-1 保存冲突：基线比对 + 结构化冲突，不做自动重试
+
+*Context*：外部编辑 + 本地脏缓冲会静默覆盖。Rust 侧已有临时文件 + rename 的原子写，但没有版本基线。
+*Decision*：新增 `vault_write_checked`，以 `mtime + size` 为基线（sha256 槽位预留）；不匹配返回 `Ok({status:"conflict"})` 而不是 `Err`，不写盘。TS 侧保持 dirty，暴露 `getConflict()` 与 `keep-mine` / `accept-disk` / `save-copy` 三动作，冲突以事件通知 UI。
+*Consequences*：不会再把“冲突”误当“写失败”重试；同秒同尺寸改动可能漏检，需后续启用 hash；UI 未接前用户看不到三选一。
+*Alternatives*：直接覆盖（否决：丢数据）；每次全文件哈希（否决：大文件慢）；只在 UI 层提示（否决：绕过写通路仍会覆盖）。
+
+[[adr-semantics]]
+== ADR-2 语义分层：Tier 1 正则 + Tier 2 AST，缺口如实标 unknown
+
+*Context*：全库索引不能每篇跑 Asciidoctor；预览与精确锚点又需要 AST。
+*Decision*：Tier 1 用 `parseAsciiDoc` 收集锚点、条件栈、属性与 include 宏属性，能判就判，判不了记 `unknown`；Tier 2 只对当前文档/校验目标按需跑 `getCatalog().getRefs()`，本轮只留接口。`PARSE_RULES_VERSION` 2→3，升版触发索引 DROP 全量重建。
+*Consequences*：索引成本可控；条件表达式不求值、Tier 1 锚点 `exact:false`，因此“锚点缺失”只能在模型完整时确认；升版会重建索引，需在发布说明中提示。
+*Alternatives*：全量 AST 索引（否决：启动与内存不可接受）；只做正则不标不确定（否决：会误判断链）。
+
+[[adr-git]]
+== ADR-3 只读 Git：调系统 git，禁 hooks，不碰写操作
+
+*Context*：ADKM 当前零 Git 能力；章程要求先只读历史，不自动提交。
+*Decision*：最小切片为 `detect` / `log` / `diff` 三条只读 command，调用系统 `git`，不引入 `gix`/`git2`；统一 `--no-pager`、`--no-optional-locks`、`--literal-pathspecs`，清 `GIT_*` 环境，禁 hooks/fsmonitor，10s 超时、2 MiB 输出上限，路径走 `security.rs` 门禁；无 git 或非仓库时静默降级为空状态。
+*Consequences*：零新依赖、行为可预期；写操作（add/commit/push/gc/config）全部排除，后续若要“记录快照”另立 ADR。
+*Alternatives*：绑定 libgit2（否决：体积与交叉编译成本）；直接跑用户 shell git 配置（否决：hooks/别名注入面）。
+
+[[adr-export]]
+== ADR-4 书级导出：先 html-book，PDF 走打印，EPUB/DocBook 只留接口
+
+*Context*：单篇导出已修，但“一本书”没有根文档、章节收集、TOC、资源目录。
+*Decision*：定义 `ExportTarget { id, label, extension, run(input, ctx) }` 与 `ExportProgress.phase = collect|render|assets|write`；首期只实现 `html-book`：`includeEdges` 收集章节、逐章渲染、`xref` 改写为相对链接、图片进 `assets/`、生成 TOC + ZIP；PDF 复用现有打印通路；EPUB/DocBook 只留 target 壳与 spike 结论。
+*Consequences*：首个可用切片不引入 PDF/EPUB 依赖；书级失败必须临时产物 + rename，校验失败不得进成功分支；EPUB 的 `UNSAFE` 与实验后端不在首期。
+*Alternatives*：一次做四种格式（否决：依赖与失败面过大）；直接搬 AsciidocFX 的 FOP 链（否决：DocBook→XSL-FO 两段式，JVM 依赖）。
+
+[[adr-plugin]]
+== ADR-5 插件信任：先声明与确认，再谈沙箱
+
+*Context*：`plugins.ts` 用 `new Function` 加载，Obsidian 兼容层为全信任；直接上 Worker RPC 会破坏兼容。
+*Decision*：最小切片做三件——manifest 增 `permissions`（`vault.read` / `vault.write` / `network` / `clipboard`，本轮只解析与展示）、首次加载 external/obsidian 插件时确认、设置里提供“安全模式”总开关（禁用社区插件）。Worker RPC、权限强制拦截、安装包校验留设计。
+*Consequences*：用户首次能看见“它能读写整个库”；安全模式可用于排障；但权限尚未强制执行，不能宣称“已沙箱”。
+*Alternatives*：直接全量 Worker 沙箱（否决：兼容层会碎）；维持全信任不加提示（否决：供应链风险不可见）。
+
+[[adr-longterm]]
+== ADR-6 稳定标识与向量检索：只设触发条件，不提前实现
+
+*Context*：当前以路径为身份、FTS5 `bm25(title=10, body=1)` 检索；重命名与跨库引用会暴露路径身份的不稳定。
+*Decision*：本轮不写生产代码。稳定标识（UID）在“出现跨库引用/重命名导致外部链接失效”时启动；向量检索在“FTS5 召回率被实测证明不足”时启动，且必须先有 UID 与分块策略。两者都需先出 spike 与迁移方案。
+*Consequences*：避免为未验证需求引入嵌入模型与索引迁移；代价是重命名仍是路径级修复。
+*Alternatives*：现在加 UID 列（否决：迁移与兼容成本高、触发条件未到）；直接上 pgvector/外部向量库（否决：桌面单机栈不匹配）。

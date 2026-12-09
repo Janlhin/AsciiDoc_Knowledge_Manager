@@ -1,0 +1,151 @@
+= ADKM 吸收批次实施台账（A1–A13）
+:toc: left
+:toclevels: 3
+:lang: zh-CN
+
+== 基线
+
+* 仓库：`AsciiDoc_Knowledge_Manager`
+* 分支：`feat/a1-a13-absorption`
+* base commit：`224cd342e482f10d82d4bd79ba1e62fe66eb45b8`
+* 工作树：`worktrees/adkm`（隔离，不推远端）
+* 包管理器：npm（`package-lock.json`）
+* 验收入口：`npx tsc --noEmit`、`npx vitest run <file>`、`cd src-tauri && cargo check`（本机无 Rust 工具链，未执行）
+
+== 状态矩阵
+
+[cols="1,2,5,2,3",options="header"]
+|===
+|项 |状态 |已落地 |验收 |未完成
+
+|A1
+|已实现（部分）
+|`renderActiveNote` 按 `isAsciiDocPath` 分流；导出专用 AsciiDoc 渲染；本地图内联 data URI；`internal-link` 去激活；标题剥离 `.adoc`；打印复用同一 HTML
+|`tests/export-adoc.test.ts`（8）
+|桌面 E2E、超大图占位实测
+
+|A2
+|已实现（部分）
+|`LinkRef.kind` 冻结，四型挂 `syntax`；`xref:` / 短 xref / `link:` / `include::` 重写；anchor/别名/选项保留；改写后重解析校验，不匹配进 `skipped`；rename 与 merge 同引擎
+|`tests/link-rewrite-adoc.test.ts`（6）
+|`skipped` 合成场景单测
+
+|A3
+|部分实现
+|Rust `vault_write_checked` + `vault_stat`（mtime+size 基线、结构化 conflict、原子写）；TS `flush()` 接 checked write，保持 dirty、不重试；三动作 `keep-mine` / `accept-disk` / `save-copy` 与事件
+|`tests/save-conflict.test.ts`（6）
+|React 三选一 modal 未接；Rust 未编译验证；sha256 基线仅预留
+
+|A4
+|部分实现
+|Tier 1：显式锚点、条件栈 active/inactive/unknown、正文属性与 unset、未定义属性留痕、include 宏属性；`PARSE_RULES_VERSION` 2→3，DROP 重建
+|`tests/note-parse.test.ts` 等
+|Tier 2 AST exact 校正仅接口；条件表达式不求值
+
+|A5
+|已实现（Tier 1）
+|`classifyReferenceStatus` 增 `AnchorCheck`、`anchor-missing`、`incomplete-target`；complete 闸门；报告注入目标锚点与 `byReason`
+|`tests/reference-check.test.ts`
+|Tier 2 exact 锚点端到端；跨文档大库性能
+
+|A6
+|部分实现
+|`includeExpand.ts` 预展开；vault 内相对路径、拒绝远程/越界、环/64 文件/10 层/2 MiB；`tag/tags/lines`；失败保留原样 + warning；缓存键含路径与展开上下文
+|新增 include 相关测试
+|`imagesdir` / `<img src>` 本地化；警告条 UI
+
+|A7
+|部分实现（阅读视图）
+|`adocChecklist.ts` 扫描与行级 toggle；EditorPane DOM 水化与点击委托；Markdown 行为不变
+|`tests/adoc-checklist.test.ts`（13）
+|源模式 CodeMirror widget；`%interactive` 门控
+
+|A8
+|未实现（勘察完成）
+|只读勘察：现状零 Git 能力，最小切片为 `detect` / `log` / `diff` 三件套
+|`analysis/A7-A11-dossier.md`
+|Rust git 模块、前端历史面板、硬化与降级
+
+|A9
+|未实现（勘察完成）
+|最小切片定为 `html-book`：根文档 + include 章节 + 图片 assets + TOC + ZIP
+|`analysis/A9-A13-dossier.md`
+|`targets/` 接口、`exportBook` 纯函数、组包与测试
+
+|A10
+|未实现（勘察完成）
+|最小切片：manifest `permissions` 声明展示、首次加载确认、安全模式开关
+|`analysis/A9-A13-dossier.md`
+|权限类型与解析、gate 接线、确认流程
+
+|A11
+|已实现
+|sanitize 显式禁 `<style>`/内联 `style`/`on*`；scheme 白名单；`adocPassthrough.ts` 行状态机，`++++`/`pass:[]`/`+++` 受限；设置开关默认关；预览与导出共享管线
+|`tests/asciidoc-preview-sanitize.test.ts`（18）、`tests/adoc-passthrough.test.ts`（9）
+|全量回归复核（内联 style 收紧）；开关切换即时重绘
+
+|A12
+|仅设计
+|本文件同目录 ADR 覆盖稳定标识与向量检索的触发条件、现状差距、不实现清单
+|ADR
+|任何生产代码
+
+|A13
+|未实现（部分护栏已在）
+|现有 `plugin-trust`、`asciidoc-preview-sanitize`、`docs-as-code` 已构成部分反模式护栏
+|—
+|导出半成品、`UNSAFE` 静态断言、AI 写盘边界等新增护栏测试
+|===
+
+== 测试记录
+
+[cols="3,5,2",options="header"]
+|===
+|命令 |范围 |结果
+
+|`npx tsc --noEmit`
+|全仓
+|通过（0 错误）
+
+|`npx vitest run`（阶段一后）
+|全量
+|528 passed / 1 expected fail / 1 skipped
+
+|`npx vitest run`（阶段二后）
+|全量
+|554 passed / 1 expected fail / 1 skipped
+
+|定向 4 文件（阶段三 A7/A11）
+|checklist / sanitize / passthrough / export-adoc
+|48 passed
+
+|`cargo check`
+|`src-tauri`
+|未执行：本机无 `cargo`/`rustc`
+|===
+
+== 提交序列（base..HEAD）
+
+[source,text]
+----
+5d04be6 feat(link-rewrite): rewrite adoc xref/short-xref/link/include on rename and merge
+0120685 feat(export): route .adoc export/print through the AsciiDoc renderer
+f8e3958 feat(save): add baseline-checked atomic write and stat commands
+c041631 feat(save): wire checked flush, conflict state and resolution actions
+1c270ec feat(parse): record anchors, conditions, attribute traces and include macro attrs in Tier 1
+86476bc feat(refcheck): add anchor existence gate with three-state anchor verdict
+c9ce233 feat(preview): pre-expand resolvable includes before the AsciiDoc converter
+27f5b44 feat(editor): add AsciiDoc checklist scanner and line toggle
+1e2ffd9 feat(editor): hydrate AsciiDoc checkboxes in the reading view
+0a21d4c fix(preview): harden AsciiDoc sanitizer allowlist explicitly
+47d8b44 feat(preview): restrict AsciiDoc raw-HTML passthrough behind an opt-in switch
+6149931 fix(export): cover ++++ passthrough on the shared adoc export sanitize path
+----
+
+== 风险与未验证
+
+* Rust 侧只做静态复核：`vault_write_checked` / `vault_stat` 未编译、未跑单测；须在带工具链机器补 `cargo check` 与冲突用例。
+* A3 冲突 UI 未接：状态、动作、事件已就绪，React modal 未挂；用户当前看不到三选一。
+* A7/A11 的全量回归未在本分支完整跑完；`style` 属性收紧可能影响既有文档视觉。
+* A9/A10/A8 只有勘察与最小切片设计，没有生产代码；不得按“已实现”对外表述。
+* 所有测试结论均为本机 Linux 沙箱；桌面 WebView 与 Tauri 端到端未验证。
