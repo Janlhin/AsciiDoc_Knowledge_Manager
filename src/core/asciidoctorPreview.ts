@@ -1,5 +1,6 @@
 import DOMPurify from "dompurify";
 import { workerPool } from "./workers/workerPool";
+import { expandIncludes, type IncludeWarning } from "./includeExpand";
 
 /**
  * ADKM L3: AsciiDoc reading-view renderer.
@@ -40,7 +41,11 @@ export interface AdocConvertOptions {
   attributes?: Record<string, string>;
 }
 
-async function convertInWorker(source: string, options?: AdocConvertOptions): Promise<string> {
+async function convertInWorker(
+  source: string,
+  options?: AdocConvertOptions,
+  baseDir?: string,
+): Promise<string> {
   return workerPool.submit<string>({
     spec: {
       kind: "adoc",
@@ -48,9 +53,11 @@ async function convertInWorker(source: string, options?: AdocConvertOptions): Pr
       create: () =>
         new Worker(new URL("./asciidoctor.worker.ts", import.meta.url), { type: "module" }),
     },
-    payload: { source, options: options ?? {} },
+    payload: { source, options: options ?? {}, baseDir },
     priority: "visible",
-    dedupeKey: `adoc:${source}`,
+    // The dedupe key carries the expansion context: the same source expanded
+    // from a different file must never reuse the other file's fragment.
+    dedupeKey: `adoc:${baseDir ?? ""}:${source}`,
     decode: (reply) => {
       if (typeof reply.html === "string") return reply.html;
       throw new Error(
@@ -62,13 +69,20 @@ async function convertInWorker(source: string, options?: AdocConvertOptions): Pr
   });
 }
 
-async function convertInPage(source: string, options?: AdocConvertOptions): Promise<string> {
+async function convertInPage(
+  source: string,
+  options?: AdocConvertOptions,
+  baseDir?: string,
+): Promise<string> {
   const mod = (await import("@asciidoctor/core")) as unknown as {
     convert(source: string, options?: Record<string, unknown>): Promise<string> | string;
   };
   return String(await mod.convert(source, {
     standalone: false,
     safe: "secure",
+    // Vault-relative base dir so relative image/resource paths resolve against
+    // the including file rather than the webview root.
+    ...(baseDir !== undefined ? { base_dir: baseDir } : {}),
     attributes: { ...BASE_ATTRIBUTES, ...(options?.attributes ?? {}) },
   }));
 }
@@ -242,32 +256,74 @@ export interface AsciiDocPreviewResult {
   html: string;
   /** conversion + post-processing time, for the perf probe */
   elapsedMs: number;
+  /** A6: warnings collected while pre-expanding includes. The warning bar UI
+   *  is not wired yet; the warnings are passed back on the result for later. */
+  warnings: IncludeWarning[];
 }
 
-let lastSource: string | null = null;
+/** Preview call options. A6 expansion fields are optional: callers that do not
+ *  supply `path`/`read` keep the old no-include behaviour. */
+export interface AsciiDocPreviewOptions {
+  forceInPage?: boolean;
+  skipCache?: boolean;
+  /** Vault-relative path of the source, included in the expansion cache key. */
+  path?: string;
+  /** Vault-relative file reader (vault.read). Required to expand includes. */
+  read?: (path: string) => Promise<string>;
+  /** Every vault-relative indexable path, for include resolution. */
+  files?: ReadonlyArray<string>;
+}
+
+let lastKey: string | null = null;
 let lastHtml: string | null = null;
 
 /** Render one AsciiDoc source string into an HTML fragment for the reading view. */
 export async function renderAsciiDocPreview(
   source: string,
-  options: { forceInPage?: boolean; skipCache?: boolean } = {},
+  options: AsciiDocPreviewOptions = {},
 ): Promise<AsciiDocPreviewResult> {
-  if (!options.skipCache && source === lastSource && lastHtml !== null) {
-    return { html: lastHtml, elapsedMs: 0 };
+  // A6: pre-expand resolvable includes before the source reaches the converter.
+  // Unresolved / rejected includes keep their original line and warn back.
+  let expanded = source;
+  let warnings: IncludeWarning[] = [];
+  if (options.path !== undefined && options.read !== undefined) {
+    const expandedResult = await expandIncludes({
+      fromPath: options.path,
+      files: options.files ?? [],
+      read: options.read,
+    });
+    expanded = expandedResult.text;
+    warnings = expandedResult.warnings;
+  }
+
+  // Cache key carries the expansion context: source text, source path and the
+  // vault path set. Without the path two different files could share one
+  // fragment and show each other's partial content.
+  const cacheKey = JSON.stringify({
+    source: expanded,
+    path: options.path ?? null,
+    files: (options.files ?? []).slice().sort(),
+    warnings: warnings.length,
+  });
+
+  if (!options.skipCache && cacheKey === lastKey && lastHtml !== null) {
+    return { html: lastHtml, elapsedMs: 0, warnings };
   }
   const t0 = performance.now();
   let raw: string;
   try {
-    raw = options.forceInPage ? await convertInPage(source) : await convertInWorker(source);
+    raw = options.forceInPage
+      ? await convertInPage(expanded, undefined, options.path)
+      : await convertInWorker(expanded, undefined, options.path);
   } catch {
     // Worker creation/module load can fail in restricted webviews; the preview
     // must still render (with the old thread profile) rather than show an error.
-    raw = await convertInPage(source);
+    raw = await convertInPage(expanded, undefined, options.path);
   }
   const html = sanitizeAsciiDocHtml(raw);
-  lastSource = source;
+  lastKey = cacheKey;
   lastHtml = html;
-  return { html, elapsedMs: performance.now() - t0 };
+  return { html, elapsedMs: performance.now() - t0, warnings };
 }
 
 /**

@@ -10,6 +10,8 @@ interface ConversionRequest {
   id: number;
   source: string;
   options?: { attributes?: Record<string, string> };
+  /** Vault-relative base dir passed through to the converter's `base_dir`. */
+  baseDir?: string;
 }
 
 /**
@@ -51,7 +53,7 @@ const ctx = self as unknown as {
 };
 
 ctx.onmessage = (event) => {
-  const { id, source, options } = event.data;
+  const { id, source, options, baseDir } = event.data;
   void (async () => {
     const t0 = performance.now();
     try {
@@ -60,6 +62,7 @@ ctx.onmessage = (event) => {
         standalone: false,
         // secure disables include:: and file-reading attributes
         safe: "secure",
+        ...(baseDir !== undefined ? { base_dir: baseDir } : {}),
         attributes: {
           showtitle: "true",
           outfilesuffix: ".adoc",
