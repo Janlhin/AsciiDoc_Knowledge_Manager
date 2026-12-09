@@ -375,6 +375,8 @@ export const en = {
   "refcheck.reason.attribute": "Referenced attribute is not defined",
   "refcheck.reason.rejected": "Include path rejected or escapes the vault root",
   "refcheck.reason.dynamic": "Dynamic or non-path target",
+  "refcheck.reason.anchor-missing": "Anchor does not exist in the target",
+  "refcheck.reason.incomplete-target": "Target model incomplete; anchor presence cannot be judged",
 } as const;
 
 export const zh: Record<keyof typeof en, string> = {
@@ -742,4 +744,6 @@ export const zh: Record<keyof typeof en, string> = {
   "refcheck.reason.attribute": "引用的属性未定义",
   "refcheck.reason.rejected": "include 路径被拒绝或越出仓库根",
   "refcheck.reason.dynamic": "动态或非路径目标",
+  "refcheck.reason.anchor-missing": "锚点在目标文档中不存在",
+  "refcheck.reason.incomplete-target": "目标解析不完整，暂不能判定锚点",
 };
