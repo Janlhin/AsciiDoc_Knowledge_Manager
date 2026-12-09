@@ -10,7 +10,7 @@ import {
 import { EditorView, keymap } from "@codemirror/view";
 import { EventBus } from "./events";
 import { Store } from "./store";
-import { Vault } from "./vault";
+import { Vault, type BaseVersion, type WriteOutcome } from "./vault";
 
 /**
  * Shared document model (R4) — ONE DocumentHandle per open file, no matter how
@@ -57,6 +57,15 @@ export class DocumentHandle {
   /** non-null while a vault.modify is in flight — reloads treat it as dirty,
    *  and flush() JOINS it so "flushed" really means "on disk" (R16 fix) */
   private savePromise: Promise<void> | null = null;
+
+  /** A3: on-disk baseline captured at open / after the last successful checked
+   *  save. `null` means "no stat available" — the checked write skips the
+   *  compare for that dimension. */
+  private baseline: BaseVersion | null = null;
+  /** A3: non-null while the buffer is blocked on a save conflict. The dirty
+   *  flag stays set; auto-save must not retry or overwrite until the user
+   *  resolves it explicitly. */
+  private conflict: WriteOutcome | null = null;
 
   /** Bumped on every text change (local edit, sync, external reload). Preview
    *  panes (no CM view) subscribe to re-render from getText(). */
@@ -151,6 +160,29 @@ export class DocumentHandle {
 
   getText(): string {
     return this.text;
+  }
+
+  /** A3: the current save-conflict state, or null when clean. */
+  getConflict(): WriteOutcome | null {
+    return this.conflict;
+  }
+
+  /** A3: true while a conflict blocks the next auto-save. */
+  isConflicted(): boolean {
+    return this.conflict !== null;
+  }
+
+  /** A3: seed / refresh the on-disk baseline (called after open and after a
+   *  successful write). Internal to the manager; the resolution actions call
+   *  it too. */
+  setBaseline(version: BaseVersion | null): void {
+    this.baseline = version;
+  }
+
+  /** A3: read the current on-disk stat for the baseline, if the adapter can. */
+  private async statBaseline(path: string): Promise<BaseVersion | null> {
+    const stat = await this.vault.stat(path);
+    return stat ? { mtimeMs: stat.mtimeMs, size: stat.size } : null;
   }
 
   /** Build a per-view EditorState seeded with the shared doc + sync glue. */
@@ -258,6 +290,9 @@ export class DocumentHandle {
       }
     }
     if (!this.dirtyFlag) return;
+    // A3: a blocked conflict never auto-retries — the buffer must stay dirty
+    // until the user explicitly chooses a resolution.
+    if (this.conflict) return;
     this.dirtyFlag = false;
     // never resurrect a file that was deleted while the edit was pending
     if (!this.vault.fileExists(this.currentPath)) return;
@@ -270,7 +305,25 @@ export class DocumentHandle {
     let save!: Promise<void>;
     save = (async () => {
       try {
-        await this.vault.modify(path, written);
+        const outcome = await this.vault.writeFileChecked(
+          path,
+          written,
+          this.baseline ?? {},
+        );
+        if (outcome.status === "conflict") {
+          // on-disk file diverged from the baseline: the backend wrote nothing.
+          // Keep the buffer dirty, do NOT retry or overwrite, surface the
+          // structured state to the UI layer via event.
+          this.conflict = outcome;
+          this.dirtyFlag = true;
+          this.events.emit("document:conflict", { path });
+          return;
+        }
+        this.conflict = null;
+        // seed the next baseline from the post-write stat the backend returned
+        this.baseline = outcome.current
+          ? { mtimeMs: outcome.current.mtimeMs, size: outcome.current.size }
+          : null;
       } catch (err) {
         console.error(`[documents] failed to save ${path}`, err);
         // write failed and the user hasn't typed since (no newer pending
@@ -283,6 +336,67 @@ export class DocumentHandle {
     })();
     this.savePromise = save;
     await save;
+  }
+
+  private copyFolder(): string {
+    const i = this.currentPath.lastIndexOf("/");
+    return i >= 0 ? this.currentPath.slice(0, i) : "";
+  }
+
+  private copyBase(): string {
+    const name = this.currentPath.split("/").pop() ?? this.currentPath;
+    const d = name.lastIndexOf(".");
+    return d > 0 ? name.slice(0, d) : name;
+  }
+
+  private copyExt(): string {
+    const name = this.currentPath.split("/").pop() ?? this.currentPath;
+    const d = name.lastIndexOf(".");
+    return d > 0 ? name.slice(d + 1) : "";
+  }
+
+  /**
+   * A3: resolve a save conflict one of three ways:
+   *  - `keep-mine`: force-overwrite disk with the current buffer (baseline
+   *    bypass — the user explicitly owns the conflict);
+   *  - `accept-disk`: replace the buffer with the on-disk version;
+   *  - `save-copy`: write the buffer to an untouched conflict-copy path; the
+   *    original is left as-is and stays conflicted, so the user can choose again.
+   *
+   * Returns the affected vault path (original, or the copy), or null when there
+   * was no conflict to resolve.
+   */
+  async resolveConflict(
+    action: "keep-mine" | "accept-disk" | "save-copy",
+  ): Promise<string | null> {
+    if (this.conflict === null) return null;
+    const path = this.currentPath;
+
+    if (action === "keep-mine") {
+      await this.vault.modify(path, this.text);
+      this.conflict = null;
+      this.baseline = await this.statBaseline(path);
+      this.dirtyFlag = false;
+      return path;
+    }
+
+    if (action === "accept-disk") {
+      const disk = await this.vault.readFresh(path);
+      this.applyReplace(disk);
+      this.conflict = null;
+      this.baseline = await this.statBaseline(path);
+      this.dirtyFlag = false;
+      return path;
+    }
+
+    const copy = this.vault.uniquePath(
+      this.copyFolder(),
+      `${this.copyBase()}-conflict-copy`,
+      this.copyExt(),
+    );
+    await this.vault.create(copy, this.text);
+    // the copy is a safety net, not an overwrite — leave the original conflicted.
+    return copy;
   }
 
   /** internal — refcounting used by the manager */
@@ -510,6 +624,10 @@ export class DocumentManager {
             handle = new DocumentHandle(this, this.vault, this.events, path, text);
             this.handles.set(path, handle);
           }
+          // A3: seed the on-disk baseline so the first checked save can detect
+          // an external change made after this open.
+          const stat = await this.vault.stat(path);
+          handle.setBaseline(stat ? { mtimeMs: stat.mtimeMs, size: stat.size } : null);
           return handle;
         })
         .finally(() => {
@@ -530,6 +648,15 @@ export class DocumentManager {
   /** The live handle for a path, if any (sync). */
   get(path: string): DocumentHandle | null {
     return this.handles.get(path) ?? null;
+  }
+
+  /** A3: resolve a conflict on an open document; null if it is not open. */
+  async resolveConflict(
+    path: string,
+    action: "keep-mine" | "accept-disk" | "save-copy",
+  ): Promise<string | null> {
+    const handle = this.handles.get(path);
+    return handle ? handle.resolveConflict(action) : null;
   }
 
   /** Snapshot of every path that currently has a live handle. */

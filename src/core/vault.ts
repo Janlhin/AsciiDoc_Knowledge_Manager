@@ -19,6 +19,21 @@ export interface ObsidianPluginSource {
   dataJson: string | null;
 }
 
+/** A3: baseline captured when the document was opened / last successfully
+ *  saved. Any field left `undefined` means that dimension is not compared. */
+export interface BaseVersion {
+  mtimeMs?: number;
+  size?: number;
+  hash?: string;
+}
+
+/** A3: structured outcome of a checked write. `conflict` means the on-disk file
+ *  diverged from the baseline and NOTHING was written. */
+export interface WriteOutcome {
+  status: "ok" | "conflict";
+  current?: { mtimeMs: number; size: number };
+}
+
 export interface VaultAdapter {
   readonly kind: "tauri" | "memory";
   /** show folder picker; returns absolute path or null if cancelled */
@@ -43,6 +58,13 @@ export interface VaultAdapter {
    *  a mid-write crash never truncates the existing file. Creates if absent. */
   modifyBinary(path: string, data: Uint8Array): Promise<void>;
   writeFile(path: string, content: string): Promise<void>;
+  /** A3: atomic write guarded by a baseline check. Optional — adapters without
+   *  a backend stat compare (memory / browser session) fall back to a plain
+   *  write and report `ok`. */
+  writeFileChecked?(path: string, content: string, expected: BaseVersion): Promise<WriteOutcome>;
+  /** A3: current on-disk stat for baseline capture; null when the file is
+   *  missing or the adapter cannot stat (session / browser). */
+  stat?(path: string): Promise<{ mtimeMs: number; size: number } | null>;
   createFile(path: string, content: string): Promise<void>;
   createFolder(path: string): Promise<void>;
   rename(oldPath: string, newPath: string): Promise<void>;
@@ -468,6 +490,52 @@ export class Vault {
     this.cacheSet(path, Vault.normalizeContent(content));
     this.events.emit("file:modified", { path });
     this.events.emit("vault:changed", { reason: "modify" });
+  }
+
+  /**
+   * A3: write with a baseline guard. On a matched baseline the write goes
+   * through the same atomic tmp+rename path; on a mismatch the backend returns
+   * a structured `conflict` and writes nothing. The echo fingerprint / cache /
+   * event wiring mirrors `modify` so a checked save behaves like a normal save
+   * once it lands. Adapters without `writeFileChecked` degrade to a plain
+   * `modify` and report `ok` (desktop-only feature; the session vault cannot
+   * detect an external editor anyway).
+   */
+  async writeFileChecked(
+    path: string,
+    content: string,
+    expected: BaseVersion,
+  ): Promise<WriteOutcome> {
+    assertSafeRelPath(path);
+    if (typeof this.adapter.writeFileChecked !== "function") {
+      await this.modify(path, content);
+      return { status: "ok" };
+    }
+    this.recordSelfWrite(path, content);
+    let outcome: WriteOutcome;
+    try {
+      outcome = await this.adapter.writeFileChecked(path, content, expected);
+    } catch (err) {
+      this.clearSelfWrite(path, content);
+      throw err;
+    }
+    if (outcome.status === "ok") {
+      this.cacheSet(path, Vault.normalizeContent(content));
+      this.events.emit("file:modified", { path });
+      this.events.emit("vault:changed", { reason: "modify" });
+    } else {
+      // conflict: the write never landed — drop the fingerprint we recorded so
+      // the real on-disk version's echo is not suppressed.
+      this.clearSelfWrite(path, content);
+    }
+    return outcome;
+  }
+
+  /** A3: on-disk stat for baseline capture; null on adapters without stat. */
+  async stat(path: string): Promise<{ mtimeMs: number; size: number } | null> {
+    assertSafeRelPath(path);
+    if (typeof this.adapter.stat === "function") return this.adapter.stat(path);
+    return null;
   }
 
   /** Create a file; auto-creates "Untitled n.md" style unique names upstream. */
@@ -1117,6 +1185,12 @@ export class MemoryVaultAdapter implements VaultAdapter {
     return { ctime: t.ctime, mtime: t.mtime, size };
   }
 
+  async stat(path: string): Promise<{ mtimeMs: number; size: number } | null> {
+    if (!this.files.has(path) && !this.binaryFiles.has(path)) return null;
+    const st = this.fileStat(path);
+    return { mtimeMs: st.mtime, size: st.size };
+  }
+
   async writeFile(path: string, content: string): Promise<void> {
     this.files.set(path, content);
     this.touch(path, true);
@@ -1376,6 +1450,14 @@ export class TauriVaultAdapter implements VaultAdapter {
 
   async writeFile(path: string, content: string): Promise<void> {
     await this.invoke("vault_write", { path, content });
+  }
+
+  async writeFileChecked(path: string, content: string, expected: BaseVersion): Promise<WriteOutcome> {
+    return this.invoke<WriteOutcome>("vault_write_checked", { path, content, expected });
+  }
+
+  async stat(path: string): Promise<{ mtimeMs: number; size: number } | null> {
+    return this.invoke<{ mtimeMs: number; size: number } | null>("vault_stat", { path });
   }
 
   async createFile(path: string, content: string): Promise<void> {
