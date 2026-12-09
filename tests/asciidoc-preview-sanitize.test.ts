@@ -115,6 +115,64 @@ describe("issue #31 — AsciiDoc preview link sanitization", () => {
     expect(host.querySelector("svg a")!.getAttribute("xlink:href")).toBe("#");
   });
 
+  it("blocks non-http(s)/mailto URL schemes (vbscript, data:text, file, blob, about)", () => {
+    const clean = sanitizeAsciiDocHtml(
+      `<a href="vbscript:msgbox(1)">vb</a>` +
+        `<a href="data:text/html,<script>alert(1)</script>">data-html</a>` +
+        `<a href="file:///etc/passwd">file</a>` +
+        `<a href="blob:uuid">blob</a>` +
+        `<a href="about:blank">about</a>` +
+        `<img src="file:///etc/passwd" alt="f">`,
+    );
+    const host = asDom(clean);
+    for (const a of Array.from(host.querySelectorAll("a"))) {
+      expect(a.getAttribute("href")).toBe("#");
+    }
+    expect(host.querySelector("img")!.getAttribute("src")).toBe("#");
+  });
+
+  it("removes <style> tags and strips inline style attributes", () => {
+    const clean = sanitizeAsciiDocHtml(
+      "<style>body{position:fixed!important}</style>" +
+        '<p style="position:fixed;z-index:9999;background:red">styled</p>',
+    );
+    expect(clean).not.toContain("<style");
+    const host = asDom(clean);
+    expect(host.querySelector("p")!.hasAttribute("style")).toBe(false);
+  });
+
+  it("blocks SVG data-URI images and on* handlers on SVG", () => {
+    const clean = sanitizeAsciiDocHtml(
+      `<img src="data:image/svg+xml;base64,PHN2Zz4=" alt="svg-img">` +
+        `<svg onload="alert(1)"><rect/></svg>`,
+    );
+    const host = asDom(clean);
+    expect(host.querySelector("img")!.getAttribute("src")).toBe("#");
+    expect(host.querySelector("svg")?.hasAttribute("onload") ?? false).toBe(false);
+  });
+
+  it("restrict mode drops the <svg> element entirely; default keeps it", () => {
+    const markup = "<svg><rect/></svg><p>text</p>";
+    const relaxed = asDom(sanitizeAsciiDocHtml(markup));
+    expect(relaxed.querySelector("svg")).not.toBeNull();
+    const restricted = asDom(sanitizeAsciiDocHtml(markup, { restrict: true }));
+    expect(restricted.querySelector("svg")).toBeNull();
+    expect(restricted.querySelector("p")?.textContent).toBe("text");
+  });
+
+  it("neutralizes formaction and poster URL schemes", () => {
+    const clean = sanitizeAsciiDocHtml(
+      `<button formaction="javascript:alert(1)">go</button>` +
+        `<video poster="file:///etc/passwd"></video>`,
+    );
+    expect(clean).not.toMatch(/javascript:/i);
+    // Button/input carrying formaction are forbidden elements, so no
+    // formaction attribute survives anywhere in the fragment.
+    expect(clean).not.toMatch(/formaction/i);
+    const host = asDom(clean);
+    expect(host.querySelector("video")?.getAttribute("poster")).toBe("#");
+  });
+
   it("neutralizes the real pass:[...] payload through the full renderer", async () => {
     const source = "= Poc\n\npass:[<a href='javascript:alert(1)'>click me</a>]\n";
     const { html } = await renderAsciiDocPreview(source, {
