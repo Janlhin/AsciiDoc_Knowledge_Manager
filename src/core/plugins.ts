@@ -7,6 +7,7 @@ import { Store } from "./store";
 import { isTauri, Vault } from "./vault";
 import { Workspace } from "./workspace";
 import type { PluginPermission } from "./pluginPermissions";
+import { pluginSafeMode } from "./pluginSafeMode";
 
 /**
  * Geode plugin API — the extensibility surface, modelled on Obsidian's.
@@ -508,6 +509,12 @@ export class PluginManager {
   async loadExternal(vault: Vault): Promise<void> {
     for (const id of [...this.externalIds]) this.removeRecord(id);
     this.externalIds.clear();
+
+    // A10 safe mode: community scripts stay unloaded; builtins are untouched.
+    if (pluginSafeMode.get()) {
+      this.pendingExternal.set([]);
+      return;
+    }
 
     let files: Array<{ name: string; content: string }>;
     try {

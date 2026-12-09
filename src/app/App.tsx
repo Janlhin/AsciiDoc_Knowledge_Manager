@@ -86,6 +86,7 @@ import {
 } from "@core/backup";
 import { t, useI18n, locale } from "@core/i18n";
 import { PRODUCT } from "@core/product";
+import { pluginSafeMode } from "@core/pluginSafeMode";
 import { loadObsidianPlugins } from "@compat/obsidian/loader";
 
 const LAST_VAULT_KEY = "geode.lastVaultPath";
@@ -327,7 +328,9 @@ export function App() {
         name: () => t("cmd.reloadPlugins"),
         callback: () =>
           void (async () => {
-            // sequential: external first, then the Obsidian compat layer
+            // sequential: external first, then the Obsidian compat layer.
+            // A10 safe mode blocks both community sources; builtins are untouched.
+            if (pluginSafeMode.get()) return;
             await app.plugins.loadExternal(vault);
             await loadObsidianPlugins(app, vault);
           })(),
@@ -2639,15 +2642,18 @@ async function switchToVault(app: ReturnType<typeof useApp>, picked: string) {
   // tabs persisted from the previous vault point at files the new vault does
   // not have — close them before plugins reload against the new vault
   app.workspace.closeMissingFileTabs((p) => app.vault.fileExists(p));
-  try {
-    await app.plugins.loadExternal(app.vault);
-  } catch (err) {
-    console.error("[vault] external plugin load failed", err);
-  }
-  try {
-    await loadObsidianPlugins(app, app.vault);
-  } catch (err) {
-    console.error("[vault] obsidian plugin load failed", err);
+  // A10 safe mode: skip both community sources at vault open; builtins still load.
+  if (!pluginSafeMode.get()) {
+    try {
+      await app.plugins.loadExternal(app.vault);
+    } catch (err) {
+      console.error("[vault] external plugin load failed", err);
+    }
+    try {
+      await loadObsidianPlugins(app, app.vault);
+    } catch (err) {
+      console.error("[vault] obsidian plugin load failed", err);
+    }
   }
 }
 
