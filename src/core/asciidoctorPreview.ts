@@ -116,6 +116,9 @@ const FORBIDDEN_TAGS = [
   "meta",
   "base",
   "link",
+  // A <style> tag can restyle or overlay the whole app UI; remove explicitly
+  // instead of relying on DOMPurify's defaults.
+  "style",
   // SVG/MathML animation can rewrite an already-sanitized href after load
   // (mutation-XSS), so drop those elements as well.
   "animate",
@@ -217,23 +220,41 @@ function installUrlHook(): void {
   urlHookInstalled = true;
 }
 
+/** Per-call sanitizer tuning. `restrict` tightens the allowlist for untrusted
+ *  documents (see the restricted-passthrough pipeline); the default keeps the
+ *  prior permissive posture so existing vaults render unchanged. */
+export interface SanitizeOptions {
+  restrict?: boolean;
+}
+
 /**
  * Sanitize Asciidoctor output with a real HTML parser, then rewrite
  * vault-local xrefs on the resulting DOM (never on the raw string).
  * Exported for the issue #31 regression suite.
  */
-export function sanitizeAsciiDocHtml(html: string): string {
+export function sanitizeAsciiDocHtml(html: string, options: SanitizeOptions = {}): string {
   if (typeof window === "undefined" || typeof DOMParser === "undefined") {
     throw new Error("AsciiDoc preview sanitization requires a DOM environment");
   }
   installUrlHook();
+  const forbidTags = options.restrict ? [...FORBIDDEN_TAGS, "svg"] : FORBIDDEN_TAGS;
   const clean = DOMPurify.sanitize(html, {
-    FORBID_TAGS: FORBIDDEN_TAGS,
-    FORBID_ATTR: ["srcdoc"],
+    FORBID_TAGS: forbidTags,
+    // `style` attributes can lay out overlays or hide content; srcdoc embeds a
+    // full nested document. Both are stripped unconditionally.
+    FORBID_ATTR: ["srcdoc", "style"],
     ALLOW_DATA_ATTR: true,
     ADD_ATTR: ["data-target", "data-subpath", "target", "rel"],
   });
   const doc = new DOMParser().parseFromString(clean, "text/html");
+  // Defense in depth: DOMPurify normally strips `on*` handlers, but an explicit
+  // pass here guards against a defaults/version drift. Any attribute whose
+  // name starts with `on` is removed from every element.
+  for (const el of Array.from(doc.body.querySelectorAll("*"))) {
+    for (const attr of Array.from(el.attributes)) {
+      if (/^on/i.test(attr.name)) el.removeAttribute(attr.name);
+    }
+  }
   for (const anchor of Array.from(doc.body.querySelectorAll<HTMLAnchorElement>("a[href]"))) {
     const href = anchor.getAttribute("href") ?? "";
     // Same-document anchor (AsciiDoc :toc: / intra-page xref): keep as-is.
