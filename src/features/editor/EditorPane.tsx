@@ -959,7 +959,14 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
     }
     let cancelled = false;
     const source = handle.getText();
-    void renderAsciiDocPreview(source)
+    // A6: hand the source path + vault reader to the preview so resolvable
+    // `include::` partials are pre-expanded before conversion. Warnings come
+    // back on the result; the warning-bar UI is not wired yet (see report).
+    void renderAsciiDocPreview(source, {
+      path: handle.path,
+      read: (p) => app.vault.read(p),
+      files: app.vault.getFiles().map((f) => f.path),
+    })
       .then(({ html }) => {
         if (!cancelled) setAdocResult({ html });
       })
