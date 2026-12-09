@@ -30,6 +30,7 @@ import {
   type IncludeEdge,
 } from "./docsAsCode";
 import { includeEscapesVaultRoot } from "./referenceStatus";
+import { rewriteAdocImageSources } from "./adocImages";
 
 /** One non-fatal expansion warning, carried back to the preview caller. */
 export interface IncludeWarning {
@@ -173,7 +174,9 @@ async function expandText(
   stack: string[],
   state: ExpandState,
 ): Promise<string> {
-  const lines = splitLines(content);
+  // A6: image targets in this file resolve against the file's own directory,
+  // not the root document. Rewrite before the converter sees the source.
+  const lines = splitLines(rewriteAdocImageSources(content, path));
   const out: string[] = [];
   let inBlock = false;
   let blockChar = "";
