@@ -1,6 +1,10 @@
 import DOMPurify from "dompurify";
 import { workerPool } from "./workers/workerPool";
 import { expandIncludes, type IncludeWarning } from "./includeExpand";
+import { restrictAdocPassthrough } from "./adocPassthrough";
+import { restrictAdocPassthrough as restrictPassthroughSetting } from "./security";
+// Re-exported so export/print callers can pass the current setting explicitly.
+export { restrictPassthroughSetting };
 
 /**
  * ADKM L3: AsciiDoc reading-view renderer.
@@ -293,6 +297,9 @@ export interface AsciiDocPreviewOptions {
   read?: (path: string) => Promise<string>;
   /** Every vault-relative indexable path, for include resolution. */
   files?: ReadonlyArray<string>;
+  /** A11: neutralize raw-HTML passthrough before conversion and tighten the
+   *  post-render allowlist. Default OFF (prior permissive posture). */
+  restrict?: boolean;
 }
 
 let lastKey: string | null = null;
@@ -317,6 +324,13 @@ export async function renderAsciiDocPreview(
     warnings = expandedResult.warnings;
   }
 
+  // A11 restricted preview: neutralize raw-HTML passthrough before conversion.
+  // This only transforms the render-pipeline copy; the source buffer and vault
+  // file are untouched.
+  if (options.restrict) {
+    expanded = restrictAdocPassthrough(expanded);
+  }
+
   // Cache key carries the expansion context: source text, source path and the
   // vault path set. Without the path two different files could share one
   // fragment and show each other's partial content.
@@ -325,6 +339,7 @@ export async function renderAsciiDocPreview(
     path: options.path ?? null,
     files: (options.files ?? []).slice().sort(),
     warnings: warnings.length,
+    restrict: options.restrict === true,
   });
 
   if (!options.skipCache && cacheKey === lastKey && lastHtml !== null) {
@@ -341,7 +356,7 @@ export async function renderAsciiDocPreview(
     // must still render (with the old thread profile) rather than show an error.
     raw = await convertInPage(expanded, undefined, options.path);
   }
-  const html = sanitizeAsciiDocHtml(raw);
+  const html = sanitizeAsciiDocHtml(raw, { restrict: options.restrict === true });
   lastKey = cacheKey;
   lastHtml = html;
   return { html, elapsedMs: performance.now() - t0, warnings };
@@ -356,9 +371,17 @@ export async function renderAsciiDocPreview(
  */
 export async function renderAsciiDocForExport(
   source: string,
-  options: { forceInPage?: boolean } = {},
+  options: { forceInPage?: boolean; restrict?: boolean } = {},
 ): Promise<string> {
-  const result = await renderAsciiDocPreview(source, { skipCache: true, ...options });
+  // A11: the export/print path inherits the restricted-preview setting unless
+  // the caller overrides it explicitly. It reuses the same converter +
+  // sanitize pipeline as the preview (no second sanitizer).
+  const restrict = options.restrict ?? restrictPassthroughSetting.get();
+  const result = await renderAsciiDocPreview(source, {
+    skipCache: true,
+    ...options,
+    restrict,
+  });
   return result.html;
 }
 

@@ -103,6 +103,10 @@ import {
 } from "@core/newNote";
 import { uriLinksEnabled, setUriLinksEnabled } from "@core/obsidianUri";
 import {
+  restrictAdocPassthrough,
+  setRestrictAdocPassthrough,
+} from "@core/security";
+import {
   dailyNoteFolder,
   dailyNoteFormat,
   dailyNoteTemplate,
@@ -1322,6 +1326,7 @@ function FilesAndLinksSection() {
   const excluded = useStore(excludedRaw);
   /* R275: enable obsidian:// URI in-app routing (Files & Links → Advanced). */
   const uriLinks = useStore(uriLinksEnabled);
+  const restrictAdoc = useStore(restrictAdocPassthrough);
 
   return (
     <section>
@@ -1557,6 +1562,24 @@ function FilesAndLinksSection() {
           aria-label={t("settings.uriLinksEnabled")}
           data-testid="settings-uri-links-enabled"
           onClick={() => setUriLinksEnabled(!uriLinks)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+
+      {/* A11: restricted AsciiDoc preview — neutralize raw-HTML passthrough. Default OFF. */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.restrictAdocPassthrough")}</div>
+          <div className="setting-desc">{t("settings.restrictAdocPassthroughDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${restrictAdoc ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={restrictAdoc}
+          aria-label={t("settings.restrictAdocPassthrough")}
+          data-testid="settings-restrict-adoc-toggle"
+          onClick={() => setRestrictAdocPassthrough(!restrictAdoc)}
         >
           <span className="settings-toggle-thumb" />
         </button>

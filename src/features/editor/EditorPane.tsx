@@ -59,6 +59,7 @@ import {
   parseAdocChecklist,
   toggleAdocChecklistLine,
 } from "@core/adocChecklist";
+import { restrictAdocPassthrough } from "@core/security";
 import { adocFoldService, markdownFoldService } from "./folding";
 import { PropertiesPanel } from "./PropertiesPanel";
 import { BacklinksInDocument } from "./BacklinksInDocument";
@@ -971,6 +972,7 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
       path: handle.path,
       read: (p) => app.vault.read(p),
       files: app.vault.getFiles().map((f) => f.path),
+      restrict: restrictAdocPassthrough.get(),
     })
       .then(({ html }) => {
         if (!cancelled) setAdocResult({ html });
