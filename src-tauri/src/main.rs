@@ -460,6 +460,106 @@ fn vault_write(
     atomic_write(&abs, content.as_bytes()).map_err(|e| format!("write {path}: {e}"))
 }
 
+/// A3: baseline the renderer captured when it opened the document. A missing
+/// field means "do not compare that dimension". `hash` is reserved for a future
+/// sha256 check; this slice compares mtime (1s slack, matching the index's
+/// coarse-timestamp tolerance) and size only.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+struct ExpectedBaseline {
+    mtime_ms: Option<f64>,
+    size: Option<u64>,
+    #[allow(dead_code)]
+    hash: Option<String>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+struct CurrentStat {
+    mtime_ms: f64,
+    size: u64,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+struct WriteOutcome {
+    /// `"ok"` — baseline matched, content written. `"conflict"` — the on-disk
+    /// file diverged from the baseline; NOTHING was written.
+    status: String,
+    /// Current on-disk stat at check time (absent for a missing file).
+    current: Option<CurrentStat>,
+}
+
+/// A3: atomic write guarded by a baseline check. A mismatch returns a structured
+/// `conflict` outcome (not an `Err`) so the frontend can keep its dirty buffer
+/// and offer a resolution instead of treating this as a plain write failure.
+/// Symlink paths are refused by `state.resolve`'s jail guard; an explicit
+/// symlink_metadata check rejects any link that slips through.
+#[tauri::command(async)]
+fn vault_write_checked(
+    state: tauri::State<'_, VaultState>,
+    path: String,
+    content: String,
+    expected: ExpectedBaseline,
+) -> CmdResult<WriteOutcome> {
+    let abs = state.resolve(&path)?;
+    let meta = match fs::symlink_metadata(&abs) {
+        Ok(m) => Some(m),
+        Err(_) => None,
+    };
+    if let Some(ref m) = meta {
+        if m.file_type().is_symlink() {
+            return Err(format!("refused to write a symlink: {path}"));
+        }
+    }
+    let current = meta.as_ref().map(|m| CurrentStat {
+        mtime_ms: m.modified().map(system_time_ms).unwrap_or(0.0),
+        size: m.len(),
+    });
+    let mismatch = match &current {
+        // file vanished externally while we held a baseline → conflict, do not recreate.
+        None => expected.mtime_ms.is_some() || expected.size.is_some(),
+        Some(cur) => match (&expected.mtime_ms, &expected.size) {
+            (Some(em), Some(es)) => (cur.mtime_ms - em).abs() > 1000.0 || cur.size != *es,
+            (Some(em), None) => (cur.mtime_ms - em).abs() > 1000.0,
+            (None, Some(es)) => cur.size != *es,
+            (None, None) => false,
+        },
+    };
+    if mismatch {
+        return Ok(WriteOutcome { status: "conflict".into(), current });
+    }
+    if let Some(parent) = abs.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("mkdir parents for {path}: {e}"))?;
+    }
+    atomic_write(&abs, content.as_bytes()).map_err(|e| format!("write {path}: {e}"))?;
+    // return the post-write stat so the renderer can seed its next baseline from
+    // what actually landed on disk.
+    let after: Option<CurrentStat> = None;
+    if let Ok(m) = fs::symlink_metadata(&abs) {
+        after = Some(CurrentStat {
+            mtime_ms: m.modified().map(system_time_ms).unwrap_or(0.0),
+            size: m.len(),
+        });
+    }
+    Ok(WriteOutcome { status: "ok".into(), current: after })
+}
+
+#[tauri::command(async)]
+fn vault_stat(
+    state: tauri::State<'_, VaultState>,
+    path: String,
+) -> CmdResult<Option<CurrentStat>> {
+    let abs = state.resolve(&path)?;
+    match fs::symlink_metadata(&abs) {
+        Ok(m) => Ok(Some(CurrentStat {
+            mtime_ms: m.modified().map(system_time_ms).unwrap_or(0.0),
+            size: m.len(),
+        })),
+        Err(_) => Ok(None),
+    }
+}
+
 #[tauri::command(async)]
 fn vault_create(
     state: tauri::State<'_, VaultState>,
@@ -1587,6 +1687,8 @@ fn main() {
             vault_write_binary,
             vault_modify_binary,
             vault_write,
+            vault_write_checked,
+            vault_stat,
             vault_create,
             vault_mkdir,
             vault_rename,
