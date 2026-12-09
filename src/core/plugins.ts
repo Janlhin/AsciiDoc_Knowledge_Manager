@@ -6,6 +6,7 @@ import { MetadataIndex } from "./metadata";
 import { Store } from "./store";
 import { isTauri, Vault } from "./vault";
 import { Workspace } from "./workspace";
+import type { PluginPermission } from "./pluginPermissions";
 
 /**
  * Geode plugin API — the extensibility surface, modelled on Obsidian's.
@@ -42,6 +43,12 @@ export interface GeodePlugin {
    *  use `getPluginDescription(p)` to read it. */
   description?: string | (() => string);
   version?: string;
+  /**
+   * A10: capabilities the plugin declares it needs. Advisory only in this
+   * slice — recorded and surfaced, NOT enforced. Parsed from the manifest /
+   * registered object via `parsePluginPermissions`.
+   */
+  permissions?: PluginPermission[];
   onload(app: AppHandle): void | Promise<void>;
   onunload?(): void;
   /** called only when the user explicitly enables the plugin (settings toggle), after onload */
@@ -189,7 +196,8 @@ export interface PendingExternalPlugin {
   trusted: boolean;
 }
 
-function pluginHash(content: string): string {
+/** FNV-1a 32-bit short hash, used to pin trust/consent records to script content. */
+export function hashPluginContent(content: string): string {
   let h = 0x811c9dc5;
   for (let i = 0; i < content.length; i++) {
     h ^= content.charCodeAt(i);
@@ -197,6 +205,8 @@ function pluginHash(content: string): string {
   }
   return (h >>> 0).toString(16).padStart(8, "0");
 }
+
+const pluginHash = hashPluginContent;
 
 function readTrustMap(): Record<string, string[]> {
   try {
@@ -544,19 +554,41 @@ export class PluginManager {
     );
   }
 
-  private isTrusted(root: string, name: string, hash: string): boolean {
-    return (readTrustMap()[root] ?? []).includes(`${name}@${hash}`);
+  private hasTrustRecord(root: string, key: string): boolean {
+    return (readTrustMap()[root] ?? []).includes(key);
   }
 
-  private recordTrust(root: string, name: string, hash: string): void {
+  private isTrusted(root: string, name: string, hash: string): boolean {
+    return this.hasTrustRecord(root, `${name}@${hash}`);
+  }
+
+  private rememberTrust(root: string, key: string): void {
     try {
       const map = readTrustMap();
-      const key = `${name}@${hash}`;
       map[root] = [...new Set([...(map[root] ?? []), key])];
       localStorage.setItem(TRUST_KEY, JSON.stringify(map));
     } catch {
       /* localStorage unavailable — trust lasts for this session only */
     }
+  }
+
+  private recordTrust(root: string, name: string, hash: string): void {
+    this.rememberTrust(root, `${name}@${hash}`);
+  }
+
+  /**
+   * A10: whether a consent record was remembered for this vault. Reuses the
+   * existing external-plugin trust table (`geode.plugins.trusted.v1`) — no second
+   * consent store. `record` is a caller-formed identity string (e.g.
+   * `obsidian:<dir>:<id>@<content-hash>`).
+   */
+  hasConsent(root: string, record: string): boolean {
+    return this.hasTrustRecord(root, record);
+  }
+
+  /** A10: persist a remembered consent decision (see `hasConsent`). */
+  recordConsent(root: string, record: string): void {
+    this.rememberTrust(root, record);
   }
 
   /** ONLY called for previously trusted files, or after an explicit prompt. */
