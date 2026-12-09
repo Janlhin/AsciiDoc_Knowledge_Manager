@@ -1957,3 +1957,72 @@ mark {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
+
+/* A6: include-expansion warning bar (reading view, above the rendered content) */
+.adoc-warning-bar {
+  margin: 0 0 10px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--danger);
+  border-radius: 6px;
+  background: var(--bg-panel-alt);
+  overflow: hidden;
+}
+
+.adoc-warning-bar-header {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 8px 12px;
+  background: transparent;
+  border: none;
+  color: var(--text-normal);
+  font-size: 12.5px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.adoc-warning-bar-header:hover {
+  background: var(--bg-hover);
+}
+
+.adoc-warning-bar-header svg {
+  flex-shrink: 0;
+  transition: transform 0.15s ease;
+}
+
+.adoc-warning-bar-header svg.is-collapsed {
+  transform: rotate(-90deg);
+}
+
+.adoc-warning-bar-list {
+  list-style: none;
+  margin: 0;
+  padding: 4px 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.adoc-warning-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.adoc-warning-reason {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.adoc-warning-line {
+  color: var(--text-faint, var(--text-muted));
+}
+
+.adoc-warning-message {
+  flex: 1 1 100%;
+  word-break: break-word;
+}
