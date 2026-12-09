@@ -19,8 +19,13 @@ import * as cmView from "@codemirror/view";
 import { NodeProp } from "@lezer/common";
 import * as lezerHighlight from "@lezer/highlight";
 import type { AppHandle, GeodePlugin, PluginManager } from "@core/plugins";
+import { hashPluginContent } from "@core/plugins";
 import { Store } from "@core/store";
 import type { ObsidianPluginSource, Vault } from "@core/vault";
+import { parsePluginPermissions } from "@core/pluginPermissions";
+import { pluginSafeMode } from "@core/pluginSafeMode";
+import { confirmAction } from "@core/confirm";
+import { t } from "@core/i18n";
 import { loadComponentAsync } from "./component";
 import { createCompatContext, type CompatContext } from "./context";
 import { installDomAugmentation } from "./dom";
@@ -159,6 +164,8 @@ export interface ObsidianPluginReport {
   detail?: string;
   /** set when manifest.minAppVersion exceeds the shim's apiVersion */
   minAppWarning?: string;
+  /** A10: non-fatal manifest permission parse note (unknown / malformed entries). */
+  permissionWarning?: string;
 }
 
 /**
@@ -190,6 +197,13 @@ async function runLoad(
   vault: Vault,
 ): Promise<void> {
   const plugins = app.plugins;
+
+  // A10 safe mode: community compatibility plugins stay unloaded; builtins are
+  // unaffected. The report is cleared so the settings UI shows a clean slate.
+  if (pluginSafeMode.get()) {
+    obsidianLoadReport.set([]);
+    return;
+  }
 
   installDomAugmentation();
 
@@ -331,6 +345,14 @@ async function runLoad(
       return { id, status: "skipped", detail: "id collision with a host plugin" };
     }
 
+    const parsedPerms = parsePluginPermissions(raw);
+    const permissionWarning =
+      parsedPerms.issues.length > 0
+        ? parsedPerms.issues.map((issue) => issue.message).join("; ")
+        : undefined;
+    if (permissionWarning) {
+      console.warn(`[obsidian-compat] ${id}: ${permissionWarning}`);
+    }
     const manifest: PluginManifest = {
       author: "",
       minAppVersion: "",
@@ -340,7 +362,37 @@ async function runLoad(
       name: raw.name,
       version: raw.version,
       dir: `.obsidian/plugins/${source.dir}`,
+      permissions: parsedPerms.permissions,
     };
+
+    /* 1b. A10 first-load consent: a community plugin runs only after the user
+       approves it for this vault. The decision reuses the external trust table
+       and is pinned to the main.js content hash, so a changed script re-prompts. */
+    const root = vault.adapter.getVaultPath() ?? "";
+    const consentKey = `obsidian:${source.dir}:${id}@${hashPluginContent(source.mainJs)}`;
+    if (!plugins.hasConsent(root, consentKey)) {
+      const permLabel =
+        manifest.permissions && manifest.permissions.length > 0
+          ? manifest.permissions.join(", ")
+          : t("settings.pluginNoDeclaredPermissions");
+      const approved = await confirmAction(
+        t("settings.pluginConsentBody", {
+          name: manifest.name,
+          source: source.dir,
+          permissions: permLabel,
+        }),
+        t("settings.pluginConsentTitle"),
+      );
+      if (!approved) {
+        return {
+          id,
+          status: "skipped",
+          detail: "not consented to load",
+          ...(permissionWarning ? { permissionWarning } : {}),
+        };
+      }
+      plugins.recordConsent(root, consentKey);
+    }
 
     /* 2. evaluate main.js as CommonJS and resolve the constructor */
     let ctor: new (app: obsidianModule.App, manifest: PluginManifest) => ObsidianPlugin;

@@ -147,6 +147,7 @@ import {
   type PluginSource,
 } from "@core/plugins";
 import { pluginWarningsMuted, setPluginWarningsMuted } from "@core/pluginWarnings";
+import { pluginSafeMode, setPluginSafeMode } from "@core/pluginSafeMode";
 import { useStore } from "@core/store";
 import { CORE_PLUGIN_ROWS, corePluginRowForBuiltin } from "./corePluginRows";
 import { testProvider } from "@core/llm/client";
@@ -2581,6 +2582,7 @@ function PluginsSection() {
   useStore(app.plugins.revision); // re-render on enable/disable/register
   const pendingExternal = useStore(app.plugins.pendingExternal);
   const obsidianReport = useStore(app.obsidianLoadReport);
+  const safeMode = useStore(pluginSafeMode);
   const entries = app.plugins.list();
   const builtin = entries.filter((e) => e.source === "builtin");
   const external = entries.filter((e) => e.source === "external");
@@ -2605,6 +2607,23 @@ function PluginsSection() {
         <code>window.geode.registerPlugin</code>
         {t("settings.pluginsNotePost")}
       </p>
+
+      <div className="setting-item settings-plugin-warning-row">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.pluginSafeMode")}</div>
+          <div className="setting-desc">{t("settings.pluginSafeModeDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${safeMode ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={safeMode}
+          aria-label={t("settings.pluginSafeMode")}
+          data-testid="settings-plugin-safe-mode"
+          onClick={() => setPluginSafeMode(!safeMode)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
 
       <div className="plugin-group-header">
         <h3 className="plugin-group-title">{t("settings.pluginGroupBuiltin")}</h3>

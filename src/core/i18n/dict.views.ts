@@ -301,6 +301,13 @@ export const en = {
   "settings.pluginWarnMuted": "Mute plugin warnings",
   "settings.pluginWarnMutedDesc":
     "When on, disabling official plugins skips the confirmation. Failure detection and the recovery banner stay active.",
+  "settings.pluginSafeMode": "Safe mode (disable community plugins)",
+  "settings.pluginSafeModeDesc":
+    "When on, no external or Obsidian community plugins are loaded. Built-in plugins are unaffected; reload or restart to apply.",
+  "settings.pluginConsentTitle": "Load community plugin?",
+  "settings.pluginConsentBody":
+    "Allow “{name}” from {source} to load? Declared permissions: {permissions}. Community plugins run with full access to this vault.",
+  "settings.pluginNoDeclaredPermissions": "none declared",
   "settings.resetCorePlugins": "Reset official plugins to defaults",
   "settings.pluginResetConfirmTitle": "Reset official plugins",
   "settings.pluginResetConfirm":
@@ -848,6 +855,12 @@ export const zh: Record<keyof typeof en, string> = {
   "settings.corePluginAdd": "添加命令",
   "settings.pluginWarnMuted": "关闭插件警告提醒",
   "settings.pluginWarnMutedDesc": "开启后停用官方插件不再弹确认；失效检测与异常提示条仍然保留。",
+  "settings.pluginSafeMode": "安全模式（禁用社区插件）",
+  "settings.pluginSafeModeDesc": "开启后不加载任何外部或 Obsidian 社区插件；内置插件不受影响。重新加载或重启后生效。",
+  "settings.pluginConsentTitle": "是否加载该社区插件？",
+  "settings.pluginConsentBody":
+    "允许来自 {source} 的「{name}」加载？声明的权限：{permissions}。社区插件可完整访问当前仓库。",
+  "settings.pluginNoDeclaredPermissions": "未声明",
   "settings.resetCorePlugins": "重置官方插件为默认",
   "settings.pluginResetConfirmTitle": "重置官方插件",
   "settings.pluginResetConfirm": "将所有官方插件恢复到默认启用状态？不会删除笔记、外部插件或 Obsidian 兼容插件。",
