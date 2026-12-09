@@ -35,8 +35,10 @@ export type VaultNode = FileNode | FolderNode;
  *  - `resolved`   — resolved to a file that exists in the index;
  *  - `broken`     — path resolved but the target file is missing from the index;
  *  - `unresolved` — grammar-level undecidable (undefined attribute, dynamic/non-path
- *                   target, rejected/out-of-jail include path, conditional-block eval failure).
- *  Anchor (subpath) existence is NOT judged this round (D-20 B). */
+ *                   target, rejected/out-of-jail include path, conditional-block eval
+ *                   failure), or the target model is incomplete so the anchor cannot be
+ *                   judged.
+ *  A5: anchor existence is judged with a complete-model gate; see referenceStatus. */
 export type LinkRefStatus = "resolved" | "broken" | "unresolved";
 
 /** A wikilink or markdown link found inside a note. */
