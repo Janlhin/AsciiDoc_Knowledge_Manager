@@ -7,16 +7,34 @@
  *  - 属性替换必须求值，否则 xref:{attr} 无法解析
  *  - 渲染阶段再按需懒加载 Asciidoctor.js
  *
- * 与渲染路径的已知偏差（计划 P3）：条件包含 `ifdef`、变量默认值、跨文件属性
- * 一律按文本原样处理。索引结果不得声称等同渲染结果。
+ * A4 语义模型 v2（Tier 1 正则层，见审读文档 §A4）：
+ *  - 收集显式锚点 `[[id]]` / 块属性行 `[#id]` / `anchor:id[]`，带行号；
+ *  - 记录正文属性行与 `:attr!:` unset（可选字段，缺省为空数组，向后兼容）；
+ *  - 条件栈扫描 `ifdef/ifndef/ifeval/endif`，状态 `active/inactive/unknown`，
+ *    不静态求值表达式；判不了就 `unknown`；
+ *  - `include::` 保留宏属性（tag/tags/lines/leveloffset 等），不整段丢弃；
+ *  - Tier 2（按需跑 AST 取 getCatalog().getRefs()、exact 校正）只在
+ *    worker/类型层预留通道，本切片不落地。
+ *
+ * 与渲染路径的已知偏差：跨文件属性不猜；被 include 文件里定义的属性 Tier 1 看不到；
+ * ifeval 表达式一律 `unknown`；索引结果不得声称等同渲染结果。
  */
-import type { HeadingRef, LinkRef, NoteMetadata, TagRef } from "../types";
+import type {
+  AnchorRef,
+  AttributeUse,
+  ConditionState,
+  HeadingRef,
+  LinkRef,
+  NoteMetadata,
+  TagRef,
+} from "../types";
 
 const XREF = /xref:([^\[\s]+)\[([^\]]*)\]/g;
 const LINK_MACRO = /(?<!x)link:([^\[\s]+)\[([^\]]*)\]/g;
 const SHORT_XREF = /<<([^<>\n]+)>>/g;
-const INCLUDE = /^include::([^\[]+)\[/;
+const INCLUDE = /^include::([^\[]*)\[(.*)\]\s*$/;
 const ATTR_LINE = /^:([A-Za-z0-9_-]+):\s*(.*)$/;
+const ATTR_UNSET = /^:([A-Za-z0-9_-]+)!\s*:$/;
 const HEADING = /^(={1,6})\s+(.+)$/;
 /**
  * 只有「逐字块」内部的文本不参与链接扫描。
@@ -26,6 +44,20 @@ const HEADING = /^(={1,6})\s+(.+)$/;
  * 那四种块的内部仍是正常 AsciiDoc，必须照常扫描。
  */
 const VERBATIM_FENCE = /^(\/{4}|-{4,}|\.{4,}|\+{4,}|\${4})$/;
+
+/** Standalone anchor `[[id]]` (explicit). */
+const ANCHOR_STANDALONE = /\[\[([A-Za-z0-9_:-]+)\]\]/g;
+/** Block id on an attribute line: `[#id]`, `[#id, role=x]`. */
+const BLOCK_ID_LINE = /^\[#([A-Za-z0-9_:-]+)(?:[,\s\]].*)?$/;
+/** Inline anchor macro `anchor:id[]`. */
+const ANCHOR_MACRO = /anchor:([A-Za-z0-9_:-]+)\[\]/g;
+/** `ifdef::name[]` / `ifndef::name[]` — expression is the bare attribute name. */
+const COND_ATTR = /^(ifdef|ifndef)::([^\[]*)\[\]?$/;
+/** `ifeval::[expr]` — the comparison expression lives inside square brackets. */
+const COND_EVAL = /^ifeval::\[(.*)\]$/;
+const COND_END = /^endif::\[\]?/;
+/** `{attribute}` placeholder in body text. */
+const ATTR_REF = /\{([A-Za-z0-9_-]+)\}/g;
 
 interface SourceLine {
   /** line text with the CR of a CRLF pair removed */
@@ -98,16 +130,63 @@ function makeSnippet(content: string, from: number, to: number): string {
   return text.length > 160 ? `${text.slice(0, 157)}…` : text;
 }
 
+/** Resolve a condition directive's scan-time state. */
+function resolveConditionState(
+  kind: ConditionState["kind"],
+  expression: string,
+  attrs: Record<string, string>,
+): ConditionState["state"] {
+  // ifeval expressions are comparison expressions; Tier 1 never evaluates them.
+  if (kind === "ifeval") return "unknown";
+  const key = expression.trim().toLowerCase();
+  const defined = Object.prototype.hasOwnProperty.call(attrs, key);
+  if (kind === "ifdef") return defined ? "active" : "unknown";
+  return defined ? "inactive" : "unknown";
+}
+
+/** Parse an `include::path[attrs]` line, keeping the macro attributes. */
+function parseIncludeMacro(line: string): { path: string; attrs: Record<string, string> } | null {
+  const m = INCLUDE.exec(line);
+  if (!m) return null;
+  const path = m[1].trim();
+  const attrs: Record<string, string> = {};
+  for (const part of m[2].split(",")) {
+    const eq = part.indexOf("=");
+    if (eq < 0) continue;
+    const k = part.slice(0, eq).trim().toLowerCase();
+    let v = part.slice(eq + 1).trim();
+    if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
+      v = v.slice(1, -1);
+    }
+    if (k) attrs[k] = v;
+  }
+  return { path, attrs };
+}
+
+interface ConditionFrame {
+  kind: ConditionState["kind"];
+  state: ConditionState["state"];
+}
+
 export function parseAsciiDoc(path: string, content: string): NoteMetadata {
   const lines = splitLines(content);
   const attrs = collectAttributes(lines);
+  /** Declared attribute trace: seeded from the header, updated by body lines. */
+  const declared: Record<string, string> = { ...attrs };
 
   const links: LinkRef[] = [];
   const headings: HeadingRef[] = [];
   const tags: TagRef[] = [];
+  const anchors: AnchorRef[] = [];
+  const conditions: ConditionState[] = [];
+  const attributeUses: AttributeUse[] = [];
+  const unsetAttributes: string[] = [];
 
   let inBlock = false;
   let blockChar = "";
+  const conditionStack: ConditionFrame[] = [];
+
+  const inActiveScope = (): boolean => conditionStack.every((f) => f.state === "active");
 
   for (let lineNo = 0; lineNo < lines.length; lineNo += 1) {
     const { text: line, start: lineStart } = lines[lineNo];
@@ -125,6 +204,32 @@ export function parseAsciiDoc(path: string, content: string): NoteMetadata {
       continue;
     }
     if (inBlock) continue;
+
+    // ---------- 条件指令（先于注释跳过处理） ----------
+    const endMatch = COND_END.exec(line);
+    if (endMatch) {
+      conditionStack.pop();
+      continue;
+    }
+    const condAttr = COND_ATTR.exec(line);
+    const condEval = COND_EVAL.exec(line);
+    if (condAttr) {
+      const kind = condAttr[1] as ConditionState["kind"];
+      const expression = condAttr[2].trim();
+      const state = resolveConditionState(kind, expression, attrs);
+      conditions.push({ kind, expression, state, from: lineStart, line: sourceLine });
+      conditionStack.push({ kind, state });
+      continue;
+    }
+    if (condEval) {
+      const expression = condEval[1].trim();
+      // Tier 1 never evaluates comparison expressions: always `unknown`.
+      const state: ConditionState["state"] = "unknown";
+      conditions.push({ kind: "ifeval", expression, state, from: lineStart, line: sourceLine });
+      conditionStack.push({ kind: "ifeval", state });
+      continue;
+    }
+
     if (line.startsWith("//")) continue;
 
     // ---------- 标题 ----------
@@ -145,6 +250,17 @@ export function parseAsciiDoc(path: string, content: string): NoteMetadata {
         tags.push({ tag, from: searchFrom });
         searchFrom += raw.length + 1;
       }
+    } else if (attr) {
+      // 正文属性行（除 tags 外）：记入声明属性表，不参与文档头替换。
+      declared[attr[1].toLowerCase()] = attr[2].trim();
+    }
+
+    // ---------- unset 属性行 ----------
+    const unset = ATTR_UNSET.exec(line);
+    if (unset) {
+      const key = unset[1].toLowerCase();
+      delete declared[key];
+      if (!unsetAttributes.includes(key)) unsetAttributes.push(key);
     }
 
     // ---------- xref:target[text] ----------
@@ -203,10 +319,10 @@ export function parseAsciiDoc(path: string, content: string): NoteMetadata {
       });
     }
 
-    // ---------- include::path[] ----------
-    const inc = INCLUDE.exec(line);
+    // ---------- include::path[attrs] ----------
+    const inc = parseIncludeMacro(line);
     if (inc) {
-      const target = substitute(inc[1], attrs);
+      const target = substitute(inc.path, attrs);
       links.push({
         target,
         from: lineStart,
@@ -215,6 +331,53 @@ export function parseAsciiDoc(path: string, content: string): NoteMetadata {
         kind: "markdown",
         syntax: "include",
         sourceLine,
+        macroAttrs: inc.attrs,
+      });
+    }
+
+    // ---------- 显式锚点 ----------
+    const conditional = !inActiveScope();
+    for (const m of line.matchAll(ANCHOR_STANDALONE)) {
+      anchors.push({
+        id: m[1],
+        from: lineStart + m.index!,
+        line: sourceLine,
+        kind: "explicit",
+        exact: false,
+        ...(conditional ? { conditional: true } : {}),
+      });
+    }
+    const blockId = BLOCK_ID_LINE.exec(line);
+    if (blockId) {
+      anchors.push({
+        id: blockId[1],
+        from: lineStart,
+        line: sourceLine,
+        kind: "block",
+        exact: false,
+        ...(conditional ? { conditional: true } : {}),
+      });
+    }
+    for (const m of line.matchAll(ANCHOR_MACRO)) {
+      anchors.push({
+        id: m[1],
+        from: lineStart + m.index!,
+        line: sourceLine,
+        kind: "block",
+        exact: false,
+        ...(conditional ? { conditional: true } : {}),
+      });
+    }
+
+    // ---------- 花括号属性引用留痕 ----------
+    for (const m of line.matchAll(ATTR_REF)) {
+      const name = m[1];
+      const value = attrs[name.toLowerCase()];
+      attributeUses.push({
+        name,
+        ...(value === undefined ? {} : { value }),
+        from: lineStart + m.index!,
+        line: sourceLine,
       });
     }
   }
@@ -229,6 +392,11 @@ export function parseAsciiDoc(path: string, content: string): NoteMetadata {
     footnoteRefs: [],
     aliases: [],
     contentLength: content.length,
+    anchors,
+    conditions,
+    adocAttributes: declared,
+    attributeUses,
+    unsetAttributes,
   };
 }
 
