@@ -128,6 +128,9 @@ export const en = {
   "settings.spellcheck": "Spellcheck",
   "settings.strictLineBreaks": "Strict line breaks",
   "settings.strictLineBreaksDesc": "When off, a single line break in your note shows as a line break in reading view. When on, you need two spaces or a blank line.",
+  "settings.restrictAdocPassthrough": "Restricted AsciiDoc preview",
+  "settings.restrictAdocPassthroughDesc":
+    "Neutralize raw-HTML passthrough (++++ blocks, pass:[] macros, inline ++++) before conversion, and tighten the sanitizer allowlist. Leave off for your own trusted vault.",
   "settings.showLineNumbers": "Show line numbers",
   "settings.hideReferenceMarks": "Hide reference marks",
   "settings.hideReferenceMarksDesc": "In Live Preview, show Markdown syntax marks only at the cursor. Turn off to always show them.",
@@ -660,6 +663,9 @@ export const zh: Record<keyof typeof en, string> = {
   "settings.spellcheck": "拼写检查",
   "settings.strictLineBreaks": "严格换行",
   "settings.strictLineBreaksDesc": "关闭时，笔记中的单次换行在阅读视图中显示为换行；开启时，需两个空格或一个空行才换行。",
+  "settings.restrictAdocPassthrough": "受限 AsciiDoc 预览",
+  "settings.restrictAdocPassthroughDesc":
+    "转换前中和原始 HTML 透传（++++ 块、pass:[] 宏、行内 ++++），并收紧净化白名单。可信的自有库建议保持关闭。",
   "settings.showLineNumbers": "显示行号",
   "settings.hideReferenceMarks": "隐藏参考标记",
   "settings.hideReferenceMarksDesc": "实时预览中仅在光标处显示 Markdown 语法标记；关闭则始终显示。",
