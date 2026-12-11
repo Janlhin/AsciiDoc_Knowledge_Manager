@@ -441,7 +441,10 @@ export function GpuGraphView() {
       count,
       targets,
       performance.now(),
-      { reducedMotion },
+      // Initial value only. The live switch is owned by the dedicated effect
+      // below, so this effect must not re-run (and rebuild the async layout)
+      // when the OS preference flips.
+      { reducedMotion: reducedMotionRef.current },
     );
     motionRef.current = motion;
 
@@ -513,7 +516,11 @@ export function GpuGraphView() {
       blockLayoutRef.current = null;
       rewindRef.current = null;
     };
-  }, [displayGraph, rebuildPick, refreshCullBounds, reducedMotion]);
+    // `reducedMotion` is intentionally absent: it is read once through
+    // `reducedMotionRef` above, and the dedicated effect below applies live
+    // switches. Re-running this effect on that toggle would tear down and
+    // rebuild the async layout instead of snapping to the target positions.
+  }, [displayGraph, rebuildPick, refreshCullBounds]);
 
   /* ---------- reduced-motion live switch ---------- */
 
