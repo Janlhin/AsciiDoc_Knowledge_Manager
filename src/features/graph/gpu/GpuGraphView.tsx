@@ -53,6 +53,7 @@ import {
   zoomAtCursor,
 } from "./camera";
 import { selectLabels } from "./lod";
+import { placeLabels, type LabelCandidate } from "./labelLayout";
 import { GpuGraphRenderer } from "./renderer";
 import { MotionController, prefersReducedMotion } from "./motion";
 import {
@@ -85,6 +86,10 @@ const MAX_ZOOM = 6;
 const FIT_PADDING = 40;
 const CLICK_SLOP = 4;
 const MAX_LABELS = 64;
+/** label overlay metrics: 11px text, at most two lines, 140px before wrapping */
+const LABEL_LINE_HEIGHT = 12;
+const LABEL_MAX_LINES = 2;
+const LABEL_MAX_WIDTH = 140;
 /** rebuild the CPU picking index on this many layout ticks, whichever comes first. */
 const PICK_REBUILD_EVERY = 30;
 /** sampling stride when checking whether positions drifted past the pick radius. */
@@ -855,13 +860,32 @@ export function GpuGraphView() {
     const ids = selectLabels(lodInput, handle.layout, displayGraphRef.current);
     ctx.font = "11px system-ui, sans-serif";
     ctx.fillStyle = paletteRef.current.label;
+
+    // `selectLabels` already returns hovered / selected / anchor first, so its
+    // order is the placement priority: a kept label never loses its box to a
+    // lower-ranked neighbour.
+    const candidates: LabelCandidate[] = [];
     for (const i of ids) {
       const node = displayGraphRef.current.nodes[i];
       if (!node) continue;
       const dx = motion ? motion.displayX(i, now) : handle.layout.x[i];
       const dy = motion ? motion.displayY(i, now) : handle.layout.y[i];
       const pt = worldToScreen(cameraRef.current, sizeRef.current, dx, dy);
-      ctx.fillText(node.label, pt.x + 6, pt.y + 4);
+      candidates.push({ index: i, text: node.label, sx: pt.x, sy: pt.y });
+    }
+    const placed = placeLabels(candidates, {
+      viewport: { width, height },
+      measure: (text) => ctx.measureText(text).width,
+      lineHeight: LABEL_LINE_HEIGHT,
+      maxWidth: LABEL_MAX_WIDTH,
+      maxLines: LABEL_MAX_LINES,
+    });
+
+    ctx.textBaseline = "top";
+    for (const label of placed) {
+      for (let line = 0; line < label.lines.length; line++) {
+        ctx.fillText(label.lines[line], label.x, label.y + line * LABEL_LINE_HEIGHT + 1);
+      }
     }
   };
 
