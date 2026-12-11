@@ -570,10 +570,7 @@ fn vault_write_checked_inner(
     expected: ExpectedBaseline,
 ) -> CmdResult<WriteOutcome> {
     let abs = state.resolve(&path)?;
-    let meta = match fs::symlink_metadata(&abs) {
-        Ok(m) => Some(m),
-        Err(_) => None,
-    };
+    let meta = fs::symlink_metadata(&abs).ok();
     if let Some(ref m) = meta {
         if m.file_type().is_symlink() {
             return Err(format!("refused to write a symlink: {path}"));
