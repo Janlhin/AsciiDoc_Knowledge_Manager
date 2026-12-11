@@ -18,11 +18,12 @@ import "./conflict.scss";
 
 interface ConflictModalProps {
   state: ConflictDialogState;
+  busy?: boolean;
   onAction: (action: ConflictAction) => void;
   onCancel: () => void;
 }
 
-export function ConflictModal({ state, onAction, onCancel }: ConflictModalProps) {
+export function ConflictModal({ state, busy = false, onAction, onCancel }: ConflictModalProps) {
   const t = useI18n();
   const panelRef = useRef<HTMLDivElement>(null);
   const summary = summarizeConflict(state.outcome);
@@ -32,14 +33,14 @@ export function ConflictModal({ state, onAction, onCancel }: ConflictModalProps)
   }, []);
 
   const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (e.key === "Escape") {
+    if (!busy && e.key === "Escape") {
       e.preventDefault();
       onCancel();
     }
   };
 
   const onOverlayMouseDown = (e: ReactMouseEvent<HTMLDivElement>) => {
-    if (e.target === e.currentTarget) onCancel();
+    if (!busy && e.target === e.currentTarget) onCancel();
   };
 
   const actions: Array<{
@@ -108,6 +109,7 @@ export function ConflictModal({ state, onAction, onCancel }: ConflictModalProps)
         <div className="conflict-actions">
           <button
             className="conflict-btn conflict-btn-cancel"
+            disabled={busy}
             onClick={onCancel}
             data-testid="conflict-cancel"
           >
@@ -117,6 +119,7 @@ export function ConflictModal({ state, onAction, onCancel }: ConflictModalProps)
             <button
               key={action}
               className={`conflict-btn${primary ? " conflict-btn-primary" : ""}`}
+              disabled={busy}
               onClick={() => onAction(action)}
               data-testid={`conflict-action-${action}`}
               data-action={action}

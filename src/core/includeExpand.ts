@@ -52,6 +52,8 @@ export interface ExpandedSource {
 export interface ExpandOptions {
   /** Vault-relative path of the source being previewed. */
   fromPath: string;
+  /** Current root buffer; omitted callers retain the file-reader fallback. */
+  source?: string;
   /** Every vault-relative indexable path, for include resolution. */
   files: ReadonlyArray<string>;
   /** Read a vault-relative file's text (injected by the caller). */
@@ -60,7 +62,7 @@ export interface ExpandOptions {
   maxFiles?: number;
   /** Max include nesting depth (default 10). */
   maxDepth?: number;
-  /** Max total inlined bytes (default 2 MiB). */
+  /** Max total selected include content in UTF-8 bytes (default 2 MiB). */
   maxBytes?: number;
 }
 
@@ -245,7 +247,7 @@ async function expandText(
       out.push(line);
       continue;
     }
-    if (state.includedSet.size >= (state.opts.maxFiles ?? DEFAULT_MAX_FILES)) {
+    if (!state.includedSet.has(target) && state.includedSet.size >= (state.opts.maxFiles ?? DEFAULT_MAX_FILES)) {
       state.warnings.push({ line: sourceLine, message: `include 超过文件数上限，停止展开: ${target}` });
       out.push(line);
       continue;
@@ -261,7 +263,8 @@ async function expandText(
     }
 
     const selected = applySelection(targetRaw, attrs);
-    if (state.bytesUsed + selected.length > (state.opts.maxBytes ?? DEFAULT_MAX_BYTES)) {
+    const selectedBytes = new TextEncoder().encode(selected).byteLength;
+    if (state.bytesUsed + selectedBytes > (state.opts.maxBytes ?? DEFAULT_MAX_BYTES)) {
       state.warnings.push({ line: sourceLine, message: `include 超过字节上限，停止展开: ${target}` });
       out.push(line);
       continue;
@@ -272,7 +275,7 @@ async function expandText(
       state.includedSet.add(target);
       state.included.push(target);
     }
-    state.bytesUsed += selected.length;
+    state.bytesUsed += selectedBytes;
 
     out.push(`// include::${rawTarget}[] (expanded)`);
     out.push(await expandText(selected, target, depth + 1, [...stack, target], state));
@@ -301,7 +304,7 @@ export async function expandIncludes(opts: ExpandOptions): Promise<ExpandedSourc
     bytesUsed: 0,
   };
 
-  const rootRaw = await opts.read(opts.fromPath);
+  const rootRaw = opts.source ?? await opts.read(opts.fromPath);
   const text = await expandText(rootRaw, opts.fromPath, 0, [], state);
 
   // Static cycle report: every cycle reachable from the gathered edges, once.
