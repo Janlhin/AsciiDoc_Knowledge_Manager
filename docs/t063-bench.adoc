@@ -62,7 +62,7 @@ Worker / 档位矩阵、内存与线程记录方式、30 分钟 soak 与 CI 性�
 
 == 复跑命令
 
-前置：Node 固定在 `D:\Projects\_tools\node-v22.23.2`，先加到 `PATH` 最前；
+前置：先把 Node 22.23.2 所在的 bin 目录加到 `PATH` 最前（脚本也认 `ADKM_NODE_DIR`，设了就不用手动改 PATH）；
 `node_modules` 是指向 t063 的 junction，**别删、别 `npm ci`**。
 
 端口约定（本线占用，别抢并行线的）：dev `1420`、CDP `9222`；
@@ -99,8 +99,8 @@ node scripts/layout-soak.mjs --help
 npm run typecheck:scripts
 ----
 
-证据目录：仓外 `D:\Projects\ADKM-1127-wt\t063-tools\p063-bench\`（基线 JSON、
-质量 JSON、soak 时序、summary 与复跑日志）。
+证据目录：默认仓内 `t063-tools/p063-bench/`（基线 JSON、
+质量 JSON、soak 时序、summary 与复跑日志）；可用 `ADKM_TOOLS_DIR` 指到仓外任意可写目录。
 
 == 字段字典
 

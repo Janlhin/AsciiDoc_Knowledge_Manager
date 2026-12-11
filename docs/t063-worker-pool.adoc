@@ -140,7 +140,7 @@ node ../t063-tools/p063-apppool/measure-heavy-jobs.mjs
 
 证据文件（仓库外，`../t063-tools/p063-apppool/`）：`baseline.json`（重活基线数字）、`measurements.md`（读版台账）、`pool-bench.json`（池调度 / 档位 / 三预览并发快照）、`measure-heavy-jobs.mjs`（可复跑脚本）。
 
-Node 基线：`D:\Projects\_tools\node-v22.23.2`（PATH 最前）；`node_modules` 为指向 t063 的 junction，不删、不 `npm ci`；构建怪异先删 `node_modules/.vite`。
+Node 基线：Node 22.23.2 的 bin 目录置于 PATH 最前（脚本读 `ADKM_NODE_DIR`，设了即自动前置）；`node_modules` 为指向 t063 的 junction，不删、不 `npm ci`；构建怪异先删 `node_modules/.vite`。
 
 == 已知缺口 / 未做项
 

@@ -213,8 +213,9 @@ interface FormatCommandSpec {
   hotkey?: string;
 }
 
-/** The R33 command set. Only bold/italic/link carry default hotkeys (Obsidian
- *  parity); the rest are unbound commands users may bind in Settings. */
+/** The R33 command set. Only bold/italic/link and the checkbox toggle carry
+ *  default hotkeys (Obsidian parity: `Mod+L` toggles a task list line); the
+ *  rest are unbound commands users may bind in Settings. */
 const FORMAT_COMMANDS: ReadonlyArray<FormatCommandSpec> = [
   { id: "editor:toggle-bold", nameKey: "cmd.toggleBold", op: "bold", hotkey: "Mod+B" },
   { id: "editor:toggle-italic", nameKey: "cmd.toggleItalic", op: "italic", hotkey: "Mod+I" },
