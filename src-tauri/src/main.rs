@@ -4,8 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use base64::Engine as _;
-use notify::{RecommendedWatcher, RecursiveMode, Watcher};
-use serde::{Deserialize, Serialize};
+use notify::{RecursiveMode, Watcher};
 use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Read};
@@ -16,158 +15,22 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 mod binary_export;
+mod dto;
 mod features;
 mod security;
-use security::{resolve_under, strip_verbatim, validate_url, UrlPolicy};
+mod store;
+use dto::{
+    ConfigDirEntry, HttpRequest, HttpResponse, LlmChunkPayload, LlmDonePayload, LlmErrorPayload,
+    LlmStreamRequest, Node, ObsidianPluginSource, PluginFile, HTTP_BODY_LIMIT, LLM_STREAM_LIMIT,
+};
+use security::{strip_verbatim, validate_url, UrlPolicy};
+use store::{
+    atomic_write, load_security_state, save_security_state, sweep_geode_tmp, write_export_file,
+    CmdResult, LlmCancels, VaultState, WatcherState, VAULT_MUTATION_LOCK,
+};
 use tauri::{Emitter, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use ureq::RequestExt;
-
-#[derive(Serialize)]
-#[serde(tag = "kind", rename_all = "lowercase")]
-enum Node {
-    File {
-        path: String,
-        name: String,
-        basename: String,
-        extension: String,
-        /// ms epoch — birthtime (falls back to mtime where the FS has no created()).
-        ctime: f64,
-        /// ms epoch — last modified.
-        mtime: f64,
-        /// bytes on disk.
-        size: f64,
-    },
-    Folder {
-        path: String,
-        name: String,
-        children: Vec<Node>,
-    },
-}
-
-#[derive(Serialize)]
-struct PluginFile {
-    name: String,
-    content: String,
-}
-
-/// An installed Obsidian community plugin under `<vault>/.obsidian/plugins/<dir>/`.
-/// Mirrors `ObsidianPluginSource` in src/core/vault.ts (serde camelCase).
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ObsidianPluginSource {
-    dir: String,
-    manifest_json: String,
-    main_js: String,
-    styles_css: Option<String>,
-    data_json: Option<String>,
-}
-
-/// A directory entry under `<vault>/.obsidian/<path>`.
-/// Mirrors `ConfigDirEntry` in src/core/vault.ts (serde camelCase).
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ConfigDirEntry {
-    name: String,
-    is_dir: bool,
-}
-
-/// Active vault filesystem watcher. Replacing the inner watcher drops the old
-/// one, which disconnects its mpsc channel and lets its debounce thread exit.
-struct WatcherState(Mutex<Option<RecommendedWatcher>>);
-
-/// In-flight LLM streams: request id → cooperative cancel flag. Cancellation is
-/// polled line-by-line while reading the SSE response (no socket shutdown race).
-#[derive(Default)]
-struct LlmCancels(Mutex<HashMap<String, Arc<AtomicBool>>>);
-
-/// #39: the ONLY authority for "which vault is open". The root is canonical
-/// and can only be set by a command that either receives a CLI argument or a
-/// path selected through a native dialog / already in the persisted allowlist.
-/// Renderer code can never pass an arbitrary root to a file command.
-#[derive(Default)]
-struct VaultState(Mutex<Option<PathBuf>>);
-
-impl VaultState {
-    fn root(&self) -> CmdResult<PathBuf> {
-        self.0
-            .lock()
-            .map_err(|_| "vault state poisoned".to_string())?
-            .clone()
-            .ok_or_else(|| "no vault is open".to_string())
-    }
-
-    fn set(&self, root: PathBuf) -> CmdResult<()> {
-        *self
-            .0
-            .lock()
-            .map_err(|_| "vault state poisoned".to_string())? = Some(root);
-        Ok(())
-    }
-
-    /// Resolve a vault-relative path against the backend-owned root (#39/#41).
-    fn resolve(&self, rel: &str) -> CmdResult<PathBuf> {
-        resolve_under(&self.root()?, rel)
-    }
-
-    /// Resolve a path under `<vault>/.obsidian`.
-    fn resolve_config(&self, rel: &str) -> CmdResult<PathBuf> {
-        let config_rel = format!(".obsidian/{}", rel.trim_start_matches(['/', '\\']));
-        self.resolve(&config_rel)
-    }
-}
-
-/// Persisted backend-side vault trust: the canonical current root plus the
-/// canonical roots the user has actually chosen in a native dialog. Stored in
-/// app data, NOT localStorage (which renderer script can forge).
-#[derive(Default, Serialize, Deserialize)]
-struct SecurityState {
-    current: Option<String>,
-    allowlist: Vec<String>,
-    /// LLM hosts explicitly approved in a native dialog (#42).
-    #[serde(default)]
-    llm_hosts: Vec<String>,
-}
-
-fn security_state_path(app: &tauri::AppHandle) -> CmdResult<PathBuf> {
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("app_data_dir: {e}"))?;
-    fs::create_dir_all(&dir).map_err(|e| format!("mkdir app data: {e}"))?;
-    Ok(dir.join("security-state.json"))
-}
-
-fn load_security_state(app: &tauri::AppHandle) -> CmdResult<SecurityState> {
-    load_security_state_at(&security_state_path(app)?)
-}
-
-fn save_security_state(app: &tauri::AppHandle, state: &SecurityState) -> CmdResult<()> {
-    save_security_state_at(&security_state_path(app)?, state)
-}
-
-/// Read the trusted-vault file at `path`. Missing file is `Ok(default)` so a
-/// first run is not an error; a corrupt file IS an error (silently resetting it
-/// would drop the user's allowlist without telling anyone).
-fn load_security_state_at(path: &Path) -> CmdResult<SecurityState> {
-    match fs::read_to_string(path) {
-        Ok(s) => serde_json::from_str(&s).map_err(|e| format!("security state: {e}")),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(SecurityState::default()),
-        Err(e) => Err(format!("read security state: {e}")),
-    }
-}
-
-fn save_security_state_at(path: &Path, state: &SecurityState) -> CmdResult<()> {
-    let json = serde_json::to_string_pretty(state).map_err(|e| format!("security state: {e}"))?;
-    fs::write(path, json).map_err(|e| format!("write security state: {e}"))
-}
-
-/// Serialises vault mutations that check-then-act on the filesystem (currently
-/// rename's "does the target exist?" probe), so two commands from this app cannot
-/// interleave between the check and the move.
-static VAULT_MUTATION_LOCK: Mutex<()> = Mutex::new(());
-
-type CmdResult<T> = Result<T, String>;
 
 fn node_name(p: &Path) -> String {
     p.file_name()
@@ -419,35 +282,6 @@ fn vault_write_binary(
     Ok(())
 }
 
-/// Monotonic sequence for unique temp-file names (R122 review). Combined with the process
-/// id it guarantees every writer gets a PRIVATE temp even for the same target path.
-static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// Atomically write `data` to `abs` (create-or-overwrite): write a PRIVATE sibling temp then
-/// rename it over the target. R16: a mid-write crash never truncates the target — only the
-/// throwaway temp can be lost. R122 review fix: the temp name is UNIQUE per writer
-/// (`.{name}.{pid}.{seq}.geode-tmp`), so two concurrent writers to the SAME path never share a
-/// temp — each renames its OWN complete file (last-writer-wins), never a torn half-A-half-B mix
-/// (the shared-temp clobber that was R17's root cause, here on the overwrite path). The temp is
-/// dot-prefixed so the watcher's noise filter (to_vault_relative drops dotfile segments) never
-/// surfaces its create/rename events to the frontend.
-fn atomic_write(abs: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
-    let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let mut tmp_name = std::ffi::OsString::from(".");
-    tmp_name.push(
-        abs.file_name()
-            .map(|n| n.to_os_string())
-            .unwrap_or_default(),
-    );
-    tmp_name.push(format!(".{}.{}.geode-tmp", std::process::id(), seq));
-    let tmp = abs.with_file_name(tmp_name);
-    fs::write(&tmp, data)
-        .and_then(|_| fs::rename(&tmp, abs))
-        .inspect_err(|_| {
-            let _ = fs::remove_file(&tmp);
-        })
-}
-
 #[tauri::command(async)]
 fn vault_modify_binary(
     request: tauri::ipc::Request,
@@ -589,33 +423,6 @@ fn vault_list_trash(state: tauri::State<'_, VaultState>) -> CmdResult<Vec<String
         }
     }
     Ok(out)
-}
-
-/// Best-effort removal of orphaned atomic-write temp files
-/// (".{name}.geode-tmp"). Skips the same noise directories as vault_list, but
-/// deliberately looks INSIDE dot-prefixed file names (the temps are dotfiles
-/// by design so the watcher ignores them). Depth-capped, never fatal.
-fn sweep_geode_tmp(dir: &Path, depth: u32) {
-    if depth > 32 {
-        return;
-    }
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let name = entry.file_name().to_string_lossy().to_string();
-        if path.is_dir() {
-            if name.starts_with('.') || name == "node_modules" || name == "target" {
-                continue;
-            }
-            sweep_geode_tmp(&path, depth + 1);
-        } else if name.starts_with('.') && name.ends_with(".geode-tmp") {
-            if let Err(e) = fs::remove_file(&path) {
-                eprintln!("[geode] failed to sweep temp file {}: {e}", path.display());
-            }
-        }
-    }
 }
 
 /// Convert an absolute event path into a vault-relative, forward-slash path.
@@ -841,28 +648,6 @@ fn vault_obsidian_plugins(
     Ok(sources)
 }
 
-/// Max bytes accepted from an `http_request` response body (anti-abuse cap).
-const HTTP_BODY_LIMIT: u64 = 10 * 1024 * 1024;
-
-/// HTTP request from the frontend transport (src/core/net.ts, serde camelCase).
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct HttpRequest {
-    url: String,
-    method: Option<String>,
-    headers: Option<HashMap<String, String>>,
-    body_base64: Option<String>,
-}
-
-/// HTTP response back to the frontend (serde camelCase).
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct HttpResponse {
-    status: u16,
-    headers: HashMap<String, String>,
-    body_base64: String,
-}
-
 /// #42: pin DNS at connection time. ureq resolves again for every redirect /
 /// retry, so checking only the initial URL would still allow DNS rebinding.
 #[derive(Debug)]
@@ -1075,22 +860,6 @@ fn export_write(app: tauri::AppHandle, path: String, content: String) -> CmdResu
     // sibling temp file + rename: a mid-write failure (disk full, kill) must
     // never leave a user-chosen existing file truncated
     write_export_file(abs, content.as_bytes()).map_err(|e| format!("export_write {path}: {e}"))
-}
-
-/// Sibling temp file + rename for user-chosen export targets. Kept separate so
-/// the "never truncate the destination" rule has one implementation and a test.
-fn write_export_file(abs: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let mut tmp_name = abs
-        .file_name()
-        .map(|n| n.to_os_string())
-        .unwrap_or_default();
-    tmp_name.push(".geode-export.tmp");
-    let tmp = abs.with_file_name(tmp_name);
-    fs::write(&tmp, bytes)
-        .and_then(|_| fs::rename(&tmp, abs))
-        .inspect_err(|_| {
-            let _ = fs::remove_file(&tmp);
-        })
 }
 
 /// T-057: name contract for off-disk backup archives. Pruning/deleting outside
@@ -1384,40 +1153,6 @@ fn secret_delete(name: String) -> CmdResult<()> {
         Err(e) => Err(format!("secret_delete: {e}")),
     }
 }
-
-/// Frontend `llm_stream` payload (serde camelCase).
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct LlmStreamRequest {
-    request_id: String,
-    url: String,
-    headers: HashMap<String, String>,
-    body_text: String,
-}
-
-#[derive(Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-struct LlmChunkPayload {
-    request_id: String,
-    /// Raw `data:` payload from the SSE frame (JSON for OpenAI-compatible APIs).
-    data: String,
-}
-
-#[derive(Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-struct LlmDonePayload {
-    request_id: String,
-}
-
-#[derive(Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-struct LlmErrorPayload {
-    request_id: String,
-    message: String,
-}
-
-/// Cap on a single streamed response body (anti-abuse, mirrors HTTP_BODY_LIMIT).
-const LLM_STREAM_LIMIT: usize = 4 * 1024 * 1024;
 
 /// Start an SSE request and return immediately. Deltas are pushed as
 /// `llm:chunk` events; termination is exactly one `llm:done` or `llm:error`,
@@ -1906,121 +1641,6 @@ pub(crate) mod test_support {
     }
 }
 
-/// `atomic_write` and the export writer: the two places the app promises "the
-/// destination is either the old bytes or the new bytes, never a mix".
-#[cfg(test)]
-mod store_tests {
-    use super::*;
-    use crate::test_support::Scratch;
-
-    #[test]
-    fn atomic_write_replaces_completely_and_leaves_no_temp() {
-        let s = Scratch::new("atomic");
-        let target = s.path("note.md");
-        fs::write(&target, b"old-and-long").unwrap();
-        atomic_write(&target, b"new").unwrap();
-        assert_eq!(fs::read(&target).unwrap(), b"new");
-        assert_eq!(fs::read_dir(&s.0).unwrap().count(), 1, "a temp file leaked");
-    }
-
-    #[test]
-    fn atomic_write_concurrent_same_target_never_mixes() {
-        let s = Scratch::new("atomic-race");
-        let target = s.path("note.md");
-        let a = vec![b'A'; 64 * 1024];
-        let b = vec![b'B'; 64 * 1024];
-        let handles: Vec<_> = [a.clone(), b.clone()]
-            .into_iter()
-            .map(|data| {
-                let target = target.clone();
-                std::thread::spawn(move || atomic_write(&target, &data).unwrap())
-            })
-            .collect();
-        for handle in handles {
-            handle.join().unwrap();
-        }
-        let got = fs::read(&target).unwrap();
-        assert_eq!(got.len(), a.len());
-        assert!(
-            got == a || got == b,
-            "last writer must win as a whole file, not a byte-level mix"
-        );
-        assert_eq!(fs::read_dir(&s.0).unwrap().count(), 1, "a temp file leaked");
-    }
-
-    #[test]
-    fn write_export_file_overwrites_and_cleans_up() {
-        let s = Scratch::new("export");
-        let target = s.path("out.zip");
-        fs::write(&target, b"old").unwrap();
-        write_export_file(&target, b"new-bytes").unwrap();
-        assert_eq!(fs::read(&target).unwrap(), b"new-bytes");
-        let leftovers: Vec<String> = fs::read_dir(&s.0)
-            .unwrap()
-            .flatten()
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .filter(|name| name.ends_with(".tmp"))
-            .collect();
-        assert!(leftovers.is_empty(), "temp left behind: {leftovers:?}");
-    }
-
-    #[test]
-    fn write_export_file_keeps_destination_when_the_write_fails() {
-        let s = Scratch::new("export-fail");
-        let target = s.path("out.bin");
-        fs::write(&target, b"keep").unwrap();
-        // Occupy the temp name with a directory so writing it must fail.
-        fs::create_dir(s.path("out.bin.geode-export.tmp")).unwrap();
-        assert!(write_export_file(&target, b"new").is_err());
-        assert_eq!(
-            fs::read(&target).unwrap(),
-            b"keep",
-            "a failed export must not truncate the existing file"
-        );
-    }
-}
-
-/// Temp-file residue sweeping on vault open.
-#[cfg(test)]
-mod sweep_tests {
-    use super::*;
-    use crate::test_support::Scratch;
-
-    #[test]
-    fn sweep_removes_own_temps_and_keeps_everything_else() {
-        let s = Scratch::new("sweep");
-        fs::create_dir_all(s.path("notes")).unwrap();
-        fs::create_dir_all(s.path(".git")).unwrap();
-        fs::create_dir_all(s.path("node_modules/pkg")).unwrap();
-        fs::write(s.path(".a.md.123.0.geode-tmp"), b"x").unwrap();
-        fs::write(s.path("notes/.b.md.1.9.geode-tmp"), b"x").unwrap();
-        fs::write(s.path("notes/keep.md"), b"keep").unwrap();
-        fs::write(s.path(".git/.c.md.1.1.geode-tmp"), b"keep me").unwrap();
-        fs::write(s.path("node_modules/pkg/.d.md.1.1.geode-tmp"), b"keep me").unwrap();
-
-        sweep_geode_tmp(&s.0, 0);
-
-        assert!(!s.path(".a.md.123.0.geode-tmp").exists());
-        assert!(!s.path("notes/.b.md.1.9.geode-tmp").exists());
-        assert_eq!(fs::read(s.path("notes/keep.md")).unwrap(), b"keep");
-        assert!(
-            s.path(".git/.c.md.1.1.geode-tmp").exists(),
-            "dot directories are never descended into"
-        );
-        assert!(
-            s.path("node_modules/pkg/.d.md.1.1.geode-tmp").exists(),
-            "node_modules is skipped"
-        );
-    }
-
-    #[test]
-    fn sweep_tolerates_missing_dirs_and_the_depth_cap() {
-        let s = Scratch::new("sweep-edge");
-        sweep_geode_tmp(&s.path("missing"), 0); // unreadable dir: never fatal
-        sweep_geode_tmp(&s.0, 40); // past the depth cap: returns immediately
-    }
-}
-
 /// Dotted-name contracts used to decide what the app may delete.
 #[cfg(test)]
 mod policy_tests {
@@ -2093,45 +1713,6 @@ mod redirect_tests {
         );
         let ok = next_redirect(&base, "https://93.184.216.34/b", UrlPolicy::Public).unwrap();
         assert_eq!(ok.as_str(), "https://93.184.216.34/b");
-    }
-}
-
-/// The trusted-vault file: a corrupt file must be an error, not a silent reset.
-#[cfg(test)]
-mod state_file_tests {
-    use super::*;
-    use crate::test_support::Scratch;
-
-    #[test]
-    fn missing_file_is_default_and_roundtrip_keeps_entries() {
-        let s = Scratch::new("state");
-        let path = s.path("security-state.json");
-        let empty = load_security_state_at(&path).unwrap();
-        assert!(empty.current.is_none());
-        assert!(empty.allowlist.is_empty());
-        assert!(empty.llm_hosts.is_empty());
-
-        let state = SecurityState {
-            current: Some("C:/v".into()),
-            allowlist: vec!["C:/v".into()],
-            llm_hosts: vec!["127.0.0.1".into()],
-        };
-        save_security_state_at(&path, &state).unwrap();
-        let back = load_security_state_at(&path).unwrap();
-        assert_eq!(back.current.as_deref(), Some("C:/v"));
-        assert_eq!(back.allowlist, vec!["C:/v".to_string()]);
-        assert_eq!(back.llm_hosts, vec!["127.0.0.1".to_string()]);
-    }
-
-    #[test]
-    fn corrupt_file_is_an_error_not_a_silent_reset() {
-        let s = Scratch::new("state-corrupt");
-        let path = s.path("security-state.json");
-        fs::write(&path, b"{\"allowlist\": [").unwrap();
-        assert!(
-            load_security_state_at(&path).is_err(),
-            "a truncated file must not look like a fresh install"
-        );
     }
 }
 
