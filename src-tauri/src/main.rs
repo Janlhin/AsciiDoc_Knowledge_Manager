@@ -139,18 +139,27 @@ fn security_state_path(app: &tauri::AppHandle) -> CmdResult<PathBuf> {
 }
 
 fn load_security_state(app: &tauri::AppHandle) -> CmdResult<SecurityState> {
-    let path = security_state_path(app)?;
-    match fs::read_to_string(&path) {
+    load_security_state_at(&security_state_path(app)?)
+}
+
+fn save_security_state(app: &tauri::AppHandle, state: &SecurityState) -> CmdResult<()> {
+    save_security_state_at(&security_state_path(app)?, state)
+}
+
+/// Read the trusted-vault file at `path`. Missing file is `Ok(default)` so a
+/// first run is not an error; a corrupt file IS an error (silently resetting it
+/// would drop the user's allowlist without telling anyone).
+fn load_security_state_at(path: &Path) -> CmdResult<SecurityState> {
+    match fs::read_to_string(path) {
         Ok(s) => serde_json::from_str(&s).map_err(|e| format!("security state: {e}")),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(SecurityState::default()),
         Err(e) => Err(format!("read security state: {e}")),
     }
 }
 
-fn save_security_state(app: &tauri::AppHandle, state: &SecurityState) -> CmdResult<()> {
-    let path = security_state_path(app)?;
+fn save_security_state_at(path: &Path, state: &SecurityState) -> CmdResult<()> {
     let json = serde_json::to_string_pretty(state).map_err(|e| format!("security state: {e}"))?;
-    fs::write(&path, json).map_err(|e| format!("write security state: {e}"))
+    fs::write(path, json).map_err(|e| format!("write security state: {e}"))
 }
 
 /// Serialises vault mutations that check-then-act on the filesystem (currently
@@ -199,19 +208,22 @@ fn remember_root(app: &tauri::AppHandle, root: &Path) -> CmdResult<()> {
 #[tauri::command(async)]
 fn vault_boot(app: tauri::AppHandle, state: tauri::State<'_, VaultState>) -> Option<String> {
     let cli = std::env::args().nth(1);
-    let candidate = cli
-        .as_deref()
-        .and_then(|p| canonical_vault_dir(p).ok())
-        .or_else(|| {
-            let saved = load_security_state(&app).ok()?.current?;
-            canonical_vault_dir(&saved).ok()
-        })?;
+    let saved = load_security_state(&app).ok().and_then(|s| s.current);
+    let candidate = boot_candidate(cli.as_deref(), saved.as_deref())?;
     if cli.is_some() {
         let _ = remember_root(&app, &candidate);
     }
     let path = candidate.to_string_lossy().into_owned();
     state.set(candidate).ok()?;
     Some(path)
+}
+
+/// Pick the vault root to boot: the CLI argument first (it is trusted input and
+/// gets remembered), then the persisted root that a native dialog approved.
+/// Anything that no longer canonicalizes into a directory is skipped.
+fn boot_candidate(cli: Option<&str>, saved: Option<&str>) -> Option<PathBuf> {
+    cli.and_then(|p| canonical_vault_dir(p).ok())
+        .or_else(|| saved.and_then(|p| canonical_vault_dir(p).ok()))
 }
 
 /// Native folder picker. A script in the renderer can invoke this command, but
@@ -544,19 +556,26 @@ fn vault_trash(state: tauri::State<'_, VaultState>, path: String) -> CmdResult<S
         .ok_or_else(|| format!("no file name in '{path}'"))?
         .to_string_lossy()
         .to_string();
+    let (name, dest) = trash_destination(&trash_dir, &base);
+    fs::rename(&abs, &dest).map_err(|e| format!("trash {path}: {e}"))?;
+    Ok(format!(".trash/{name}"))
+}
+
+/// Name for a trashed file: the original name, or `"stem N.ext"` for the first
+/// free N. Kept separate from the rename so the numbering rule is testable.
+fn trash_destination(trash_dir: &Path, base: &str) -> (String, PathBuf) {
     let (stem, ext) = match base.rfind('.') {
         Some(i) if i > 0 => (base[..i].to_string(), base[i..].to_string()),
-        _ => (base.clone(), String::new()),
+        _ => (base.to_string(), String::new()),
     };
-    let mut name = base.clone();
+    let mut name = base.to_string();
     let mut n = 1;
     while trash_dir.join(&name).exists() {
         name = format!("{stem} {n}{ext}");
         n += 1;
     }
     let dest = trash_dir.join(&name);
-    fs::rename(&abs, &dest).map_err(|e| format!("trash {path}: {e}"))?;
-    Ok(format!(".trash/{name}"))
+    (name, dest)
 }
 
 #[tauri::command(async)]
@@ -907,8 +926,8 @@ fn send_guarded(
 ) -> CmdResult<ureq::http::Response<ureq::Body>> {
     let agent = guarded_agent(policy, 30);
     let mut current = url::Url::parse(url).map_err(|e| format!("invalid URL: {e}"))?;
+    validate_url(current.as_str(), policy)?;
     for _hop in 0..=MAX_HTTP_REDIRECTS {
-        validate_url(current.as_str(), policy)?;
         let mut request_headers = ureq::http::HeaderMap::new();
         if let Some(headers) = headers {
             for (name, value) in headers {
@@ -949,14 +968,23 @@ fn send_guarded(
                 .and_then(|v| v.to_str().ok())
                 .ok_or_else(|| "redirect without Location header".to_string())?
                 .to_owned();
-            current = current
-                .join(&location)
-                .map_err(|e| format!("invalid redirect target: {e}"))?;
+            current = next_redirect(&current, &location, policy)?;
             continue;
         }
         return Ok(response);
     }
     Err(format!("too many redirects (max {MAX_HTTP_REDIRECTS})"))
+}
+
+/// Follow one redirect: resolve `location` against the current URL and
+/// re-validate the result, so a 302 into loopback or plain http is rejected
+/// before it is ever fetched.
+fn next_redirect(current: &url::Url, location: &str, policy: UrlPolicy) -> CmdResult<url::Url> {
+    let next = current
+        .join(location)
+        .map_err(|e| format!("invalid redirect target: {e}"))?;
+    validate_url(next.as_str(), policy)?;
+    Ok(next)
 }
 
 /// CORS-free HTTP for the frontend, backing the compat layer's `requestUrl`.
@@ -1046,17 +1074,22 @@ fn export_write(app: tauri::AppHandle, path: String, content: String) -> CmdResu
     }
     // sibling temp file + rename: a mid-write failure (disk full, kill) must
     // never leave a user-chosen existing file truncated
+    write_export_file(abs, content.as_bytes()).map_err(|e| format!("export_write {path}: {e}"))
+}
+
+/// Sibling temp file + rename for user-chosen export targets. Kept separate so
+/// the "never truncate the destination" rule has one implementation and a test.
+fn write_export_file(abs: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut tmp_name = abs
         .file_name()
         .map(|n| n.to_os_string())
         .unwrap_or_default();
     tmp_name.push(".geode-export.tmp");
     let tmp = abs.with_file_name(tmp_name);
-    fs::write(&tmp, content)
+    fs::write(&tmp, bytes)
         .and_then(|_| fs::rename(&tmp, abs))
-        .map_err(|e| {
+        .inspect_err(|_| {
             let _ = fs::remove_file(&tmp);
-            format!("export_write {path}: {e}")
         })
 }
 
@@ -1092,18 +1125,7 @@ fn export_write_binary(app: tauri::AppHandle, path: String, data: String) -> Cmd
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(data)
         .map_err(|e| format!("export_write_binary: bad base64: {e}"))?;
-    let mut tmp_name = abs
-        .file_name()
-        .map(|n| n.to_os_string())
-        .unwrap_or_default();
-    tmp_name.push(".geode-export.tmp");
-    let tmp = abs.with_file_name(tmp_name);
-    fs::write(&tmp, &bytes)
-        .and_then(|_| fs::rename(&tmp, abs))
-        .map_err(|e| {
-            let _ = fs::remove_file(&tmp);
-            format!("export_write_binary {path}: {e}")
-        })
+    write_export_file(abs, &bytes).map_err(|e| format!("export_write_binary {path}: {e}"))
 }
 
 /// Chunked backup sessions are owned by the backend, not a shared path.
@@ -1847,5 +1869,301 @@ mod vault_delete_regression_tests {
             assert!(vault_delete_inner(&state(&f), &rel).is_err());
             assert!(f.0.join("keep.txt").exists());
         }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+
+    /// Fresh scratch directory, removed on drop. Every test gets its own so the
+    /// suite stays parallel-safe.
+    pub struct Scratch(pub PathBuf);
+
+    impl Scratch {
+        pub fn new(tag: &str) -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "adkm-{tag}-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir_all(&path).expect("scratch dir");
+            Self(path)
+        }
+
+        pub fn path(&self, name: &str) -> PathBuf {
+            self.0.join(name)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+}
+
+/// `atomic_write` and the export writer: the two places the app promises "the
+/// destination is either the old bytes or the new bytes, never a mix".
+#[cfg(test)]
+mod store_tests {
+    use super::*;
+    use crate::test_support::Scratch;
+
+    #[test]
+    fn atomic_write_replaces_completely_and_leaves_no_temp() {
+        let s = Scratch::new("atomic");
+        let target = s.path("note.md");
+        fs::write(&target, b"old-and-long").unwrap();
+        atomic_write(&target, b"new").unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"new");
+        assert_eq!(fs::read_dir(&s.0).unwrap().count(), 1, "a temp file leaked");
+    }
+
+    #[test]
+    fn atomic_write_concurrent_same_target_never_mixes() {
+        let s = Scratch::new("atomic-race");
+        let target = s.path("note.md");
+        let a = vec![b'A'; 64 * 1024];
+        let b = vec![b'B'; 64 * 1024];
+        let handles: Vec<_> = [a.clone(), b.clone()]
+            .into_iter()
+            .map(|data| {
+                let target = target.clone();
+                std::thread::spawn(move || atomic_write(&target, &data).unwrap())
+            })
+            .collect();
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        let got = fs::read(&target).unwrap();
+        assert_eq!(got.len(), a.len());
+        assert!(
+            got == a || got == b,
+            "last writer must win as a whole file, not a byte-level mix"
+        );
+        assert_eq!(fs::read_dir(&s.0).unwrap().count(), 1, "a temp file leaked");
+    }
+
+    #[test]
+    fn write_export_file_overwrites_and_cleans_up() {
+        let s = Scratch::new("export");
+        let target = s.path("out.zip");
+        fs::write(&target, b"old").unwrap();
+        write_export_file(&target, b"new-bytes").unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"new-bytes");
+        let leftovers: Vec<String> = fs::read_dir(&s.0)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "temp left behind: {leftovers:?}");
+    }
+
+    #[test]
+    fn write_export_file_keeps_destination_when_the_write_fails() {
+        let s = Scratch::new("export-fail");
+        let target = s.path("out.bin");
+        fs::write(&target, b"keep").unwrap();
+        // Occupy the temp name with a directory so writing it must fail.
+        fs::create_dir(s.path("out.bin.geode-export.tmp")).unwrap();
+        assert!(write_export_file(&target, b"new").is_err());
+        assert_eq!(
+            fs::read(&target).unwrap(),
+            b"keep",
+            "a failed export must not truncate the existing file"
+        );
+    }
+}
+
+/// Temp-file residue sweeping on vault open.
+#[cfg(test)]
+mod sweep_tests {
+    use super::*;
+    use crate::test_support::Scratch;
+
+    #[test]
+    fn sweep_removes_own_temps_and_keeps_everything_else() {
+        let s = Scratch::new("sweep");
+        fs::create_dir_all(s.path("notes")).unwrap();
+        fs::create_dir_all(s.path(".git")).unwrap();
+        fs::create_dir_all(s.path("node_modules/pkg")).unwrap();
+        fs::write(s.path(".a.md.123.0.geode-tmp"), b"x").unwrap();
+        fs::write(s.path("notes/.b.md.1.9.geode-tmp"), b"x").unwrap();
+        fs::write(s.path("notes/keep.md"), b"keep").unwrap();
+        fs::write(s.path(".git/.c.md.1.1.geode-tmp"), b"keep me").unwrap();
+        fs::write(s.path("node_modules/pkg/.d.md.1.1.geode-tmp"), b"keep me").unwrap();
+
+        sweep_geode_tmp(&s.0, 0);
+
+        assert!(!s.path(".a.md.123.0.geode-tmp").exists());
+        assert!(!s.path("notes/.b.md.1.9.geode-tmp").exists());
+        assert_eq!(fs::read(s.path("notes/keep.md")).unwrap(), b"keep");
+        assert!(
+            s.path(".git/.c.md.1.1.geode-tmp").exists(),
+            "dot directories are never descended into"
+        );
+        assert!(
+            s.path("node_modules/pkg/.d.md.1.1.geode-tmp").exists(),
+            "node_modules is skipped"
+        );
+    }
+
+    #[test]
+    fn sweep_tolerates_missing_dirs_and_the_depth_cap() {
+        let s = Scratch::new("sweep-edge");
+        sweep_geode_tmp(&s.path("missing"), 0); // unreadable dir: never fatal
+        sweep_geode_tmp(&s.0, 40); // past the depth cap: returns immediately
+    }
+}
+
+/// Dotted-name contracts used to decide what the app may delete.
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+
+    #[test]
+    fn backup_name_contract_accepts_only_own_archives() {
+        assert!(is_backup_name("adkm-backup-2026-01-01T00-00-00.zip"));
+        for bad in [
+            "x.zip",
+            "adkm-backup-x",
+            "adkm-backup-x.zip.exe",
+            "adkm-backup-x.zip.part",
+            "",
+        ] {
+            assert!(!is_backup_name(bad), "{bad:?} must not look deletable");
+        }
+    }
+}
+
+/// Recycle-bin naming: the only thing standing between two same-named files and
+/// one silently replacing the other.
+#[cfg(test)]
+mod trash_tests {
+    use super::*;
+    use crate::test_support::Scratch;
+
+    #[test]
+    fn trash_numbering_adds_a_counter_before_the_extension() {
+        let s = Scratch::new("trash");
+        let trash = s.path(".trash");
+        fs::create_dir_all(&trash).unwrap();
+
+        let (name, dest) = trash_destination(&trash, "note.md");
+        assert_eq!(name, "note.md");
+        assert_eq!(dest, trash.join("note.md"));
+
+        fs::write(trash.join("note.md"), b"1").unwrap();
+        assert_eq!(trash_destination(&trash, "note.md").0, "note 1.md");
+
+        fs::write(trash.join("note 1.md"), b"2").unwrap();
+        assert_eq!(trash_destination(&trash, "note.md").0, "note 2.md");
+
+        // A dotfile has no extension to rotate, so the counter goes last.
+        fs::write(trash.join(".env"), b"1").unwrap();
+        assert_eq!(trash_destination(&trash, ".env").0, ".env 1");
+    }
+}
+
+/// Redirect handling: a hop is a fresh URL and must pass the same policy as the
+/// first one, otherwise a public page can bounce the app into loopback.
+#[cfg(test)]
+mod redirect_tests {
+    use super::*;
+
+    #[test]
+    fn redirect_into_loopback_private_or_plain_http_is_rejected() {
+        let base = url::Url::parse("https://93.184.216.34/a").unwrap();
+        assert!(
+            next_redirect(&base, "http://127.0.0.1/x", UrlPolicy::Public).is_err(),
+            "plain http hop must be refused by the public policy"
+        );
+        assert!(
+            next_redirect(&base, "https://127.0.0.1/x", UrlPolicy::Public).is_err(),
+            "loopback hop"
+        );
+        assert!(
+            next_redirect(&base, "https://10.0.0.5/x", UrlPolicy::Public).is_err(),
+            "private hop"
+        );
+        let ok = next_redirect(&base, "https://93.184.216.34/b", UrlPolicy::Public).unwrap();
+        assert_eq!(ok.as_str(), "https://93.184.216.34/b");
+    }
+}
+
+/// The trusted-vault file: a corrupt file must be an error, not a silent reset.
+#[cfg(test)]
+mod state_file_tests {
+    use super::*;
+    use crate::test_support::Scratch;
+
+    #[test]
+    fn missing_file_is_default_and_roundtrip_keeps_entries() {
+        let s = Scratch::new("state");
+        let path = s.path("security-state.json");
+        let empty = load_security_state_at(&path).unwrap();
+        assert!(empty.current.is_none());
+        assert!(empty.allowlist.is_empty());
+        assert!(empty.llm_hosts.is_empty());
+
+        let state = SecurityState {
+            current: Some("C:/v".into()),
+            allowlist: vec!["C:/v".into()],
+            llm_hosts: vec!["127.0.0.1".into()],
+        };
+        save_security_state_at(&path, &state).unwrap();
+        let back = load_security_state_at(&path).unwrap();
+        assert_eq!(back.current.as_deref(), Some("C:/v"));
+        assert_eq!(back.allowlist, vec!["C:/v".to_string()]);
+        assert_eq!(back.llm_hosts, vec!["127.0.0.1".to_string()]);
+    }
+
+    #[test]
+    fn corrupt_file_is_an_error_not_a_silent_reset() {
+        let s = Scratch::new("state-corrupt");
+        let path = s.path("security-state.json");
+        fs::write(&path, b"{\"allowlist\": [").unwrap();
+        assert!(
+            load_security_state_at(&path).is_err(),
+            "a truncated file must not look like a fresh install"
+        );
+    }
+}
+
+/// Boot root selection: the CLI argument is trusted input, the persisted root is
+/// only used when it still canonicalizes into a directory.
+#[cfg(test)]
+mod boot_tests {
+    use super::*;
+    use crate::test_support::Scratch;
+
+    #[test]
+    fn cli_wins_and_invalid_candidates_are_skipped() {
+        let a = Scratch::new("boot-a");
+        let b = Scratch::new("boot-b");
+        let a_s = a.0.to_string_lossy().into_owned();
+        let b_s = b.0.to_string_lossy().into_owned();
+
+        let picked = boot_candidate(Some(&a_s), Some(&b_s)).expect("cli wins");
+        assert!(picked.is_dir());
+        assert_eq!(picked.file_name(), a.0.file_name());
+
+        let picked = boot_candidate(None, Some(&b_s)).expect("falls back to the persisted root");
+        assert_eq!(picked.file_name(), b.0.file_name());
+
+        let picked = boot_candidate(Some("Z:/definitely-missing"), Some(&b_s))
+            .expect("a stale CLI argument falls through to the persisted root");
+        assert_eq!(picked.file_name(), b.0.file_name());
+    }
+
+    #[test]
+    fn nothing_usable_yields_none() {
+        assert!(boot_candidate(Some("Z:/nope"), Some("Z:/also-nope")).is_none());
+        assert!(boot_candidate(None, None).is_none());
     }
 }
