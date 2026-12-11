@@ -26,8 +26,8 @@ use dto::{
 };
 use security::{strip_verbatim, validate_url, UrlPolicy};
 use store::{
-    atomic_write, load_security_state, save_security_state, sweep_geode_tmp, write_export_file,
-    CmdResult, LlmCancels, VaultState, WatcherState, VAULT_MUTATION_LOCK,
+    load_security_state, save_security_state, sweep_geode_tmp, write_atomic, write_new, CmdResult,
+    LlmCancels, VaultState, WatcherState, VAULT_MUTATION_LOCK,
 };
 use tauri::{Emitter, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
@@ -257,30 +257,31 @@ fn raw_body<'a>(request: &'a tauri::ipc::Request<'a>) -> CmdResult<&'a [u8]> {
     }
 }
 
+/// `vault_create` / `vault_write_binary` have always answered "create" when the
+/// destination was already there and "write" for anything else that went wrong
+/// while putting the bytes down. The two prefixes are part of what the renderer
+/// shows, so the mapping stays even though one writer now serves both.
+fn create_or_write_error(path: &str, e: std::io::Error) -> String {
+    if e.kind() == std::io::ErrorKind::AlreadyExists {
+        format!("create {path}: {e}")
+    } else {
+        format!("write {path}: {e}")
+    }
+}
+
 // #39: no x-adkm-vault header — the root is backend state, never the renderer.
 #[tauri::command(async)]
 fn vault_write_binary(
     request: tauri::ipc::Request,
     state: tauri::State<'_, VaultState>,
 ) -> CmdResult<()> {
-    use std::io::Write as _;
     let path = binary_path_header(&request, "x-adkm-path")?;
     let bytes = raw_body(&request)?;
     let abs = state.resolve(&path)?;
     if let Some(parent) = abs.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("mkdir parents for {path}: {e}"))?;
     }
-    let mut f = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&abs)
-        .map_err(|e| format!("create {path}: {e}"))?;
-    if let Err(e) = f.write_all(bytes).and_then(|_| f.sync_all()) {
-        drop(f);
-        let _ = fs::remove_file(&abs);
-        return Err(format!("write {path}: {e}"));
-    }
-    Ok(())
+    write_new(&abs, bytes).map_err(|e| create_or_write_error(&path, e))
 }
 
 #[tauri::command(async)]
@@ -294,7 +295,7 @@ fn vault_modify_binary(
     if let Some(parent) = abs.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("mkdir parents for {path}: {e}"))?;
     }
-    atomic_write(&abs, bytes).map_err(|e| format!("write {path}: {e}"))
+    write_atomic(&abs, bytes).map_err(|e| format!("write {path}: {e}"))
 }
 
 #[tauri::command(async)]
@@ -304,7 +305,7 @@ fn vault_write(
     content: String,
 ) -> CmdResult<()> {
     let abs = state.resolve(&path)?;
-    atomic_write(&abs, content.as_bytes()).map_err(|e| format!("write {path}: {e}"))
+    write_atomic(&abs, content.as_bytes()).map_err(|e| format!("write {path}: {e}"))
 }
 
 /// A3: baseline the renderer captured when it opened the document. A missing
@@ -491,22 +492,11 @@ fn vault_create(
     path: String,
     content: String,
 ) -> CmdResult<()> {
-    use std::io::Write as _;
     let abs = state.resolve(&path)?;
     if let Some(parent) = abs.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("mkdir parents for {path}: {e}"))?;
     }
-    let mut f = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&abs)
-        .map_err(|e| format!("create {path}: {e}"))?;
-    if let Err(e) = f.write_all(content.as_bytes()).and_then(|_| f.sync_all()) {
-        drop(f);
-        let _ = fs::remove_file(&abs);
-        return Err(format!("write {path}: {e}"));
-    }
-    Ok(())
+    write_new(&abs, content.as_bytes()).map_err(|e| create_or_write_error(&path, e))
 }
 
 #[tauri::command(async)]
@@ -1038,7 +1028,7 @@ fn export_write(app: tauri::AppHandle, path: String, content: String) -> CmdResu
     }
     // sibling temp file + rename: a mid-write failure (disk full, kill) must
     // never leave a user-chosen existing file truncated
-    write_export_file(abs, content.as_bytes()).map_err(|e| format!("export_write {path}: {e}"))
+    write_atomic(abs, content.as_bytes()).map_err(|e| format!("export_write {path}: {e}"))
 }
 
 /// T-057: name contract for off-disk backup archives. Pruning/deleting outside
@@ -1073,7 +1063,7 @@ fn export_write_binary(app: tauri::AppHandle, path: String, data: String) -> Cmd
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(data)
         .map_err(|e| format!("export_write_binary: bad base64: {e}"))?;
-    write_export_file(abs, &bytes).map_err(|e| format!("export_write_binary {path}: {e}"))
+    write_atomic(abs, &bytes).map_err(|e| format!("export_write_binary {path}: {e}"))
 }
 
 /// Chunked backup sessions are owned by the backend, not a shared path.
@@ -1223,7 +1213,7 @@ fn vault_write_config(
     if let Some(parent) = abs.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("mkdir parents for {path}: {e}"))?;
     }
-    fs::write(&abs, content).map_err(|e| format!("write config {path}: {e}"))
+    write_atomic(&abs, content.as_bytes()).map_err(|e| format!("write config {path}: {e}"))
 }
 
 /// R218: reveal a vault file in the OS file manager (Finder/Explorer). The

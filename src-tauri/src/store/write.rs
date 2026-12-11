@@ -1,54 +1,85 @@
 //! Write primitives: every "put these bytes on disk" path goes through here.
 //!
-//! The invariant all of them share: the destination is either the old bytes or
-//! the new bytes, never a mix, and a reader never sees a half-written file.
+//! One implementation, two policies: `write_atomic` replaces whatever is at the
+//! destination, `write_new` refuses to replace it. Both stage the bytes into a
+//! PRIVATE sibling temp file, flush it, check the staged length, and only then
+//! publish. A reader therefore sees either the old file or the new one — never
+//! a half-written mix — and two writers to the same destination never share a
+//! temp, so neither can publish the other's half.
 
 use std::fs;
-use std::path::Path;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use crate::binary_export::publish_new;
 
 /// Monotonic sequence for unique temp-file names (R122 review). Combined with the process
 /// id it guarantees every writer gets a PRIVATE temp even for the same target path.
 pub(crate) static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// Atomically write `data` to `abs` (create-or-overwrite): write a PRIVATE sibling temp then
-/// rename it over the target. R16: a mid-write crash never truncates the target — only the
-/// throwaway temp can be lost. R122 review fix: the temp name is UNIQUE per writer
-/// (`.{name}.{pid}.{seq}.geode-tmp`), so two concurrent writers to the SAME path never share a
-/// temp — each renames its OWN complete file (last-writer-wins), never a torn half-A-half-B mix
-/// (the shared-temp clobber that was R17's root cause, here on the overwrite path). The temp is
-/// dot-prefixed so the watcher's noise filter (to_vault_relative drops dotfile segments) never
-/// surfaces its create/rename events to the frontend.
-pub(crate) fn atomic_write(abs: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+/// A sibling temp path nobody else can pick: `.{name}.{pid}.{seq}.geode-tmp`.
+/// Dot-prefixed so the watcher's noise filter (to_vault_relative drops dotfile
+/// segments) never surfaces its create/rename events to the frontend, and
+/// `.geode-tmp`-suffixed so the vault-open sweep can reclaim orphans.
+fn unique_temp(abs: &Path) -> PathBuf {
     let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let mut tmp_name = std::ffi::OsString::from(".");
-    tmp_name.push(
+    let mut name = std::ffi::OsString::from(".");
+    name.push(
         abs.file_name()
             .map(|n| n.to_os_string())
             .unwrap_or_default(),
     );
-    tmp_name.push(format!(".{}.{}.geode-tmp", std::process::id(), seq));
-    let tmp = abs.with_file_name(tmp_name);
-    fs::write(&tmp, data)
-        .and_then(|_| fs::rename(&tmp, abs))
-        .inspect_err(|_| {
-            let _ = fs::remove_file(&tmp);
-        })
+    name.push(format!(".{}.{}.geode-tmp", std::process::id(), seq));
+    abs.with_file_name(name)
 }
 
-/// Sibling temp file + rename for user-chosen export targets. Kept separate so
-/// the "never truncate the destination" rule has one implementation and a test.
-pub(crate) fn write_export_file(abs: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let mut tmp_name = abs
-        .file_name()
-        .map(|n| n.to_os_string())
-        .unwrap_or_default();
-    tmp_name.push(".geode-export.tmp");
-    let tmp = abs.with_file_name(tmp_name);
-    fs::write(&tmp, bytes)
-        .and_then(|_| fs::rename(&tmp, abs))
-        .inspect_err(|_| {
-            let _ = fs::remove_file(&tmp);
-        })
+/// Stage `bytes` next to `abs`, verify what actually landed, then publish.
+fn stage_and_publish(abs: &Path, bytes: &[u8], replace: bool) -> std::io::Result<()> {
+    let tmp = unique_temp(abs);
+    let staged = (|| {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        let len = file.metadata()?.len();
+        if len != bytes.len() as u64 {
+            return Err(std::io::Error::other(format!(
+                "short write: {len} of {} bytes",
+                bytes.len()
+            )));
+        }
+        drop(file);
+        publish(&tmp, abs, replace)
+    })();
+    if staged.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    staged
+}
+
+fn publish(tmp: &Path, abs: &Path, replace: bool) -> std::io::Result<()> {
+    if replace {
+        // Same-directory rename: atomic on both platforms, replaces the target.
+        fs::rename(tmp, abs)
+    } else {
+        // Never clobber a file that appeared while we were writing.
+        publish_new(tmp, abs)
+    }
+}
+
+/// Atomically write `data` to `abs` (create-or-overwrite). A mid-write crash
+/// never truncates the target — only the throwaway temp can be lost — and two
+/// concurrent writers to the SAME path each publish their OWN complete file
+/// (last-writer-wins), never a torn half-A-half-B mix.
+pub(crate) fn write_atomic(abs: &Path, data: &[u8]) -> std::io::Result<()> {
+    stage_and_publish(abs, data, true)
+}
+
+/// Write `data` to a path that must not exist yet: create-only.
+pub(crate) fn write_new(abs: &Path, data: &[u8]) -> std::io::Result<()> {
+    stage_and_publish(abs, data, false)
 }
 
 /// Best-effort removal of orphaned atomic-write temp files
@@ -84,17 +115,17 @@ mod tests {
     use crate::test_support::Scratch;
 
     #[test]
-    fn atomic_write_replaces_completely_and_leaves_no_temp() {
+    fn write_atomic_replaces_completely_and_leaves_no_temp() {
         let s = Scratch::new("atomic");
         let target = s.path("note.md");
         fs::write(&target, b"old-and-long").unwrap();
-        atomic_write(&target, b"new").unwrap();
+        write_atomic(&target, b"new").unwrap();
         assert_eq!(fs::read(&target).unwrap(), b"new");
         assert_eq!(fs::read_dir(&s.0).unwrap().count(), 1, "a temp file leaked");
     }
 
     #[test]
-    fn atomic_write_concurrent_same_target_never_mixes() {
+    fn write_atomic_concurrent_same_target_never_mixes() {
         let s = Scratch::new("atomic-race");
         let target = s.path("note.md");
         let a = vec![b'A'; 64 * 1024];
@@ -103,7 +134,7 @@ mod tests {
             .into_iter()
             .map(|data| {
                 let target = target.clone();
-                std::thread::spawn(move || atomic_write(&target, &data).unwrap())
+                std::thread::spawn(move || write_atomic(&target, &data).unwrap())
             })
             .collect();
         for handle in handles {
@@ -119,33 +150,82 @@ mod tests {
     }
 
     #[test]
-    fn write_export_file_overwrites_and_cleans_up() {
-        let s = Scratch::new("export");
-        let target = s.path("out.zip");
-        fs::write(&target, b"old").unwrap();
-        write_export_file(&target, b"new-bytes").unwrap();
-        assert_eq!(fs::read(&target).unwrap(), b"new-bytes");
+    fn write_new_refuses_to_replace_an_existing_file() {
+        let s = Scratch::new("create");
+        let target = s.path("note.md");
+        write_new(&target, b"first").unwrap();
+        let err = write_new(&target, b"second").unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(
+            fs::read(&target).unwrap(),
+            b"first",
+            "create must never overwrite"
+        );
+    }
+
+    #[test]
+    fn write_atomic_keeps_the_destination_when_the_write_fails() {
+        let s = Scratch::new("atomic-fail");
+        // A directory at the destination cannot be replaced by a file, so the
+        // publish step fails after staging; the directory must survive intact.
+        let target = s.path("occupied");
+        fs::create_dir(&target).unwrap();
+        assert!(write_atomic(&target, b"new").is_err());
+        assert!(target.is_dir(), "a failed write must not remove the target");
         let leftovers: Vec<String> = fs::read_dir(&s.0)
             .unwrap()
             .flatten()
             .map(|e| e.file_name().to_string_lossy().into_owned())
-            .filter(|name| name.ends_with(".tmp"))
+            .filter(|name| name.ends_with(".geode-tmp"))
             .collect();
-        assert!(leftovers.is_empty(), "temp left behind: {leftovers:?}");
+        assert!(
+            leftovers.is_empty(),
+            "staged temp left behind: {leftovers:?}"
+        );
     }
 
     #[test]
-    fn write_export_file_keeps_destination_when_the_write_fails() {
-        let s = Scratch::new("export-fail");
-        let target = s.path("out.bin");
-        fs::write(&target, b"keep").unwrap();
-        // Occupy the temp name with a directory so writing it must fail.
-        fs::create_dir(s.path("out.bin.geode-export.tmp")).unwrap();
-        assert!(write_export_file(&target, b"new").is_err());
+    fn export_does_not_reuse_a_shared_temp_name() {
+        let s = Scratch::new("export-shared-temp");
+        let target = s.path("bundle.zip");
+        // Bytes another writer staged at the fixed name an earlier build used for
+        // every export. A wrong implementation truncates this and publishes it as
+        // its own result; the file then belongs to nobody.
+        let legacy = s.path("bundle.zip.geode-export.tmp");
+        fs::write(&legacy, b"other writer's staged bytes").unwrap();
+
+        write_atomic(&target, b"mine").unwrap();
+
         assert_eq!(
-            fs::read(&target).unwrap(),
-            b"keep",
-            "a failed export must not truncate the existing file"
+            fs::read(&legacy).unwrap(),
+            b"other writer's staged bytes",
+            "the export staged into a shared, predictable temp instead of its own"
+        );
+        assert_eq!(fs::read(&target).unwrap(), b"mine");
+    }
+
+    #[test]
+    fn export_writes_to_one_target_never_mix() {
+        let s = Scratch::new("export-race");
+        let target = s.path("bundle.zip");
+        let a = vec![b'A'; 4 * 1024 * 1024];
+        let b = vec![b'B'; 4 * 1024 * 1024];
+        let writer = |payload: Vec<u8>| {
+            let target = target.clone();
+            std::thread::spawn(move || {
+                for _ in 0..10 {
+                    write_atomic(&target, &payload).expect("export write");
+                }
+            })
+        };
+        let (t1, t2) = (writer(a.clone()), writer(b.clone()));
+        t1.join().unwrap();
+        t2.join().unwrap();
+        let got = fs::read(&target).unwrap();
+        assert!(
+            got == a || got == b,
+            "two exports to the same target produced a torn file ({} bytes)",
+            got.len()
         );
     }
 
