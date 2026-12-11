@@ -463,7 +463,7 @@ fn vault_write(
 /// A3: baseline the renderer captured when it opened the document. A missing
 /// field means "do not compare that dimension". `hash` is reserved for a future
 /// sha256 check; this slice compares mtime (1s slack, matching the index's
-/// coarse-timestamp tolerance) and size only.
+/// coarse-timestamp tolerance), size, and optional normalized buffer content.
 #[derive(Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 struct ExpectedBaseline {
@@ -471,6 +471,7 @@ struct ExpectedBaseline {
     size: Option<u64>,
     #[allow(dead_code)]
     hash: Option<String>,
+    content: Option<String>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -490,6 +491,63 @@ struct WriteOutcome {
     current: Option<CurrentStat>,
 }
 
+fn normalize_conflict_text(text: &str) -> String {
+    text.strip_prefix('\u{feff}')
+        .unwrap_or(text)
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+}
+
+#[cfg(test)]
+mod save_conflict_content_tests {
+    use super::*;
+    #[test]
+    fn same_size_content_edit_is_rejected_even_with_matching_metadata() {
+        let root = std::env::temp_dir().join(format!("adkm-save-content-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let root = fs::canonicalize(root).unwrap();
+        let path = root.join("note.md");
+        fs::write(&path, "new!").unwrap();
+        let meta = fs::metadata(&path).unwrap();
+        let state = VaultState::default();
+        state.set(root.clone()).unwrap();
+        let outcome = vault_write_checked_inner(
+            &state,
+            "note.md".into(),
+            "mine".into(),
+            ExpectedBaseline {
+                mtime_ms: Some(system_time_ms(meta.modified().unwrap())),
+                size: Some(4),
+                hash: None,
+                content: Some("old!".into()),
+            },
+        )
+        .unwrap();
+        assert_eq!(outcome.status, "conflict");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new!");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn same_length_edit_changes_baseline_content() {
+        assert_ne!(
+            normalize_conflict_text("old!"),
+            normalize_conflict_text("new!")
+        );
+    }
+    #[test]
+    fn normalization_matches_editor_bom_and_line_endings() {
+        assert_eq!(
+            normalize_conflict_text("\u{feff}one\r\ntwo\r"),
+            "one\ntwo\n"
+        );
+        assert_eq!(
+            normalize_conflict_text("\u{feff}\u{feff}one"),
+            "\u{feff}one"
+        );
+    }
+}
+
 /// A3: atomic write guarded by a baseline check. A mismatch returns a structured
 /// `conflict` outcome (not an `Err`) so the frontend can keep its dirty buffer
 /// and offer a resolution instead of treating this as a plain write failure.
@@ -502,11 +560,17 @@ fn vault_write_checked(
     content: String,
     expected: ExpectedBaseline,
 ) -> CmdResult<WriteOutcome> {
+    vault_write_checked_inner(&state, path, content, expected)
+}
+
+fn vault_write_checked_inner(
+    state: &VaultState,
+    path: String,
+    content: String,
+    expected: ExpectedBaseline,
+) -> CmdResult<WriteOutcome> {
     let abs = state.resolve(&path)?;
-    let meta = match fs::symlink_metadata(&abs) {
-        Ok(m) => Some(m),
-        Err(_) => None,
-    };
+    let meta = fs::symlink_metadata(&abs).ok();
     if let Some(ref m) = meta {
         if m.file_type().is_symlink() {
             return Err(format!("refused to write a symlink: {path}"));
@@ -518,7 +582,9 @@ fn vault_write_checked(
     });
     let mismatch = match &current {
         // file vanished externally while we held a baseline → conflict, do not recreate.
-        None => expected.mtime_ms.is_some() || expected.size.is_some(),
+        None => {
+            expected.mtime_ms.is_some() || expected.size.is_some() || expected.content.is_some()
+        }
         Some(cur) => match (&expected.mtime_ms, &expected.size) {
             (Some(em), Some(es)) => (cur.mtime_ms - em).abs() > 1000.0 || cur.size != *es,
             (Some(em), None) => (cur.mtime_ms - em).abs() > 1000.0,
@@ -526,8 +592,20 @@ fn vault_write_checked(
             (None, None) => false,
         },
     };
-    if mismatch {
-        return Ok(WriteOutcome { status: "conflict".into(), current });
+    let content_changed = if let Some(ref baseline) = expected.content {
+        match fs::read_to_string(&abs) {
+            Ok(text) => normalize_conflict_text(&text) != *baseline,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+            Err(error) => return Err(format!("read baseline for {path}: {error}")),
+        }
+    } else {
+        false
+    };
+    if mismatch || content_changed {
+        return Ok(WriteOutcome {
+            status: "conflict".into(),
+            current,
+        });
     }
     if let Some(parent) = abs.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("mkdir parents for {path}: {e}"))?;
@@ -535,21 +613,21 @@ fn vault_write_checked(
     atomic_write(&abs, content.as_bytes()).map_err(|e| format!("write {path}: {e}"))?;
     // return the post-write stat so the renderer can seed its next baseline from
     // what actually landed on disk.
-    let after: Option<CurrentStat> = None;
+    let mut after: Option<CurrentStat> = None;
     if let Ok(m) = fs::symlink_metadata(&abs) {
         after = Some(CurrentStat {
             mtime_ms: m.modified().map(system_time_ms).unwrap_or(0.0),
             size: m.len(),
         });
     }
-    Ok(WriteOutcome { status: "ok".into(), current: after })
+    Ok(WriteOutcome {
+        status: "ok".into(),
+        current: after,
+    })
 }
 
 #[tauri::command(async)]
-fn vault_stat(
-    state: tauri::State<'_, VaultState>,
-    path: String,
-) -> CmdResult<Option<CurrentStat>> {
+fn vault_stat(state: tauri::State<'_, VaultState>, path: String) -> CmdResult<Option<CurrentStat>> {
     let abs = state.resolve(&path)?;
     match fs::symlink_metadata(&abs) {
         Ok(m) => Ok(Some(CurrentStat {
