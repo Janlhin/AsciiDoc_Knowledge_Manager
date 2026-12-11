@@ -90,6 +90,10 @@ const MAX_LABELS = 64;
 const LABEL_LINE_HEIGHT = 12;
 const LABEL_MAX_LINES = 2;
 const LABEL_MAX_WIDTH = 140;
+/** consecutive automatic recovery attempts before the manual button returns */
+const MAX_AUTO_RECOVERIES = 3;
+/** how long to wait for `webglcontextrestored` before counting a failure */
+const RECOVERY_TIMEOUT_MS = 3000;
 /** rebuild the CPU picking index on this many layout ticks, whichever comes first. */
 const PICK_REBUILD_EVERY = 30;
 /** sampling stride when checking whether positions drifted past the pick radius. */
@@ -247,7 +251,7 @@ const EMPTY_HUD: HudInfo = {
   totalEdges: 0,
 };
 
-type Status = "checking" | "ready" | "fallback";
+type Status = "checking" | "ready" | "recovering" | "fallback";
 
 type DragState =
   | { kind: "node"; index: number; moved: boolean; woke: boolean; startSX: number; startSY: number }
@@ -312,6 +316,10 @@ export function GpuGraphView() {
   const interactedRef = useRef(false);
   const firstBuildRef = useRef(true);
   const rafRef = useRef(0);
+  /** pending `webglcontextrestored` watchdog */
+  const recoveryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** consecutive failed automatic recoveries (reset by a successful one) */
+  const recoveryFailuresRef = useRef(0);
   const fpsRef = useRef({ frames: 0, windowStart: 0, fps: 0 });
 
   const pickTickRef = useRef(0);
@@ -604,10 +612,60 @@ export function GpuGraphView() {
     const canvas = canvasRef.current;
     if (!canvas) return;
     let renderer: GpuGraphRenderer | null = null;
+
+    /**
+     * Recovery ladder for a lost context: keep the renderer and let the
+     * browser's `webglcontextrestored` rebuild it in place (picture identical,
+     * no layout restart). Only when that path fails repeatedly do we rebuild
+     * the renderer, and only after that do we hand the user the manual button.
+     */
+    const retryAfterFailedRecovery = () => {
+      const failures = recoveryFailuresRef.current + 1;
+      recoveryFailuresRef.current = failures;
+      if (failures >= MAX_AUTO_RECOVERIES) {
+        recoveryFailuresRef.current = 0;
+        enterFallback("context-lost");
+        return;
+      }
+      setStatus("checking");
+      setRetryTick((n) => n + 1);
+    };
+
+    const clearRecoveryTimer = () => {
+      if (recoveryTimerRef.current !== null) {
+        clearTimeout(recoveryTimerRef.current);
+        recoveryTimerRef.current = null;
+      }
+    };
+
+    const onLost = () => {
+      if (recoveryTimerRef.current !== null) return;
+      setStatus("recovering");
+      // A context that never comes back would otherwise leave a frozen canvas;
+      // treat the silence as a failed attempt.
+      recoveryTimerRef.current = setTimeout(() => {
+        recoveryTimerRef.current = null;
+        retryAfterFailedRecovery();
+      }, RECOVERY_TIMEOUT_MS);
+    };
+
+    const onRestored = () => {
+      clearRecoveryTimer();
+      recoveryFailuresRef.current = 0;
+      setStatus("ready");
+      measure();
+    };
+
+    const onRestoreFailed = () => {
+      clearRecoveryTimer();
+      retryAfterFailedRecovery();
+    };
+
     try {
       renderer = new GpuGraphRenderer(canvas, {
-        onContextLost: () => enterFallback("context-lost"),
-        onContextRestored: () => setRetryTick((n) => n + 1),
+        onContextLost: onLost,
+        onContextRestored: onRestored,
+        onContextRestoreFailed: onRestoreFailed,
       });
     } catch {
       enterFallback("no-webgl2");
@@ -631,10 +689,11 @@ export function GpuGraphView() {
     measure();
     setStatus("ready");
     return () => {
+      clearRecoveryTimer();
       renderer?.destroy();
       rendererRef.current = null;
     };
-    // retry bumps the effect to probe a fresh renderer after a context loss
+    // retry bumps the effect to probe a fresh renderer after a failed recovery
   }, [retryTick, enterFallback, measure]);
 
   /* ---------- pointer / wheel helpers ---------- */
@@ -1202,7 +1261,7 @@ export function GpuGraphView() {
   return (
     <div
       className="gpu-graph-view"
-      data-gpu-graph-view={status === "fallback" ? "fallback" : "ready"}
+      data-gpu-graph-view={status}
       data-gpu-graph-nodes={counts.nodes}
     >
       {status === "fallback" && (

@@ -302,16 +302,79 @@ describe("gpu-graph viewport initialization", () => {
     ).toBe(true);
   });
 
-  it("seeds a recreated renderer at the unchanged 300x150 DPR-1 panel size", async () => {
+  it("recovers a lost context in place, without tearing the renderer down", async () => {
     await remountWithRenderer();
+    expect(rendererInstances).toHaveLength(1);
+
+    await act(async () => {
+      lastRendererCallbacks.onContextLost?.();
+    });
+    // No banner and no 2D fallback: the view says it is reconnecting.
+    expect(host.querySelector('[data-testid="gpu-fallback-banner"]')).toBeNull();
+    expect(host.querySelector('[data-testid="fallback-graph-view"]')).toBeNull();
+    expect(host.querySelector("[data-gpu-graph-view]")?.getAttribute("data-gpu-graph-view")).toBe(
+      "recovering",
+    );
+
     await act(async () => {
       lastRendererCallbacks.onContextRestored?.();
+    });
+    expect(host.querySelector("[data-gpu-graph-view]")?.getAttribute("data-gpu-graph-view")).toBe(
+      "ready",
+    );
+    // Same renderer, same layout: the recovery repainted, it did not restart.
+    expect(rendererInstances).toHaveLength(1);
+    expect(rendererSpy.destroy).not.toHaveBeenCalled();
+  });
+
+  it("rebuilds the renderer after a failed recovery and keeps the panel size", async () => {
+    await remountWithRenderer();
+    await act(async () => {
+      lastRendererCallbacks.onContextRestoreFailed?.();
     });
     expect(rendererInstances).toHaveLength(2);
     expect(rendererInstances[1].resize).toContainEqual({ w: 300, h: 150, dpr: 1 });
     expect(
       rendererInstances[1].resize.every((c) => c.w === 300 && c.h === 150 && c.dpr === 1),
     ).toBe(true);
+  });
+
+  it("falls back to the manual button only after three consecutive failures", async () => {
+    await remountWithRenderer();
+    await act(async () => {
+      lastRendererCallbacks.onContextRestoreFailed?.();
+    });
+    expect(host.querySelector('[data-testid="gpu-fallback-banner"]')).toBeNull();
+
+    await act(async () => {
+      lastRendererCallbacks.onContextRestoreFailed?.();
+    });
+    expect(host.querySelector('[data-testid="gpu-fallback-banner"]')).toBeNull();
+
+    await act(async () => {
+      lastRendererCallbacks.onContextRestoreFailed?.();
+    });
+    expect(host.querySelector('[data-testid="gpu-fallback-banner"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="gpu-retry"]')).not.toBeNull();
+    expect(host.querySelector("[data-gpu-graph-view]")?.getAttribute("data-gpu-graph-view")).toBe(
+      "fallback",
+    );
+  });
+
+  it("starts a fresh failure count once a recovery succeeds", async () => {
+    await remountWithRenderer();
+    await act(async () => {
+      lastRendererCallbacks.onContextRestoreFailed?.();
+      lastRendererCallbacks.onContextRestoreFailed?.();
+    });
+    await act(async () => {
+      lastRendererCallbacks.onContextRestored?.();
+    });
+    await act(async () => {
+      lastRendererCallbacks.onContextRestoreFailed?.();
+      lastRendererCallbacks.onContextRestoreFailed?.();
+    });
+    expect(host.querySelector('[data-testid="gpu-fallback-banner"]')).toBeNull();
   });
 });
 

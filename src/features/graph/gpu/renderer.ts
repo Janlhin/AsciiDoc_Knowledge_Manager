@@ -56,7 +56,10 @@ import { FALLBACK_PALETTE } from "./palette";
 
 export interface RendererHooks {
   onContextLost?: () => void;
+  /** Fired after a `webglcontextrestored` that rebuilt every GL object. */
   onContextRestored?: () => void;
+  /** Fired when the rebuild after `webglcontextrestored` could not be done. */
+  onContextRestoreFailed?: () => void;
 }
 
 /** Default GPU memory guard before VBOs are allocated. */
@@ -719,19 +722,27 @@ export class GpuGraphRenderer {
     this.hooks.onContextLost?.();
   }
 
-  /** Rebuild GL resources after `webglcontextrestored`; layout state is kept. */
-  restore(): void {
-    if (this.disposed || !this.gl) return;
+  /**
+   * Rebuild every GL object after `webglcontextrestored` and repaint from the
+   * state we kept: the packed graph, positions, palette, selection and camera
+   * all survive a loss, so the frame that comes back is the frame that was
+   * there before. Returns false when the rebuild failed, in which case the
+   * caller owns the fallback decision.
+   */
+  restore(): boolean {
+    if (this.disposed || !this.gl) return false;
     this.releaseAllResources();
     this.contextLost = false;
-    if (this.rebuildAll()) {
-      this.available = true;
-      this.capability = { ...this.capability, reason: undefined };
-      this.hooks.onContextRestored?.();
-    } else {
+    if (!this.rebuildAll()) {
       this.available = false;
       this.capability = { ...this.capability, reason: "program-link" };
+      this.hooks.onContextRestoreFailed?.();
+      return false;
     }
+    this.available = true;
+    this.capability = { ...this.capability, reason: undefined };
+    this.hooks.onContextRestored?.();
+    return true;
   }
 
   /** Idempotent: delete every GL object and detach listeners. Safe to call twice. */
@@ -885,7 +896,6 @@ export class GpuGraphRenderer {
   private handleContextRestored = (): void => {
     this.restore();
   };
-
   private releaseGraphBuffers(): void {
     const gl = this.gl;
     if (!gl) return;

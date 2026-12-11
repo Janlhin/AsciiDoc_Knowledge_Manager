@@ -17,8 +17,10 @@
 | `layout-worker.ts` / `layout-client.ts` | Worker 推进布局，transferable 回传位置；Worker 不可用时降级主线程 8ms 预算节流 |
 | `camera.ts` | world↔screen、以光标为锚缩放、fitBounds、平移 |
 | `lod.ts` | 标签 LOD：hover/selected/anchor 优先，其余按度数排序，单帧 ≤64 |
+| `labelLayout.ts` | 标签排布：两行折行 + 省略、按优先级避让（悬停/选中优先），重叠即弃 |
+| `culling.ts` | 视口粗块剔除：节点按所在格、边按中点所在格 + 分段包围盒；块序即索引缓冲顺序 |
 | `picking.ts` | 均匀网格拾取索引：`pickAt` / `boxSelect` / `radiusOf` |
-| `renderer.ts` / `shaders.ts` / `geometry.ts` / `palette.ts` | WebGL2 渲染：instanced quads、`drawElements(LINES)` 静态索引、RGBA8 颜色 ID 拾取、资源幂等释放、能力探测 |
+| `renderer.ts` / `shaders.ts` / `geometry.ts` / `palette.ts` | WebGL2 渲染：instanced quads、`drawElements(LINES)` 分块索引、RGBA8 颜色 ID 拾取、资源幂等释放、能力探测、上下文丢失后原地重建 |
 | `model.ts` | 真实数据适配：`metadata.getGraph()` → 排除 → tag/attachment → 过滤 → 局部图 → 索引化 |
 | `GpuGraphView.tsx` / `gpu-graph.scss` / `entry.ts` | React 视图、交互状态机、降级横幅 + 回退、入口常量 |
 
@@ -42,10 +44,11 @@
 
 == 渲染与拾取
 
-- 节点：instanced quads（4 角顶点 + 6 索引），实例元数据（半径、颜色、alpha、pickId）静态；位置缓冲每 tick 一次 `bufferSubData`。
-- 边：静态 `Uint32Array` 索引 + `drawElements(LINES)`，普通边与 broken 边分两个 draw call；顶点位置与节点共用位置缓冲。
-- 拾取：离屏 RGBA8 目标，节点索引编到 24 bit（1-based，0 = miss），`readPixels` 1×1 解码；失败/越界返回 -1，调用方回落 CPU `PickIndex`。
-- 标签：独立 2D canvas 覆盖层（`pointer-events: none`），按 `devicePixelRatio` 对齐。
+- 节点：instanced quads（4 角顶点 + 6 索引），实例元数据（半径、颜色、alpha、pickId）静态；位置缓冲每 tick 一次 `bufferSubData`。实例槽位按块打包序排列，元数据按 `invPerm` 取到对应节点（半径 / 颜色 / pickId 与画出的位置同属一个节点）；节点大小滑块只重刷这份元数据。
+- 边：静态 `Uint32Array` 索引，按块序排布 + `drawElements(LINES)` 逐可见块提交，普通边与 broken 边各一组；顶点位置与节点共用位置缓冲。
+- 拾取：离屏 RGBA8 目标，槽位索引编到 24 bit（1-based，0 = miss），`readPixels` 1×1 解码后经 `invPerm` 换回图索引；失败/越界返回 -1，调用方回落 CPU `PickIndex`。
+- 标签：独立 2D canvas 覆盖层（`pointer-events: none`），按 `devicePixelRatio` 对齐；排布走 `labelLayout`（折行 + 优先级避让）。
+- 上下文：`webglcontextlost` 只置位并暂停提交，`webglcontextrestored` 后原地重建 program / buffer / VAO / 拾取目标，再从保留的打包图、位置、相机、选中重绘。
 - 释放：`destroy()` 幂等，删除 3 个 program、6 个 buffer、3 个 VAO、拾取 texture/FBO，并摘掉上下文监听。
 
 == 降级矩阵
@@ -56,7 +59,7 @@
 |`canvas.getContext("webgl2")` 返回 null |`no-webgl2` |横幅「WebGL2 不可用」+ 同 tab 回退普通图谱 + 重试按钮
 |着色器编译 / 链接失败 |`program-link` |同上，原因写「着色器初始化失败」
 |超出显存预算（按节点/边估算字节） |`memory` |同上，原因写「图规模超出显存预算」
-|`webglcontextlost` |`context-lost` |同上；`webglcontextrestored` 自动重探一次
+|`webglcontextlost` |`context-lost` |不销毁视图：状态转 `recovering`，`webglcontextrestored` 后自动重建资源并从保留的图/相机/选中重绘（画面与丢失前一致）；恢复失败或等待超时按连续次数重试，连续 3 次仍失败才退回横幅 + 手动重试
 |Worker 不可用（不涉及白屏） |布局转主线程 8ms 预算 |工具条显示 `mode: main`
 |===
 
@@ -99,7 +102,7 @@ node tests/e2e/gpu-graph.e2e.mjs
 |`render-canvas-pixels` |画布非背景像素 100%（127 764/127 764），676×756 |`e2e-gpu-render.png`
 |`click-opens-note-tab` |点画布 → tab 1→2，标题 `…/S05E07.md`（**弱断言**：未做坐标映射，命中靠中心点） |JSON
 |`degrade-block-webgl` |把 `getContext("webgl2")` 真打成 null → 横幅 + `fallback` + 普通 GraphView |`e2e-fallback.png`
-|`context-lost-recovery` |`WEBGL_lose_context.loseContext()` 真丢上下文 → 降级路径，无黑屏 |`e2e-context-lost.png`
+|`context-lost-recovery` |`WEBGL_lose_context.loseContext()` 真丢上下文 → 自动重建资源并恢复，状态回到 `ready`、节点/可见边计数与丢之前一致（横幅不出现） |`e2e-context-before.png`、`e2e-context-after.png`
 |`compare-419-counts` |GPU 403 节点 / 0 边 vs 普通 403 / 0 边，两侧一致 |`e2e-gpu-419.png`、`e2e-plain-419.png`
 |===
 
@@ -118,8 +121,8 @@ node tests/e2e/gpu-graph.e2e.mjs
 
 . 断链边（`kind: "broken"`）在渲染器里只换了颜色、没有复刻 Canvas2D 的虚线；E2E 的 demo 库样本 5 条边全是正常链接，**断链边的着色与过滤在有边样本上未单独验证**。
 . 纯 JS 布局单 tick 在 100k 下仍是百毫秒级（见上表），**未达 8ms**；本轮靠 Worker 把 tick 移出主线程保住渲染帧。
-. 未做视口剔除：10 万节点全量提交，GPU 端靠显存带宽硬扛；200k 以上需要瓦片化。
-. 标签覆盖层与 tooltip 全在 canvas 绘制，但不支持多行标签与避让；高密度区域标签会重叠。
+. 视口剔除覆盖节点与边：两边都按粗块网格（节点按所在格、边按中点所在格并取分段包围盒）逐帧只提交可见块，每帧 O(块数)。块外扩边距按最大节点半径算，长边只可能让所在块更靠内，不会误剔；200k 以上仍需瓦片化。
+. 标签覆盖层与 tooltip 全在 canvas 绘制；标签支持两行（140px 折行、超出省略）并在重叠时按优先级取舍（悬停/选中/锚点优先，其余按度排序），不再压成一坨。
 . GPU 与 CPU 拾取结果不一致时以 GPU 为准，只写 `console.debug`，没有可视化偏差统计。
-. WebView2 的 `webglcontextlost` 恢复依赖手动「重试」；自动重建资源未做。
-. 节点大小 / 连线粗细滑块未做（沿用全局 prefs 的 `nodeSize` / `linkThickness`）。
+. `webglcontextlost` 走自动恢复：保住视图、等 `webglcontextrestored` 后重建全部 GL 对象并从保留的图/相机/选中重绘；恢复失败或等待超时按连续次数重试，连续 3 次仍失败才退回手动「重试」。
+. 节点大小滑块已做（0.5–3.0，步长 0.1，默认 1.0，复用全局 prefs 的 `nodeSize`，只刷实例 meta 不重启布局）；连线粗细滑块仍未做（沿用全局 `linkThickness`）。

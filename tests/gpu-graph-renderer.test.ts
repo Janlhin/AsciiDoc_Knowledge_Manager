@@ -726,7 +726,129 @@ describe("GpuGraphRenderer edge culling (fake WebGL2)", () => {
   });
 });
 
-// ------------------------------------------------------------ node size knob
+// -------------------------------------------------------- context recovery
+
+describe("GpuGraphRenderer context recovery (fake WebGL2)", () => {
+  const recoverGraph: GpuGraph = {
+    nodes: [
+      { id: "a", label: "A", resolved: true, degree: 0 },
+      { id: "b", label: "B", resolved: true, degree: 3 },
+      { id: "c", label: "C", resolved: true, degree: 1 },
+      { id: "d", label: "D", resolved: true, degree: 2 },
+    ],
+    edges: [
+      { source: 0, target: 1, broken: false },
+      { source: 2, target: 3, broken: false },
+      { source: 1, target: 2, broken: true },
+    ],
+  };
+
+  /** A renderer with a non-identity block layout, camera, selection and cull set. */
+  function setup() {
+    const fake = new FakeGL();
+    const onLost = vi.fn();
+    const onRestored = vi.fn();
+    const onRestoreFailed = vi.fn();
+    const canvas = makeCanvasWith(fake);
+    const renderer = new GpuGraphRenderer(canvas, {
+      onContextLost: onLost,
+      onContextRestored: onRestored,
+      onContextRestoreFailed: onRestoreFailed,
+    });
+    const layout = buildBlockLayout(
+      new Float32Array([0, 10, 400, 410]),
+      new Float32Array([0, 10, 400, 410]),
+      recoverGraph,
+      1,
+    );
+    renderer.setBlockLayout(layout);
+    renderer.setGraph(recoverGraph);
+    renderer.setLayout(makeLayout(4));
+    renderer.resize(300, 200, 1);
+    renderer.setCamera({ x: 12, y: -4, k: 1.5 });
+    renderer.setSelection({ hovered: 1, selected: 2, anchor: null, boxed: [] });
+    renderer.setVisibleBlocks(layout.blocks.slice(0, 1));
+    renderer.setVisibleEdgeBlocks(layout.edgeBlocks);
+    return { fake, renderer, canvas, layout, onLost, onRestored, onRestoreFailed };
+  }
+
+  /** Everything the frame submission would put on the GPU. */
+  function frame(fake: FakeGL, renderer: GpuGraphRenderer) {
+    fake.drawCalls.length = 0;
+    fake.elementDraws.length = 0;
+    const stats = renderer.render();
+    return {
+      calls: [...fake.drawCalls],
+      elements: fake.elementDraws.map((d) => ({ ...d })),
+      nodes: stats.nodes,
+      edges: stats.edges,
+      edgesDrawn: stats.edgesDrawn,
+      drawCalls: stats.drawCalls,
+    };
+  }
+
+  it("repaints the identical frame after the context comes back", () => {
+    const { fake, renderer, canvas, onRestored } = setup();
+    const before = frame(fake, renderer);
+    expect(before.drawCalls).toBeGreaterThan(0);
+
+    // Lose it: nothing is submitted, the picture stops.
+    renderer.reportContextLost();
+    expect(renderer.render().drawCalls).toBe(0);
+
+    // The browser restores it; the renderer rebuilds in place from kept state.
+    canvas.dispatchEvent(new Event("webglcontextrestored"));
+
+    const after = frame(fake, renderer);
+    expect(onRestored).toHaveBeenCalledTimes(1);
+    expect(renderer.available).toBe(true);
+    expect(after).toEqual(before);
+    renderer.destroy();
+  });
+
+  it("re-creates the GL objects it needs, not a new graph", () => {
+    const { fake, renderer, canvas } = setup();
+    const buffersBefore = fake.deleteCounts.buffer;
+    const programsBefore = fake.deleteCounts.program;
+    const builtBefore = fake.buffersCreated.length;
+
+    renderer.reportContextLost();
+    canvas.dispatchEvent(new Event("webglcontextrestored"));
+
+    // The old objects were released and a full set was built again.
+    expect(fake.deleteCounts.program).toBeGreaterThan(programsBefore);
+    expect(fake.deleteCounts.buffer).toBeGreaterThan(buffersBefore);
+    expect(fake.buffersCreated.length).toBeGreaterThan(builtBefore);
+    renderer.destroy();
+  });
+
+  it("reports a failed rebuild instead of pretending the view is back", () => {
+    const { fake, renderer, canvas, onRestored, onRestoreFailed } = setup();
+    frame(fake, renderer);
+
+    renderer.reportContextLost();
+    fake.linkOk = false; // the rebuild cannot link its programs
+    canvas.dispatchEvent(new Event("webglcontextrestored"));
+
+    expect(onRestoreFailed).toHaveBeenCalledTimes(1);
+    expect(onRestored).not.toHaveBeenCalled();
+    expect(renderer.available).toBe(false);
+    expect(renderer.capability.reason).toBe("program-link");
+    expect(renderer.render().drawCalls).toBe(0);
+    renderer.destroy();
+  });
+
+  it("survives a loss/restore cycle twice with the same frame both times", () => {
+    const { fake, renderer, canvas } = setup();
+    const first = frame(fake, renderer);
+    for (let i = 0; i < 2; i++) {
+      renderer.reportContextLost();
+      canvas.dispatchEvent(new Event("webglcontextrestored"));
+      expect(frame(fake, renderer)).toEqual(first);
+    }
+    renderer.destroy();
+  });
+});
 
 describe("GpuGraphRenderer node size (fake WebGL2)", () => {
   const sizeGraph: GpuGraph = {
