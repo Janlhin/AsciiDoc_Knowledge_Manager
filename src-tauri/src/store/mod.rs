@@ -9,7 +9,7 @@ mod security_state;
 mod write;
 
 pub(crate) use security_state::{load_security_state, save_security_state};
-pub(crate) use write::{atomic_write, sweep_geode_tmp, write_export_file};
+pub(crate) use write::{sweep_geode_tmp, write_atomic, write_new};
 
 use std::collections::HashMap;
 use std::path::PathBuf;

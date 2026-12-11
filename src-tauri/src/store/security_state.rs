@@ -53,7 +53,7 @@ pub(crate) fn load_security_state_at(path: &Path) -> CmdResult<SecurityState> {
 
 pub(crate) fn save_security_state_at(path: &Path, state: &SecurityState) -> CmdResult<()> {
     let json = serde_json::to_string_pretty(state).map_err(|e| format!("security state: {e}"))?;
-    fs::write(path, json).map_err(|e| format!("write security state: {e}"))
+    super::write_atomic(path, json.as_bytes()).map_err(|e| format!("write security state: {e}"))
 }
 
 #[cfg(test)]
