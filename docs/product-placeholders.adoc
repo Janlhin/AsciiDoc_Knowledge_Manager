@@ -139,7 +139,7 @@ export const PRODUCT = {
 |**未改为系统强调色**，见下
 |===
 
-**为什么强调色没动。** `app.scss` 的 `:root` 调色板与 `src/compat/obsidian/theme-bridge.css` 有逐字同步义务（文件头注释明确声明），且兼容层会在 `body` 作用域把 ADKM 变量重指向 Obsidian 变量。直接在 `:root` 覆盖 `--accent` 会被兼容层吃掉，结果不可预测；改主题桥接又会破坏「未安装 Obsidian 主题时零视觉变化」这条承诺。
+**为什么强调色没动。** `app.scss` 的 `:root` 调色板与 `src/compat/obsidian/theme-bridge.scss` 有逐字同步义务（文件头注释明确声明），且兼容层会在 `body` 作用域把 ADKM 变量重指向 Obsidian 变量。直接在 `:root` 覆盖 `--accent` 会被兼容层吃掉，结果不可预测；改主题桥接又会破坏「未安装 Obsidian 主题时零视觉变化」这条承诺。
 
 因此品牌色被列为**待填占位符**（未来由所有者决定），当前保留上游色板。这是本次唯一没有完全按字面执行的一条，理由记录在此。
 

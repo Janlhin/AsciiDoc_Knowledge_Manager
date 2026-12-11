@@ -3,7 +3,7 @@
  * Inlined into the standalone document via Vite `?raw` and injected for the
  * print path, so every rule is scoped under `.geode-export` and all colors
  * come from the LOCAL variables below — light, print-friendly, independent
- * of the app theme (the exported file never sees src/styles/app.css).
+ * of the app theme (the exported file never sees src/styles/app.scss).
  */
 
 .geode-export {

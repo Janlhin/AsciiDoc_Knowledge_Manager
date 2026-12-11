@@ -75,7 +75,7 @@
 
 ## 项目特有约定
 
-- **两个 CSS 文件永不转 SCSS**：`src/compat/obsidian/theme-bridge.css`、`src/features/export/export.css`。二者经 Vite `?raw` 原文注入，转换后样式整体失效。
+- **两个文件永不转 SCSS**：`src/compat/obsidian/theme-bridge.scss`、`src/features/export/export.scss`（后缀已是 `.scss`，正文保持纯 CSS、不使用 Sass 语法）。二者经 Vite `?raw` 原文注入，转换后样式整体失效。
 - **调色板保持 CSS 自定义属性**：`:root` 与 `html[data-theme]` 中的颜色字面量不得变量化为编译期常量，否则 Obsidian 主题的运行时覆盖链断裂。
 - **样式改动须比对规则集合**：机械改动要求规则数不变、声明等价，仅在有意改变视觉时允许差异。
 - **兼容层改动独立提交**：`src/compat/` 的任何改动单独成提交，用于度量其占用的开发时间比例（见 `DECISIONS.adoc` D-005）。
