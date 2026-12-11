@@ -14,6 +14,9 @@
 |分发与自动更新 |打包产物、签名与自动更新链路 |link:DISTRIBUTION.adoc[DISTRIBUTION.adoc]
 |来源与变更声明 |上游 Geode 来源、改动清单与许可义务 |link:PROVENANCE.adoc[PROVENANCE.adoc]
 |项目立项书 v2 |产品定位、P0 目标与能力分层 |link:project-charter-v2.adoc[project-charter-v2.adoc]
+|项目目标 |产品目标与能力边界说明 |link:PROJECT-GOALS.adoc[PROJECT-GOALS.adoc]
+|格式契约 |AsciiDoc 优先与 Obsidian 插件共处的格式契约 |link:format-contract.adoc[format-contract.adoc]
+|发版清单 |前置检查、版本号同步、构建命令、产物校验与 blocked 项 |link:release-checklist.adoc[release-checklist.adoc]
 |备份指南 |分盘 / 网络盘 ZIP 备份的使用与边界 |link:backup-guide.adoc[backup-guide.adoc]
 |变更记录 |版本变更日志（AsciiDoc 格式） |link:../CHANGELOG.adoc[../CHANGELOG.adoc]
 |决策日志 |追加式决策记录 |link:../DECISIONS.adoc[../DECISIONS.adoc]
@@ -50,6 +53,8 @@
 |E2E CDP 基线 |WebView2 CDP 通道 E2E 基线（T-004 / T-040） |link:e2e-cdp-baseline.adoc[e2e-cdp-baseline.adoc]
 |多格式预览基线 |多格式只读预览基线（T-054 / T-055 / D-022 / D-024） |link:format-preview-baseline.adoc[format-preview-baseline.adoc]
 |底座差异基线 |相对 geode 底座的差异基线 |link:geode-baseline.adoc[geode-baseline.adoc]
+|千篇 adoc 性能基线 |千篇 adoc 索引 / 引用校验基准与章程 §9.1 对照（T-069） |link:perf-1000-adoc.adoc[perf-1000-adoc.adoc]
+|性能门禁策略 |帧时间与内核门禁的阈值、复跑与告警口径 |link:perf-gate-policy.adoc[perf-gate-policy.adoc]
 |===
 
 == T-063 图谱性能（多核 / 动效 / 线程池 / 基准）
@@ -75,6 +80,7 @@
 |ADR-0002 |解析上下文模型（include 归属、属性优先级与条件求值） |link:technical-decisions/ADR-0002-parsing-context.adoc[technical-decisions/ADR-0002-parsing-context.adoc]
 |ADR-0003 |交付形态与实现基础的选择 |link:technical-decisions/ADR-0003-geode-as-base.adoc[technical-decisions/ADR-0003-geode-as-base.adoc]
 |ADR-0004 |从最小增量改为深度改造 |link:technical-decisions/ADR-0004-deep-modification.adoc[technical-decisions/ADR-0004-deep-modification.adoc]
+|ADR-0005 |三态引用判定边界（锚点不判的已知缺口） |link:technical-decisions/ADR-0005-reference-status-boundary.adoc[technical-decisions/ADR-0005-reference-status-boundary.adoc]
 |===
 
 == 子目录
