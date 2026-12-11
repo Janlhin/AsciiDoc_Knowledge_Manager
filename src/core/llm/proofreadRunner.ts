@@ -10,6 +10,7 @@
  * the two can never drift.
  */
 import { auditNote, type AuditIssue } from "@core/docAudit";
+import { getAuditConfig } from "@core/auditSettings";
 import { parseDocument, type MetadataIndex } from "@core/metadata";
 import { requestSettingsSection } from "@core/settingsNav";
 import type { Vault } from "@core/vault";
@@ -78,6 +79,7 @@ export async function startProofread(deps: ProofreadDeps): Promise<ProofreadStar
   const fresh = meta !== undefined && meta.contentLength === content.length
     ? meta
     : parseDocument(path, content);
+  const auditConfig = getAuditConfig();
   let findings: AuditIssue[] = [];
   try {
     findings = auditNote(
@@ -87,6 +89,7 @@ export async function startProofread(deps: ProofreadDeps): Promise<ProofreadStar
         // T-045: xref / include checks need the vault's path list; without it
         // those two categories are silently skipped (see AuditEnv.files).
         files: vault.getIndexableFiles().map((f) => f.path),
+        config: auditConfig,
       },
     );
   } catch {
@@ -94,7 +97,7 @@ export async function startProofread(deps: ProofreadDeps): Promise<ProofreadStar
     findings = [];
   }
 
-  const prompt = buildProofreadPrompt({ path, content, findings, locale });
+  const prompt = buildProofreadPrompt({ path, content, findings, locale, config: auditConfig });
   requestLlmTurn({
     display: prompt.display,
     messages: prompt.messages,

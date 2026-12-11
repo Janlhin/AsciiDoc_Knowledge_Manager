@@ -53,6 +53,17 @@ describe("T-047 prompt — rule set is forwarded verbatim", () => {
     expect(system).toContain("\"issues\"");
   });
 
+  it("omits a disabled rule from the prompt while keeping the others", () => {
+    const system = buildProofreadPrompt({
+      path: "a.md",
+      content: NOTE,
+      locale: "zh",
+      config: { rules: { punctuation: false } },
+    }).messages[0].content;
+    expect(system).not.toContain("`punctuation`");
+    expect(system).toContain("`terminology`");
+  });
+
   it("carries the glossary and the required frontmatter fields", () => {
     const system = buildProofreadPrompt({ path: "a.md", content: NOTE, locale: "zh" }).messages[0].content;
     for (const term of DEFAULT_AUDIT_CONFIG.terms) {
