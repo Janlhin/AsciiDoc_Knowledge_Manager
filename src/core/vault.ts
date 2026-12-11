@@ -25,6 +25,8 @@ export interface BaseVersion {
   mtimeMs?: number;
   size?: number;
   hash?: string;
+  /** Normalized text captured with the buffer; compared independently of coarse metadata. */
+  content?: string;
 }
 
 /** A3: structured outcome of a checked write. `conflict` means the on-disk file
