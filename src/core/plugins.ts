@@ -155,6 +155,12 @@ interface PluginRecord {
    *  report (otherwise the real reason only reaches the console). Cleared on a
    *  successful enable so a retry doesn't show a stale error. */
   lastError?: string;
+  /** Lifecycle latch: the in-flight `onload` attempt. A second `enable()` while
+   *  a load is pending joins this promise instead of running onload again. */
+  loading?: Promise<void>;
+  /** `disable()` arrived while `onload` was still pending. The load's tail then
+   *  finishes the teardown instead of publishing the plugin as enabled. */
+  cancelRequested?: boolean;
 }
 
 /** Structural validation for plugin objects coming from user scripts. */
@@ -327,32 +333,85 @@ export class PluginManager {
   async enable(id: string, opts?: { userAction?: boolean }): Promise<void> {
     const record = this.records.get(id);
     if (!record || record.enabled) return;
+    // Lifecycle latch: `enabled` only flips after `onload` resolves, so a second
+    // enable() during the load would otherwise run onload (and re-register every
+    // command) a second time. Join the attempt in flight instead.
+    if (record.loading) return record.loading;
     record.lastError = undefined; // R258: clear any stale failure before this attempt
+    record.cancelRequested = false;
+    const load = this.runLoad(record, opts);
+    record.loading = load;
+    try {
+      await load;
+    } finally {
+      if (record.loading === load) record.loading = undefined;
+    }
+  }
+
+  /** Body of one `onload` attempt; `enable()` owns the latch around it. */
+  private async runLoad(record: PluginRecord, opts?: { userAction?: boolean }): Promise<void> {
+    const id = record.plugin.id;
     try {
       await record.plugin.onload(this.makeHandle(record));
-      record.enabled = true;
-      this.persistRecord(record);
-      this.revision.update((n) => n + 1);
-      if (opts?.userAction) {
-        try {
-          record.plugin.onUserEnable?.();
-        } catch (err) {
-          console.error(`[plugins] ${id} onUserEnable threw`, err);
-        }
-      }
     } catch (err) {
       console.error(`[plugins] ${id} failed to load`, err);
       // R258: capture the real reason so the compat loader's report carries it
       // (not just a generic "see error above"). Native plugins are unaffected.
       record.lastError = err instanceof Error ? err.message : String(err);
-      record.disposers.forEach((d) => d());
-      record.disposers = [];
+      this.teardown(record);
+      return;
+    }
+
+    if (this.records.get(id) !== record) {
+      // Unregistered while loading (external reload / uninstall): the record is
+      // gone, so leave the user's persisted toggle alone and just clean up.
+      this.teardown(record);
+      return;
+    }
+
+    if (record.cancelRequested) {
+      // disable() raced the load. Honouring it means never publishing the plugin
+      // as enabled: tear the freshly registered commands down and persist the
+      // disabled state the user asked for.
+      record.cancelRequested = false;
+      this.teardown(record);
+      record.enabled = false;
+      this.persistRecord(record);
+      this.revision.update((n) => n + 1);
+      return;
+    }
+
+    record.enabled = true;
+    this.persistRecord(record);
+    this.revision.update((n) => n + 1);
+    if (opts?.userAction) {
+      try {
+        record.plugin.onUserEnable?.();
+      } catch (err) {
+        console.error(`[plugins] ${id} onUserEnable threw`, err);
+      }
     }
   }
 
   disable(id: string): void {
     const record = this.records.get(id);
-    if (!record || !record.enabled) return;
+    if (!record) return;
+    if (record.loading) {
+      // onload is still pending and nothing is enabled yet: record the intent
+      // and let the load's tail undo what it registered.
+      record.cancelRequested = true;
+      return;
+    }
+    if (!record.enabled) return;
+    this.teardown(record);
+    record.enabled = false;
+    this.persistRecord(record);
+    this.revision.update((n) => n + 1);
+  }
+
+  /** Run `onunload` and release everything the plugin registered. */
+  private teardown(record: PluginRecord): void {
+    const id = record.plugin.id;
     try {
       record.plugin.onunload?.();
     } catch (err) {
@@ -360,9 +419,6 @@ export class PluginManager {
     }
     record.disposers.forEach((d) => d());
     record.disposers = [];
-    record.enabled = false;
-    this.persistRecord(record);
-    this.revision.update((n) => n + 1);
   }
 
   /**
@@ -487,13 +543,7 @@ export class PluginManager {
     const record = this.records.get(id);
     if (!record) return;
     if (record.enabled) {
-      try {
-        record.plugin.onunload?.();
-      } catch (err) {
-        console.error(`[plugins] ${id} onunload threw`, err);
-      }
-      record.disposers.forEach((d) => d());
-      record.disposers = [];
+      this.teardown(record);
       record.enabled = false;
     }
     this.records.delete(id);
