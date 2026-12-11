@@ -5,13 +5,13 @@ name: CI
 #
 # 覆盖分层：
 #   quality      —— npm run verify（typecheck / typecheck:scripts / verify:commands /
-#                   test / build）+ 其余四个 verify:* 校验脚本。
+#                   verify:doc-links / test / build）+ 其余三个 verify:* 校验脚本。
 #   rust         —— cargo fmt --check、cargo clippy -D warnings、cargo test
 #                   （含 src-tauri 与 features/index 的 Rust 单测）。
 #   windows-build—— windows-latest 上跑未签名 NSIS 构建并上传产物/日志，覆盖
 #                   Windows 路径、文件名、NSIS、WebView2 等 Linux runner 看不到的部分。
 #
-# 明确不在本 workflow 覆盖内（不要把“CI 绿”当成它们已验证，见 docs/DISTRIBUTION.md）：
+# 明确不在本 workflow 覆盖内（不要把“CI 绿”当成它们已验证，见 docs/DISTRIBUTION.adoc）：
 #   - 带 minisign 私钥的签名更新包与 latest.json 端到端升级链；
 #   - Windows Authenticode 代码签名 / SmartScreen；
 #   - 浏览器 E2E（重资产，手动跑 .github/workflows/e2e-manual.yml）。
@@ -49,7 +49,8 @@ jobs:
       - name: 全量 verify（类型 / command registry / 单测 / 构建）
         run: npm run verify
 
-      # 以下四个脚本尚未纳入 package.json 的 verify，逐一进门禁，避免漏网。
+      # verify:doc-links 已在 npm run verify 内；这里再单独跑一次，作为显式门禁项。
+      # 其余三个脚本尚未纳入 package.json 的 verify，逐一进门禁，避免漏网。
       - name: verify:llm-sse
         run: npm run verify:llm-sse
 
@@ -134,7 +135,7 @@ jobs:
       - name: 安装依赖
         run: npm ci
 
-      # 无签名密钥时关掉 createUpdaterArtifacts，与 docs/DISTRIBUTION.md 的未签名路径一致。
+      # 无签名密钥时关掉 createUpdaterArtifacts，与 docs/DISTRIBUTION.adoc 的未签名路径一致。
       - name: Tauri 未签名构建（前端 + Rust + NSIS）
         run: npm run tauri build -- --config '{"bundle":{"createUpdaterArtifacts":false}}'
 
