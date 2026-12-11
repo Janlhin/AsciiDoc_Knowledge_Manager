@@ -62,6 +62,13 @@ export interface AuditConfig {
   requireSingleH1: boolean;
   /** Enable halfwidth-punctuation-in-Chinese check. */
   punctuationEnabled: boolean;
+  /** Per-category master switch. A category absent from the record defaults ON. */
+  rules: Record<AuditCategory, boolean>;
+}
+
+/** Every category enabled by default. */
+function defaultRules(): Record<AuditCategory, boolean> {
+  return Object.fromEntries(AUDIT_CATEGORIES.map((c) => [c, true])) as Record<AuditCategory, boolean>;
 }
 
 /**
@@ -81,7 +88,28 @@ export const DEFAULT_AUDIT_CONFIG: AuditConfig = {
   maxHeadingLevelJump: 1,
   requireSingleH1: true,
   punctuationEnabled: true,
+  rules: defaultRules(),
 };
+
+/**
+ * Merge a partial override over the defaults, filling any missing category
+ * switch and keeping array fields whole (a partial can never blank the glossary
+ * by omitting it). The single config shared by the audit runner and the AI
+ * proofreader is prepared through this helper.
+ */
+export function mergeAuditConfig(partial?: Partial<AuditConfig>): AuditConfig {
+  const base = DEFAULT_AUDIT_CONFIG;
+  if (partial === undefined) return { ...base, rules: { ...base.rules } };
+  return {
+    ...base,
+    ...partial,
+    terms: Array.isArray(partial.terms) ? partial.terms : base.terms,
+    requiredFrontmatter: Array.isArray(partial.requiredFrontmatter)
+      ? partial.requiredFrontmatter
+      : base.requiredFrontmatter,
+    rules: { ...base.rules, ...(partial.rules ?? {}) },
+  };
+}
 
 export interface AuditIssue {
   path: string;
@@ -242,21 +270,24 @@ function isExternalOrAnchor(target: string): boolean {
 
 /** Run all checks against one note. Pure. */
 export function auditNote(note: AuditNoteInput, env: AuditEnv): AuditIssue[] {
-  const cfg: AuditConfig = { ...DEFAULT_AUDIT_CONFIG, ...env.config };
+  const cfg = mergeAuditConfig(env.config);
   const out: AuditIssue[] = [];
   const { path, content, meta } = note;
   const masked = maskForScan(content);
+  const ruleOn = (category: AuditCategory) => cfg.rules[category] !== false;
 
   // 1. terminology ----------------------------------------------------------
-  for (const term of cfg.terms) {
-    for (const variant of term.variants) {
-      const re = new RegExp(escapeRegex(variant), "gi");
-      for (const m of masked.matchAll(re)) {
-        const at = m.index ?? 0;
-        // A variant that only differs by case from the canonical word is fine.
-        if (m[0].toLowerCase() === term.canonical.toLowerCase()) continue;
-        out.push(issue(path, content, at, "terminology", "warning",
-          `术语「${m[0]}」不规范，建议改为「${term.canonical}」`));
+  if (ruleOn("terminology")) {
+    for (const term of cfg.terms) {
+      for (const variant of term.variants) {
+        const re = new RegExp(escapeRegex(variant), "gi");
+        for (const m of masked.matchAll(re)) {
+          const at = m.index ?? 0;
+          // A variant that only differs by case from the canonical word is fine.
+          if (m[0].toLowerCase() === term.canonical.toLowerCase()) continue;
+          out.push(issue(path, content, at, "terminology", "warning",
+            `术语「${m[0]}」不规范，建议改为「${term.canonical}」`));
+        }
       }
     }
   }
@@ -264,20 +295,23 @@ export function auditNote(note: AuditNoteInput, env: AuditEnv): AuditIssue[] {
   // 2. broken links ---------------------------------------------------------
   // wikilink / markdown link / link-macro only: AsciiDoc xref and include have
   // their own resolution rules (T-045) and must not be judged by this one.
-  for (const link of meta.links) {
-    const raw = link.target.trim();
-    if (!raw || isExternalOrAnchor(raw)) continue;
-    if (link.syntax === "include" || link.syntax === "xref" || link.syntax === "xref-short") continue;
-    const target = raw.split("#")[0].trim();
-    if (!target) continue;
-    if (env.resolveLink(target, path) === null) {
-      out.push(issue(path, content, link.from, "broken-link", "error",
-        `链接目标「${target}」在库中不存在`));
+  if (ruleOn("broken-link")) {
+    for (const link of meta.links) {
+      const raw = link.target.trim();
+      if (!raw || isExternalOrAnchor(raw)) continue;
+      if (link.syntax === "include" || link.syntax === "xref" || link.syntax === "xref-short") continue;
+      const target = raw.split("#")[0].trim();
+      if (!target) continue;
+      if (env.resolveLink(target, path) === null) {
+        out.push(issue(path, content, link.from, "broken-link", "error",
+          `链接目标「${target}」在库中不存在`));
+      }
     }
   }
 
   // 2b. xref / include (T-045) ---------------------------------------------
-  if (env.files !== undefined || env.docIndex !== undefined) {
+  if ((env.files !== undefined || env.docIndex !== undefined)
+    && (ruleOn("broken-xref") || ruleOn("broken-include"))) {
     const index: DocIndex = env.docIndex ?? buildDocIndex(env.files ?? []);
     for (const link of meta.links) {
       const syntax = link.syntax;
@@ -285,11 +319,12 @@ export function auditNote(note: AuditNoteInput, env: AuditEnv): AuditIssue[] {
       const raw = link.target.trim();
       if (raw === "") continue;
       const isInclude = syntax === "include";
+      const category: AuditCategory = isInclude ? "broken-include" : "broken-xref";
+      if (!ruleOn(category)) continue;
       const resolution = isInclude
         ? resolveInclude(raw, path, index, env.antora)
         : resolveXref(raw, path, index, env.antora);
       if (resolution.status === "resolved") continue;
-      const category: AuditCategory = isInclude ? "broken-include" : "broken-xref";
       const label = isInclude ? "include" : "xref";
       if (resolution.status === "unresolved") {
         const unit = resolution.reason === "versions" ? "个组件版本" : "个文件";
@@ -304,25 +339,29 @@ export function auditNote(note: AuditNoteInput, env: AuditEnv): AuditIssue[] {
 
   // 3. heading level skips --------------------------------------------------
   const headings = meta.headings;
-  for (let i = 1; i < headings.length; i++) {
-    const jump = headings[i].level - headings[i - 1].level;
-    if (jump > cfg.maxHeadingLevelJump) {
-      out.push(issue(path, content, headings[i].from, "heading-skip", "error",
-        `标题层级从 H${headings[i - 1].level} 跳到 H${headings[i].level}（跳级 ${jump}）`));
+  if (ruleOn("heading-skip")) {
+    for (let i = 1; i < headings.length; i++) {
+      const jump = headings[i].level - headings[i - 1].level;
+      if (jump > cfg.maxHeadingLevelJump) {
+        out.push(issue(path, content, headings[i].from, "heading-skip", "error",
+          `标题层级从 H${headings[i - 1].level} 跳到 H${headings[i].level}（跳级 ${jump}）`));
+      }
     }
   }
 
   // 4. required frontmatter -------------------------------------------------
-  const fields = meta.frontmatter?.fields;
-  for (const field of cfg.requiredFrontmatter) {
-    if (!fields || !(field in fields)) {
-      out.push(issue(path, content, 0, "frontmatter-missing", "warning",
-        `缺少必填元数据字段「${field}」`));
+  if (ruleOn("frontmatter-missing")) {
+    const fields = meta.frontmatter?.fields;
+    for (const field of cfg.requiredFrontmatter) {
+      if (!fields || !(field in fields)) {
+        out.push(issue(path, content, 0, "frontmatter-missing", "warning",
+          `缺少必填元数据字段「${field}」`));
+      }
     }
   }
 
   // 5. structure ------------------------------------------------------------
-  if (cfg.requireSingleH1) {
+  if (ruleOn("structure") && cfg.requireSingleH1) {
     const h1 = headings.filter((h) => h.level === 1);
     if (h1.length === 0) {
       const first = headings[0];
@@ -337,7 +376,7 @@ export function auditNote(note: AuditNoteInput, env: AuditEnv): AuditIssue[] {
   }
 
   // 6. halfwidth punctuation inside Chinese prose ---------------------------
-  if (cfg.punctuationEnabled) {
+  if (ruleOn("punctuation") && cfg.punctuationEnabled) {
     const punctRules: Array<{ re: RegExp; message: string; severity: AuditSeverity }> = [
       { re: /([\u3400-\u9fff]),/g, message: "中文语境建议使用全角逗号「，」", severity: "warning" },
       { re: /([\u3400-\u9fff]);/g, message: "中文语境建议使用全角分号「；」", severity: "warning" },
@@ -359,16 +398,17 @@ export function auditNote(note: AuditNoteInput, env: AuditEnv): AuditIssue[] {
 
 /** Audit a whole vault. Pure; `notes` are pre-read by the caller. */
 export function auditVault(notes: readonly AuditNoteInput[], env: AuditEnv): AuditReport {
+  const cfg = mergeAuditConfig(env.config);
   const files = notes.map((n) => n.path);
   const index = buildDocIndex(files);
-  const noteEnv: AuditEnv = { ...env, files, docIndex: index };
+  const noteEnv: AuditEnv = { ...env, files, docIndex: index, config: cfg };
   const issues: AuditIssue[] = [];
   for (const note of notes) issues.push(...auditNote(note, noteEnv));
 
   // Include cycles span notes: detect once over the whole graph and report the
   // issue on the edge that closes the loop (the author's editable line).
   const edges = includeEdges(notes.map((n) => ({ path: n.path, links: n.meta.links })), index, env.antora);
-  if (edges.length > 0) {
+  if (cfg.rules["broken-include"] !== false && edges.length > 0) {
     const byPath = new Map(notes.map((n) => [n.path, n]));
     for (const cycle of findIncludeCycles(edges)) {
       const edge = edges.find((e) => e.from === cycle[0] && e.to === cycle[1]);

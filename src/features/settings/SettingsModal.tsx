@@ -3,6 +3,8 @@ import { useApp } from "@app/AppContext";
 import { Icon } from "@app/icons";
 import { confirmAction } from "@core/confirm";
 import { clearSettingsSection, peekSettingsSection } from "@core/settingsNav";
+import { auditConfigStore, setAuditRuleEnabled, updateAuditConfig } from "@core/auditSettings";
+import { AUDIT_CATEGORIES, type AuditCategory } from "@core/docAudit";
 import { setStartupMode, startupMode, type StartupMode } from "@core/startup";
 import { heavyLoadMode, setHeavyLoadMode, type HeavyLoadMode } from "@core/heavyLoad";
 import {
@@ -193,6 +195,7 @@ type SectionId =
   | "hotkeys"
   | "keychain"
   | "ai"
+  | "doc-audit"
   | "core-plugins"
   | "plugins"
   | "command-palette"
@@ -235,6 +238,7 @@ const NAV_GROUPS: Array<{
       { id: "hotkeys", labelKey: "settings.section.hotkeys", icon: "command" },
       { id: "keychain", labelKey: "settings.section.keychain", icon: "key" },
       { id: "ai", labelKey: "settings.section.ai", icon: "sparkles" },
+      { id: "doc-audit", labelKey: "settings.section.docAudit", icon: "list" },
       { id: "core-plugins", labelKey: "settings.section.corePlugins", icon: "puzzle" },
       { id: "plugins", labelKey: "settings.section.plugins", icon: "puzzle" },
     ],
@@ -383,6 +387,7 @@ export function SettingsModal() {
           {section === "hotkeys" && <HotkeysSection />}
           {section === "keychain" && <KeychainSection />}
           {section === "ai" && <AiSection />}
+          {section === "doc-audit" && <DocAuditSection />}
           {section === "core-plugins" && (
             <CorePluginsSection setSection={setSection} onReset={() => void resetBuiltins()} />
           )}
@@ -2088,6 +2093,111 @@ function AiSection() {
           {selected !== null && <ProviderEditor key={selected.id} provider={selected} />}
         </>
       )}
+    </section>
+  );
+}
+
+function DocAuditSection() {
+  const t = useI18n();
+  const cfg = useStore(auditConfigStore);
+
+  const toggleRow = (category: AuditCategory, enabled: boolean) => (
+    <div className="setting-item" key={category}>
+      <div className="setting-info">
+        <div className="setting-name">{t(`docaudit.cat.${category}` as Parameters<typeof t>[0])}</div>
+      </div>
+      <button
+        className={`settings-toggle${enabled ? " is-on" : ""}`}
+        role="switch"
+        aria-checked={enabled}
+        aria-label={t(`docaudit.cat.${category}` as Parameters<typeof t>[0])}
+        data-testid={`settings-audit-rule-${category}`}
+        onClick={() => setAuditRuleEnabled(category, !enabled)}
+      >
+        <span className="settings-toggle-thumb" />
+      </button>
+    </div>
+  );
+
+  const jump = Number.isFinite(cfg.maxHeadingLevelJump) ? cfg.maxHeadingLevelJump : 1;
+
+  return (
+    <section>
+      <h2 className="settings-heading">{t("settings.section.docAudit")}</h2>
+      <p className="setting-desc">{t("settings.auditRulesDesc")}</p>
+
+      {AUDIT_CATEGORIES.map((cat) => toggleRow(cat, cfg.rules[cat] !== false))}
+
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.auditMaxJump")}</div>
+        </div>
+        <input
+          className="settings-text-input"
+          type="number"
+          min={1}
+          max={6}
+          value={jump}
+          aria-label={t("settings.auditMaxJump")}
+          data-testid="settings-audit-max-jump"
+          onChange={(e) => {
+            const n = Number.parseInt(e.target.value, 10);
+            if (Number.isFinite(n)) {
+              updateAuditConfig({ maxHeadingLevelJump: Math.max(1, Math.min(6, n)) });
+            }
+          }}
+        />
+      </div>
+
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.auditSingleH1")}</div>
+        </div>
+        <button
+          className={`settings-toggle${cfg.requireSingleH1 ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={cfg.requireSingleH1}
+          aria-label={t("settings.auditSingleH1")}
+          data-testid="settings-audit-single-h1"
+          onClick={() => updateAuditConfig({ requireSingleH1: !cfg.requireSingleH1 })}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.auditPunctuation")}</div>
+        </div>
+        <button
+          className={`settings-toggle${cfg.punctuationEnabled ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={cfg.punctuationEnabled}
+          aria-label={t("settings.auditPunctuation")}
+          data-testid="settings-audit-punctuation"
+          onClick={() => updateAuditConfig({ punctuationEnabled: !cfg.punctuationEnabled })}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.auditRequiredFields")}</div>
+        </div>
+        <input
+          className="settings-text-input"
+          type="text"
+          value={cfg.requiredFrontmatter.join(", ")}
+          placeholder="title"
+          spellCheck={false}
+          aria-label={t("settings.auditRequiredFields")}
+          data-testid="settings-audit-required-fields"
+          onChange={(e) => updateAuditConfig({
+            requiredFrontmatter: e.target.value.split(",").map((s) => s.trim()).filter(Boolean),
+          })}
+        />
+      </div>
     </section>
   );
 }

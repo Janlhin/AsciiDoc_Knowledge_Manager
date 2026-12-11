@@ -243,6 +243,15 @@ export const en = {
   "settings.uriLinksEnabledDesc":
     "Allow obsidian:// URIs to be handled in-app when clicked in the reading view.",
 
+  // ---- settings: document audit ----
+  "settings.section.docAudit": "Document audit",
+  "settings.auditRulesDesc":
+    "These rules and thresholds are shared by the document audit panel and AI proofreading.",
+  "settings.auditMaxJump": "Max heading level jump",
+  "settings.auditSingleH1": "Require a single level-1 heading",
+  "settings.auditPunctuation": "Check mixed Chinese punctuation",
+  "settings.auditRequiredFields": "Required frontmatter fields (comma-separated)",
+
   // ---- settings: templates (R23) ----
   "settings.templates": "Templates",
   "settings.templateFolder": "Template folder location",
@@ -768,6 +777,14 @@ export const zh: Record<keyof typeof en, string> = {
   "settings.uriLinksEnabled": "启用 URI 链接",
   "settings.uriLinksEnabledDesc":
     "允许在阅读视图中点击 obsidian:// URI 时在应用内处理。",
+
+  // ---- settings: document audit ----
+  "settings.section.docAudit": "文档体检",
+  "settings.auditRulesDesc": "下列规则与阈值由文档体检面板和 AI 校对共用同一份配置。",
+  "settings.auditMaxJump": "标题最大允许跳级",
+  "settings.auditSingleH1": "要求仅有一个一级标题",
+  "settings.auditPunctuation": "检查中文标点混用",
+  "settings.auditRequiredFields": "必填元数据字段（逗号分隔）",
 
   // ---- settings: templates (R23) ----
   "settings.templates": "模板",

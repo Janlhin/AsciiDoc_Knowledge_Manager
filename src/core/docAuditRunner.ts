@@ -7,6 +7,7 @@
  * Both the command and the "re-run" button call this one implementation.
  */
 import { auditVault, type AuditNoteInput, type AuditReport } from "@core/docAudit";
+import { getAuditConfig } from "@core/auditSettings";
 import { buildAntoraIndex, listComponentVersions, parseAntoraYml, withActiveVersion, type AntoraComponent } from "@core/antora";
 import { parseDocument, type MetadataIndex } from "@core/metadata";
 import { Store } from "@core/store";
@@ -91,6 +92,7 @@ export async function runDocAudit(
     const report = auditVault(notes, {
       resolveLink: (target, fromPath) => metadata.resolveLink(target, fromPath),
       antora,
+      config: getAuditConfig(),
     });
     const withVersions: AuditReport = {
       ...report,

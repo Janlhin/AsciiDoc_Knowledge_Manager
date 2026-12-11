@@ -16,7 +16,7 @@
 import {
   AUDIT_CATEGORIES,
   AUDIT_RULE_DOCS,
-  DEFAULT_AUDIT_CONFIG,
+  mergeAuditConfig,
   type AuditCategory,
   type AuditConfig,
   type AuditIssue,
@@ -99,10 +99,12 @@ function findingsBlock(findings: readonly AuditIssue[], zh: boolean): string {
   return shown.join("\n");
 }
 
-function rulesBlock(zh: boolean): string {
-  return AUDIT_RULE_DOCS.map((rule) =>
-    `- \`${rule.category}\` — ${zh ? rule.title : rule.category}: ${zh ? rule.criteria : rule.criteriaEn}`,
-  ).join("\n");
+function rulesBlock(cfg: AuditConfig, zh: boolean): string {
+  return AUDIT_RULE_DOCS.filter((rule) => cfg.rules[rule.category] !== false)
+    .map((rule) =>
+      `- \`${rule.category}\` — ${zh ? rule.title : rule.category}: ${zh ? rule.criteria : rule.criteriaEn}`,
+    )
+    .join("\n");
 }
 
 function systemPromptZh(cfg: AuditConfig, findings: readonly AuditIssue[]): string {
@@ -110,7 +112,7 @@ function systemPromptZh(cfg: AuditConfig, findings: readonly AuditIssue[]): stri
     "你是 ADKM（本地优先的 Markdown 笔记库）内置的文档校对助手。唯一任务：严格按下述「本库文档规范」检查给定笔记，逐条给出可以直接定位的问题。不要做规范以外的风格点评，也不要重写整篇文档。",
     "",
     "## 规则（`category` 只能取下列规则之一）",
-    rulesBlock(true),
+    rulesBlock(cfg, true),
     "",
     "## 本库词表（规范写法 ← 不推荐的写法）",
     glossaryLines(cfg),
@@ -137,7 +139,7 @@ function systemPromptEn(cfg: AuditConfig, findings: readonly AuditIssue[]): stri
     "You are the documentation proofreader built into ADKM, a local-first Markdown vault. Your only job is to check the given note against the vault conventions below and report findings that can be located precisely. Do not critique style beyond these rules and do not rewrite the note.",
     "",
     "## Rules (`category` must be exactly one of these values)",
-    rulesBlock(false),
+    rulesBlock(cfg, false),
     "",
     "## Vault glossary (canonical ← discouraged)",
     glossaryLines(cfg),
@@ -166,7 +168,7 @@ function systemPromptEn(cfg: AuditConfig, findings: readonly AuditIssue[]): stri
  */
 export function buildProofreadPrompt(input: ProofreadInput): ProofreadPrompt {
   const zh = (input.locale ?? "zh") === "zh";
-  const cfg: AuditConfig = { ...DEFAULT_AUDIT_CONFIG, ...input.config };
+  const cfg: AuditConfig = mergeAuditConfig(input.config);
   const maxChars = input.maxChars ?? PROOFREAD_MAX_CHARS;
   const truncated = input.content.length > maxChars;
   const body = truncated ? input.content.slice(0, maxChars) : input.content;
