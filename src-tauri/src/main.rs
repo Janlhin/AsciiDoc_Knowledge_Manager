@@ -26,8 +26,8 @@ use dto::{
 };
 use security::{strip_verbatim, validate_url, UrlPolicy};
 use store::{
-    load_security_state, save_security_state, sweep_geode_tmp, write_atomic, write_new, CmdResult,
-    LlmCancels, VaultState, WatcherState, VAULT_MUTATION_LOCK,
+    load_security_state, sweep_geode_tmp, update_security_state, write_atomic, write_new,
+    CmdResult, LlmCancels, VaultState, WatcherState, VAULT_MUTATION_LOCK,
 };
 use tauri::{Emitter, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
@@ -59,12 +59,13 @@ fn canonical_vault_dir(raw: &str) -> CmdResult<PathBuf> {
 
 fn remember_root(app: &tauri::AppHandle, root: &Path) -> CmdResult<()> {
     let value = root.to_string_lossy().into_owned();
-    let mut state = load_security_state(app)?;
-    if !state.allowlist.iter().any(|p| Path::new(p) == root) {
-        state.allowlist.push(value.clone());
-    }
-    state.current = Some(value);
-    save_security_state(app, &state)
+    update_security_state(app, |state| {
+        if !state.allowlist.iter().any(|p| Path::new(p) == root) {
+            state.allowlist.push(value.clone());
+        }
+        state.current = Some(value.clone());
+        Ok(())
+    })
 }
 
 /// Boot the backend vault state from the CLI argument or the persisted (native
@@ -125,19 +126,20 @@ fn vault_open_recent(
     path: String,
 ) -> CmdResult<String> {
     let root = canonical_vault_dir(&path)?;
-    let saved = load_security_state(&app)?;
-    if !saved
-        .allowlist
-        .iter()
-        .any(|p| Path::new(p) == root.as_path())
-    {
-        return Err(format!("vault is not in the trusted vault list: {path}"));
-    }
-    let mut saved = saved;
-    saved.current = Some(root.to_string_lossy().into_owned());
-    save_security_state(&app, &saved)?;
+    let root_value = root.to_string_lossy().into_owned();
+    update_security_state(&app, |saved| {
+        if !saved
+            .allowlist
+            .iter()
+            .any(|p| Path::new(p) == root.as_path())
+        {
+            return Err(format!("vault is not in the trusted vault list: {path}"));
+        }
+        saved.current = Some(root_value.clone());
+        Ok(())
+    })?;
     state.set(root.clone())?;
-    Ok(root.to_string_lossy().into_owned())
+    Ok(root_value)
 }
 
 #[tauri::command(async)]
@@ -1340,20 +1342,34 @@ fn llm_stream(
     // A private/local LLM endpoint is fine only after the user approves this
     // exact host in a native dialog (#42). The approval is persisted in app
     // data, never in localStorage where renderer script could forge it.
-    let mut saved = load_security_state(&app)?;
+    //
+    // Read a snapshot here and write the approval back through the single
+    // writer after the dialog returns: the dialog can stay open for seconds and
+    // the trusted-vault lock must never be held across it.
+    let approved = load_security_state(&app)?
+        .llm_hosts
+        .iter()
+        .any(|h| h == &host);
     let blocked = security::host_has_blocked_address(&host)?;
     // A public host is still pinned to public DNS answers at connect time:
     // without this, a rebinding to 127.0.0.1 would bypass the approval gate.
     let policy = if blocked {
-        if !saved.llm_hosts.contains(&host) {
+        if !approved {
             let message = format!(
                 "ADKM wants to send an AI request to {scheme}://{host}, which is on localhost or a private network. Allow this endpoint?"
             );
             if !native_confirm(&app, "Approve LLM endpoint", &message) {
                 return Err(format!("llm_stream: endpoint '{host}' was not approved"));
             }
-            saved.llm_hosts.push(host.clone());
-            save_security_state(&app, &saved)?;
+            // Re-read and merge: another command may have written meanwhile, and
+            // that grant must survive this one.
+            let approved_host = host.clone();
+            update_security_state(&app, |saved| {
+                if !saved.llm_hosts.iter().any(|h| h == &approved_host) {
+                    saved.llm_hosts.push(approved_host.clone());
+                }
+                Ok(())
+            })?;
         }
         UrlPolicy::LlmApproved
     } else {

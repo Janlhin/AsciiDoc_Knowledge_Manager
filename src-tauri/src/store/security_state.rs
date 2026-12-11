@@ -36,8 +36,35 @@ pub(crate) fn load_security_state(app: &tauri::AppHandle) -> CmdResult<SecurityS
     load_security_state_at(&security_state_path(app)?)
 }
 
-pub(crate) fn save_security_state(app: &tauri::AppHandle, state: &SecurityState) -> CmdResult<()> {
-    save_security_state_at(&security_state_path(app)?, state)
+/// The one lock every read-modify-write of the trusted-vault file goes through.
+/// It is held for the load+edit+save triple only — never across a user decision,
+/// because the OS dialogs this file gates can stay open for seconds.
+static STATE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn lock_state() -> std::sync::MutexGuard<'static, ()> {
+    // A panic in one editor must not wedge every later vault operation, so a
+    // poisoned lock is recovered rather than propagated.
+    STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Read, edit, write back — as one step. Two commands updating the file at the
+/// same time both take effect; neither can write back a snapshot that predates
+/// the other's change. `edit` returns an error to abort without writing.
+pub(crate) fn update_security_state_at<F>(path: &Path, edit: F) -> CmdResult<()>
+where
+    F: FnOnce(&mut SecurityState) -> CmdResult<()>,
+{
+    let _guard = lock_state();
+    let mut state = load_security_state_at(path)?;
+    edit(&mut state)?;
+    save_security_state_at(path, &state)
+}
+
+pub(crate) fn update_security_state<F>(app: &tauri::AppHandle, edit: F) -> CmdResult<()>
+where
+    F: FnOnce(&mut SecurityState) -> CmdResult<()>,
+{
+    update_security_state_at(&security_state_path(app)?, edit)
 }
 
 /// Read the trusted-vault file at `path`. Missing file is `Ok(default)` so a
@@ -90,6 +117,37 @@ mod tests {
         assert!(
             load_security_state_at(&path).is_err(),
             "a truncated file must not look like a fresh install"
+        );
+    }
+
+    #[test]
+    fn concurrent_trust_grants_are_not_lost() {
+        let s = Scratch::new("state-race");
+        let path = s.path("security-state.json");
+        save_security_state_at(&path, &SecurityState::default()).unwrap();
+
+        let mut handles = Vec::new();
+        for i in 0..16 {
+            let path = path.clone();
+            handles.push(std::thread::spawn(move || {
+                // One grant, exactly as a command performs it.
+                update_security_state_at(&path, |state| {
+                    state.allowlist.push(format!("C:/vault-{i}"));
+                    Ok(())
+                })
+                .unwrap();
+            }));
+        }
+        for handle in handles {
+            handle.join().unwrap();
+        }
+
+        let back = load_security_state_at(&path).unwrap();
+        assert_eq!(
+            back.allowlist.len(),
+            16,
+            "a concurrent grant was overwritten: {:?}",
+            back.allowlist
         );
     }
 }

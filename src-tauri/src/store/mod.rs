@@ -8,7 +8,7 @@
 mod security_state;
 mod write;
 
-pub(crate) use security_state::{load_security_state, save_security_state};
+pub(crate) use security_state::{load_security_state, update_security_state};
 pub(crate) use write::{sweep_geode_tmp, write_atomic, write_new};
 
 use std::collections::HashMap;
