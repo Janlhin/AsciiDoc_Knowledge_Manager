@@ -1,3 +1,4 @@
+import { markChecklistSource, type ChecklistMarker } from "./adocChecklist";
 import DOMPurify from "dompurify";
 import { workerPool } from "./workers/workerPool";
 import { expandIncludes, type IncludeWarning } from "./includeExpand";
@@ -279,6 +280,7 @@ export function sanitizeAsciiDocHtml(html: string, options: SanitizeOptions = {}
 
 export interface AsciiDocPreviewResult {
   html: string;
+  checklistMarkers: ChecklistMarker[];
   /** conversion + post-processing time, for the perf probe */
   elapsedMs: number;
   /** A6: warnings collected while pre-expanding includes. The warning bar UI
@@ -304,20 +306,41 @@ export interface AsciiDocPreviewOptions {
 
 let lastKey: string | null = null;
 let lastHtml: string | null = null;
+// Bounded root preparation cache: stable IDs for unchanged root text, while
+// includes are still read and expanded on every call before checking HTML.
+let preparedRoot: { source: string; marked: ReturnType<typeof markChecklistSource> } | null = null;
 
 /** Render one AsciiDoc source string into an HTML fragment for the reading view. */
 export async function renderAsciiDocPreview(
   source: string,
   options: AsciiDocPreviewOptions = {},
 ): Promise<AsciiDocPreviewResult> {
+  return renderAsciiDoc(source, options, true);
+}
+
+async function renderAsciiDoc(
+  source: string,
+  options: AsciiDocPreviewOptions,
+  checklistControls: boolean,
+): Promise<AsciiDocPreviewResult> {
   // A6: pre-expand resolvable includes before the source reaches the converter.
   // Unresolved / rejected includes keep their original line and warn back.
-  let expanded = source;
+  let marked: ReturnType<typeof markChecklistSource>;
+  if (checklistControls) {
+    if (preparedRoot?.source !== source) {
+      preparedRoot = { source, marked: markChecklistSource(source) };
+    }
+    marked = preparedRoot.marked;
+  } else {
+    marked = { source, markers: [] };
+  }
+  const checklistMarkers = marked.markers.map(marker => ({ ...marker }));
+  let expanded = marked.source;
   let warnings: IncludeWarning[] = [];
   if (options.path !== undefined && options.read !== undefined) {
     const expandedResult = await expandIncludes({
       fromPath: options.path,
-      source,
+      source: marked.source,
       files: options.files ?? [],
       read: options.read,
     });
@@ -343,8 +366,8 @@ export async function renderAsciiDocPreview(
     restrict: options.restrict === true,
   });
 
-  if (!options.skipCache && cacheKey === lastKey && lastHtml !== null) {
-    return { html: lastHtml, elapsedMs: 0, warnings };
+  if (checklistControls && !options.skipCache && cacheKey === lastKey && lastHtml !== null) {
+    return { html: lastHtml, elapsedMs: 0, warnings, checklistMarkers };
   }
   const t0 = performance.now();
   let raw: string;
@@ -358,9 +381,11 @@ export async function renderAsciiDocPreview(
     raw = await convertInPage(expanded, undefined, options.path);
   }
   const html = sanitizeAsciiDocHtml(raw, { restrict: options.restrict === true });
-  lastKey = cacheKey;
-  lastHtml = html;
-  return { html, elapsedMs: performance.now() - t0, warnings };
+  if (checklistControls && !options.skipCache) {
+    lastKey = cacheKey;
+    lastHtml = html;
+  }
+  return { html, elapsedMs: performance.now() - t0, warnings, checklistMarkers };
 }
 
 /**
@@ -378,11 +403,11 @@ export async function renderAsciiDocForExport(
   // the caller overrides it explicitly. It reuses the same converter +
   // sanitize pipeline as the preview (no second sanitizer).
   const restrict = options.restrict ?? restrictPassthroughSetting.get();
-  const result = await renderAsciiDocPreview(source, {
+  const result = await renderAsciiDoc(source, {
     skipCache: true,
     ...options,
     restrict,
-  });
+  }, false);
   return result.html;
 }
 

@@ -263,7 +263,8 @@ export function planAdocChecklistToggle(source: string, line: number): AdocCheck
  * bracket are preserved byte-for-byte. Done (`x`/`X`/`*`) → open `[ ]`; any
  * other open mark → done `[x]`.
  */
-export function toggleAdocChecklistLine(source: string, line: number): string | null {
+export function toggleAdocChecklistLine(source: string, line: number, expectedSourceText?: string): string | null {
+  if (expectedSourceText !== undefined && source.split("\n")[line] !== expectedSourceText) return null;
   const plan = planAdocChecklistToggle(source, line);
   if (!plan) return null;
   return source.slice(0, plan.from) + plan.insert + source.slice(plan.to);
@@ -284,7 +285,41 @@ const LEADING_PREFIX_RE = /^(\s*)\[( |x|X|\*)\]\s*/;
  * Only `.adoc` previews call this; Markdown checkboxes are already emitted as
  * inputs by the markdown-it rule and are untouched here.
  */
-export function hydrateAdocChecklists(root: HTMLElement, items: AdocChecklistItem[]): void {
+export interface ChecklistMarker { id: string; line: number; sourceText: string }
+
+/** Mark only root-buffer items, before include expansion. IDs are per render. */
+export function markChecklistSource(source: string): { source: string; markers: ChecklistMarker[] } {
+  const lines = source.split("\n");
+  const nonce = crypto.randomUUID();
+  const markers = parseAdocChecklist(source).filter(i => i.interactive).map(item => ({
+    id: `adkm-task-${nonce}-${item.line}`, line: item.line, sourceText: lines[item.line],
+  }));
+  for (const marker of markers) {
+    lines[marker.line] = lines[marker.line].replace(/^(\s*[-*+.]\s+\[[^\]]\]\s*)/, `$1[[${marker.id}]] `);
+  }
+  return { source: lines.join("\n"), markers };
+}
+
+export function hydrateAdocChecklists(root: HTMLElement, items: AdocChecklistItem[], markers?: ChecklistMarker[]): void {
+  if (markers !== undefined) {
+    for (const marker of markers) {
+      const anchor = root.querySelector(`[id="${marker.id}"]`);
+      const li = anchor?.closest("li");
+      const item = items.find(i => i.line === marker.line && i.interactive);
+      if (!li || !item || li.querySelector("input.task-checkbox")) continue;
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.className = "task-checkbox";
+      input.dataset.line = String(marker.line);
+      input.dataset.sourceText = marker.sourceText;
+      input.checked = item.checked;
+      li.classList.add("task-list-item");
+      li.classList.toggle("is-checked", item.checked);
+      li.insertBefore(input, li.firstChild);
+      anchor?.remove();
+    }
+    return;
+  }
   // Gate: only list blocks declared `%interactive` get real checkboxes. Items
   // scanned without the option stay plain text in the reading view.
   const interactive = items.filter((i) => i.interactive);
