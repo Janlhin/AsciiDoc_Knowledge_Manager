@@ -195,24 +195,54 @@ function splitAdocLines(source: string): Array<{ text: string; start: number; en
   return out;
 }
 
+/** Setext underline rules: `===` → H1, `---` → H2. Real fences (`====` example,
+ *  `----` listing) are matched separately so their delimiter is never an underline. */
+const SETEXT_EQUALS = /^={3,}\s*$/;
+const SETEXT_DASH = /^-{3,}\s*$/;
+const EXAMPLE_FENCE = /^====\s*$/;
+const LISTING_FENCE = /^-{4,}\s*$/;
+
 /**
  * Collect the document's real AsciiDoc headings by reusing the batch-1 lexer
  * (`scanAsciiDocLine`): `----`/`....`/`++++`/`$$$$` verbatim blocks, `////` block
- * comments, `[source,…]` blocks and `//` line comments all keep their block state
- * threaded, so an `=`-prefixed line inside those regions is NOT a heading. Pure —
- * no CodeMirror view, no state outside the returned list.
+ * comments, `[source,…]` blocks, compound blocks and `//` line comments all keep
+ * their block state threaded, so an `=`-prefixed line inside those regions is NOT
+ * a heading. Setext underline headings (text line + `===`/`---` rule) are picked
+ * up in a second adjacent-pair pass. Pure — no CodeMirror view, no state outside
+ * the returned list.
  */
 export function collectAdocHeadings(source: string): AdocHeadingMarker[] {
   const lines = splitAdocLines(source);
   let state = initialAdocBlockState();
   const headings: AdocHeadingMarker[] = [];
+  const flags: Array<{ skip: boolean; atx: boolean }> = [];
   for (let i = 0; i < lines.length; i++) {
     const res = scanAsciiDocLine(lines[i].text, state);
     state = res.state;
     const heading = res.tokens.find((tk) => tk.type === "heading");
+    const fence = res.tokens.some((tk) => tk.type === "fence");
     if (heading) {
       headings.push({ line: i, level: heading.level ?? 1, from: lines[i].start, to: lines[i].end });
     }
+    flags.push({
+      skip: fence || res.state.inCode || res.state.inComment || res.state.inCompound,
+      atx: heading !== undefined,
+    });
+  }
+  for (let i = 0; i < lines.length - 1; i++) {
+    const flag = flags[i];
+    if (!flag || flag.skip || flag.atx) continue;
+    if (lines[i].text.trim() === "") continue;
+    const next = lines[i + 1];
+    if (flags[i + 1]?.skip) continue;
+    let level = 0;
+    if (SETEXT_EQUALS.test(next.text) && !EXAMPLE_FENCE.test(next.text)) level = 1;
+    else if (SETEXT_DASH.test(next.text) && !LISTING_FENCE.test(next.text)) level = 2;
+    if (level === 0) continue;
+    if (headings.some((h) => h.line === i)) continue;
+    // Fold point sits on the text line (mirrors the Markdown Setext path): the
+    // underline rule itself folds away with the section body.
+    headings.push({ line: i, level, from: lines[i].start, to: lines[i].end });
   }
   return headings;
 }

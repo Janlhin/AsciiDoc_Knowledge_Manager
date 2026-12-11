@@ -185,6 +185,71 @@ describe("outline + folding — degenerate input", () => {
   });
 });
 
+describe("foldAdocSection — setext underline headings", () => {
+  it("recognizes a === underline as H1 on the text line", () => {
+    const src = ["= Doc Title", "", "Intro Section", "===", "body under intro"].join("\n");
+    const headings = collectAdocHeadings(src);
+    const setext = headings.find((h) => h.line === 2);
+    expect(setext?.level).toBe(1);
+    expect(foldAdocSection(src, 2)).toEqual({ from: lineEnd(src, 2), to: src.length });
+
+    const parsed = parseDocument("demo.adoc", src).headings;
+    expect(parsed.map((h) => [h.level, h.text])).toEqual([
+      [1, "Doc Title"],
+      [1, "Intro Section"],
+    ]);
+  });
+
+  it("recognizes a --- underline as H2 on the text line", () => {
+    const src = ["= Doc", "", "Subsection", "---", "body"].join("\n");
+    const headings = collectAdocHeadings(src);
+    expect(headings.find((h) => h.line === 2)?.level).toBe(2);
+    expect(parseDocument("demo.adoc", src).headings.map((h) => h.level)).toEqual([1, 2]);
+  });
+
+  it("does not confuse a ==== example fence or ---- listing fence with an underline", () => {
+    const src = ["----", "= code inside listing", "----"].join("\n");
+    expect(collectAdocHeadings(src)).toEqual([]);
+    expect(parseDocument("c.adoc", src).headings).toEqual([]);
+  });
+});
+
+describe("foldAdocSection — headings stay suppressed inside compound blocks", () => {
+  const cases: Array<[string, string]> = [
+    ["example", "===="],
+    ["sidebar", "****"],
+    ["quote", "____"],
+    ["open", "--"],
+  ];
+
+  for (const [name, delim] of cases) {
+    it(`ignores an = line inside a ${name} block, but keeps its xref`, () => {
+      const src = [
+        "= Real Title",
+        "",
+        delim,
+        "= fake heading inside " + name,
+        "xref:inside.adoc[See]",
+        delim,
+      ].join("\n");
+      const headings = collectAdocHeadings(src);
+      expect(headings.map((h) => h.line)).toEqual([0]);
+      expect(foldAdocSection(src, 3)).toBeNull();
+
+      const meta = parseDocument("demo.adoc", src);
+      expect(meta.headings.map((h) => h.text)).toEqual(["Real Title"]);
+      const xref = meta.links.find((l) => l.syntax === "xref");
+      expect(xref?.target).toBe("inside.adoc");
+    });
+  }
+
+  it("re-enters heading recognition after the compound block closes", () => {
+    const src = ["= Title", "****", "= hidden", "****", "== After Sidebar"].join("\n");
+    const headings = collectAdocHeadings(src);
+    expect(headings.map((h) => [h.line, h.level])).toEqual([[0, 1], [4, 2]]);
+  });
+});
+
 describe("adocFoldService — light assembly probe", () => {
   it("mounts the adoc language + fold service in an EditorState without crashing", () => {
     const state = EditorState.create({
