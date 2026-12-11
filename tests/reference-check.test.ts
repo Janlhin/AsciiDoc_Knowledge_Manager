@@ -253,14 +253,15 @@ describe("T-070 report engine — three states end to end", () => {
     expect(escape?.reason).toBe("rejected");
   });
 
-  it("D-20 B regression: a missing anchor on an existing file still resolves", async () => {
+  it("flags a missing anchor on an existing file as anchor-missing, not broken", async () => {
     const { metadata } = await makeVault(VAULT);
     const report = buildReferenceReport(notesOf(VAULT), {
       resolveByKind: (link, p) => metadata.resolveByKind(link, p),
       files: Object.keys(VAULT),
     });
     const anchor = report.entries.find((e) => e.target === "existing.md#missing-anchor");
-    expect(anchor?.status).toBe("resolved");
+    expect(anchor?.status).toBe("anchor-missing");
+    expect(anchor?.reason).toBe("anchor");
   });
 
   it("records the parse-time source line, including past frontmatter", async () => {
@@ -301,6 +302,90 @@ describe("T-070 report engine — three states end to end", () => {
     expect(() =>
       buildReferenceReport(notes, { resolveByKind: () => null, files: [] }),
     ).not.toThrow();
+  });
+});
+
+describe("anchor-level validation", () => {
+  const anchorVault: Record<string, string> = {
+    "target.md": "# Welcome\n\n## Second Section\n",
+    "target.adoc": [
+      "= Adoc Doc",
+      "",
+      "[[bookmark]]",
+      "== Marked Section",
+      "",
+      "[#other-id]",
+      "paragraph",
+    ].join("\n"),
+    "src.md": [
+      "[[target.md#Welcome]]",
+      "[[target.md#Second Section]]",
+      "[[target.md#No Heading]]",
+      "[Welcome](target.md#Welcome)",
+      "[Ghost](target.md#Ghost)",
+    ].join("\n"),
+    "src.adoc": [
+      "= Src",
+      "xref:target.adoc#bookmark[B]",
+      "xref:target.adoc#other-id[O]",
+      "xref:target.adoc#Marked%20Section[S]",
+      "xref:target.adoc#ghost[G]",
+      "xref:target.adoc#{section}[P]",
+    ].join("\n"),
+  };
+
+  it("matches md heading anchors and flags a missing heading separately", async () => {
+    const { metadata } = await makeVault(anchorVault);
+    const report = buildReferenceReport(notesOf(anchorVault), {
+      resolveByKind: (link, p) => metadata.resolveByKind(link, p),
+      files: Object.keys(anchorVault),
+    });
+    const md = report.entries.filter((e) => e.path === "src.md");
+    const bySubpath = (sp: string) => md.find((e) => e.subpath === sp)?.status;
+    const byTarget = (t: string) => md.find((e) => e.target === t)?.status;
+    expect(bySubpath("Welcome")).toBe("resolved");
+    expect(bySubpath("Second Section")).toBe("resolved");
+    expect(bySubpath("No Heading")).toBe("anchor-missing");
+    expect(byTarget("target.md#Welcome")).toBe("resolved");
+    expect(byTarget("target.md#Ghost")).toBe("anchor-missing");
+  });
+
+  it("matches adoc [[id]] and [#id] anchors plus heading titles", async () => {
+    const { metadata } = await makeVault(anchorVault);
+    const report = buildReferenceReport(notesOf(anchorVault), {
+      resolveByKind: (link, p) => metadata.resolveByKind(link, p),
+      files: Object.keys(anchorVault),
+    });
+    const adoc = report.entries.filter((e) => e.path === "src.adoc");
+    const byAnchor = (anchor: string) =>
+      adoc.find((e) => e.target.endsWith(`#${anchor}`))?.status;
+    expect(byAnchor("bookmark")).toBe("resolved");
+    expect(byAnchor("other-id")).toBe("resolved");
+    expect(byAnchor("Marked%20Section")).toBe("resolved");
+    expect(byAnchor("ghost")).toBe("anchor-missing");
+  });
+
+  it("keeps an unresolved placeholder anchor as unresolved, never broken", async () => {
+    const { metadata } = await makeVault(anchorVault);
+    const report = buildReferenceReport(notesOf(anchorVault), {
+      resolveByKind: (link, p) => metadata.resolveByKind(link, p),
+      files: Object.keys(anchorVault),
+    });
+    const placeholder = report.entries.find((e) => e.target.includes("{section}"));
+    expect(placeholder?.status).toBe("unresolved");
+    expect(placeholder?.reason).toBe("attribute");
+  });
+
+  it("does not count an anchor-missing reference as a broken graph edge", async () => {
+    const files = {
+      "a.md": "[[B#Ghost]]\n",
+      "b.md": "# B\n",
+    };
+    const { metadata } = await makeVault(files);
+    const graph = metadata.getGraph();
+    const edge = graph.edges.find((e) => e.source === "a.md" && e.target === "b.md");
+    expect(edge).toBeDefined();
+    expect(edge?.kind).toBeUndefined();
   });
 });
 

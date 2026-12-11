@@ -24,6 +24,7 @@ import type { LinkRefStatus } from "./types";
 /** Why a reference is not resolved — drives the panel's issue wording. */
 export type RefStatusReason =
   | "missing"
+  | "anchor"
   | "ambiguous"
   | "attribute"
   | "rejected"

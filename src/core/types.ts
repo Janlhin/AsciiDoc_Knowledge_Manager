@@ -31,13 +31,14 @@ export interface FolderNode {
 
 export type VaultNode = FileNode | FolderNode;
 
-/** T-070: charter §5.1 three-state reference verdict.
- *  - `resolved`   — resolved to a file that exists in the index;
- *  - `broken`     — path resolved but the target file is missing from the index;
- *  - `unresolved` — grammar-level undecidable (undefined attribute, dynamic/non-path
- *                   target, rejected/out-of-jail include path, conditional-block eval failure).
- *  Anchor (subpath) existence is NOT judged this round (D-20 B). */
-export type LinkRefStatus = "resolved" | "broken" | "unresolved";
+/** Reference verdict.
+ *  - `resolved`       — resolved to a file that exists in the index;
+ *  - `broken`         — path resolved but the target file is missing from the index;
+ *  - `anchor-missing` — the target file exists, but its referenced anchor/heading
+ *                        is not found in that file;
+ *  - `unresolved`     — grammar-level undecidable (undefined attribute, dynamic/non-path
+ *                       target, rejected/out-of-jail include path, conditional-block eval failure). */
+export type LinkRefStatus = "resolved" | "broken" | "anchor-missing" | "unresolved";
 
 /** A wikilink or markdown link found inside a note. */
 export interface LinkRef {
@@ -55,6 +56,9 @@ export interface LinkRef {
   /** R70: `[[wikilink]]` vs `[text](markdown.md)` — drives the rewrite engine's
    *  per-kind splice/reconstruction branch. */
   kind: "wikilink" | "markdown";
+  /** Raw anchor/subpath text after the `#` (before any `|` alias), when the link
+   *  carries one. Additive; resolution still strips it from `target`. */
+  subpath?: string;
   /** ADKM: the AsciiDoc macro that produced this link, when the source is
    *  AsciiDoc. Deliberately NOT folded into `kind` — that field is compared
    *  with `===` in `linkRewrite.ts`, `linkAtCursor.ts` and the Obsidian compat
