@@ -12,6 +12,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::binary_export::publish_new;
+use crate::rules::is_noise_segment;
 
 /// Monotonic sequence for unique temp-file names (R122 review). Combined with the process
 /// id it guarantees every writer gets a PRIVATE temp even for the same target path.
@@ -97,7 +98,7 @@ pub(crate) fn sweep_geode_tmp(dir: &Path, depth: u32) {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
         if path.is_dir() {
-            if name.starts_with('.') || name == "node_modules" || name == "target" {
+            if is_noise_segment(&name) {
                 continue;
             }
             sweep_geode_tmp(&path, depth + 1);

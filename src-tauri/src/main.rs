@@ -8,7 +8,7 @@ use notify::{RecursiveMode, Watcher};
 use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Read};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
@@ -17,12 +17,14 @@ use std::time::{Duration, Instant};
 mod binary_export;
 mod dto;
 mod features;
+mod rules;
 mod security;
 mod store;
 use dto::{
     ConfigDirEntry, HttpRequest, HttpResponse, LlmChunkPayload, LlmDonePayload, LlmErrorPayload,
     LlmStreamRequest, Node, ObsidianPluginSource, PluginFile, HTTP_BODY_LIMIT, LLM_STREAM_LIMIT,
 };
+use rules::{is_clean_relative, is_noise_segment, is_vault_root};
 use security::{strip_verbatim, validate_url, UrlPolicy};
 use store::{
     load_security_state, sweep_geode_tmp, update_security_state, write_atomic, write_new,
@@ -168,7 +170,7 @@ fn read_dir_recursive(abs: &Path, root: &Path, rel: &str) -> CmdResult<Vec<Node>
     for entry in entries {
         let entry = entry.map_err(|e| e.to_string())?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') || name == "node_modules" || name == "target" {
+        if is_noise_segment(&name) {
             continue;
         }
         let path = entry.path();
@@ -349,10 +351,7 @@ fn vault_rename(
 }
 
 fn vault_delete_inner(state: &VaultState, path: &str) -> CmdResult<()> {
-    if !Path::new(path)
-        .components()
-        .any(|c| matches!(c, Component::Normal(_)))
-    {
+    if is_vault_root(path) {
         return Err("cannot delete the vault root".into());
     }
     let abs = state.resolve(path)?;
@@ -370,11 +369,14 @@ fn vault_delete(state: tauri::State<'_, VaultState>, path: String) -> CmdResult<
 
 #[tauri::command(async)]
 fn vault_trash(state: tauri::State<'_, VaultState>, path: String) -> CmdResult<String> {
-    let trimmed = path.trim();
-    if trimmed.is_empty() || trimmed == "." || trimmed == "./" {
+    vault_trash_inner(&state, &path)
+}
+
+fn vault_trash_inner(state: &VaultState, path: &str) -> CmdResult<String> {
+    if path.trim().is_empty() || is_vault_root(path) {
         return Err("cannot trash the vault root".into());
     }
-    let abs = state.resolve(&path)?;
+    let abs = state.resolve(path)?;
     let trash_dir = state.resolve(".trash")?;
     fs::create_dir_all(&trash_dir).map_err(|e| format!("mkdir .trash: {e}"))?;
     let base = abs
@@ -429,10 +431,7 @@ fn to_vault_relative(root: &str, abs: &Path) -> Option<String> {
     if rel.is_empty() {
         return None;
     }
-    let noisy = rel
-        .split('/')
-        .any(|seg| seg.starts_with('.') || seg == "node_modules" || seg == "target");
-    if noisy {
+    if !is_clean_relative(&rel) {
         return None;
     }
     Some(rel)
@@ -1693,6 +1692,32 @@ mod trash_tests {
         // A dotfile has no extension to rotate, so the counter goes last.
         fs::write(trash.join(".env"), b"1").unwrap();
         assert_eq!(trash_destination(&trash, ".env").0, ".env 1");
+    }
+
+    #[test]
+    fn trash_rejects_every_alias_of_the_vault_root() {
+        let s = Scratch::new("trash-root");
+        fs::write(s.path("keep.md"), b"keep").unwrap();
+        let state = VaultState::default();
+        state.set(s.0.clone()).unwrap();
+
+        let mut aliases = vec!["", " ", ".", "./", "././"];
+        // Backslashes are separators on Windows, but valid name characters on Unix.
+        if cfg!(windows) {
+            aliases.extend([".\\", ".\\.\\"]);
+        }
+        for rel in aliases {
+            assert_eq!(
+                vault_trash_inner(&state, rel),
+                Err("cannot trash the vault root".into()),
+                "alias: {rel:?}"
+            );
+            assert_eq!(
+                fs::read(s.path("keep.md")).unwrap(),
+                b"keep",
+                "alias {rel:?} moved the vault away"
+            );
+        }
     }
 }
 
