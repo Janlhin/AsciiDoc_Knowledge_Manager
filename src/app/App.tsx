@@ -18,6 +18,7 @@ import { resolveAttachmentDeletion } from "@core/attachmentDeletion";
 import { MIN_PANE_FRACTION, allTabs, findTabLeaf, isFilelessSingletonView } from "@core/workspace";
 import { getCommandName } from "@core/commands";
 import { startSearchIndex } from "@core/indexer";
+import { reportWindowReady } from "@core/windowReady";
 import { workerPool } from "@core/workers/workerPool";
 import type { PaneLeaf, PaneNode, PaneSplit, TabState } from "@core/types";
 import type { SidebarPanelContribution } from "@core/plugins";
@@ -198,6 +199,11 @@ export function App() {
       setDraggingTabId(null);
     }
   }, [draggingTabId, ws.root]);
+
+  /* first frame mounted: tell the backend it may reveal the hidden window */
+  useEffect(() => {
+    void reportWindowReady();
+  }, []);
 
   /* ---- keep the derived search index in step with the vault (T-039) ---- */
   useEffect(() => {
