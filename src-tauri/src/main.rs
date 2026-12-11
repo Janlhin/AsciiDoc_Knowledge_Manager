@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 mod binary_export;
+mod cloud;
 mod features;
 mod security;
 mod startup;
@@ -571,6 +572,15 @@ fn vault_list_trash(state: tauri::State<'_, VaultState>) -> CmdResult<Vec<String
         }
     }
     Ok(out)
+}
+
+/// Read-only probe: is the open vault held by a cloud-drive placeholder?
+/// Only metadata is inspected; no file content is opened and no attribute
+/// is changed.
+#[tauri::command(async)]
+fn vault_cloud_status(state: tauri::State<'_, VaultState>) -> CmdResult<cloud::CloudStatus> {
+    let root = state.root()?;
+    Ok(cloud::inspect(&root))
 }
 
 /// Best-effort removal of orphaned atomic-write temp files
@@ -1601,6 +1611,7 @@ fn main() {
             vault_delete,
             vault_trash,
             vault_list_trash,
+            vault_cloud_status,
             vault_watch,
             vault_plugin_files,
             plugin_trust_prompt,

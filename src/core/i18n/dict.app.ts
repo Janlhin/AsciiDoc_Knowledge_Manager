@@ -375,6 +375,12 @@ export const en = {
   "refcheck.reason.attribute": "Referenced attribute is not defined",
   "refcheck.reason.rejected": "Include path rejected or escapes the vault root",
   "refcheck.reason.dynamic": "Dynamic or non-path target",
+
+  // ---- cloud-drive placeholder warning ----
+  "cloudGuard.title": "Cloud-synced folder detected",
+  "cloudGuard.body": "This knowledge base appears to live in a cloud drive folder with online-only placeholders. Notes may not download until opened, and sync conflicts can damage files.",
+  "cloudGuard.advice": "For a local-first vault, move this folder out of the cloud drive (such as OneDrive) into a local directory, then reopen it here.",
+  "cloudGuard.close": "Dismiss",
 } as const;
 
 export const zh: Record<keyof typeof en, string> = {
@@ -742,4 +748,10 @@ export const zh: Record<keyof typeof en, string> = {
   "refcheck.reason.attribute": "引用的属性未定义",
   "refcheck.reason.rejected": "include 路径被拒绝或越出仓库根",
   "refcheck.reason.dynamic": "动态或非路径目标",
+
+  // ---- 云盘占位提醒 ----
+  "cloudGuard.title": "检测到云盘同步目录",
+  "cloudGuard.body": "当前知识库似乎存放在云盘同步目录中，文件可能是仅在线占位符；未打开前不会下载，同步冲突也可能损坏笔记。",
+  "cloudGuard.advice": "建议把文件夹移出云盘（如 OneDrive），改放到本地目录后再重新打开。",
+  "cloudGuard.close": "关闭",
 };
