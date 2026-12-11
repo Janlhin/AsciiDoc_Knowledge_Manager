@@ -92,7 +92,7 @@ jobs:
 
       - name: 上传内核基准证据（同夹具改前/改后 JSON）
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: kernel-bench-${{ github.run_id }}
           path: perf-evidence/
@@ -136,7 +136,7 @@ jobs:
 
       - name: 上传 GPU SKIPPED 证据
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: gpu-manual-skipped-${{ github.run_id }}
           path: perf-evidence/gpu-manual-SKIPPED.json
