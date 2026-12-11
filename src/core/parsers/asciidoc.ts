@@ -23,9 +23,25 @@ const HEADING = /^(={1,6})\s+(.+)$/;
  *
  * 这里曾经把 `====`（示例块）、`****`（侧栏）、`____`（引用）、`--`（开放块）
  * 也一并屏蔽，结果 `[WARNING]\n====\n…\n====` 里的 xref 被静默丢弃。
- * 那四种块的内部仍是正常 AsciiDoc，必须照常扫描。
+ * 那四种块的内部仍是正常 AsciiDoc，必须照常扫描；但块内一行以 `=` 开头
+ * 的文本不是标题，标题识别要在这些块内部静默。
  */
 const VERBATIM_FENCE = /^(\/{4}|-{4,}|\.{4,}|\+{4,}|\${4})$/;
+
+/** Compound block delimiters: example `====`, sidebar `****`, quote `____`, open `--`. */
+const COMPOUND_FENCES: ReadonlyArray<{ delim: string; re: RegExp }> = [
+  { delim: "====", re: /^====\s*$/ },
+  { delim: "****", re: /^\*{4}\s*$/ },
+  { delim: "____", re: /^_{4}\s*$/ },
+  { delim: "--", re: /^--\s*$/ },
+];
+
+/** Setext underline: a plain text line followed by a `===` (H1) or `---` (H2) rule. */
+const SETEXT_EQUALS = /^={3,}\s*$/;
+const SETEXT_DASH = /^-{3,}\s*$/;
+/** The same run-lengths used by real fences, so a fence line is never an underline. */
+const EXAMPLE_FENCE = /^====\s*$/;
+const LISTING_FENCE = /^-{4,}\s*$/;
 
 interface SourceLine {
   /** line text with the CR of a CRLF pair removed */
@@ -108,6 +124,13 @@ export function parseAsciiDoc(path: string, content: string): NoteMetadata {
 
   let inBlock = false;
   let blockChar = "";
+  let inCompound = false;
+  let compoundDelim = "";
+
+  // Per-line flags for the setext second pass: `skip` = inside a verbatim fence,
+  // block comment or delimiter line; `atx` = already an ATX heading; `attr` = an
+  // attribute line. None of those can be the text half of an underline heading.
+  const lineFlags: Array<{ skip: boolean; atx: boolean; attr: boolean }> = [];
 
   for (let lineNo = 0; lineNo < lines.length; lineNo += 1) {
     const { text: line, start: lineStart } = lines[lineNo];
@@ -122,20 +145,50 @@ export function parseAsciiDoc(path: string, content: string): NoteMetadata {
         inBlock = false;
         blockChar = "";
       }
+      lineFlags.push({ skip: true, atx: false, attr: false });
       continue;
     }
-    if (inBlock) continue;
-    if (line.startsWith("//")) continue;
+    if (inBlock) {
+      lineFlags.push({ skip: true, atx: false, attr: false });
+      continue;
+    }
+
+    // Compound block opener / closer. Bodies keep link scanning; headings inside
+    // are suppressed (see VERBATIM_FENCE note above).
+    if (inCompound) {
+      if (line.replace(/\s+$/, "") === compoundDelim) {
+        inCompound = false;
+        compoundDelim = "";
+        lineFlags.push({ skip: true, atx: false, attr: false });
+        continue;
+      }
+    } else {
+      const opener = COMPOUND_FENCES.find((f) => f.re.test(line));
+      if (opener) {
+        inCompound = true;
+        compoundDelim = opener.delim;
+        lineFlags.push({ skip: true, atx: false, attr: false });
+        continue;
+      }
+    }
+
+    if (line.startsWith("//")) {
+      lineFlags.push({ skip: true, atx: false, attr: false });
+      continue;
+    }
 
     // ---------- 标题 ----------
     const h = HEADING.exec(line);
-    if (h) {
+    const isAtxHeading = h !== null && !inCompound;
+    if (isAtxHeading) {
       // adoc 的 `=` 对应 markdown 的 `#`，层级直接取等号个数
-      headings.push({ level: h[1].length, text: h[2].trim(), from: lineStart });
+      headings.push({ level: h![1].length, text: h![2].trim(), from: lineStart });
     }
 
-    // ---------- 标签 ----------
     const attr = ATTR_LINE.exec(line);
+    lineFlags.push({ skip: false, atx: isAtxHeading, attr: attr !== null });
+
+    // ---------- 标签 ----------
     if (attr && attr[1].toLowerCase() === "tags") {
       const value = attr[2];
       let searchFrom = lineStart + attr[0].indexOf(value);
@@ -217,6 +270,25 @@ export function parseAsciiDoc(path: string, content: string): NoteMetadata {
         sourceLine,
       });
     }
+  }
+
+  // Setext underline headings: a plain text line whose next line is a `===` (H1)
+  // or `---` (H2) rule. The heading's span starts on the text line; the rule line
+  // itself is never a fence or a compound delimiter (those were flagged `skip`).
+  for (let i = 0; i < lines.length - 1; i += 1) {
+    const cur = lines[i];
+    const next = lines[i + 1];
+    const flag = lineFlags[i];
+    if (!flag || flag.skip || flag.atx || flag.attr) continue;
+    if (cur.text.trim() === "") continue;
+    const nextFlag = lineFlags[i + 1];
+    if (nextFlag?.skip) continue;
+    let level = 0;
+    if (SETEXT_EQUALS.test(next.text) && !EXAMPLE_FENCE.test(next.text)) level = 1;
+    else if (SETEXT_DASH.test(next.text) && !LISTING_FENCE.test(next.text)) level = 2;
+    if (level === 0) continue;
+    if (headings.some((h) => h.from === cur.start)) continue;
+    headings.push({ level, text: cur.text.trim(), from: cur.start });
   }
 
   return {

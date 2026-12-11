@@ -52,10 +52,16 @@ export interface AdocBlockState {
   /** the opening fence capture (`----` / `….` / `++++` / `$$$$`) */
   fence: string;
   inComment: boolean;
+  /** Inside a compound block (example `====`, sidebar `****`, quote `____`,
+   *  open `--`): bodies stay live for inline macros, but `=`-prefixed lines are
+   *  not headings. */
+  inCompound: boolean;
+  /** Compound delimiter that closes the current block (`====` / `****` / `____` / `--`). */
+  compound: string;
 }
 
 export function initialAdocBlockState(): AdocBlockState {
-  return { inCode: false, fence: "", inComment: false };
+  return { inCode: false, fence: "", inComment: false, inCompound: false, compound: "" };
 }
 
 const HEADING_RE = /^(={1,6})\s+(.+)$/;
@@ -64,6 +70,14 @@ const BLOCK_COMMENT_FENCE_RE = /^\/\/\/\/\s*$/;
 const CODE_FENCE_RE = /^(-{4,}|\.{4,}|\+{4,}|\${4})\s*$/;
 const BLOCK_ATTR_RE = /^\[[^\]]*\]/;
 const LIST_RE = /^(\s*)(?:[-*•]\s+|[0-9]+\.\s+|[a-zA-Z]+\)\s+)/;
+
+/** Compound block openers; the matched delimiter also closes the block. */
+const COMPOUND_FENCES: ReadonlyArray<{ delim: string; re: RegExp }> = [
+  { delim: "====", re: /^====\s*$/ },
+  { delim: "****", re: /^\*{4}\s*$/ },
+  { delim: "____", re: /^_{4}\s*$/ },
+  { delim: "--", re: /^--\s*$/ },
+];
 
 const XREF_RE = /xref:([^\[\s]+)\[([^\]]*)\]/g;
 const LINK_RE = /(?<!x)link:([^\[\s]+)\[([^\]]*)\]/g;
@@ -138,6 +152,25 @@ export function scanAsciiDocLine(
     return { tokens, state: next };
   }
 
+  // Compound block: matching delimiter closes it; otherwise the body is live
+  // inline text, but heading recognition stays suppressed until the closer.
+  if (state.inCompound) {
+    if (line.replace(/\s+$/, "") === state.compound) {
+      tokens.push({ type: "fence", from: 0, to: len });
+      next.inCompound = false;
+      next.compound = "";
+      return { tokens, state: next };
+    }
+  } else {
+    const opener = COMPOUND_FENCES.find((f) => f.re.test(line));
+    if (opener) {
+      tokens.push({ type: "fence", from: 0, to: len });
+      next.inCompound = true;
+      next.compound = opener.delim;
+      return { tokens, state: next };
+    }
+  }
+
   // Block comment fence opens a comment region.
   if (BLOCK_COMMENT_FENCE_RE.test(line)) {
     tokens.push({ type: "blockComment", from: 0, to: len });
@@ -155,7 +188,7 @@ export function scanAsciiDocLine(
   }
 
   const heading = HEADING_RE.exec(line);
-  if (heading) {
+  if (heading && !state.inCompound) {
     tokens.push({ type: "heading", from: 0, to: len, level: heading[1].length });
     return { tokens, state: next };
   }
