@@ -67,7 +67,7 @@
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-updater": "^2.14.1",
-    "d3-force": "^3.0.0",
+    "d3-force": "^3.0.1",
     "dompurify": "^3.5.1",
     "epubjs": "^0.3.93",
     "js-yaml": "^5.5.0",
