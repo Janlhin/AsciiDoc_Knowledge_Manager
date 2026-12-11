@@ -6,8 +6,10 @@
  * Rendering strategy
  * - Nodes: instanced quads (`drawElementsInstanced` / base-instance block
  *   draws), one call per visible culling block.
- * - Edges: `drawElements(LINES)` against a static uint32 index buffer; normal
- *   and broken edges get separate calls so the broken colour stays visible.
+ * - Edges: `drawElements(LINES)` per visible culling block, normal and broken
+ *   edges in separate passes so the broken colour stays visible. The index
+ *   buffers are uploaded in block order, so a visible block is one contiguous
+ *   range; with no culling data the whole buffer goes in a single call.
  * - Positions: two dynamic buffers (`from` / `to`); the vertex shader mixes
  *   them with the `u_t` uniform. The per-frame CPU upload is one scalar; the
  *   two position buffers are rewritten only on a layout tick (rewind) or drag.
@@ -30,7 +32,7 @@ import type {
   RendererStats,
   RenderSelection,
 } from "./types";
-import type { BlockLayout, CullBlock } from "./culling";
+import type { BlockLayout, CullBlock, EdgeBlock } from "./culling";
 import {
   EDGE_FRAGMENT_SRC,
   EDGE_VERTEX_SRC,
@@ -145,6 +147,7 @@ export class GpuGraphRenderer {
   private toPositions: Float32Array = new Float32Array(0);
   private blockLayout: BlockLayout | null = null;
   private visibleBlocks: readonly CullBlock[] | null = null;
+  private visibleEdges: { normal: readonly EdgeBlock[]; broken: readonly EdgeBlock[] } | null = null;
   /** base-instance draw exposed by this GL backend (some ANGLE builds omit it). */
   private supportsBaseInstance: boolean = false;
   private motionT = 1;
@@ -294,7 +297,10 @@ export class GpuGraphRenderer {
 
   setGraph(g: GpuGraph): void {
     this.nodes = g.nodes.slice();
-    this.pack = packNodeInstances(g, { perm: this.blockLayout?.perm });
+    this.pack = packNodeInstances(g, {
+      perm: this.blockLayout?.perm,
+      edgeOrder: this.blockLayout?.edgeOrder,
+    });
     this.toPositions = new Float32Array(this.pack.positions.length);
     if (!this.gl || !this.available || this.contextLost) return;
 
@@ -369,6 +375,17 @@ export class GpuGraphRenderer {
    */
   setVisibleBlocks(blocks: readonly CullBlock[] | null): void {
     this.visibleBlocks = blocks;
+  }
+
+  /**
+   * Visible edge blocks for this frame, per colour bucket. `null` (the default)
+   * submits each whole index buffer in one call, which is what a build without
+   * culling data gets.
+   */
+  setVisibleEdgeBlocks(
+    blocks: { normal: readonly EdgeBlock[]; broken: readonly EdgeBlock[] } | null,
+  ): void {
+    this.visibleEdges = blocks;
   }
 
   /**
@@ -447,6 +464,7 @@ export class GpuGraphRenderer {
     const stats: RendererStats = {
       nodes: this.pack?.nodeCount ?? 0,
       edges: this.pack?.edgeCount ?? 0,
+      edgesDrawn: 0,
       drawCalls: 0,
       frameMs: 0,
       gpu: this.capability.renderer ?? "unknown",
@@ -473,14 +491,27 @@ export class GpuGraphRenderer {
     let drawCalls = 0;
     const linkColor = hexToRgba(this.palette.link, [0.27, 0.27, 0.27, 0.8]);
     const brokenColor = hexToRgba(this.palette.broken, [0.878, 0.424, 0.459, 1]);
+    let edgesDrawn = 0;
 
     if (this.pack.normalEdges.length > 0 && this.buffers.normalEdge) {
-      this.drawEdgePass(this.buffers.normalEdge, this.pack.normalEdges.length, linkColor);
-      drawCalls++;
+      const pass = this.drawEdgePass(
+        this.buffers.normalEdge,
+        this.pack.normalEdges.length,
+        linkColor,
+        this.visibleEdges?.normal ?? null,
+      );
+      drawCalls += pass.calls;
+      edgesDrawn += pass.edges;
     }
     if (this.pack.brokenEdges.length > 0 && this.buffers.brokenEdge) {
-      this.drawEdgePass(this.buffers.brokenEdge, this.pack.brokenEdges.length, brokenColor);
-      drawCalls++;
+      const pass = this.drawEdgePass(
+        this.buffers.brokenEdge,
+        this.pack.brokenEdges.length,
+        brokenColor,
+        this.visibleEdges?.broken ?? null,
+      );
+      drawCalls += pass.calls;
+      edgesDrawn += pass.edges;
     }
     if (this.pack.nodeCount > 0) {
       const program = this.programs.node;
@@ -493,6 +524,7 @@ export class GpuGraphRenderer {
     }
 
     stats.drawCalls = drawCalls;
+    stats.edgesDrawn = edgesDrawn;
     stats.frameMs = performance.now() - t0;
     return stats;
   }
@@ -538,10 +570,11 @@ export class GpuGraphRenderer {
     indexBuffer: WebGLBuffer,
     indexCount: number,
     color: [number, number, number, number],
-  ): void {
+    blocks: readonly EdgeBlock[] | null,
+  ): { calls: number; edges: number } {
     const gl = this.gl;
     const program = this.programs.edge;
-    if (!gl || !program) return;
+    if (!gl || !program) return { calls: 0, edges: 0 };
     gl.useProgram(program.program);
     this.uploadCommonUniforms(program);
     const tint = program.uniforms[UNIFORM.tint];
@@ -550,7 +583,24 @@ export class GpuGraphRenderer {
     if (tLoc) gl.uniform1f(tLoc, this.motionT);
     gl.bindVertexArray(this.vaos.edge);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indexBuffer);
-    gl.drawElements(gl.LINES, indexCount, gl.UNSIGNED_INT, 0);
+
+    // No culling data: submit the whole buffer, exactly as before.
+    if (blocks === null) {
+      gl.drawElements(gl.LINES, indexCount, gl.UNSIGNED_INT, 0);
+      return { calls: 1, edges: indexCount / 2 };
+    }
+
+    // One contiguous range per visible block. Two uint32 indices per segment,
+    // so the element count is `2 × count` and the byte offset `2 × base × 4`.
+    let calls = 0;
+    let edges = 0;
+    for (const block of blocks) {
+      if (block.count <= 0) continue;
+      gl.drawElements(gl.LINES, block.count * 2, gl.UNSIGNED_INT, block.base * 2 * 4);
+      calls++;
+      edges += block.count;
+    }
+    return { calls, edges };
   }
 
   // ------------------------------------------------------------------ pick

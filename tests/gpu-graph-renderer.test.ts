@@ -15,6 +15,7 @@ import {
   boundsOf,
 } from "../src/features/graph/gpu/geometry.ts";
 import { FALLBACK_PALETTE, readPalette } from "../src/features/graph/gpu/palette.ts";
+import { buildBlockLayout } from "../src/features/graph/gpu/culling.ts";
 import { GpuGraphRenderer } from "../src/features/graph/gpu/renderer.ts";
 import {
   LAYOUT_DEFAULTS,
@@ -166,6 +167,8 @@ class FakeGL {
     shader: 0,
   };
   readonly drawCalls: string[] = [];
+  /** every `drawElements` with its element count and byte offset */
+  readonly elementDraws: Array<{ count: number; offset: number }> = [];
   readonly buffersCreated: string[] = [];
   linkOk = true;
   compileOk = true;
@@ -416,10 +419,9 @@ class FakeGL {
     this.drawCalls.push(`instanced-base:${mode}:${instances}:${baseInstance}`);
   }
   drawElements(mode: number, count: number, type: number, offset: number): void {
-    void count;
     void type;
-    void offset;
     this.drawCalls.push(`elements:${mode}`);
+    this.elementDraws.push({ count, offset });
   }
   readPixels(x: number, y: number, w: number, h: number, format: number, type: number, pixels: Uint8Array): void {
     void x;
@@ -623,6 +625,101 @@ describe("GpuGraphRenderer (fake WebGL2)", () => {
     const renderer = new GpuGraphRenderer(makeCanvasWith(fake));
     expect(renderer.available).toBe(false);
     expect(renderer.capability.reason).toBe("program-link");
+    renderer.destroy();
+  });
+});
+
+// ------------------------------------------------------- edge culling draws
+
+describe("GpuGraphRenderer edge culling (fake WebGL2)", () => {
+  /** 0 - 1 (normal), 1 - 2 (broken), 2 drives the second normal block. */
+  const cullGraph: GpuGraph = {
+    nodes: [
+      { id: "a", label: "A", resolved: true, degree: 2 },
+      { id: "b", label: "B", resolved: true, degree: 3 },
+      { id: "c", label: "C", resolved: true, degree: 2 },
+      { id: "d", label: "D", resolved: true, degree: 1 },
+    ],
+    edges: [
+      { source: 0, target: 1, broken: false },
+      { source: 2, target: 3, broken: false },
+      { source: 1, target: 2, broken: true },
+    ],
+  };
+
+  function setup() {
+    const fake = new FakeGL();
+    const renderer = new GpuGraphRenderer(makeCanvasWith(fake));
+    // A real block layout so the uploaded index buffers use block order.
+    const layout = buildBlockLayout(
+      new Float32Array([0, 10, 2000, 2010]),
+      new Float32Array(4),
+      cullGraph,
+      1,
+    );
+    renderer.setBlockLayout(layout);
+    renderer.setGraph(cullGraph);
+    renderer.setLayout(makeLayout(4));
+    renderer.resize(300, 200, 1);
+    return { fake, renderer, layout };
+  }
+
+  it("submits one contiguous LINES range per visible edge block", () => {
+    const { fake, renderer } = setup();
+    renderer.setVisibleEdgeBlocks({
+      normal: [
+        { base: 0, count: 1, minX: 0, minY: 0, maxX: 10, maxY: 0 },
+        { base: 1, count: 1, minX: 1990, minY: -5, maxX: 2020, maxY: 5 },
+      ],
+      broken: [{ base: 0, count: 1, minX: 0, minY: 0, maxX: 2010, maxY: 0 }],
+    });
+    const stats = renderer.render();
+
+    expect(fake.elementDraws).toEqual([
+      { count: 2, offset: 0 },
+      { count: 2, offset: 8 },
+      { count: 2, offset: 0 },
+    ]);
+    expect(stats.edgesDrawn).toBe(3);
+    // 3 edge ranges + 1 full-graph node pass
+    expect(stats.drawCalls).toBe(4);
+    renderer.destroy();
+  });
+
+  it("skips the offscreen block instead of drawing it", () => {
+    const { fake, renderer } = setup();
+    renderer.setVisibleEdgeBlocks({
+      normal: [{ base: 0, count: 1, minX: 0, minY: 0, maxX: 10, maxY: 0 }],
+      broken: [],
+    });
+    const stats = renderer.render();
+
+    expect(fake.elementDraws).toEqual([{ count: 2, offset: 0 }]);
+    expect(stats.edgesDrawn).toBe(1);
+    expect(stats.edges).toBe(3);
+    renderer.destroy();
+  });
+
+  it("draws the whole buffers when no culling data is attached", () => {
+    const { fake, renderer } = setup();
+    const stats = renderer.render();
+    expect(fake.elementDraws).toEqual([
+      { count: 4, offset: 0 },
+      { count: 2, offset: 0 },
+    ]);
+    expect(stats.edgesDrawn).toBe(3);
+    renderer.destroy();
+  });
+
+  it("all-blocks-visible covers every edge exactly once, in order", () => {
+    const { fake, renderer, layout } = setup();
+    renderer.setVisibleEdgeBlocks(layout.edgeBlocks);
+    renderer.render();
+
+    const total = fake.elementDraws.reduce((sum, d) => sum + d.count, 0);
+    expect(total).toBe(cullGraph.edges.length * 2);
+    const offsets = fake.elementDraws.map((d) => d.offset);
+    expect(offsets).toEqual([0, 8, 0]);
     renderer.destroy();
   });
 });

@@ -59,7 +59,10 @@ import {
   buildBlockLayout,
   maxNodeRadius,
   refreshBlockBounds,
+  refreshEdgeBounds,
   visibleBlocks,
+  visibleEdgeBlocks,
+  visibleEdgeCount,
   visibleNodeCount,
   type BlockLayout,
 } from "./culling";
@@ -217,6 +220,8 @@ interface HudInfo {
   onePercentLowMs: number;
   visible: number;
   total: number;
+  visibleEdges: number;
+  totalEdges: number;
 }
 
 const EMPTY_HUD: HudInfo = {
@@ -233,6 +238,8 @@ const EMPTY_HUD: HudInfo = {
   onePercentLowMs: 0,
   visible: 0,
   total: 0,
+  visibleEdges: 0,
+  totalEdges: 0,
 };
 
 type Status = "checking" | "ready" | "fallback";
@@ -420,6 +427,7 @@ export function GpuGraphView() {
       y = sy;
     }
     refreshBlockBounds(layout, x, y);
+    refreshEdgeBounds(layout, x, y);
   }, []);
 
   /* ---------- async layout + pick index follow the displayed graph ---------- */
@@ -882,7 +890,14 @@ export function GpuGraphView() {
         const visible = blockLayout
           ? visibleBlocks(blockLayout, cameraRef.current, sizeRef.current, pad)
           : null;
+        const visibleEdgeSet = blockLayout
+          ? {
+              normal: visibleEdgeBlocks(blockLayout.edgeBlocks.normal, cameraRef.current, sizeRef.current),
+              broken: visibleEdgeBlocks(blockLayout.edgeBlocks.broken, cameraRef.current, sizeRef.current),
+            }
+          : null;
         renderer.setVisibleBlocks?.(visible);
+        renderer.setVisibleEdgeBlocks?.(visibleEdgeSet);
         renderer.setCamera(cameraRef.current);
         renderer.setSelection(selectionRef.current);
         renderer.render();
@@ -915,6 +930,9 @@ export function GpuGraphView() {
             droppedTicks: 0,
           };
           const visibleCount = visible ? visibleNodeCount(visible) : graphData.nodes.length;
+          const visibleEdgeCountNow = visibleEdgeSet
+            ? visibleEdgeCount(visibleEdgeSet.normal) + visibleEdgeCount(visibleEdgeSet.broken)
+            : graphData.edges.length;
           setHud({
             workers: stats.workers,
             cores: stats.cores,
@@ -929,6 +947,8 @@ export function GpuGraphView() {
             onePercentLowMs: summary.onePercentLowMs,
             visible: visibleCount,
             total: graphData.nodes.length,
+            visibleEdges: visibleEdgeCountNow,
+            totalEdges: graphData.edges.length,
           });
         }
       }
@@ -1229,6 +1249,9 @@ export function GpuGraphView() {
                 med {hud.medianMs.toFixed(1)} / p95 {hud.p95Ms.toFixed(1)} / p99{" "}
                 {hud.p99Ms.toFixed(1)} / 1% {hud.onePercentLowMs.toFixed(1)} ms · visible{" "}
                 {hud.visible}/{hud.total}
+              </span>
+              <span data-testid="gpu-hud-visible-edges">
+                edges visible {hud.visibleEdges}/{hud.totalEdges}
               </span>
               {boxed.length > 0 && (
                 <span>{t("app.gpuBoxCount", { n: String(boxed.length) })}</span>
