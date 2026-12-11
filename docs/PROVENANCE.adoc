@@ -28,7 +28,7 @@
 |两者 tree 均为 `09a6f647b1fad36d17942bed7fa74602ca405ba1`
 
 |基线版本
-|`0.269.0`（见 `package.json`）
+|`0.269.0`（上游 geode 基线号；本项目自有版本见 `package.json`）
 
 |本仓库标记
 |`base-geode-7a8ce22`（指向 `6e80e93`）
