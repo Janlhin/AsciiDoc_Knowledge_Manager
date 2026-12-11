@@ -19,6 +19,7 @@ mod binary_export;
 mod features;
 mod git_backup;
 mod security;
+mod startup;
 use security::{resolve_under, strip_verbatim, validate_url, UrlPolicy};
 use tauri::{Emitter, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
@@ -1755,7 +1756,14 @@ fn main() {
         .manage(VaultState::default())
         .manage(LlmCancels::default())
         .manage(features::index::IndexState::default())
+        .manage(startup::WindowReadyState::default())
+        .setup(|app| {
+            let state = app.state::<startup::WindowReadyState>().inner().clone();
+            startup::spawn_fallback(app.handle().clone(), state);
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
+            startup::window_ready,
             vault_boot,
             vault_open_dialog,
             vault_open_recent,
