@@ -15,6 +15,7 @@
 |来源与变更声明 |上游 Geode 来源、改动清单与许可义务 |link:PROVENANCE.adoc[PROVENANCE.adoc]
 |项目立项书 v2 |产品定位、P0 目标与能力分层 |link:project-charter-v2.adoc[project-charter-v2.adoc]
 |备份指南 |分盘 / 网络盘 ZIP 备份的使用与边界 |link:backup-guide.adoc[backup-guide.adoc]
+|远程仓库备份 |GitHub / GitLab / Hugging Face 三端私有仓库备份：建库、令牌、失败排查与不加密风险 |link:remote-repo-backup.adoc[remote-repo-backup.adoc]
 |变更记录 |版本变更日志（AsciiDoc 格式） |link:../CHANGELOG.adoc[../CHANGELOG.adoc]
 |决策日志 |追加式决策记录 |link:../DECISIONS.adoc[../DECISIONS.adoc]
 |第三方来源登记 |依赖与素材来源台账 |link:../MANIFEST.adoc[../MANIFEST.adoc]
