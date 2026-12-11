@@ -1,3 +1,4 @@
+import type { ChecklistMarker } from "@core/adocChecklist";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Compartment } from "@codemirror/state";
@@ -374,6 +375,8 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
   /** ADKM L3: AsciiDoc reading view is rendered asynchronously (the converter
    *  is lazy-loaded); Markdown stays on the synchronous renderPreview path. */
   const [adocResult, setAdocResult] = useState<{
+    checklistMarkers?: ChecklistMarker[];
+    sourceSnapshot?: string;
     html: string;
     error?: string;
     warnings: IncludeWarning[];
@@ -981,8 +984,8 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
       files: app.vault.getFiles().map((f) => f.path),
       restrict: restrictAdocPassthrough.get(),
     })
-      .then(({ html, warnings }) => {
-        if (!cancelled) setAdocResult({ html, warnings });
+      .then(({ html, warnings, checklistMarkers }) => {
+        if (!cancelled) setAdocResult({ html, warnings, checklistMarkers, sourceSnapshot: source });
       })
       .catch((err: unknown) => {
         if (!cancelled) {
@@ -1044,7 +1047,7 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
     // matching <li>s and prepends real checkboxes. Markdown checkboxes are
     // already inputs from the markdown-it rule and are left untouched.
     if (isAsciiDocPath(handle.path)) {
-      hydrateAdocChecklists(el, parseAdocChecklist(handle.getText()));
+      hydrateAdocChecklists(el, parseAdocChecklist(handle.getText()), adocResult?.checklistMarkers ?? []);
       // A6: localize local <img src> values to real attachments through the
       // shared blob-URL cache; unresolved / unreadable images degrade to a
       // faded placeholder rather than a broken webview request.
@@ -1229,10 +1232,11 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
       if (checkbox) {
         e.preventDefault();
         const line = Number(checkbox.dataset.line);
+        if (isAsciiDocPath(handle.path) && (adocResult?.sourceSnapshot !== handle.getText() || checkbox.dataset.sourceText !== handle.getText().split("\n")[line])) return;
         // A7: `.adoc` checkboxes rewrite through the adoc line toggle; the
         // Markdown path keeps its existing toggleTaskOnLine behaviour.
         const next = isAsciiDocPath(handle.path)
-          ? toggleAdocChecklistLine(handle.getText(), line)
+          ? toggleAdocChecklistLine(handle.getText(), line, checkbox.dataset.sourceText)
           : toggleTaskOnLine(handle.getText(), line);
         if (next !== null) {
           const path = handle.path;
