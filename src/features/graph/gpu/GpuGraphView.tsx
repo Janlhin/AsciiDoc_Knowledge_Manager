@@ -35,7 +35,7 @@ import { useApp } from "@app/AppContext";
 import { useI18n, type I18nKey } from "@core/i18n";
 import { useStore } from "@core/store";
 import { excludedRaw } from "@core/excludedFiles";
-import { loadPrefs, savePrefs, type GraphPrefs } from "../graphPrefs";
+import { GRAPH_RANGES, loadPrefs, savePrefs, type GraphPrefs } from "../graphPrefs";
 import { GraphView } from "../GraphView";
 import { buildGpuGraph, countsOf, isNoteNodeId } from "./model";
 import { createAsyncLayout, type AsyncLayoutHandle } from "./layout-client";
@@ -354,16 +354,30 @@ export function GpuGraphView() {
 
   /* ---------- rebuild the real-data graph on index / prefs / anchor change ---------- */
 
+  /**
+   * Signature of everything `buildGpuGraph` actually reads. Display-only knobs
+   * (node size, label threshold) are excluded so dragging a slider repaints the
+   * existing layout instead of tearing it down and re-running the simulation.
+   */
+  const graphSignature = useMemo(() => {
+    const { display, ...rest } = prefs;
+    return JSON.stringify({
+      ...rest,
+      display: { ...display, nodeSize: 0, labelThreshold: 0 },
+    });
+  }, [prefs]);
+
   useEffect(() => {
+    const current = prefsRef.current;
     const built = buildGpuGraph({
       graph: app.metadata.getGraph(),
       tagMap: app.metadata.getTagMap(),
       attachmentMap: app.metadata.getAttachmentMap(),
-      prefs,
-      anchorId: prefs.mode === "local" ? lastActiveFile : null,
+      prefs: current,
+      anchorId: current.mode === "local" ? lastActiveFile : null,
     });
     setGraph(built);
-  }, [app, revision, lastActiveFile, prefs]);
+  }, [app, revision, lastActiveFile, graphSignature]);
 
   /* ---------- client-side search filter on top of the built graph ---------- */
 
@@ -898,6 +912,9 @@ export function GpuGraphView() {
           : null;
         renderer.setVisibleBlocks?.(visible);
         renderer.setVisibleEdgeBlocks?.(visibleEdgeSet);
+        // Display size is a meta-buffer refill, so it can change mid-layout
+        // without restarting the simulation.
+        renderer.setNodeScale?.(prefsRef.current.display.nodeSize);
         renderer.setCamera(cameraRef.current);
         renderer.setSelection(selectionRef.current);
         renderer.render();
@@ -1220,6 +1237,26 @@ export function GpuGraphView() {
                 }
               />
               <span>{t("graph.showAttachments")}</span>
+            </label>
+            <label className="gpu-slider">
+              <span className="gpu-slider-label">{t("graph.nodeSize")}</span>
+              <input
+                type="range"
+                data-testid="gpu-node-size"
+                min={GRAPH_RANGES.nodeSize.min}
+                max={GRAPH_RANGES.nodeSize.max}
+                step={GRAPH_RANGES.nodeSize.step}
+                value={prefs.display.nodeSize}
+                onChange={(e) =>
+                  setPrefs((p) => ({
+                    ...p,
+                    display: { ...p.display, nodeSize: Number(e.target.value) },
+                  }))
+                }
+              />
+              <span className="gpu-slider-value" data-testid="gpu-node-size-value">
+                {prefs.display.nodeSize.toFixed(1)}
+              </span>
             </label>
             <button
               type="button"

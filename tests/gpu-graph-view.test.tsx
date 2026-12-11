@@ -20,6 +20,8 @@ function makeStore<T>(value: T) {
 }
 
 const rendererSpy = { ctor: vi.fn(), destroy: vi.fn() };
+const nodeScaleSpy: number[] = [];
+const layoutSpy = { create: vi.fn() };
 const handleSpy = { destroy: vi.fn(), start: vi.fn(), stop: vi.fn(), pin: vi.fn(), unpin: vi.fn() };
 const cameraSpy = { fitBounds: vi.fn() };
 
@@ -106,6 +108,8 @@ beforeEach(async () => {
   vi.resetModules();
   rendererSpy.ctor.mockClear();
   rendererSpy.destroy.mockClear();
+  nodeScaleSpy.length = 0;
+  layoutSpy.create.mockClear();
   rendererAvailable = false;
   rendererInstances = [];
   lastRendererCallbacks = {};
@@ -117,8 +121,7 @@ beforeEach(async () => {
   cameraSpy.fitBounds.mockClear();
   cameraSpy.fitBounds.mockImplementation(() => ({ x: 0, y: 0, k: 1 }));
   handleSettled = true;
-  pendingRaf = new Set<number>();
-  rafCallbacks = new Map<number, FrameRequestCallback>();
+  pendingRaf = new Set<number>();  rafCallbacks = new Map<number, FrameRequestCallback>();
 
   globalThis.requestAnimationFrame = (cb: FrameRequestCallback) => {
     const id = ++rafCounter;
@@ -137,7 +140,10 @@ beforeEach(async () => {
     GraphView: () => createElement("div", { "data-testid": "fallback-graph-view" }),
   }));
   vi.doMock("@features/graph/gpu/layout-client", () => ({
-    createAsyncLayout: () => stubHandle(),
+    createAsyncLayout: () => {
+      layoutSpy.create();
+      return stubHandle();
+    },
   }));
   vi.doMock("@features/graph/gpu/picking", () => ({
     createPickIndex: () => ({ count: 0, pickAt: () => -1, boxSelect: () => [], radiusOf: () => 4 }),
@@ -171,6 +177,9 @@ beforeEach(async () => {
       setCamera() {}
       setSelection() {}
       setPalette() {}
+      setNodeScale(scale: number) {
+        nodeScaleSpy.push(scale);
+      }
       resize(w: number, h: number, dpr: number) {
         this.rec.resize.push({ w, h, dpr });
       }
@@ -330,5 +339,74 @@ describe("gpu-graph view degradation", () => {
 
   it("does not attach the bench hook when gpu-bench=1 is absent", () => {
     expect(window.__adkmGpuBench).toBeUndefined();
+  });
+});
+
+describe("gpu-graph node size slider", () => {
+  /** Drive a range input the way React's synthetic change handler expects. */
+  async function setRange(input: HTMLInputElement, value: string) {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    await act(async () => {
+      setter?.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+
+  it("renders the slider with the shared range and the current value", async () => {
+    localStorage.clear();
+    await remountWithRenderer();
+    const input = host.querySelector<HTMLInputElement>('[data-testid="gpu-node-size"]');
+    expect(input).not.toBeNull();
+    expect(input!.min).toBe("0.5");
+    expect(input!.max).toBe("3");
+    expect(input!.step).toBe("0.1");
+    expect(input!.value).toBe("1");
+    expect(host.querySelector('[data-testid="gpu-node-size-value"]')?.textContent).toBe("1.0");
+  });
+
+  it("persists through the existing prefs channel and pushes the scale to the renderer", async () => {
+    localStorage.clear();
+    await remountWithRenderer();
+    await flushRaf();
+
+    const input = host.querySelector<HTMLInputElement>('[data-testid="gpu-node-size"]')!;
+    await setRange(input, "2");
+    await flushRaf();
+
+    const { loadPrefs } = await import("../src/features/graph/graphPrefs.ts");
+    expect(loadPrefs().display.nodeSize).toBe(2);
+    expect(host.querySelector('[data-testid="gpu-node-size-value"]')?.textContent).toBe("2.0");
+    expect(nodeScaleSpy).toContain(2);
+  });
+
+  it("does not tear the layout down when only the display size changes", async () => {
+    localStorage.clear();
+    await remountWithRenderer();
+    await flushRaf();
+    const layoutsBefore = layoutSpy.create.mock.calls.length;
+
+    const input = host.querySelector<HTMLInputElement>('[data-testid="gpu-node-size"]')!;
+    await setRange(input, "1.6");
+    await flushRaf();
+
+    expect(layoutSpy.create.mock.calls.length).toBe(layoutsBefore);
+  });
+
+  it("keeps the value across a remount, the way a persisted pref does", async () => {
+    localStorage.clear();
+    await remountWithRenderer();
+    const input = host.querySelector<HTMLInputElement>('[data-testid="gpu-node-size"]')!;
+    await setRange(input, "2.4");
+
+    await act(async () => {
+      root.unmount();
+    });
+    root = createRootFn(host);
+    await act(async () => {
+      root.render(createElement(GpuGraphViewComponent));
+    });
+
+    const again = host.querySelector<HTMLInputElement>('[data-testid="gpu-node-size"]');
+    expect(again?.value).toBe("2.4");
   });
 });

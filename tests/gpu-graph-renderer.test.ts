@@ -169,6 +169,8 @@ class FakeGL {
   readonly drawCalls: string[] = [];
   /** every `drawElements` with its element count and byte offset */
   readonly elementDraws: Array<{ count: number; offset: number }> = [];
+  /** every `bufferData` payload, in call order (used to read back the meta buffer) */
+  readonly uploads: unknown[] = [];
   readonly buffersCreated: string[] = [];
   linkOk = true;
   compileOk = true;
@@ -258,8 +260,8 @@ class FakeGL {
   }
   bufferData(target: number, data: unknown, usage: number): void {
     void target;
-    void data;
     void usage;
+    this.uploads.push(data);
   }
   bufferSubData(target: number, offset: number, src: Float32Array, srcOffset: number, length: number): void {
     void target;
@@ -720,6 +722,97 @@ describe("GpuGraphRenderer edge culling (fake WebGL2)", () => {
     expect(total).toBe(cullGraph.edges.length * 2);
     const offsets = fake.elementDraws.map((d) => d.offset);
     expect(offsets).toEqual([0, 8, 0]);
+    renderer.destroy();
+  });
+});
+
+// ------------------------------------------------------------ node size knob
+
+describe("GpuGraphRenderer node size (fake WebGL2)", () => {
+  const sizeGraph: GpuGraph = {
+    nodes: [
+      { id: "a", label: "A", resolved: true, degree: 0 },
+      { id: "b", label: "B", resolved: true, degree: 4 },
+      { id: "c", label: "C", resolved: true, degree: 9 },
+      { id: "d", label: "D", resolved: true, degree: 1 },
+    ],
+    edges: [
+      { source: 0, target: 1, broken: false },
+      { source: 2, target: 3, broken: false },
+    ],
+  };
+
+  /** Last meta payload uploaded (6 floats per instance: radius, rgba, pick id). */
+  function metaOf(fake: FakeGL): Float32Array {
+    const uploads = fake.uploads.filter(
+      (u): u is Float32Array => u instanceof Float32Array && u.length === sizeGraph.nodes.length * 6,
+    );
+    expect(uploads.length).toBeGreaterThan(0);
+    return uploads[uploads.length - 1];
+  }
+
+  function setup() {
+    const fake = new FakeGL();
+    const renderer = new GpuGraphRenderer(makeCanvasWith(fake));
+    // A block layout whose permutation is deliberately not the identity, so the
+    // packed slot order and the graph order disagree.
+    const layout = buildBlockLayout(
+      new Float32Array([0, 2, 400, 402]),
+      new Float32Array([0, 2, 400, 402]),
+      sizeGraph,
+      1,
+    );
+    expect(Array.from(layout.invPerm)).not.toEqual([0, 1, 2, 3]);
+    renderer.setBlockLayout(layout);
+    renderer.setGraph(sizeGraph);
+    renderer.resize(300, 200, 1);
+    return { fake, renderer, layout };
+  }
+
+  it("stores the radius of the node actually drawn in each packed slot", () => {
+    const { fake, layout } = setup();
+    const meta = metaOf(fake);
+    for (let slot = 0; slot < sizeGraph.nodes.length; slot++) {
+      const node = sizeGraph.nodes[layout.invPerm[slot]];
+      expect(meta[slot * 6]).toBeCloseTo(nodeRadius(node.degree, 1), 10);
+    }
+  });
+
+  it("scales every radius by the requested factor, leaving colours and ids alone", () => {
+    const { fake, renderer } = setup();
+    // The renderer refills the same array in place, so keep a copy.
+    const before = new Float32Array(metaOf(fake));
+    renderer.setNodeScale(2.5);
+    const after = metaOf(fake);
+
+    for (let slot = 0; slot < sizeGraph.nodes.length; slot++) {
+      expect(after[slot * 6]).toBeCloseTo(before[slot * 6] * 2.5, 6);
+      for (let k = 1; k < 6; k++) {
+        expect(after[slot * 6 + k]).toBe(before[slot * 6 + k]);
+      }
+    }
+  });
+
+  it("ignores a repeated scale and refuses non-positive input", () => {
+    const { fake, renderer } = setup();
+    const uploadsBefore = fake.uploads.length;
+    renderer.setNodeScale(1); // already the default → no refill
+    expect(fake.uploads.length).toBe(uploadsBefore);
+
+    renderer.setNodeScale(0);
+    expect(renderer.nodeSizeScale).toBe(1);
+    renderer.setNodeScale(Number.NaN);
+    expect(renderer.nodeSizeScale).toBe(1);
+    renderer.setNodeScale(0.5);
+    expect(renderer.nodeSizeScale).toBe(0.5);
+    renderer.destroy();
+  });
+
+  it("maps a picked slot id back to the graph index through the permutation", () => {
+    const { fake, renderer, layout } = setup();
+    // Slot 2 is the third instance the block draws; its node is invPerm[2].
+    fake.nextRead = new Uint8Array([3, 0, 0, 255]);
+    expect(renderer.pick(10, 10)).toBe(layout.invPerm[2]);
     renderer.destroy();
   });
 });

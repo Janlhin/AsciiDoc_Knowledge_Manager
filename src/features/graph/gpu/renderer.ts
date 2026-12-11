@@ -152,6 +152,8 @@ export class GpuGraphRenderer {
   private supportsBaseInstance: boolean = false;
   private motionT = 1;
   private introAlpha = 1;
+  /** Node radius multiplier from the display prefs; 1 = the base formula. */
+  private nodeScale = 1;
   private camera: CameraState = { x: 0, y: 0, k: 1 };
   private selection: RenderSelection = { ...EMPTY_SELECTION, boxed: [] };
   private palette: GraphPalette = { ...FALLBACK_PALETTE };
@@ -342,6 +344,23 @@ export class GpuGraphRenderer {
   setPalette(p: GraphPalette): void {
     this.palette = { ...p };
     this.refillMetaColors();
+  }
+
+  /**
+   * Node radius multiplier (the display size slider). The radius lives in the
+   * meta buffer, so this is a meta refill — no graph rebuild, no layout restart,
+   * no index-buffer re-upload.
+   */
+  setNodeScale(scale: number): void {
+    const next = Number.isFinite(scale) && scale > 0 ? scale : 1;
+    if (next === this.nodeScale) return;
+    this.nodeScale = next;
+    this.refillMetaColors();
+  }
+
+  /** Current radius multiplier (read back by the tests / HUD). */
+  get nodeSizeScale(): number {
+    return this.nodeScale;
   }
 
   resize(w: number, h: number, dpr: number): void {
@@ -815,12 +834,15 @@ export class GpuGraphRenderer {
     const gl = this.gl;
     const pack = this.pack;
     if (!pack) return;
+    // Meta slots are addressed in packed instance order, the same order the
+    // block draws submit, so a slot has to describe `invPerm[slot]`, not `slot`.
+    const invPerm = this.blockLayout?.invPerm;
     for (let i = 0; i < pack.nodeCount; i++) {
-      const node = this.nodes[i];
+      const node = this.nodes[invPerm ? (invPerm[i] ?? i) : i];
       if (!node) continue;
-      const [r, g, b, a] = resolveNodeColor(node, i, this.palette, this.selection);
+      const [r, g, b, a] = resolveNodeColor(node, invPerm ? (invPerm[i] ?? i) : i, this.palette, this.selection);
       const offset = i * META_STRIDE;
-      pack.meta[offset] = nodeRadius(node.degree, 1);
+      pack.meta[offset] = nodeRadius(node.degree, this.nodeScale);
       pack.meta[offset + 1] = r;
       pack.meta[offset + 2] = g;
       pack.meta[offset + 3] = b;
