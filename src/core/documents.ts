@@ -183,9 +183,9 @@ export class DocumentHandle {
   }
 
   /** A3: read the current on-disk stat for the baseline, if the adapter can. */
-  private async statBaseline(path: string): Promise<BaseVersion | null> {
+  private async statBaseline(path: string, content: string): Promise<BaseVersion | null> {
     const stat = await this.vault.stat(path);
-    return stat ? { mtimeMs: stat.mtimeMs, size: stat.size } : null;
+    return stat ? { mtimeMs: stat.mtimeMs, size: stat.size, content } : { content };
   }
 
   /** Build a per-view EditorState seeded with the shared doc + sync glue. */
@@ -325,8 +325,8 @@ export class DocumentHandle {
         this.conflict = null;
         // seed the next baseline from the post-write stat the backend returned
         this.baseline = outcome.current
-          ? { mtimeMs: outcome.current.mtimeMs, size: outcome.current.size }
-          : null;
+          ? { mtimeMs: outcome.current.mtimeMs, size: outcome.current.size, content: written }
+          : { content: written };
       } catch (err) {
         console.error(`[documents] failed to save ${path}`, err);
         // write failed and the user hasn't typed since (no newer pending
@@ -369,26 +369,39 @@ export class DocumentHandle {
    * Returns the affected vault path (original, or the copy), or null when there
    * was no conflict to resolve.
    */
-  async resolveConflict(
+  private resolutionTail: Promise<void> = Promise.resolve();
+
+  async resolveConflict(action: ConflictAction): Promise<string | null> {
+    const result = this.resolutionTail.then(() => this.resolveConflictNow(action));
+    this.resolutionTail = result.then(() => undefined, () => undefined);
+    return result;
+  }
+
+  private async resolveConflictNow(
     action: ConflictAction,
   ): Promise<string | null> {
     if (this.conflict === null) return null;
     const path = this.currentPath;
 
     if (action === "keep-mine") {
-      await this.vault.modify(path, this.text);
+      const written = this.text;
+      await this.vault.modify(path, written);
       this.conflict = null;
-      this.baseline = await this.statBaseline(path);
-      this.dirtyFlag = false;
+      this.baseline = await this.statBaseline(path, written);
+      this.dirtyFlag = this.text !== written;
+      if (this.dirtyFlag) this.scheduleSave();
       return path;
     }
 
     if (action === "accept-disk") {
+      const before = this.text;
       const disk = await this.vault.readFresh(path);
+      if (this.text !== before) throw new Error("Document changed while loading disk version; retry resolution");
       this.applyReplace(disk);
       this.conflict = null;
-      this.baseline = await this.statBaseline(path);
-      this.dirtyFlag = false;
+      this.baseline = await this.statBaseline(path, disk);
+      this.dirtyFlag = this.text !== disk;
+      if (this.dirtyFlag) this.scheduleSave();
       return path;
     }
 
@@ -420,7 +433,7 @@ export class DocumentHandle {
       // window where the rewrite engine saw documents.get() === null, read a
       // stale cache snapshot and raced the close-flush last-writer-wins.
       void this.flush().finally(() => {
-        if (this.refs <= 0) this.manager.drop(this.currentPath, this);
+        if (this.refs <= 0 && !this.dirtyFlag && this.conflict === null) this.manager.drop(this.currentPath, this);
       });
     });
   }
@@ -607,6 +620,7 @@ export class DocumentManager {
       // synchronous retain — cancels any drop scheduled by a release() that
       // happened earlier in the same task (rename retarget, StrictMode)
       existing.retain();
+      if (existing.isConflicted()) this.events.emit("document:conflict", { path });
       return existing;
     }
     let load = this.pending.get(path);
@@ -630,7 +644,7 @@ export class DocumentManager {
           // A3: seed the on-disk baseline so the first checked save can detect
           // an external change made after this open.
           const stat = await this.vault.stat(path);
-          handle.setBaseline(stat ? { mtimeMs: stat.mtimeMs, size: stat.size } : null);
+          handle.setBaseline(stat ? { mtimeMs: stat.mtimeMs, size: stat.size, content: text } : { content: text });
           return handle;
         })
         .finally(() => {
