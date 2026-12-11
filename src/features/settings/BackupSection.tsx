@@ -1,0 +1,737 @@
+/**
+ * T-064 — Settings → Backup.
+ *
+ * Two independent channels live here:
+ *   1. the existing off-disk ZIP backup (unchanged semantics — this section only
+ *      surfaces the same `runBackup` + `backupSettings` the commands use), and
+ *   2. the new remote-repository backup: one card per remote (GitHub / GitLab /
+ *      Hugging Face dataset), any subset enabled, git push of a snapshot.
+ *
+ * All copy goes through the i18n dictionaries; all failures are reported per
+ * remote, with a reason code the dictionary turns into a readable sentence.
+ */
+import { useEffect, useMemo, useState } from "react";
+import { useApp } from "@app/AppContext";
+import { Icon } from "@app/icons";
+import {
+  backupSettings,
+  checkBackupDir,
+  pickBackupDir,
+  runBackup,
+  saveBackupSettings,
+  tauriBackupIO,
+} from "@core/backup";
+import { confirmAction } from "@core/confirm";
+import {
+  checkRemote,
+  gitBackupSettings,
+  parseRemoteUrl,
+  remoteSecretName,
+  REMOTE_KINDS,
+  runAllEnabled,
+  runRemoteBackup,
+  saveGitBackupSettings,
+  updateRemote,
+  type BackupStage,
+  type GitProbe,
+  type RemoteCheckResult,
+  type RemoteKind,
+  type RemoteRunResult,
+  type RemoteSettings,
+} from "@core/gitBackup";
+import { tauriGitRunner, tauriRepoApi } from "@core/gitBackupTauri";
+import { useI18n, type I18nKey } from "@core/i18n";
+import { secretDelete, secretGet, secretSet } from "@core/llm/secrets";
+import { clearBackupRunAll, peekBackupRunAll } from "@core/settingsNav";
+import { useStore } from "@core/store";
+import { isTauri } from "@core/vault";
+import "./backup.scss";
+
+type Tone = "ok" | "warn" | "err";
+
+interface Note {
+  tone: Tone;
+  text: string;
+}
+
+interface CardRuntime {
+  busy: boolean;
+  stage: BackupStage | null;
+  result: RemoteRunResult | null;
+  note: Note | null;
+  tokenInput: string;
+}
+
+const EMPTY_RUNTIME: CardRuntime = {
+  busy: false,
+  stage: null,
+  result: null,
+  note: null,
+  tokenInput: "",
+};
+
+function when(at: number | null): string {
+  return at === null ? "" : new Date(at).toLocaleString();
+}
+
+function key(suffix: string): I18nKey {
+  return `backup.remote.${suffix}` as I18nKey;
+}
+
+/** Reason code → {tone, text}. Unknown codes fall back to the raw code. */
+function describeResult(
+  t: ReturnType<typeof useI18n>,
+  result: RemoteRunResult,
+): Note {
+  if (result.ok) {
+    const text =
+      result.status === "pushed"
+        ? t(key("status.pushed"), { n: result.files, commit: (result.commit ?? "").slice(0, 7) })
+        : result.status === "up-to-date"
+          ? t(key("status.up-to-date"))
+          : result.status === "no-changes"
+            ? t(key("status.no-changes"))
+            : t(key("status.empty-vault"));
+    return { tone: "ok", text };
+  }
+  const reason = result.reason ?? "git-failed";
+  const text = t(key(`reason.${reason}`));
+  return {
+    tone: reason === "large-files" || reason === "remote-ahead" ? "warn" : "err",
+    text: result.message !== null && result.message !== "" ? `${text} — ${result.message}` : text,
+  };
+}
+
+function describeCheck(t: ReturnType<typeof useI18n>, res: RemoteCheckResult): Note {
+  if (res.ok) {
+    return { tone: "ok", text: t(key("check.ok"), { repo: res.repo.path }) };
+  }
+  const detail = res.detail !== null && res.detail !== "" ? ` (${res.detail})` : "";
+  return { tone: res.reason === "public" || res.reason === "internal" ? "warn" : "err", text: `${t(key(`reason.${res.reason}`))}${detail}` };
+}
+
+export function BackupSection() {
+  const t = useI18n();
+  const app = useApp();
+  const settings = useStore(gitBackupSettings);
+
+  const vaultPath = app.vault.getVaultPath();
+  const desktop = isTauri() && vaultPath !== null;
+
+  const [gitProbe, setGitProbe] = useState<GitProbe | null>(null);
+  const [gitPathInput, setGitPathInput] = useState(settings.gitPath);
+  const [probing, setProbing] = useState(false);
+  const [runAllBusy, setRunAllBusy] = useState(false);
+  const [runtime, setRuntime] = useState<Record<RemoteKind, CardRuntime>>({
+    github: { ...EMPTY_RUNTIME },
+    gitlab: { ...EMPTY_RUNTIME },
+    huggingface: { ...EMPTY_RUNTIME },
+  });
+
+  const api = useMemo(() => tauriRepoApi(), []);
+  const runner = useMemo(
+    () => (desktop ? tauriGitRunner(settings.gitPath) : null),
+    [desktop, settings.gitPath],
+  );
+
+  const patchRuntime = (kind: RemoteKind, patch: Partial<CardRuntime>) =>
+    setRuntime((prev) => ({ ...prev, [kind]: { ...prev[kind], ...patch } }));
+
+  const probeGit = async (path: string) => {
+    if (!desktop || runner === null) return;
+    setProbing(true);
+    try {
+      setGitProbe(await runner.probe(path));
+    } catch (err) {
+      setGitProbe({
+        found: false,
+        path: "",
+        version: null,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setProbing(false);
+    }
+  };
+
+  // Probe once on open (the requirement's "detect on startup": the settings
+  // section is where an unusable git has to become actionable).
+  useEffect(() => {
+    if (!desktop) return;
+    void probeGit(settings.gitPath);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [desktop]);
+
+  // `backup:remote-all` opens this section and asks for one "back up all" run.
+  // peek/clear are separate so a StrictMode double mount cannot run it twice.
+  useEffect(() => {
+    if (!desktop) return;
+    if (!peekBackupRunAll()) return;
+    clearBackupRunAll();
+    void runAll();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [desktop]);
+
+  const applyGitPath = async (value: string) => {
+    saveGitBackupSettings({ ...gitBackupSettings.get(), gitPath: value.trim() });
+    await probeGit(value.trim());
+  };
+
+  /** The credential read can be declined (native unlock prompt) — that is not
+   *  the same thing as "no token stored", so the two are reported apart. */
+  const readToken = async (kind: RemoteKind): Promise<{ token: string | null; error: string | null }> => {
+    try {
+      return { token: await secretGet(remoteSecretName(kind)), error: null };
+    } catch (err) {
+      return { token: null, error: err instanceof Error ? err.message : String(err) };
+    }
+  };
+
+  const persistResult = (kind: RemoteKind, result: RemoteRunResult) => {
+    updateRemote(kind, {
+      lastAt: result.at,
+      lastStatus: result.status,
+      lastReason: result.reason,
+      lastMessage: result.message,
+      lastCommit: result.commit,
+      hasToken: result.reason !== "token-missing",
+    });
+  };
+
+  const runOne = async (
+    kind: RemoteKind,
+    opts: { allowLargeFiles?: boolean } = {},
+  ): Promise<RemoteRunResult> => {
+    const cfg = gitBackupSettings.get();
+    if (runner === null || vaultPath === null) {
+      const blocked: RemoteRunResult = {
+        kind,
+        ok: false,
+        status: "failed",
+        commit: null,
+        files: 0,
+        reason: "git-missing",
+        message: null,
+        largeFiles: [],
+        at: Date.now(),
+      };
+      patchRuntime(kind, { busy: false, stage: null, result: blocked });
+      return blocked;
+    }
+    const remote = cfg.remotes[kind];
+    const { token, error } = await readToken(kind);
+    if (token === null) {
+      const missing: RemoteRunResult = {
+        kind,
+        ok: false,
+        status: "failed",
+        commit: null,
+        files: 0,
+        reason: "token-missing",
+        message: error,
+        largeFiles: [],
+        at: Date.now(),
+      };
+      persistResult(kind, missing);
+      patchRuntime(kind, { busy: false, stage: null, result: missing });
+      return missing;
+    }
+    patchRuntime(kind, { busy: true, stage: "prepare", result: null, note: null });
+    const result = await runRemoteBackup(
+      {
+        kind,
+        url: remote.url,
+        username: remote.username,
+        token,
+        gitPath: cfg.gitPath,
+        allowLargeFiles: opts.allowLargeFiles === true,
+        largeFileBytes: cfg.largeFileBytes,
+        now: Date.now(),
+      },
+      {
+        git: runner,
+        api,
+        workTree: vaultPath,
+        onStage: (stage) => patchRuntime(kind, { stage }),
+      },
+    );
+    persistResult(kind, result);
+    patchRuntime(kind, { busy: false, stage: null, result });
+    return result;
+  };
+
+  const checkOne = async (kind: RemoteKind) => {
+    if (runner === null) return;
+    const cfg = gitBackupSettings.get();
+    const remote = cfg.remotes[kind];
+    const { token } = await readToken(kind);
+    patchRuntime(kind, { busy: true, note: null });
+    try {
+      const res = await checkRemote(
+        {
+          kind,
+          url: remote.url,
+          username: remote.username,
+          token,
+          gitPath: cfg.gitPath,
+          now: Date.now(),
+        },
+        { git: runner, api },
+      );
+      patchRuntime(kind, { busy: false, note: describeCheck(t, res) });
+    } catch (err) {
+      patchRuntime(kind, {
+        busy: false,
+        note: { tone: "err", text: err instanceof Error ? err.message : String(err) },
+      });
+    }
+  };
+
+  const enabledKinds = REMOTE_KINDS.filter((kind) => {
+    const remote = settings.remotes[kind];
+    return remote.enabled && remote.url.trim() !== "";
+  });
+
+  const runAll = async () => {
+    if (runner === null) return;
+    setRunAllBusy(true);
+    try {
+      await runAllEnabled(enabledKinds, (kind) => runOne(kind), Date.now());
+      saveGitBackupSettings({ ...gitBackupSettings.get(), lastAllAt: Date.now() });
+    } finally {
+      setRunAllBusy(false);
+    }
+  };
+
+  const saveToken = async (kind: RemoteKind, value: string) => {
+    if (value.trim() === "") return;
+    await secretSet(remoteSecretName(kind), value.trim());
+    updateRemote(kind, { hasToken: true });
+    patchRuntime(kind, { tokenInput: "", note: { tone: "ok", text: t(key("tokenSaved")) } });
+  };
+
+  const clearToken = async (kind: RemoteKind) => {
+    const ok = await confirmAction(t(key("tokenClearConfirm")), t("settings.section.backup"));
+    if (!ok) return;
+    await secretDelete(remoteSecretName(kind)).catch(() => {});
+    updateRemote(kind, { hasToken: false });
+    patchRuntime(kind, { tokenInput: "", note: null });
+  };
+
+  return (
+    <section>
+      <h2 className="settings-heading">{t("settings.section.backup")}</h2>
+
+      <div className="backup-block" data-testid="backup-local-block">
+        <div className="settings-subheader">{t("backup.localHeading")}</div>
+        <div className="settings-note">{t("backup.localDesc")}</div>
+        <LocalZipBlock />
+      </div>
+
+      <div className="backup-block" data-testid="backup-remote-block">
+        <div className="settings-subheader">{t("backup.remoteHeading")}</div>
+        <div className="settings-note">{t("backup.remoteDesc")}</div>
+
+        {!desktop && (
+          <div className="backup-note backup-note-warn" data-testid="backup-remote-desktop-only">
+            {t(key("desktopOnly"))}
+          </div>
+        )}
+
+        {desktop && (
+          <div className="settings-card backup-git-row">
+            <div className="setting-item">
+              <div className="setting-info">
+                <div className="setting-name">{t(key("gitExecutable"))}</div>
+                <div className="setting-desc">
+                  {gitProbe === null
+                    ? t(key("gitChecking"))
+                    : gitProbe.found
+                      ? t(key("gitFound"), { version: gitProbe.version ?? "git" })
+                      : t(key("gitMissing"))}
+                </div>
+              </div>
+              <div className="backup-inline">
+                <input
+                  type="text"
+                  className="settings-text-input backup-git-path"
+                  placeholder="C:\\Program Files\\Git\\cmd\\git.exe"
+                  value={gitPathInput}
+                  onChange={(e) => setGitPathInput(e.target.value)}
+                  data-testid="backup-git-path"
+                />
+                <button
+                  className="settings-action-btn"
+                  disabled={probing}
+                  onClick={() => void applyGitPath(gitPathInput)}
+                  data-testid="backup-git-detect"
+                >
+                  {t(key("gitDetect"))}
+                </button>
+              </div>
+            </div>
+            {gitProbe !== null && !gitProbe.found && gitProbe.error !== null && (
+              <div className="backup-note backup-note-warn">{gitProbe.error}</div>
+            )}
+          </div>
+        )}
+
+        {REMOTE_KINDS.map((kind) => (
+          <RemoteCard
+            key={kind}
+            kind={kind}
+            remote={settings.remotes[kind]}
+            runtime={runtime[kind]}
+            desktop={desktop}
+            largeFileBytes={settings.largeFileBytes}
+            onToggle={(enabled) => updateRemote(kind, { enabled })}
+            onUrl={(url) => updateRemote(kind, { url })}
+            onUsername={(username) => updateRemote(kind, { username })}
+            onTokenInput={(tokenInput) => patchRuntime(kind, { tokenInput })}
+            onSaveToken={() => void saveToken(kind, runtime[kind].tokenInput)}
+            onClearToken={() => void clearToken(kind)}
+            onCheck={() => void checkOne(kind)}
+            onRun={() => void runOne(kind)}
+            onAcceptLarge={() => void runOne(kind, { allowLargeFiles: true })}
+          />
+        ))}
+
+        <div className="backup-actions">
+          <button
+            className="settings-action-btn backup-primary"
+            disabled={!desktop || runAllBusy || enabledKinds.length === 0}
+            onClick={() => void runAll()}
+            data-testid="backup-run-all"
+          >
+            {runAllBusy ? t(key("running")) : t(key("runAll"))}
+          </button>
+          <span className="settings-note">
+            {settings.lastAllAt === null
+              ? t(key("neverAll"))
+              : t(key("lastAll"), { when: when(settings.lastAllAt) })}
+          </span>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function RemoteCard({
+  kind,
+  remote,
+  runtime,
+  desktop,
+  largeFileBytes,
+  onToggle,
+  onUrl,
+  onUsername,
+  onTokenInput,
+  onSaveToken,
+  onClearToken,
+  onCheck,
+  onRun,
+  onAcceptLarge,
+}: {
+  kind: RemoteKind;
+  remote: RemoteSettings;
+  runtime: CardRuntime;
+  desktop: boolean;
+  largeFileBytes: number;
+  onToggle: (enabled: boolean) => void;
+  onUrl: (url: string) => void;
+  onUsername: (username: string) => void;
+  onTokenInput: (value: string) => void;
+  onSaveToken: () => void;
+  onClearToken: () => void;
+  onCheck: () => void;
+  onRun: () => void;
+  onAcceptLarge: () => void;
+}) {
+  const t = useI18n();
+  const parsed = remote.url.trim() === "" ? null : parseRemoteUrl(kind, remote.url);
+  const urlInvalid = parsed !== null && !parsed.ok;
+  const result = runtime.result;
+  const note = result !== null ? describeResult(t, result) : runtime.note;
+  const disabled = !desktop || runtime.busy;
+
+  return (
+    <div
+      className={`settings-card backup-card${remote.enabled ? " is-enabled" : ""}`}
+      data-testid={`backup-card-${kind}`}
+    >
+      <div className="setting-item backup-card-head">
+        <div className="setting-info">
+          <div className="setting-name">
+            {t(key(`name.${kind}`))}
+            <span className={`backup-badge${remote.hasToken ? " is-on" : ""}`}>
+              {remote.hasToken ? t(key("tokenSet")) : t(key("tokenUnset"))}
+            </span>
+          </div>
+          <div className="setting-desc">{t(key(`hint.${kind}`))}</div>
+        </div>
+        <label className="backup-switch">
+          <input
+            type="checkbox"
+            checked={remote.enabled}
+            onChange={(e) => onToggle(e.target.checked)}
+            data-testid={`backup-enable-${kind}`}
+          />
+          <span>{t(key("enable"))}</span>
+        </label>
+      </div>
+
+      <div className="setting-item setting-item-stacked">
+        <div className="setting-info">
+          <div className="setting-name">{t(key("url"))}</div>
+        </div>
+        <input
+          type="text"
+          className={`settings-text-input${urlInvalid ? " is-invalid" : ""}`}
+          placeholder={t(key(`urlPlaceholder.${kind}`))}
+          value={remote.url}
+          onChange={(e) => onUrl(e.target.value)}
+          spellCheck={false}
+          data-testid={`backup-url-${kind}`}
+        />
+        {urlInvalid && parsed !== null && !parsed.ok && (
+          <div className="backup-note backup-note-warn">{t(key(`reason.${parsed.reason}`))}</div>
+        )}
+      </div>
+
+      {kind === "huggingface" && (
+        <div className="setting-item">
+          <div className="setting-info">
+            <div className="setting-name">{t(key("username"))}</div>
+            <div className="setting-desc">{t(key("usernameHint"))}</div>
+          </div>
+          <input
+            type="text"
+            className="settings-text-input"
+            value={remote.username}
+            onChange={(e) => onUsername(e.target.value)}
+            spellCheck={false}
+            data-testid="backup-username-huggingface"
+          />
+        </div>
+      )}
+
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t(key("token"))}</div>
+          <div className="setting-desc">{t(key("tokenHint"))}</div>
+        </div>
+        <div className="backup-inline">
+          <input
+            type="password"
+            className="settings-text-input backup-token"
+            placeholder={remote.hasToken ? "••••••••" : t(key("tokenPlaceholder"))}
+            value={runtime.tokenInput}
+            onChange={(e) => onTokenInput(e.target.value)}
+            autoComplete="off"
+            data-testid={`backup-token-${kind}`}
+          />
+          <button
+            className="settings-action-btn"
+            disabled={runtime.tokenInput.trim() === ""}
+            onClick={onSaveToken}
+            data-testid={`backup-token-save-${kind}`}
+          >
+            {t(key("tokenSave"))}
+          </button>
+          <button
+            className="settings-action-btn"
+            disabled={!remote.hasToken}
+            onClick={onClearToken}
+            data-testid={`backup-token-clear-${kind}`}
+          >
+            {t(key("tokenClear"))}
+          </button>
+        </div>
+      </div>
+
+      <div className="setting-item backup-card-actions">
+        <div className="setting-info">
+          <div className="setting-desc">
+            {runtime.busy && runtime.stage !== null
+              ? t(key(`stage.${runtime.stage}`))
+              : remote.lastAt === null
+                ? t(key("never"))
+                : t(key("last"), {
+                    when: when(remote.lastAt),
+                    status: t(key(`status.${remote.lastStatus === "never" ? "no-changes" : remote.lastStatus}`)),
+                  })}
+          </div>
+        </div>
+        <div className="backup-inline">
+          <button
+            className="settings-action-btn"
+            disabled={disabled || remote.url.trim() === ""}
+            onClick={onCheck}
+            data-testid={`backup-check-${kind}`}
+          >
+            <Icon name="check" size={14} /> {t(key("check"))}
+          </button>
+          <button
+            className="settings-action-btn backup-primary"
+            disabled={disabled || remote.url.trim() === ""}
+            onClick={onRun}
+            data-testid={`backup-run-${kind}`}
+          >
+            {runtime.busy ? t(key("running")) : t(key("run"))}
+          </button>
+        </div>
+      </div>
+
+      {note !== null && (
+        <div className={`backup-note backup-note-${note.tone}`} data-testid={`backup-note-${kind}`}>
+          {note.text}
+        </div>
+      )}
+
+      {result !== null && result.reason === "large-files" && result.largeFiles.length > 0 && (
+        <div className="backup-large" data-testid={`backup-large-${kind}`}>
+          <div className="settings-note">
+            {t(key("largeHint"), {
+              size: formatSize(largeFileBytes),
+              n: result.largeFiles.length,
+            })}
+          </div>
+          <ul>
+            {result.largeFiles.slice(0, 10).map((file) => (
+              <li key={file.path}>
+                {file.path} — {formatSize(file.size)}
+              </li>
+            ))}
+          </ul>
+          <button
+            className="settings-action-btn"
+            disabled={disabled}
+            onClick={onAcceptLarge}
+            data-testid={`backup-accept-large-${kind}`}
+          >
+            {t(key("largeConfirm"), { n: result.largeFiles.length })}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function formatSize(bytes: number): string {
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+  if (bytes >= 1024 * 1024) return `${Math.round(bytes / (1024 * 1024))} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} B`;
+}
+
+/* ---------------------------- ZIP (existing) ---------------------------- */
+
+function LocalZipBlock() {
+  const t = useI18n();
+  const app = useApp();
+  const stored = useStore(backupSettings);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<Note | null>(null);
+
+  const choose = async () => {
+    const picked = await pickBackupDir(stored.dir);
+    if (picked === null) return;
+    const check = checkBackupDir(picked, app.vault.getVaultPath());
+    if (!check.ok) {
+      setNote({ tone: "err", text: t("backup.badDir") });
+      return;
+    }
+    saveBackupSettings({ ...backupSettings.get(), dir: picked });
+    setNote(null);
+  };
+
+  const run = async () => {
+    const cfg = backupSettings.get();
+    if (cfg.dir === null) {
+      setNote({ tone: "err", text: t("backup.noDir") });
+      return;
+    }
+    setBusy(true);
+    setNote(null);
+    try {
+      const result = await runBackup(app.vault, tauriBackupIO(), {
+        dir: cfg.dir,
+        keep: cfg.keep,
+        now: Date.now(),
+      });
+      if (!result.ok) {
+        setNote({ tone: "err", text: t("backup.failed", { reason: result.reason }) });
+        return;
+      }
+      setNote({ tone: "ok", text: t("backup.done", { name: result.name, n: result.documents }) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="settings-card backup-zip-card" data-testid="backup-zip-card">
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("backup.localFolder")}</div>
+          <div className="setting-desc">
+            {stored.dir ?? t("backup.localNone")}
+            {stored.lastAt !== null && (
+              <>
+                <br />
+                {t("backup.localLast", {
+                  when: when(stored.lastAt),
+                  name: stored.lastName ?? "",
+                })}
+              </>
+            )}
+          </div>
+        </div>
+        <div className="backup-inline">
+          <button
+            className="settings-action-btn"
+            onClick={() => void choose()}
+            data-testid="backup-zip-choose"
+          >
+            {t("backup.localChoose")}
+          </button>
+          <button
+            className="settings-action-btn backup-primary"
+            disabled={busy || stored.dir === null}
+            onClick={() => void run()}
+            data-testid="backup-zip-run"
+          >
+            {busy ? t("backup.running") : t("backup.localRun")}
+          </button>
+        </div>
+      </div>
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("backup.localKeep")}</div>
+          <div className="setting-desc">{t("backup.localKeepDesc")}</div>
+        </div>
+        <input
+          type="number"
+          min={1}
+          max={100}
+          className="settings-text-input backup-keep"
+          value={stored.keep}
+          onChange={(e) => {
+            const keep = Number(e.target.value);
+            if (!Number.isFinite(keep)) return;
+            saveBackupSettings({
+              ...backupSettings.get(),
+              keep: Math.min(100, Math.max(1, Math.round(keep))),
+            });
+          }}
+          data-testid="backup-zip-keep"
+        />
+      </div>
+      {note !== null && (
+        <div className={`backup-note backup-note-${note.tone}`} data-testid="backup-zip-note">
+          {note.text}
+        </div>
+      )}
+    </div>
+  );
+}

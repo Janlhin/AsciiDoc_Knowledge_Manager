@@ -83,6 +83,8 @@ import {
   saveBackupSettings,
   tauriBackupIO,
 } from "@core/backup";
+import { gitBackupSettings, REMOTE_KINDS } from "@core/gitBackup";
+import { requestBackupRunAll, requestSettingsSection } from "@core/settingsNav";
 import { t, useI18n, locale } from "@core/i18n";
 import { PRODUCT } from "@core/product";
 import { loadObsidianPlugins } from "@compat/obsidian/loader";
@@ -1295,6 +1297,27 @@ export function App() {
             }
             showCommandNotice(t("backup.done", { name: result.name, n: result.documents }));
           });
+        },
+      }),
+      // T-064: the remote-repository channel never runs headless from the
+      // palette — a push needs the per-remote progress and failure reasons, so
+      // both commands land on Settings → Backup (and "all" asks for one run).
+      commands.register({
+        id: "backup:remote-settings",
+        name: () => t("cmd.backupRemoteSettings"),
+        callback: () => {
+          requestSettingsSection("backup");
+          workspace.openModal("settings");
+        },
+      }),
+      commands.register({
+        id: "backup:remote-all",
+        name: () => t("cmd.backupRemoteAll"),
+        available: () => REMOTE_KINDS.some((kind) => gitBackupSettings.get().remotes[kind].enabled),
+        callback: () => {
+          requestBackupRunAll();
+          requestSettingsSection("backup");
+          workspace.openModal("settings");
         },
       }),
       // R203: vault switcher — NOT isTauri-gated (the recents list + modal are pure frontend;

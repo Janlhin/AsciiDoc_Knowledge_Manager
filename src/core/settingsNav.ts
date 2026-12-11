@@ -22,3 +22,22 @@ export function peekSettingsSection(): string | null {
 export function clearSettingsSection(): void {
   pendingSection = null;
 }
+
+/**
+ * Same handshake for "open Settings → Backup and run 'back up all enabled'
+ * once". Separate from `pendingSection` so a plain deep-link open never starts
+ * a backup by accident; consumed (peek + clear) by the Backup section.
+ */
+let pendingBackupRunAll = false;
+
+export function requestBackupRunAll(): void {
+  pendingBackupRunAll = true;
+}
+
+export function peekBackupRunAll(): boolean {
+  return pendingBackupRunAll;
+}
+
+export function clearBackupRunAll(): void {
+  pendingBackupRunAll = false;
+}
