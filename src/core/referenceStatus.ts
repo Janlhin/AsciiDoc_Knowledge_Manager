@@ -26,6 +26,7 @@ import type { LinkRefStatus } from "./types";
 /** Why a reference is not resolved — drives the panel's issue wording. */
 export type RefStatusReason =
   | "missing"
+  | "anchor"
   | "ambiguous"
   | "attribute"
   | "rejected"
@@ -104,13 +105,14 @@ export function includeEscapesVaultRoot(fromPath: string, rel: string): boolean 
  * is incomplete (unknown condition, unresolved include, approximate ids,
  * unknown presence) must never be reported as a confirmed missing anchor —
  * it stays `unresolved` with `incomplete-target`. Only a complete, exact model
- * that confirmed the anchor absent produces `broken` / `anchor-missing`.
+ * that confirmed the anchor absent produces `anchor-missing` / `anchor`
+ * (PR #135: a distinct verdict from a missing file).
  */
 function applyAnchorCheck(anchorCheck: AnchorCheck | undefined): StatusClassifyResult | null {
   if (anchorCheck === undefined) return null;
   if (anchorCheck.exists === true) return { status: "resolved", reason: "missing" };
   if (anchorCheck.targetComplete && anchorCheck.exactModel && anchorCheck.exists === false) {
-    return { status: "broken", reason: "anchor-missing" };
+    return { status: "anchor-missing", reason: "anchor" };
   }
   return { status: "unresolved", reason: "incomplete-target" };
 }

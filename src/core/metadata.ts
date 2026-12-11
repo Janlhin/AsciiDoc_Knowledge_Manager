@@ -20,7 +20,7 @@ import { RESOLVE_EXTENSIONS, extensionOf, isIndexable, stripDocExtension } from 
 import { isAsciiDoc, parseAsciiDoc } from "./parsers/asciidoc";
 import { parsePlainText } from "./parsers/plaintext";
 
-const WIKILINK_RE = /\[\[([^\[\]\|#]+)(?:#[^\[\]\|]*)?(?:\|([^\[\]]*))?\]\]/g;
+const WIKILINK_RE = /\[\[([^\[\]\|#]+)(?:#([^\[\]\|]*))?(?:\|([^\[\]]*))?\]\]/g;
 /** Standard markdown inline link/image `[text](href)` / `![alt](href "title")`
  *  (R70). m[1]=optional `!`, m[2]=text, m[3]=href (no whitespace/`)`). Title is
  *  matched-and-discarded. Reference-style `[a][b]` and angle `(<url>)` forms are
@@ -252,7 +252,8 @@ export function parseNote(path: string, content: string): NoteMetadata {
     if (!target) continue;
     links.push({
       target,
-      alias: m[2]?.trim() || undefined,
+      subpath: m[2]?.trim() || undefined,
+      alias: m[3]?.trim() || undefined,
       from: m.index!,
       to: m.index! + m[0].length,
       context: makeSnippet(content, m.index!, m.index! + m[0].length),

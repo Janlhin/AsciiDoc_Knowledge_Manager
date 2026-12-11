@@ -196,13 +196,14 @@ describe("T-070 classifier — pure three-state mapping", () => {
     expect(r).toEqual({ status: "resolved", reason: "missing" });
   });
 
-  it("A5: breaks only on a complete, exact model that confirms the anchor absent", () => {
+  it("A5: reports anchor-missing only on a complete, exact model that confirms absence", () => {
     const r = classifyReferenceStatus({
       target: "foo.adoc#sec",
       resolvedPath: "foo.adoc",
       anchorCheck: { anchor: "sec", exists: false, targetComplete: true, exactModel: true },
     });
-    expect(r).toEqual({ status: "broken", reason: "anchor-missing" });
+    // PR #135: anchor-missing is its own status, distinct from a missing file.
+    expect(r).toEqual({ status: "anchor-missing", reason: "anchor" });
   });
 
   it("A5: does not confirm missing when the target model is incomplete", () => {
@@ -294,15 +295,15 @@ describe("T-070 report engine — three states end to end", () => {
     expect(escape?.reason).toBe("rejected");
   });
 
-  it("D-20 B (A5 gate): a missing anchor on an existing Tier 1 model is unresolved, not resolved and not confirmed broken", async () => {
+  it("A5 gate: a missing anchor on an approximate Tier 1 model is unresolved, not confirmed anchor-missing", async () => {
     const { metadata } = await makeVault(VAULT);
     const report = buildReferenceReport(notesOf(VAULT), {
       resolveByKind: (link, p) => metadata.resolveByKind(link, p),
       files: Object.keys(VAULT),
     });
     const anchor = report.entries.find((e) => e.target === "existing.md#missing-anchor");
-    // Tier 1 heading ids are approximate (exact:false), so the gate cannot
-    // confirm absence: unresolved / incomplete-target, never broken.
+    // Tier 1 heading ids are approximate (exact:false), so the A5 gate cannot
+    // confirm absence: unresolved / incomplete-target, never anchor-missing.
     expect(anchor?.status).toBe("unresolved");
     expect(anchor?.reason).toBe("incomplete-target");
   });
@@ -395,6 +396,94 @@ describe("A5 anchor existence end to end", () => {
     });
     expect(report.byReason["incomplete-target"]).toBeGreaterThan(0);
     expect(report.byReason["anchor-missing"]).toBe(0);
+  });
+});
+
+describe("anchor-level validation", () => {
+  const anchorVault: Record<string, string> = {
+    "target.md": "# Welcome\n\n## Second Section\n",
+    "target.adoc": [
+      "= Adoc Doc",
+      "",
+      "[[bookmark]]",
+      "== Marked Section",
+      "",
+      "[#other-id]",
+      "paragraph",
+    ].join("\n"),
+    "src.md": [
+      "[[target.md#Welcome]]",
+      "[[target.md#Second Section]]",
+      "[[target.md#No Heading]]",
+      "[Welcome](target.md#Welcome)",
+      "[Ghost](target.md#Ghost)",
+    ].join("\n"),
+    "src.adoc": [
+      "= Src",
+      "xref:target.adoc#bookmark[B]",
+      "xref:target.adoc#other-id[O]",
+      "xref:target.adoc#Marked%20Section[S]",
+      "xref:target.adoc#ghost[G]",
+      "xref:target.adoc#{section}[P]",
+    ].join("\n"),
+  };
+
+  it("matches md heading anchors and flags a missing heading separately", async () => {
+    const { metadata } = await makeVault(anchorVault);
+    const report = buildReferenceReport(notesOf(anchorVault), {
+      resolveByKind: (link, p) => metadata.resolveByKind(link, p),
+      files: Object.keys(anchorVault),
+    });
+    const md = report.entries.filter((e) => e.path === "src.md");
+    const bySubpath = (sp: string) => md.find((e) => e.subpath === sp)?.status;
+    const byTarget = (t: string) => md.find((e) => e.target === t)?.status;
+    expect(bySubpath("Welcome")).toBe("resolved");
+    expect(bySubpath("Second Section")).toBe("resolved");
+    expect(bySubpath("No Heading")).toBe("anchor-missing");
+    expect(byTarget("target.md#Welcome")).toBe("resolved");
+    // An `#anchor` in the raw markdown href goes through the A5 completeness
+    // gate; a heading-only Tier 1 model cannot confirm absence.
+    expect(byTarget("target.md#Ghost")).toBe("unresolved");
+  });
+
+  it("matches adoc [[id]] and [#id] anchors plus heading titles", async () => {
+    const { metadata } = await makeVault(anchorVault);
+    const report = buildReferenceReport(notesOf(anchorVault), {
+      resolveByKind: (link, p) => metadata.resolveByKind(link, p),
+      files: Object.keys(anchorVault),
+    });
+    const adoc = report.entries.filter((e) => e.path === "src.adoc");
+    const byAnchor = (anchor: string) =>
+      adoc.find((e) => e.target.endsWith(`#${anchor}`))?.status;
+    expect(byAnchor("bookmark")).toBe("resolved");
+    expect(byAnchor("other-id")).toBe("resolved");
+    expect(byAnchor("Marked%20Section")).toBe("resolved");
+    // A5 gate: explicit Tier 1 ids are approximate, so absence on an otherwise
+    // complete target stays `unresolved` rather than confirmed `anchor-missing`.
+    expect(byAnchor("ghost")).toBe("unresolved");
+  });
+
+  it("keeps an unresolved placeholder anchor as unresolved, never broken", async () => {
+    const { metadata } = await makeVault(anchorVault);
+    const report = buildReferenceReport(notesOf(anchorVault), {
+      resolveByKind: (link, p) => metadata.resolveByKind(link, p),
+      files: Object.keys(anchorVault),
+    });
+    const placeholder = report.entries.find((e) => e.target.includes("{section}"));
+    expect(placeholder?.status).toBe("unresolved");
+    expect(placeholder?.reason).toBe("attribute");
+  });
+
+  it("does not count an anchor-missing reference as a broken graph edge", async () => {
+    const files = {
+      "a.md": "[[B#Ghost]]\n",
+      "b.md": "# B\n",
+    };
+    const { metadata } = await makeVault(files);
+    const graph = metadata.getGraph();
+    const edge = graph.edges.find((e) => e.source === "a.md" && e.target === "b.md");
+    expect(edge).toBeDefined();
+    expect(edge?.kind).toBeUndefined();
   });
 });
 
