@@ -316,6 +316,7 @@ export async function renderAsciiDocPreview(
   if (options.path !== undefined && options.read !== undefined) {
     const expandedResult = await expandIncludes({
       fromPath: options.path,
+      source,
       files: options.files ?? [],
       read: options.read,
     });

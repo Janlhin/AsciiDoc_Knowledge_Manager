@@ -74,7 +74,21 @@ function rewriteMacroTarget(rawTarget: string, fromPath: string): string {
  */
 export function rewriteAdocImageSources(source: string, fromPath: string): string {
   const lines = source.split("\n");
+  let fence: string | null = null;
   const out = lines.map((line) => {
+    // Literal examples and comments are source text, not active image macros.
+    const delimiter = /^(?:-{4,}|\.{4,}|\/{4,}|\${4})\s*$/.exec(line);
+    if (fence !== null) {
+      if (line.trimEnd() === fence) fence = null;
+      return line;
+    }
+    if (delimiter) {
+      fence = line.trimEnd();
+      return line;
+    }
+    // Indented literal paragraphs retain image syntax as displayed text.
+    if (/^\s+\S/.test(line)) return line;
+    if (/^\s*\/\//.test(line)) return line;
     const block = IMAGE_BLOCK_RE.exec(line);
     if (block) {
       const [, target, attrs] = block;
