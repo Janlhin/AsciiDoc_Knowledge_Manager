@@ -9,8 +9,9 @@ import { workerPool } from "./workers/workerPool";
  * vault stays fast. The READING view needs full AsciiDoc semantics, so it
  * loads the official browser build lazily on the first `.adoc` preview.
  *
- * Verified 2026-11-13: `@asciidoctor/core@4.2.1` exposes
- * `exports["."].browser = build/browser/index.js`. It has NAMED exports only
+ * Verified 2026-11-13 on `@asciidoctor/core@4.2.1` (lockfile now pins 4.3.0;
+ * re-verification of the export shape on 4.3.0 is still pending) — that version
+ * exposes `exports["."].browser = build/browser/index.js`. It has NAMED exports only
  * (no default), and Vite externalizes its `node:fs`/`node:path` imports; those
  * code paths are never hit by `convert(source, ...)`.
  */

@@ -121,7 +121,7 @@ npm run verify       # typecheck + 脚本 typecheck + 命令注册校验 + 单�
 |编辑器 |CodeMirror |6.43
 |构建 |vite-plus（内含 Vite 8 + Rolldown） |1.6
 |样式 |Sass（SCSS） |1.108
-|AsciiDoc 渲染 |`@asciidoctor/core`（浏览器构建） |4.2.1
+|AsciiDoc 渲染 |`@asciidoctor/core`（浏览器构建） |4.3.0
 |===
 
 Rust 侧很薄（约 800 行），只负责文件系统、监听、对话框与打包；业务逻辑全在 TypeScript。

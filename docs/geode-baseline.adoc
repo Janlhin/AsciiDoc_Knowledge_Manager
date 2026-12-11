@@ -63,7 +63,7 @@
 
 |样式 |sass（SCSS） |未引入 |1.108.2
 
-|AsciiDoc |@asciidoctor/core（浏览器构建） |**无** |4.2.1
+|AsciiDoc |@asciidoctor/core（浏览器构建） |**无** |4.3.0
 
 |状态管理 |**无第三方库**，自研 `useStore` |同 |同
 
@@ -71,11 +71,11 @@
 
 |office 预览 |mammoth / jszip / epubjs / x-data-spreadsheet / xlsx |**均无** |1.13.0 / 3.10.2 / 0.3.93 / 1.1.9 / 0.18.5
 
-|Rust 侧 |serde / serde_json / notify / ureq / base64 |— |1 / 1 / 8 / 2 / 0.22
+|Rust 侧 |serde / serde_json / notify / ureq / base64 |— |1.0.229 / 1.0.154 / 9.0.0 / 3.5.2 / 0.23.1
 
 |Rust 编译档 |`panic=abort`、`lto=true`、`opt-level="s"` |— |同
 
-|Node |.nvmrc 已登记 |未登记 |26.13.0
+|Node |.nvmrc 已登记 |未登记 |22.23.2
 
 |依赖条目总数 |package.json |46 |60
 |===
