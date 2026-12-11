@@ -124,7 +124,7 @@ npm run verify       # typecheck + 脚本 typecheck + 命令注册 + 文档链�
 |AsciiDoc 渲染 |`@asciidoctor/core`（浏览器构建） |4.3.0
 |===
 
-Rust 侧很薄（约 800 行），只负责文件系统、监听、对话框与打包；业务逻辑全在 TypeScript。
+Rust 侧很薄（6 个文件、约 3.2k 行），只负责文件系统、监听、对话框与打包；业务逻辑全在 TypeScript。
 
 == 目录结构
 
