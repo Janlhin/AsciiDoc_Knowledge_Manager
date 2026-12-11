@@ -42,7 +42,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # 配对基线要读 HEAD^（PR 合并提交的第一父 = base 分支）
           fetch-depth: 2
@@ -107,7 +107,7 @@ jobs:
     timeout-minutes: 5
     if: github.event_name == 'workflow_dispatch'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: GPU 基准复跑说明与 SKIPPED 证据
         run: |
