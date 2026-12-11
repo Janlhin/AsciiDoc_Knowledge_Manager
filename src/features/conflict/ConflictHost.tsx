@@ -6,7 +6,7 @@
  * beside the other global overlays in App.tsx; cancelling leaves the dirty
  * buffer and the blocked conflict untouched.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useApp } from "@app/AppContext";
 import type { ConflictAction } from "@core/documents";
 import { ConflictModal } from "./ConflictModal";
@@ -21,6 +21,9 @@ export function ConflictHost() {
   const app = useApp();
   const [state, setState] = useState<ConflictDialogState | null>(null);
 
+  const pending = useRef(false);
+  const [busy, setBusy] = useState(false);
+
   useEffect(() => {
     return app.events.on("document:conflict", ({ path }) => {
       const outcome = app.documents.getConflict(path);
@@ -30,16 +33,25 @@ export function ConflictHost() {
   }, [app]);
 
   const onAction = async (action: ConflictAction) => {
-    if (state === null) return;
-    setState(await runConflictAction(app, state, action));
+    if (state === null || pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    try {
+      const next = await runConflictAction(app, state, action);
+      setState(current => current?.path === state.path ? next : current);
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
   };
 
   if (state === null) return null;
   return (
     <ConflictModal
       state={state}
+      busy={busy}
       onAction={onAction}
-      onCancel={() => setState(dismissConflict())}
+      onCancel={() => { if (!pending.current) setState(dismissConflict()); }}
     />
   );
 }
