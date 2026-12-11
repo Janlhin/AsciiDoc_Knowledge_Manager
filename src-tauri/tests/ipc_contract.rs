@@ -177,33 +177,33 @@ fn collect() -> Vec<String> {
 fn command_names_and_arguments_are_locked() {
     let expected_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("contracts/commands.txt");
     let actual = collect();
-    assert_eq!(
-        actual.len(),
-        51,
-        "the backend exposes 51 commands; got {}. Add or remove one deliberately and update \
-         contracts/commands.txt in the same change.",
-        actual.len()
-    );
     let rendered = format!("{}\n", actual.join("\n"));
     if std::env::var("UPDATE_CONTRACT").is_ok() {
         std::fs::write(&expected_path, &rendered).expect("write contract");
-        return;
+    } else {
+        let expected = std::fs::read_to_string(&expected_path)
+            .unwrap_or_else(|e| panic!("read {}: {e}", expected_path.display()));
+        let expected_lines: Vec<&str> = expected.lines().filter(|l| !l.trim().is_empty()).collect();
+        let actual_lines: Vec<&str> = rendered.lines().filter(|l| !l.trim().is_empty()).collect();
+        for line in &actual_lines {
+            assert!(
+                expected_lines.contains(line),
+                "command signature not in the contract: {line:?}\n\
+                 If this is deliberate, run with UPDATE_CONTRACT=1 and review the diff."
+            );
+        }
+        for line in &expected_lines {
+            assert!(
+                actual_lines.contains(line),
+                "command signature disappeared from the backend: {line:?}"
+            );
+        }
     }
-    let expected = std::fs::read_to_string(&expected_path)
-        .unwrap_or_else(|e| panic!("read {}: {e}", expected_path.display()));
-    let expected_lines: Vec<&str> = expected.lines().filter(|l| !l.trim().is_empty()).collect();
-    let actual_lines: Vec<&str> = rendered.lines().filter(|l| !l.trim().is_empty()).collect();
-    for line in &actual_lines {
-        assert!(
-            expected_lines.contains(line),
-            "command signature not in the contract: {line:?}\n\
-             If this is deliberate, run with UPDATE_CONTRACT=1 and review the diff."
-        );
-    }
-    for line in &expected_lines {
-        assert!(
-            actual_lines.contains(line),
-            "command signature disappeared from the backend: {line:?}"
-        );
-    }
+    assert_eq!(
+        actual.len(),
+        57,
+        "the backend exposes 57 commands; got {}. Add or remove one deliberately and update \
+         contracts/commands.txt in the same change.",
+        actual.len()
+    );
 }

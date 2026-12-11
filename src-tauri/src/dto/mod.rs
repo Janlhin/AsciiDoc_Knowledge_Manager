@@ -111,3 +111,34 @@ pub(crate) struct LlmErrorPayload {
 
 /// Cap on a single streamed response body (anti-abuse, mirrors HTTP_BODY_LIMIT).
 pub(crate) const LLM_STREAM_LIMIT: usize = 4 * 1024 * 1024;
+
+/// A3: baseline the renderer captured when it opened the document. A missing
+/// field means "do not compare that dimension". `hash` is reserved for a future
+/// sha256 check; this slice compares mtime (1s slack, matching the index's
+/// coarse-timestamp tolerance), size, and optional normalized buffer content.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ExpectedBaseline {
+    pub(crate) mtime_ms: Option<f64>,
+    pub(crate) size: Option<u64>,
+    #[allow(dead_code)]
+    pub(crate) hash: Option<String>,
+    pub(crate) content: Option<String>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CurrentStat {
+    pub(crate) mtime_ms: f64,
+    pub(crate) size: u64,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct WriteOutcome {
+    /// `"ok"` — baseline matched, content written. `"conflict"` — the on-disk
+    /// file diverged from the baseline; NOTHING was written.
+    pub(crate) status: String,
+    /// Current on-disk stat at check time (absent for a missing file).
+    pub(crate) current: Option<CurrentStat>,
+}
