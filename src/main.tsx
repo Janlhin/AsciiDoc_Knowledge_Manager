@@ -29,6 +29,7 @@ import { watchSystemLocale, t } from "@core/i18n";
 import { DocumentManager } from "@core/documents";
 import { EventBus } from "@core/events";
 import { primeIndexHydration } from "@core/indexer";
+import { initCloudGuard } from "@core/cloudGuard";
 import { renameWithLinkUpdate, type LinkRewriteResult } from "@core/linkRewrite";
 import { resolveAttachmentDeletion } from "@core/attachmentDeletion";
 import type { AttachmentDeleteMode } from "@core/appearance";
@@ -1742,6 +1743,9 @@ async function bootstrap() {
   // object is re-pointed in place on a vault switch (same as bookmarks), so the
   // single subscription stays valid.
   initSnapshots(vault, events);
+
+  // Cloud-drive placeholder probe: re-checks on every vault (re)load.
+  void initCloudGuard(events);
 
   ReactDOM.createRoot(document.getElementById("root")!).render(
     <React.StrictMode>

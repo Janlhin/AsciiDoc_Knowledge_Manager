@@ -54,6 +54,7 @@ import { buildDebugInfo } from "@core/debugInfo";
 import { WorkspacesModal } from "@features/workspaces";
 import { RecoveryModal } from "@features/recovery";
 import { ConflictHost } from "@features/conflict";
+import { CloudGuardBanner } from "@features/cloud-guard/CloudGuardBanner";
 import { SlidesOverlay } from "@features/slides";
 import { HoverPreview } from "@features/hover/HoverPreview";
 import { exportActiveNoteHtml, printActiveNote } from "@features/export/export";
@@ -1461,6 +1462,7 @@ export function App() {
 
   return (
     <div className="app" data-testid="app-root">
+      <CloudGuardBanner />
       {/* R20: appended "workspace*" classes mirror Obsidian's DOM so community
           theme CSS can target them — resident, additive only (contract) */}
       <div className="app-body workspace">
