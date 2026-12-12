@@ -411,7 +411,7 @@ export function buildRepresentativeEdges(
   visibility: FolderVisibility,
   opts: { showInternal: boolean },
 ): RepresentativeEdge[] {
-  const roll = (key: string): string => visibility.rollup.get(key) ?? key;
+  const roll = (key: string): string => visibility.rollup.get(key) ?? ROOT_FOLDER_ID;
   const map = new Map<string, RepresentativeEdge>();
 
   const push = (source: FolderEndpoint, target: FolderEndpoint, status: FolderStatus) => {
@@ -437,7 +437,9 @@ export function buildRepresentativeEdges(
 
   for (const ref of graph.refs) {
     const source = docEndpoint(ref.source, ref.sourceFolder);
-    if (ref.target !== null && ref.target === ref.source) {
+    // Compare normalized paths: the report path and the resolved note id can
+    // differ in casing or separators, and a self-reference must stay a loop.
+    if (ref.target !== null && normalizePath(ref.target) === normalizePath(ref.source)) {
       const key = roll(ref.sourceFolder);
       push({ kind: "folder", key }, { kind: "folder", key }, ref.status);
       continue;
