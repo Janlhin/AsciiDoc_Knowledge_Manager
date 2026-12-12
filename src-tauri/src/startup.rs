@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager};
 
 /// How long the backend waits for the frontend ready signal before showing
 /// the window on its own.
@@ -28,7 +28,7 @@ pub struct WindowReadyState {
 impl WindowReadyState {
     /// Flip to "shown" on the first call; returns true only for that caller,
     /// so a duplicate ready signal is a no-op.
-    fn arm_shown(&self) -> bool {
+    pub(crate) fn arm_shown(&self) -> bool {
         !self.shown.swap(true, Ordering::SeqCst)
     }
 
@@ -37,7 +37,7 @@ impl WindowReadyState {
     }
 }
 
-fn show_main_window(app: &AppHandle, reason: &str) {
+pub(crate) fn show_main_window(app: &AppHandle, reason: &str) {
     let Some(win) = app.webview_windows().into_values().next() else {
         eprintln!("[geode] window: no window found ({reason})");
         return;
@@ -49,16 +49,6 @@ fn show_main_window(app: &AppHandle, reason: &str) {
         }
         Err(e) => eprintln!("[geode] window: show failed ({reason}): {e}"),
     }
-}
-
-/// Renderer reports the first frame is ready. Idempotent: a second signal is
-/// ignored so a re-render cannot hide or reshuffle the window.
-#[tauri::command]
-pub fn window_ready(app: AppHandle, state: State<'_, WindowReadyState>) {
-    if !state.arm_shown() {
-        return;
-    }
-    show_main_window(&app, "frontend ready signal");
 }
 
 /// Watchdog thread: if the ready signal never arrives, force the window open
