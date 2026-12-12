@@ -1399,6 +1399,41 @@ fn export_delete_backup(app: tauri::AppHandle, path: String) -> CmdResult<()> {
     fs::remove_file(abs).map_err(|e| format!("export_delete_backup {path}: {e}"))
 }
 
+/// Restore one extracted archive entry into a chosen target directory.
+/// The relative path is confined under the target (no absolute paths, no
+/// `..` escape, no symlink/junction breakout); the write publishes atomically
+/// through a temp file in the same directory.
+#[tauri::command(async)]
+fn restore_write_file(dir: String, rel_path: String, data: String) -> CmdResult<()> {
+    use base64::Engine as _;
+    let root = Path::new(&dir);
+    if !root.is_absolute() {
+        return Err(format!(
+            "restore_write_file: dir must be absolute, got '{dir}'"
+        ));
+    }
+    let target = resolve_under(root, &rel_path)?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .map_err(|e| format!("restore_write_file: bad base64: {e}"))?;
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("restore_write_file: mkdir {}: {e}", parent.display()))?;
+    }
+    let mut tmp_name = target
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_default();
+    tmp_name.push(".geode-restore.tmp");
+    let tmp = target.with_file_name(tmp_name);
+    fs::write(&tmp, &bytes)
+        .and_then(|_| binary_export::publish_new(&tmp, &target))
+        .map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            format!("restore_write_file {}: {e}", target.display())
+        })
+}
+
 /// Read a config file under `<vault>/.obsidian/`. Ok(None) when missing.
 #[tauri::command(async)]
 fn vault_read_config(
@@ -1815,6 +1850,7 @@ fn main() {
             git_backup::git_backup_prepare,
             git_backup::git_backup_exec,
             git_backup::git_backup_scan_large,
+            restore_write_file,
             secret_set,
             secret_get,
             secret_is_unlocked,
@@ -2051,5 +2087,48 @@ mod vault_delete_regression_tests {
             assert!(vault_delete_inner(&state(&f), &rel).is_err());
             assert!(f.0.join("keep.txt").exists());
         }
+    }
+}
+
+#[cfg(test)]
+mod restore_write_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static RESTORE_SEQ: AtomicU64 = AtomicU64::new(0);
+
+    fn fixture() -> PathBuf {
+        let seq = RESTORE_SEQ.fetch_add(1, Ordering::Relaxed);
+        let base = std::env::temp_dir().join(format!("adkm-restore-{}-{seq}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        base
+    }
+
+    #[test]
+    fn writes_nested_file_under_target_dir() {
+        let base = fixture();
+        let data = base64::engine::general_purpose::STANDARD.encode("hello vault");
+        restore_write_file(
+            base.to_string_lossy().into_owned(),
+            "notes/a.md".into(),
+            data,
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read(base.join("notes").join("a.md")).unwrap(),
+            b"hello vault"
+        );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn rejects_traversal_and_absolute_paths() {
+        let base = fixture();
+        let root = base.to_string_lossy().into_owned();
+        assert!(restore_write_file(root.clone(), "../escape.txt".into(), "".into()).is_err());
+        assert!(restore_write_file(root.clone(), "C:\\Windows\\x.txt".into(), "".into()).is_err());
+        assert!(!base.join("escape.txt").exists());
+        let _ = fs::remove_dir_all(&base);
     }
 }
