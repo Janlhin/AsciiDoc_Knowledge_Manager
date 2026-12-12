@@ -15,6 +15,7 @@ import {
   boundsOf,
 } from "../src/features/graph/gpu/geometry.ts";
 import { FALLBACK_PALETTE, readPalette } from "../src/features/graph/gpu/palette.ts";
+import { buildBlockLayout } from "../src/features/graph/gpu/culling.ts";
 import { GpuGraphRenderer } from "../src/features/graph/gpu/renderer.ts";
 import {
   LAYOUT_DEFAULTS,
@@ -166,6 +167,10 @@ class FakeGL {
     shader: 0,
   };
   readonly drawCalls: string[] = [];
+  /** every `drawElements` with its element count and byte offset */
+  readonly elementDraws: Array<{ count: number; offset: number }> = [];
+  /** every `bufferData` payload, in call order (used to read back the meta buffer) */
+  readonly uploads: unknown[] = [];
   readonly buffersCreated: string[] = [];
   linkOk = true;
   compileOk = true;
@@ -255,8 +260,8 @@ class FakeGL {
   }
   bufferData(target: number, data: unknown, usage: number): void {
     void target;
-    void data;
     void usage;
+    this.uploads.push(data);
   }
   bufferSubData(target: number, offset: number, src: Float32Array, srcOffset: number, length: number): void {
     void target;
@@ -416,10 +421,9 @@ class FakeGL {
     this.drawCalls.push(`instanced-base:${mode}:${instances}:${baseInstance}`);
   }
   drawElements(mode: number, count: number, type: number, offset: number): void {
-    void count;
     void type;
-    void offset;
     this.drawCalls.push(`elements:${mode}`);
+    this.elementDraws.push({ count, offset });
   }
   readPixels(x: number, y: number, w: number, h: number, format: number, type: number, pixels: Uint8Array): void {
     void x;
@@ -623,6 +627,314 @@ describe("GpuGraphRenderer (fake WebGL2)", () => {
     const renderer = new GpuGraphRenderer(makeCanvasWith(fake));
     expect(renderer.available).toBe(false);
     expect(renderer.capability.reason).toBe("program-link");
+    renderer.destroy();
+  });
+});
+
+// ------------------------------------------------------- edge culling draws
+
+describe("GpuGraphRenderer edge culling (fake WebGL2)", () => {
+  /** 0 - 1 (normal), 1 - 2 (broken), 2 drives the second normal block. */
+  const cullGraph: GpuGraph = {
+    nodes: [
+      { id: "a", label: "A", resolved: true, degree: 2 },
+      { id: "b", label: "B", resolved: true, degree: 3 },
+      { id: "c", label: "C", resolved: true, degree: 2 },
+      { id: "d", label: "D", resolved: true, degree: 1 },
+    ],
+    edges: [
+      { source: 0, target: 1, broken: false },
+      { source: 2, target: 3, broken: false },
+      { source: 1, target: 2, broken: true },
+    ],
+  };
+
+  function setup() {
+    const fake = new FakeGL();
+    const renderer = new GpuGraphRenderer(makeCanvasWith(fake));
+    // A real block layout so the uploaded index buffers use block order.
+    const layout = buildBlockLayout(
+      new Float32Array([0, 10, 2000, 2010]),
+      new Float32Array(4),
+      cullGraph,
+      1,
+    );
+    renderer.setBlockLayout(layout);
+    renderer.setGraph(cullGraph);
+    renderer.setLayout(makeLayout(4));
+    renderer.resize(300, 200, 1);
+    return { fake, renderer, layout };
+  }
+
+  it("submits one contiguous LINES range per visible edge block", () => {
+    const { fake, renderer } = setup();
+    renderer.setVisibleEdgeBlocks({
+      normal: [
+        { base: 0, count: 1, minX: 0, minY: 0, maxX: 10, maxY: 0 },
+        { base: 1, count: 1, minX: 1990, minY: -5, maxX: 2020, maxY: 5 },
+      ],
+      broken: [{ base: 0, count: 1, minX: 0, minY: 0, maxX: 2010, maxY: 0 }],
+    });
+    const stats = renderer.render();
+
+    expect(fake.elementDraws).toEqual([
+      { count: 2, offset: 0 },
+      { count: 2, offset: 8 },
+      { count: 2, offset: 0 },
+    ]);
+    expect(stats.edgesDrawn).toBe(3);
+    // 3 edge ranges + 1 full-graph node pass
+    expect(stats.drawCalls).toBe(4);
+    renderer.destroy();
+  });
+
+  it("skips the offscreen block instead of drawing it", () => {
+    const { fake, renderer } = setup();
+    renderer.setVisibleEdgeBlocks({
+      normal: [{ base: 0, count: 1, minX: 0, minY: 0, maxX: 10, maxY: 0 }],
+      broken: [],
+    });
+    const stats = renderer.render();
+
+    expect(fake.elementDraws).toEqual([{ count: 2, offset: 0 }]);
+    expect(stats.edgesDrawn).toBe(1);
+    expect(stats.edges).toBe(3);
+    renderer.destroy();
+  });
+
+  it("draws the whole buffers when no culling data is attached", () => {
+    const { fake, renderer } = setup();
+    const stats = renderer.render();
+    expect(fake.elementDraws).toEqual([
+      { count: 4, offset: 0 },
+      { count: 2, offset: 0 },
+    ]);
+    expect(stats.edgesDrawn).toBe(3);
+    renderer.destroy();
+  });
+
+  it("all-blocks-visible covers every edge exactly once, in order", () => {
+    const { fake, renderer, layout } = setup();
+    renderer.setVisibleEdgeBlocks(layout.edgeBlocks);
+    renderer.render();
+
+    const total = fake.elementDraws.reduce((sum, d) => sum + d.count, 0);
+    expect(total).toBe(cullGraph.edges.length * 2);
+    const offsets = fake.elementDraws.map((d) => d.offset);
+    expect(offsets).toEqual([0, 8, 0]);
+    renderer.destroy();
+  });
+});
+
+// -------------------------------------------------------- context recovery
+
+describe("GpuGraphRenderer context recovery (fake WebGL2)", () => {
+  const recoverGraph: GpuGraph = {
+    nodes: [
+      { id: "a", label: "A", resolved: true, degree: 0 },
+      { id: "b", label: "B", resolved: true, degree: 3 },
+      { id: "c", label: "C", resolved: true, degree: 1 },
+      { id: "d", label: "D", resolved: true, degree: 2 },
+    ],
+    edges: [
+      { source: 0, target: 1, broken: false },
+      { source: 2, target: 3, broken: false },
+      { source: 1, target: 2, broken: true },
+    ],
+  };
+
+  /** A renderer with a non-identity block layout, camera, selection and cull set. */
+  function setup() {
+    const fake = new FakeGL();
+    const onLost = vi.fn();
+    const onRestored = vi.fn();
+    const onRestoreFailed = vi.fn();
+    const canvas = makeCanvasWith(fake);
+    const renderer = new GpuGraphRenderer(canvas, {
+      onContextLost: onLost,
+      onContextRestored: onRestored,
+      onContextRestoreFailed: onRestoreFailed,
+    });
+    const layout = buildBlockLayout(
+      new Float32Array([0, 10, 400, 410]),
+      new Float32Array([0, 10, 400, 410]),
+      recoverGraph,
+      1,
+    );
+    renderer.setBlockLayout(layout);
+    renderer.setGraph(recoverGraph);
+    renderer.setLayout(makeLayout(4));
+    renderer.resize(300, 200, 1);
+    renderer.setCamera({ x: 12, y: -4, k: 1.5 });
+    renderer.setSelection({ hovered: 1, selected: 2, anchor: null, boxed: [] });
+    renderer.setVisibleBlocks(layout.blocks.slice(0, 1));
+    renderer.setVisibleEdgeBlocks(layout.edgeBlocks);
+    return { fake, renderer, canvas, layout, onLost, onRestored, onRestoreFailed };
+  }
+
+  /** Everything the frame submission would put on the GPU. */
+  function frame(fake: FakeGL, renderer: GpuGraphRenderer) {
+    fake.drawCalls.length = 0;
+    fake.elementDraws.length = 0;
+    const stats = renderer.render();
+    return {
+      calls: [...fake.drawCalls],
+      elements: fake.elementDraws.map((d) => ({ ...d })),
+      nodes: stats.nodes,
+      edges: stats.edges,
+      edgesDrawn: stats.edgesDrawn,
+      drawCalls: stats.drawCalls,
+    };
+  }
+
+  it("repaints the identical frame after the context comes back", () => {
+    const { fake, renderer, canvas, onRestored } = setup();
+    const before = frame(fake, renderer);
+    expect(before.drawCalls).toBeGreaterThan(0);
+
+    // Lose it: nothing is submitted, the picture stops.
+    renderer.reportContextLost();
+    expect(renderer.render().drawCalls).toBe(0);
+
+    // The browser restores it; the renderer rebuilds in place from kept state.
+    canvas.dispatchEvent(new Event("webglcontextrestored"));
+
+    const after = frame(fake, renderer);
+    expect(onRestored).toHaveBeenCalledTimes(1);
+    expect(renderer.available).toBe(true);
+    expect(after).toEqual(before);
+    renderer.destroy();
+  });
+
+  it("re-creates the GL objects it needs, not a new graph", () => {
+    const { fake, renderer, canvas } = setup();
+    const buffersBefore = fake.deleteCounts.buffer;
+    const programsBefore = fake.deleteCounts.program;
+    const builtBefore = fake.buffersCreated.length;
+
+    renderer.reportContextLost();
+    canvas.dispatchEvent(new Event("webglcontextrestored"));
+
+    // The old objects were released and a full set was built again.
+    expect(fake.deleteCounts.program).toBeGreaterThan(programsBefore);
+    expect(fake.deleteCounts.buffer).toBeGreaterThan(buffersBefore);
+    expect(fake.buffersCreated.length).toBeGreaterThan(builtBefore);
+    renderer.destroy();
+  });
+
+  it("reports a failed rebuild instead of pretending the view is back", () => {
+    const { fake, renderer, canvas, onRestored, onRestoreFailed } = setup();
+    frame(fake, renderer);
+
+    renderer.reportContextLost();
+    fake.linkOk = false; // the rebuild cannot link its programs
+    canvas.dispatchEvent(new Event("webglcontextrestored"));
+
+    expect(onRestoreFailed).toHaveBeenCalledTimes(1);
+    expect(onRestored).not.toHaveBeenCalled();
+    expect(renderer.available).toBe(false);
+    expect(renderer.capability.reason).toBe("program-link");
+    expect(renderer.render().drawCalls).toBe(0);
+    renderer.destroy();
+  });
+
+  it("survives a loss/restore cycle twice with the same frame both times", () => {
+    const { fake, renderer, canvas } = setup();
+    const first = frame(fake, renderer);
+    for (let i = 0; i < 2; i++) {
+      renderer.reportContextLost();
+      canvas.dispatchEvent(new Event("webglcontextrestored"));
+      expect(frame(fake, renderer)).toEqual(first);
+    }
+    renderer.destroy();
+  });
+});
+
+describe("GpuGraphRenderer node size (fake WebGL2)", () => {
+  const sizeGraph: GpuGraph = {
+    nodes: [
+      { id: "a", label: "A", resolved: true, degree: 0 },
+      { id: "b", label: "B", resolved: true, degree: 4 },
+      { id: "c", label: "C", resolved: true, degree: 9 },
+      { id: "d", label: "D", resolved: true, degree: 1 },
+    ],
+    edges: [
+      { source: 0, target: 1, broken: false },
+      { source: 2, target: 3, broken: false },
+    ],
+  };
+
+  /** Last meta payload uploaded (6 floats per instance: radius, rgba, pick id). */
+  function metaOf(fake: FakeGL): Float32Array {
+    const uploads = fake.uploads.filter(
+      (u): u is Float32Array => u instanceof Float32Array && u.length === sizeGraph.nodes.length * 6,
+    );
+    expect(uploads.length).toBeGreaterThan(0);
+    return uploads[uploads.length - 1];
+  }
+
+  function setup() {
+    const fake = new FakeGL();
+    const renderer = new GpuGraphRenderer(makeCanvasWith(fake));
+    // A block layout whose permutation is deliberately not the identity, so the
+    // packed slot order and the graph order disagree.
+    const layout = buildBlockLayout(
+      new Float32Array([0, 2, 400, 402]),
+      new Float32Array([0, 2, 400, 402]),
+      sizeGraph,
+      1,
+    );
+    expect(Array.from(layout.invPerm)).not.toEqual([0, 1, 2, 3]);
+    renderer.setBlockLayout(layout);
+    renderer.setGraph(sizeGraph);
+    renderer.resize(300, 200, 1);
+    return { fake, renderer, layout };
+  }
+
+  it("stores the radius of the node actually drawn in each packed slot", () => {
+    const { fake, layout } = setup();
+    const meta = metaOf(fake);
+    for (let slot = 0; slot < sizeGraph.nodes.length; slot++) {
+      const node = sizeGraph.nodes[layout.invPerm[slot]];
+      expect(meta[slot * 6]).toBeCloseTo(nodeRadius(node.degree, 1), 10);
+    }
+  });
+
+  it("scales every radius by the requested factor, leaving colours and ids alone", () => {
+    const { fake, renderer } = setup();
+    // The renderer refills the same array in place, so keep a copy.
+    const before = new Float32Array(metaOf(fake));
+    renderer.setNodeScale(2.5);
+    const after = metaOf(fake);
+
+    for (let slot = 0; slot < sizeGraph.nodes.length; slot++) {
+      expect(after[slot * 6]).toBeCloseTo(before[slot * 6] * 2.5, 6);
+      for (let k = 1; k < 6; k++) {
+        expect(after[slot * 6 + k]).toBe(before[slot * 6 + k]);
+      }
+    }
+  });
+
+  it("ignores a repeated scale and refuses non-positive input", () => {
+    const { fake, renderer } = setup();
+    const uploadsBefore = fake.uploads.length;
+    renderer.setNodeScale(1); // already the default → no refill
+    expect(fake.uploads.length).toBe(uploadsBefore);
+
+    renderer.setNodeScale(0);
+    expect(renderer.nodeSizeScale).toBe(1);
+    renderer.setNodeScale(Number.NaN);
+    expect(renderer.nodeSizeScale).toBe(1);
+    renderer.setNodeScale(0.5);
+    expect(renderer.nodeSizeScale).toBe(0.5);
+    renderer.destroy();
+  });
+
+  it("maps a picked slot id back to the graph index through the permutation", () => {
+    const { fake, renderer, layout } = setup();
+    // Slot 2 is the third instance the block draws; its node is invPerm[2].
+    fake.nextRead = new Uint8Array([3, 0, 0, 255]);
+    expect(renderer.pick(10, 10)).toBe(layout.invPerm[2]);
     renderer.destroy();
   });
 });

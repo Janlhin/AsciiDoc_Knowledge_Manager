@@ -343,7 +343,7 @@ async function main() {
       return `banner=${banner}, fallback attr=${fbAttr}, plain GraphView=${plain}; ${shot}`;
     });
 
-    // ---- 5. context lost: loseContext() -> degradation, no blank screen -----
+    // ---- 5. context lost: lost -> automatic recovery -> same picture --------
     await runCase("context-lost-recovery", async () => {
       if (blockerId) {
         try {
@@ -355,6 +355,27 @@ async function main() {
       }
       c = await reloadApp(c);
       await openGpuView(c);
+      await sleep(1500);
+
+      /** Everything the view can report about what it is showing. */
+      const VIEW_STATE = `(() => {
+        const root = document.querySelector('[data-gpu-graph-view]');
+        const hud = document.querySelector('[data-testid="gpu-hud-visible-edges"]');
+        const frametime = document.querySelector('[data-testid="gpu-hud-frametime"]');
+        const visible = frametime
+          ? (String(frametime.textContent).match(/visible\\s+[0-9]+\\/[0-9]+/) || [''])[0]
+          : null;
+        return {
+          status: root ? root.getAttribute('data-gpu-graph-view') : null,
+          nodes: root ? root.getAttribute('data-gpu-graph-nodes') : null,
+          edges: hud ? String(hud.textContent).trim() : null,
+          visible,
+        };
+      })()`;
+
+      const before = await c.evaluate(VIEW_STATE);
+      const beforeShot = await screenshot(c, "e2e-context-before.png");
+
       const lost = await c.evaluate(`(() => {
         const canvas = document.querySelector('[data-testid="gpu-canvas"]');
         if (!canvas) return { ok: false, reason: "no gpu canvas" };
@@ -366,19 +387,53 @@ async function main() {
         return { ok: true };
       })()`);
       assert(lost.ok, lost.reason || "loseContext failed");
-      await sleep(2000);
-      const banner = await c.evaluate(
+
+      // The view must stay on the GPU path while it waits for the browser.
+      await sleep(300);
+      const during = await c.evaluate(VIEW_STATE);
+      const bannerDuring = await c.evaluate(
         `!!document.querySelector('[data-testid="gpu-fallback-banner"]')`,
       );
-      const fbAttr = await c.evaluate(
-        `document.querySelector('[data-gpu-graph-view]')?.getAttribute('data-gpu-graph-view')`,
+      assert(
+        during.status === "recovering" || during.status === "ready",
+        `status while lost = ${during.status}`,
       );
-      const plain = await c.evaluate(`!!document.querySelector('[data-testid="graph-view"]')`);
-      const shell = await c.evaluate(`!!document.querySelector('[data-testid="app-root"]')`);
-      const degraded = banner || fbAttr === "fallback" || plain;
-      assert(degraded, `context loss did not surface a degradation path; shell present=${shell}`);
-      const shot = await screenshot(c, "e2e-context-lost.png");
-      return `banner=${banner}, fallback=${fbAttr}, plain=${plain}; ${shot}`;
+      assert(!bannerDuring, "fallback banner appeared before any recovery attempt");
+
+      // Hand the context back: the renderer rebuilds and repaints by itself.
+      const restored = await c.evaluate(`(() => {
+        const canvas = document.querySelector('[data-testid="gpu-canvas"]');
+        if (!canvas) return { ok: false, reason: "no gpu canvas" };
+        const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+        if (!gl) return { ok: false, reason: "no gl context" };
+        const ext = gl.getExtension('WEBGL_lose_context');
+        if (!ext) return { ok: false, reason: "WEBGL_lose_context unavailable" };
+        ext.restoreContext();
+        return { ok: true };
+      })()`);
+      assert(restored.ok, restored.reason || "restoreContext failed");
+
+      await c.waitFor(
+        `document.querySelector('[data-gpu-graph-view]')?.getAttribute('data-gpu-graph-view') === 'ready'`,
+        5000,
+        "gpu view back to ready after recovery",
+      );
+      await sleep(600);
+
+      const after = await c.evaluate(VIEW_STATE);
+      const bannerAfter = await c.evaluate(
+        `!!document.querySelector('[data-testid="gpu-fallback-banner"]')`,
+      );
+      const plainAfter = await c.evaluate(`!!document.querySelector('[data-testid="graph-view"]')`);
+      const afterShot = await screenshot(c, "e2e-context-after.png");
+
+      assert(!bannerAfter, "fallback banner shown although the context came back");
+      assert(!plainAfter, "plain GraphView took over although the context came back");
+      assert(after.status === "ready", `status after recovery = ${after.status}`);
+      assert(after.nodes === before.nodes, `nodes ${before.nodes} -> ${after.nodes}`);
+      assert(after.edges === before.edges, `visible edges ${before.edges} -> ${after.edges}`);
+      assert(after.visible === before.visible, `visible nodes ${before.visible} -> ${after.visible}`);
+      return `before={${before.nodes} nodes, ${before.edges}} -> after={${after.nodes} nodes, ${after.edges}}; ${beforeShot} -> ${afterShot}`;
     });
 
     // ---- 6. 419 comparison: GPU vs plain GraphView counts -----------------

@@ -35,7 +35,7 @@ import { useApp } from "@app/AppContext";
 import { useI18n, type I18nKey } from "@core/i18n";
 import { useStore } from "@core/store";
 import { excludedRaw } from "@core/excludedFiles";
-import { loadPrefs, savePrefs, type GraphPrefs } from "../graphPrefs";
+import { GRAPH_RANGES, loadPrefs, savePrefs, type GraphPrefs } from "../graphPrefs";
 import { GraphView } from "../GraphView";
 import { buildGpuGraph, countsOf, isNoteNodeId } from "./model";
 import { createAsyncLayout, type AsyncLayoutHandle } from "./layout-client";
@@ -53,13 +53,17 @@ import {
   zoomAtCursor,
 } from "./camera";
 import { selectLabels } from "./lod";
+import { placeLabels, type LabelCandidate } from "./labelLayout";
 import { GpuGraphRenderer } from "./renderer";
 import { MotionController, prefersReducedMotion } from "./motion";
 import {
   buildBlockLayout,
   maxNodeRadius,
   refreshBlockBounds,
+  refreshEdgeBounds,
   visibleBlocks,
+  visibleEdgeBlocks,
+  visibleEdgeCount,
   visibleNodeCount,
   type BlockLayout,
 } from "./culling";
@@ -82,6 +86,14 @@ const MAX_ZOOM = 6;
 const FIT_PADDING = 40;
 const CLICK_SLOP = 4;
 const MAX_LABELS = 64;
+/** label overlay metrics: 11px text, at most two lines, 140px before wrapping */
+const LABEL_LINE_HEIGHT = 12;
+const LABEL_MAX_LINES = 2;
+const LABEL_MAX_WIDTH = 140;
+/** consecutive automatic recovery attempts before the manual button returns */
+const MAX_AUTO_RECOVERIES = 3;
+/** how long to wait for `webglcontextrestored` before counting a failure */
+const RECOVERY_TIMEOUT_MS = 3000;
 /** rebuild the CPU picking index on this many layout ticks, whichever comes first. */
 const PICK_REBUILD_EVERY = 30;
 /** sampling stride when checking whether positions drifted past the pick radius. */
@@ -217,6 +229,8 @@ interface HudInfo {
   onePercentLowMs: number;
   visible: number;
   total: number;
+  visibleEdges: number;
+  totalEdges: number;
 }
 
 const EMPTY_HUD: HudInfo = {
@@ -233,9 +247,11 @@ const EMPTY_HUD: HudInfo = {
   onePercentLowMs: 0,
   visible: 0,
   total: 0,
+  visibleEdges: 0,
+  totalEdges: 0,
 };
 
-type Status = "checking" | "ready" | "fallback";
+type Status = "checking" | "ready" | "recovering" | "fallback";
 
 type DragState =
   | { kind: "node"; index: number; moved: boolean; woke: boolean; startSX: number; startSY: number }
@@ -300,6 +316,10 @@ export function GpuGraphView() {
   const interactedRef = useRef(false);
   const firstBuildRef = useRef(true);
   const rafRef = useRef(0);
+  /** pending `webglcontextrestored` watchdog */
+  const recoveryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** consecutive failed automatic recoveries (reset by a successful one) */
+  const recoveryFailuresRef = useRef(0);
   const fpsRef = useRef({ frames: 0, windowStart: 0, fps: 0 });
 
   const pickTickRef = useRef(0);
@@ -347,16 +367,30 @@ export function GpuGraphView() {
 
   /* ---------- rebuild the real-data graph on index / prefs / anchor change ---------- */
 
+  /**
+   * Signature of everything `buildGpuGraph` actually reads. Display-only knobs
+   * (node size, label threshold) are excluded so dragging a slider repaints the
+   * existing layout instead of tearing it down and re-running the simulation.
+   */
+  const graphSignature = useMemo(() => {
+    const { display, ...rest } = prefs;
+    return JSON.stringify({
+      ...rest,
+      display: { ...display, nodeSize: 0, labelThreshold: 0 },
+    });
+  }, [prefs]);
+
   useEffect(() => {
+    const current = prefsRef.current;
     const built = buildGpuGraph({
       graph: app.metadata.getGraph(),
       tagMap: app.metadata.getTagMap(),
       attachmentMap: app.metadata.getAttachmentMap(),
-      prefs,
-      anchorId: prefs.mode === "local" ? lastActiveFile : null,
+      prefs: current,
+      anchorId: current.mode === "local" ? lastActiveFile : null,
     });
     setGraph(built);
-  }, [app, revision, lastActiveFile, prefs]);
+  }, [app, revision, lastActiveFile, graphSignature]);
 
   /* ---------- client-side search filter on top of the built graph ---------- */
 
@@ -420,6 +454,7 @@ export function GpuGraphView() {
       y = sy;
     }
     refreshBlockBounds(layout, x, y);
+    refreshEdgeBounds(layout, x, y);
   }, []);
 
   /* ---------- async layout + pick index follow the displayed graph ---------- */
@@ -584,10 +619,60 @@ export function GpuGraphView() {
     const canvas = canvasRef.current;
     if (!canvas) return;
     let renderer: GpuGraphRenderer | null = null;
+
+    /**
+     * Recovery ladder for a lost context: keep the renderer and let the
+     * browser's `webglcontextrestored` rebuild it in place (picture identical,
+     * no layout restart). Only when that path fails repeatedly do we rebuild
+     * the renderer, and only after that do we hand the user the manual button.
+     */
+    const retryAfterFailedRecovery = () => {
+      const failures = recoveryFailuresRef.current + 1;
+      recoveryFailuresRef.current = failures;
+      if (failures >= MAX_AUTO_RECOVERIES) {
+        recoveryFailuresRef.current = 0;
+        enterFallback("context-lost");
+        return;
+      }
+      setStatus("checking");
+      setRetryTick((n) => n + 1);
+    };
+
+    const clearRecoveryTimer = () => {
+      if (recoveryTimerRef.current !== null) {
+        clearTimeout(recoveryTimerRef.current);
+        recoveryTimerRef.current = null;
+      }
+    };
+
+    const onLost = () => {
+      if (recoveryTimerRef.current !== null) return;
+      setStatus("recovering");
+      // A context that never comes back would otherwise leave a frozen canvas;
+      // treat the silence as a failed attempt.
+      recoveryTimerRef.current = setTimeout(() => {
+        recoveryTimerRef.current = null;
+        retryAfterFailedRecovery();
+      }, RECOVERY_TIMEOUT_MS);
+    };
+
+    const onRestored = () => {
+      clearRecoveryTimer();
+      recoveryFailuresRef.current = 0;
+      setStatus("ready");
+      measure();
+    };
+
+    const onRestoreFailed = () => {
+      clearRecoveryTimer();
+      retryAfterFailedRecovery();
+    };
+
     try {
       renderer = new GpuGraphRenderer(canvas, {
-        onContextLost: () => enterFallback("context-lost"),
-        onContextRestored: () => setRetryTick((n) => n + 1),
+        onContextLost: onLost,
+        onContextRestored: onRestored,
+        onContextRestoreFailed: onRestoreFailed,
       });
     } catch {
       enterFallback("no-webgl2");
@@ -611,10 +696,11 @@ export function GpuGraphView() {
     measure();
     setStatus("ready");
     return () => {
+      clearRecoveryTimer();
       renderer?.destroy();
       rendererRef.current = null;
     };
-    // retry bumps the effect to probe a fresh renderer after a context loss
+    // retry bumps the effect to probe a fresh renderer after a failed recovery
   }, [retryTick, enterFallback, measure]);
 
   /* ---------- pointer / wheel helpers ---------- */
@@ -840,13 +926,32 @@ export function GpuGraphView() {
     const ids = selectLabels(lodInput, handle.layout, displayGraphRef.current);
     ctx.font = "11px system-ui, sans-serif";
     ctx.fillStyle = paletteRef.current.label;
+
+    // `selectLabels` already returns hovered / selected / anchor first, so its
+    // order is the placement priority: a kept label never loses its box to a
+    // lower-ranked neighbour.
+    const candidates: LabelCandidate[] = [];
     for (const i of ids) {
       const node = displayGraphRef.current.nodes[i];
       if (!node) continue;
       const dx = motion ? motion.displayX(i, now) : handle.layout.x[i];
       const dy = motion ? motion.displayY(i, now) : handle.layout.y[i];
       const pt = worldToScreen(cameraRef.current, sizeRef.current, dx, dy);
-      ctx.fillText(node.label, pt.x + 6, pt.y + 4);
+      candidates.push({ index: i, text: node.label, sx: pt.x, sy: pt.y });
+    }
+    const placed = placeLabels(candidates, {
+      viewport: { width, height },
+      measure: (text) => ctx.measureText(text).width,
+      lineHeight: LABEL_LINE_HEIGHT,
+      maxWidth: LABEL_MAX_WIDTH,
+      maxLines: LABEL_MAX_LINES,
+    });
+
+    ctx.textBaseline = "top";
+    for (const label of placed) {
+      for (let line = 0; line < label.lines.length; line++) {
+        ctx.fillText(label.lines[line], label.x, label.y + line * LABEL_LINE_HEIGHT + 1);
+      }
     }
   };
 
@@ -889,7 +994,17 @@ export function GpuGraphView() {
         const visible = blockLayout
           ? visibleBlocks(blockLayout, cameraRef.current, sizeRef.current, pad)
           : null;
+        const visibleEdgeSet = blockLayout
+          ? {
+              normal: visibleEdgeBlocks(blockLayout.edgeBlocks.normal, cameraRef.current, sizeRef.current),
+              broken: visibleEdgeBlocks(blockLayout.edgeBlocks.broken, cameraRef.current, sizeRef.current),
+            }
+          : null;
         renderer.setVisibleBlocks?.(visible);
+        renderer.setVisibleEdgeBlocks?.(visibleEdgeSet);
+        // Display size is a meta-buffer refill, so it can change mid-layout
+        // without restarting the simulation.
+        renderer.setNodeScale?.(prefsRef.current.display.nodeSize);
         renderer.setCamera(cameraRef.current);
         renderer.setSelection(selectionRef.current);
         renderer.render();
@@ -922,6 +1037,9 @@ export function GpuGraphView() {
             droppedTicks: 0,
           };
           const visibleCount = visible ? visibleNodeCount(visible) : graphData.nodes.length;
+          const visibleEdgeCountNow = visibleEdgeSet
+            ? visibleEdgeCount(visibleEdgeSet.normal) + visibleEdgeCount(visibleEdgeSet.broken)
+            : graphData.edges.length;
           setHud({
             workers: stats.workers,
             cores: stats.cores,
@@ -936,6 +1054,8 @@ export function GpuGraphView() {
             onePercentLowMs: summary.onePercentLowMs,
             visible: visibleCount,
             total: graphData.nodes.length,
+            visibleEdges: visibleEdgeCountNow,
+            totalEdges: graphData.edges.length,
           });
         }
       }
@@ -1148,7 +1268,7 @@ export function GpuGraphView() {
   return (
     <div
       className="gpu-graph-view"
-      data-gpu-graph-view={status === "fallback" ? "fallback" : "ready"}
+      data-gpu-graph-view={status}
       data-gpu-graph-nodes={counts.nodes}
     >
       {status === "fallback" && (
@@ -1208,6 +1328,26 @@ export function GpuGraphView() {
               />
               <span>{t("graph.showAttachments")}</span>
             </label>
+            <label className="gpu-slider">
+              <span className="gpu-slider-label">{t("graph.nodeSize")}</span>
+              <input
+                type="range"
+                data-testid="gpu-node-size"
+                min={GRAPH_RANGES.nodeSize.min}
+                max={GRAPH_RANGES.nodeSize.max}
+                step={GRAPH_RANGES.nodeSize.step}
+                value={prefs.display.nodeSize}
+                onChange={(e) =>
+                  setPrefs((p) => ({
+                    ...p,
+                    display: { ...p.display, nodeSize: Number(e.target.value) },
+                  }))
+                }
+              />
+              <span className="gpu-slider-value" data-testid="gpu-node-size-value">
+                {prefs.display.nodeSize.toFixed(1)}
+              </span>
+            </label>
             <button
               type="button"
               className="gpu-fit-btn"
@@ -1236,6 +1376,9 @@ export function GpuGraphView() {
                 med {hud.medianMs.toFixed(1)} / p95 {hud.p95Ms.toFixed(1)} / p99{" "}
                 {hud.p99Ms.toFixed(1)} / 1% {hud.onePercentLowMs.toFixed(1)} ms · visible{" "}
                 {hud.visible}/{hud.total}
+              </span>
+              <span data-testid="gpu-hud-visible-edges">
+                edges visible {hud.visibleEdges}/{hud.totalEdges}
               </span>
               {boxed.length > 0 && (
                 <span>{t("app.gpuBoxCount", { n: String(boxed.length) })}</span>
