@@ -85,12 +85,14 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     nameKey: "cmdSource.slides",
     descKey: "settings.corePlugin.slidesDesc",
     defaultEnabled: false,
+    pluginId: "slides",
   },
   {
     id: "quick-switcher",
     nameKey: "settings.section.quickSwitcher",
     descKey: "settings.corePlugin.quickSwitcherDesc",
     defaultEnabled: true,
+    pluginId: "quick-switcher",
     settingsSection: "quick-switcher",
   },
   {
@@ -111,6 +113,7 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     nameKey: "settings.section.commandPalette",
     descKey: "settings.corePlugin.commandPaletteDesc",
     defaultEnabled: true,
+    pluginId: "command-palette",
     settingsSection: "command-palette",
   },
   {
@@ -118,6 +121,7 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     nameKey: "settings.templates",
     descKey: "settings.corePlugin.templatesDesc",
     defaultEnabled: true,
+    pluginId: "templates",
     settingsSection: "templates",
   },
   {

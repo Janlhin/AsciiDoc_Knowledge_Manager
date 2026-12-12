@@ -74,7 +74,7 @@ import { loadRecentVaults, pushRecentVault, removeRecentVault } from "@core/rece
 import { buildClearProperties, parseProperties } from "@core/properties";
 import { buildOpenUri } from "@core/obsidianUri";
 import { confirmAction } from "@core/confirm";
-import { expandTemplate, templatePickerMode } from "@core/templates";
+import { expandTemplate } from "@core/templates";
 import { updateSupported } from "@core/update";
 import { mergeTargetMode } from "@core/noteMerge";
 import { bookmarks } from "@core/bookmarks";
@@ -251,18 +251,6 @@ export function App() {
     const { workspace, vault, commands } = app;
     const disposers = [
       commands.register({
-        id: "app:command-palette",
-        name: () => t("cmd.commandPalette"),
-        hotkey: "Mod+P",
-        callback: () => workspace.openModal("palette"),
-      }),
-      commands.register({
-        id: "app:quick-switcher",
-        name: () => t("cmd.quickSwitcher"),
-        hotkey: "Mod+O",
-        callback: () => workspace.openModal("switcher"),
-      }),
-      commands.register({
         id: "app:new-note",
         name: () => t("cmd.newNote"),
         hotkey: "Mod+N",
@@ -346,12 +334,6 @@ export function App() {
         id: "workspace:toggle-stacked-tabs",
         name: () => t("cmd.toggleStackedTabs"),
         callback: () => workspace.toggleStacked(workspace.getActivePane().id),
-      }),
-      commands.register({
-        id: "slides:start",
-        name: () => t("cmd.startPresentation"),
-        available: () => workspace.getActiveFile() !== null,
-        callback: () => workspace.openModal("slides"),
       }),
       commands.register({
         // R180 (G4-b): Obsidian "Reveal active file in navigation"
@@ -1008,29 +990,6 @@ export function App() {
           if (!edit) return;
           view.dispatch({ changes: { from: edit.from, to: edit.to, insert: edit.insert }, userEvent: "input" });
           view.focus();
-        },
-      }),
-      commands.register({
-        id: "editor:insert-template",
-        name: () => t("cmd.insertTemplate"),
-        available: () => workspace.getActiveTab()?.filePath != null,
-        callback: () => {
-          const tab = workspace.getActiveTab();
-          if (!tab || !tab.filePath) return;
-          // reading view has no cursor — flip to an editable mode first
-          // (add-property precedent, contract)
-          if (tab.mode === "preview") workspace.setTabMode(tab.id, "live");
-          // one-shot mode handoff: set BEFORE opening, the modal reads on mount
-          templatePickerMode.set("insert");
-          workspace.openModal("templates");
-        },
-      }),
-      commands.register({
-        id: "app:new-note-from-template",
-        name: () => t("cmd.newNoteFromTemplate"),
-        callback: () => {
-          templatePickerMode.set("create");
-          workspace.openModal("templates");
         },
       }),
       commands.register({

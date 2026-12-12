@@ -6,6 +6,10 @@ import { uniqueNotePlugin } from "./unique-note";
 import { wordCountPlugin } from "./word-count";
 import { pagePreviewPlugin } from "./page-preview";
 import { noteComposerPlugin } from "./note-composer";
+import { commandPalettePlugin } from "./command-palette";
+import { quickSwitcherPlugin } from "./quick-switcher";
+import { templatesPlugin } from "./templates";
+import { slidesPlugin } from "./slides";
 
 /**
  * Built-in plugins, compiled into the app and registered at startup.
@@ -19,4 +23,8 @@ export const BUILTIN_PLUGINS: GeodePlugin[] = [
   uniqueNotePlugin,
   pagePreviewPlugin,
   noteComposerPlugin,
+  commandPalettePlugin,
+  quickSwitcherPlugin,
+  templatesPlugin,
+  slidesPlugin,
 ];
