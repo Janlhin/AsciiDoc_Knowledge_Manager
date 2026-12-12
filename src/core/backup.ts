@@ -22,6 +22,7 @@ import { isEditableTextPath } from "./attachments";
 import { Store } from "./store";
 import { normalizeSchedule } from "./backupSchedule";
 import type { BackupSchedule } from "./backupSchedule";
+import { decryptArchive, encryptArchive, isEncryptedArchive } from "./backupCrypto";
 import type { Vault } from "./vault";
 
 const STORAGE_KEY = "adkm.backup";
@@ -223,6 +224,26 @@ export async function runBackup(
   finally { backupRunning = false; }
 }
 
+async function buildBackup(vault: Vault): Promise<{
+  zip: JSZip;
+  plan: BackupPlan;
+  config: Record<string, string>;
+}> {
+  const plan = planBackup(vault.getFiles().map((f) => f.path));
+  const zip = new JSZip();
+  for (const path of plan.text) {
+    zip.file(path, await vault.read(path));
+  }
+  for (const path of plan.binary) {
+    zip.file(path, await vault.readBinary(path));
+  }
+  const config = await collectConfig(vault);
+  for (const [rel, text] of Object.entries(config)) {
+    zip.file(`.obsidian/${rel}`, text);
+  }
+  return { zip, plan, config };
+}
+
 async function runBackupOnce(
   vault: Vault,
   io: BackupIO,
@@ -234,19 +255,7 @@ async function runBackupOnce(
   if (!check.ok) return { ok: false, reason: check.reason ?? "io" };
 
   try {
-    const plan = planBackup(vault.getFiles().map((f) => f.path));
-    const zip = new JSZip();
-    for (const path of plan.text) {
-      zip.file(path, await vault.read(path));
-    }
-    for (const path of plan.binary) {
-      zip.file(path, await vault.readBinary(path));
-    }
-    const config = await collectConfig(vault);
-    for (const [rel, text] of Object.entries(config)) {
-      zip.file(`.obsidian/${rel}`, text);
-    }
-
+    const { zip, plan, config } = await buildBackup(vault);
     const bytes = await zip.generateAsync({ type: "uint8array" });
     const name = backupFileName(opts.now).replace(/\.zip$/, `-${crypto.randomUUID()}.zip`);
     await io.writeBinary(joinPath(dir, name), bytes);
@@ -272,6 +281,103 @@ async function runBackupOnce(
   } catch (err) {
     return { ok: false, reason: "io", message: err instanceof Error ? err.message : String(err) };
   }
+}
+
+/** Encrypted archive suffix; these envelopes are not matched by the plain `.zip` prune guard. */
+export const ENCRYPTED_SUFFIX = ".adkmenc";
+
+export interface EncryptCredential {
+  password: string;
+  recoveryCode: string;
+}
+
+/**
+ * Build the same archive, encrypt it with AES-GCM, and write the envelope.
+ * The password and recovery code live only for this call; neither is persisted.
+ */
+export async function runEncryptedBackup(
+  vault: Vault,
+  io: BackupIO,
+  opts: { dir: string | null; keep: number; now: number },
+  credential: EncryptCredential,
+): Promise<BackupResult> {
+  if (backupRunning) return { ok: false, reason: "io", message: "A backup is already running" };
+  backupRunning = true;
+  try {
+    const { dir } = opts;
+    if (dir === null) return { ok: false, reason: "no-dir" };
+    const check = checkBackupDir(dir, vault.getVaultPath());
+    if (!check.ok) return { ok: false, reason: check.reason ?? "io" };
+
+    const { zip, plan, config } = await buildBackup(vault);
+    const plain = await zip.generateAsync({ type: "uint8array" });
+    const envelope = await encryptArchive(plain, credential.password, credential.recoveryCode);
+    const name = backupFileName(opts.now).replace(/\.zip$/, `-${crypto.randomUUID()}${ENCRYPTED_SUFFIX}`);
+    await io.writeBinary(joinPath(dir, name), envelope);
+
+    saveBackupSettings({ ...backupSettings.get(), dir, keep: opts.keep, lastAt: opts.now, lastName: name });
+    return {
+      ok: true,
+      name,
+      documents: plan.text.length + plan.binary.length,
+      configFiles: Object.keys(config).length,
+      pruned: [],
+    };
+  } catch (err) {
+    return { ok: false, reason: "io", message: err instanceof Error ? err.message : String(err) };
+  } finally {
+    backupRunning = false;
+  }
+}
+
+/* ------------------------------- restore --------------------------------- */
+
+/** Per-file write back-end for restore; injected so the flow is testable without Tauri. */
+export interface RestoreWriteIO {
+  writeRestoredFile: (dir: string, relPath: string, bytes: Uint8Array) => Promise<void>;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let bin = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, Math.min(i + chunk, bytes.length)));
+  }
+  return btoa(bin);
+}
+
+/**
+ * Decrypt (when encrypted) and extract an archive into a chosen directory.
+ * A plain, unencrypted archive passes straight through, so older backups still
+ * restore through the same path.
+ */
+export async function restoreArchiveToDir(
+  envelope: Uint8Array,
+  dir: string,
+  credential: { password?: string; recoveryCode?: string },
+  io: RestoreWriteIO,
+): Promise<{ count: number }> {
+  const plain = isEncryptedArchive(envelope) ? await decryptArchive(envelope, credential) : envelope;
+  const zip = await JSZip.loadAsync(plain);
+  const entries = Object.values(zip.files).filter((f) => !f.dir);
+  for (const entry of entries) {
+    const bytes = await entry.async("uint8array");
+    await io.writeRestoredFile(dir, entry.name, bytes);
+  }
+  return { count: entries.length };
+}
+
+/** Desktop restore back-end. Each entry is confined under the chosen directory. */
+export function tauriRestoreIO(): RestoreWriteIO {
+  const invoke = async <T>(cmd: string, args: Record<string, unknown>): Promise<T> => {
+    const { invoke: call } = await import("@tauri-apps/api/core");
+    return call<T>(cmd, args);
+  };
+  return {
+    async writeRestoredFile(dir, relPath, bytes) {
+      await invoke<void>("restore_write_file", { dir, relPath, data: bytesToBase64(bytes) });
+    },
+  };
 }
 
 /* --------------------------------- Tauri --------------------------------- */

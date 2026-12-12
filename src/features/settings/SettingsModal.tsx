@@ -143,7 +143,17 @@ import {
   type PluginSource,
 } from "@core/plugins";
 import { pluginWarningsMuted, setPluginWarningsMuted } from "@core/pluginWarnings";
-import { backupSettings, checkBackupDir, pickBackupDir, saveBackupSettings } from "@core/backup";
+import {
+  backupSettings,
+  checkBackupDir,
+  pickBackupDir,
+  restoreArchiveToDir,
+  runEncryptedBackup,
+  saveBackupSettings,
+  tauriBackupIO,
+  tauriRestoreIO,
+} from "@core/backup";
+import { generateRecoveryCode } from "@core/backupCrypto";
 import { evaluateSchedule, type BackupSchedule } from "@core/backupSchedule";
 import { useStore } from "@core/store";
 import { CORE_PLUGIN_ROWS, corePluginRowForBuiltin } from "./corePluginRows";
@@ -519,6 +529,83 @@ function BackupSection() {
   const lastText = settings.lastAt !== null ? new Date(settings.lastAt).toLocaleString() : t("backup.neverBackedUp");
   const pad = (n: number) => String(n).padStart(2, "0");
 
+  const [notice, setNotice] = useState<string | null>(null);
+  const [encryptPw, setEncryptPw] = useState("");
+  const [encrypting, setEncrypting] = useState(false);
+  const [shownCode, setShownCode] = useState<string | null>(null);
+  const [restorePw, setRestorePw] = useState("");
+  const [restoreCode, setRestoreCode] = useState("");
+  const [restoring, setRestoring] = useState(false);
+
+  const resolveDir = async (): Promise<string | null> => {
+    if (settings.dir) return settings.dir;
+    const picked = await pickBackupDir(null);
+    if (picked === null) return null;
+    return checkBackupDir(picked, app.vault.getVaultPath()).ok ? picked : null;
+  };
+
+  const onEncrypt = async () => {
+    if (encryptPw === "" || encrypting) return;
+    const dir = await resolveDir();
+    if (!dir) {
+      setNotice(t("backup.noDir"));
+      return;
+    }
+    setEncrypting(true);
+    const code = generateRecoveryCode();
+    const result = await runEncryptedBackup(
+      app.vault,
+      tauriBackupIO(),
+      { dir, keep: settings.keep, now: Date.now() },
+      { password: encryptPw, recoveryCode: code },
+    );
+    setEncrypting(false);
+    if (!result.ok) {
+      setNotice(t("backup.encryptFailed", { reason: result.reason }));
+      return;
+    }
+    setShownCode(code);
+    setEncryptPw("");
+    setNotice(t("backup.encryptDone", { name: result.name }));
+  };
+
+  const onRestore = async () => {
+    if (restoring) return;
+    const input = document.createElement("input");
+    input.type = "file";
+    const file = await new Promise<File | null>((resolve) => {
+      input.addEventListener("change", () => resolve(input.files?.[0] ?? null));
+      input.addEventListener("cancel", () => resolve(null));
+      document.body.appendChild(input);
+      input.click();
+    });
+    input.remove();
+    if (!file) return;
+    const archive = new Uint8Array(await file.arrayBuffer());
+    const dir = await pickBackupDir(null);
+    if (!dir) return;
+    if (!checkBackupDir(dir, app.vault.getVaultPath()).ok) {
+      setNotice(t("backup.badDir"));
+      return;
+    }
+    setRestoring(true);
+    try {
+      const { count } = await restoreArchiveToDir(
+        archive,
+        dir,
+        { password: restorePw || undefined, recoveryCode: restoreCode || undefined },
+        tauriRestoreIO(),
+      );
+      setNotice(t("backup.restoreDone", { n: count, dir }));
+    } catch (err) {
+      setNotice(t("backup.restoreFailed", { reason: err instanceof Error ? err.message : String(err) }));
+    } finally {
+      setRestoring(false);
+      setRestorePw("");
+      setRestoreCode("");
+    }
+  };
+
   return (
     <section>
       <h2 className="settings-heading">{t("settings.section.backup")}</h2>
@@ -631,6 +718,75 @@ function BackupSection() {
           )}
         </div>
       </div>
+
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("backup.encryptPasswordLabel")}</div>
+          <div className="setting-desc">{t("backup.encryptPasswordHint")}</div>
+        </div>
+        <div className="ai-preset-row">
+          <input
+            type="password"
+            className="settings-text-input"
+            value={encryptPw}
+            aria-label={t("backup.encryptPasswordLabel")}
+            data-testid="settings-backup-encrypt-pw"
+            onChange={(e) => setEncryptPw(e.target.value)}
+          />
+          <button
+            className="settings-action-btn"
+            disabled={encryptPw === "" || encrypting}
+            onClick={() => void onEncrypt()}
+            data-testid="settings-backup-encrypt-btn"
+          >
+            {t("backup.encryptAction")}
+          </button>
+        </div>
+      </div>
+
+      {shownCode !== null && (
+        <div className="settings-card" data-testid="settings-backup-recovery-code">
+          <div className="setting-name">{t("backup.recoveryCodeTitle")}</div>
+          <div className="setting-desc">{t("backup.recoveryCodeHint")}</div>
+          <div className="settings-backup-code" style={{ fontFamily: "monospace" }}>{shownCode}</div>
+        </div>
+      )}
+
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("backup.restoreCredentialLabel")}</div>
+        </div>
+        <div className="ai-preset-row">
+          <input
+            type="password"
+            className="settings-text-input"
+            value={restorePw}
+            placeholder={t("backup.restorePasswordPlaceholder")}
+            aria-label={t("backup.restorePasswordPlaceholder")}
+            data-testid="settings-backup-restore-pw"
+            onChange={(e) => setRestorePw(e.target.value)}
+          />
+          <input
+            type="text"
+            className="settings-text-input"
+            value={restoreCode}
+            placeholder={t("backup.restoreCodePlaceholder")}
+            aria-label={t("backup.restoreCodePlaceholder")}
+            data-testid="settings-backup-restore-code"
+            onChange={(e) => setRestoreCode(e.target.value)}
+          />
+          <button
+            className="settings-action-btn"
+            disabled={restoring}
+            onClick={() => void onRestore()}
+            data-testid="settings-backup-restore-btn"
+          >
+            {t("backup.restoreAction")}
+          </button>
+        </div>
+      </div>
+
+      {notice !== null && <div className="setting-desc" role="status">{notice}</div>}
     </section>
   );
 }
