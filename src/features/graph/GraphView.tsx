@@ -39,6 +39,15 @@ import {
   type GraphPrefs,
 } from "./graphPrefs";
 import { createNewNote } from "@core/newNote";
+import {
+  buildFolderGraph,
+  selectVisible,
+  splitVisibleLinks,
+  PSEUDO_FOLDER_ID,
+  type FolderGraph,
+  type FolderStatus,
+  type FolderVisibility,
+} from "./folderGraph";
 import "./graph.scss";
 
 /** Apply the current force prefs to a (possibly running) simulation in place. */
@@ -53,10 +62,27 @@ function applyForces(sim: Simulation<SimNode, SimLink>, f: GraphForces): void {
 
 /* ---------------- types & helpers ---------------- */
 
-interface SimNode extends SimulationNodeDatum, GraphNode {}
+interface SimNode extends SimulationNodeDatum, GraphNode {
+  /** Folder-mode node role: folder container vs child doc. Undefined on aux/global nodes. */
+  nodeKind?: "folder" | "doc";
+  /** Folder-mode: owning folder key (folder node itself, or doc's parent folder). */
+  folderId?: string;
+  /** Folder-mode: docs directly inside this folder. */
+  docCount?: number;
+  /** Folder-mode: immediate child folder count. */
+  childCount?: number;
+  /** Folder-mode: this folder is collapsed in the LOD pass. */
+  collapsed?: boolean;
+}
 interface SimLink extends SimulationLinkDatum<SimNode> {
   /** T-070 (D-19 B): edge to a missing / unresolved target. Only this member rides along. */
   kind?: "broken";
+  /** Folder-mode: aggregated folder bridge edge vs same-folder internal edge. */
+  linkKind?: "folder" | "internal";
+  /** Folder-mode: three-state verdict carried by the aggregated edge. */
+  status?: FolderStatus;
+  /** Folder-mode: references folded into this aggregated edge. */
+  count?: number;
 }
 
 interface Transform {
@@ -111,6 +137,14 @@ interface GraphState {
   /** mirror of the React prefs so the (stable, empty-dep) draw/rebuild closures
    *  read the latest display/force values without re-binding */
   prefs: GraphPrefs;
+  /** Folder-mode aggregated graph (null outside folder mode). */
+  folderGraph: FolderGraph | null;
+  /** Folder-mode LOD visibility for the current collapse state. */
+  visibility: FolderVisibility | null;
+  /** Folder-mode: folder the user single-clicked to locate (accent ring). */
+  selectedFolder: SimNode | null;
+  /** Folder-mode: collapsed folder keys. */
+  collapsed: Set<string>;
   width: number;
   height: number;
   dpr: number;
@@ -131,6 +165,18 @@ const fmt = (n: number) => n.toLocaleString("en-US");
 
 function nodeRadius(n: SimNode, scale = 1): number {
   return (Math.min(14, 4 + Math.sqrt(n.degree) * 2)) * scale;
+}
+
+/** Folder-mode container node: collision / bbox radius (bigger than a doc node). */
+function folderRadius(n: SimNode, scale = 1): number {
+  return 26 * scale;
+}
+
+/** Folder-mode container box dimensions (css px, before zoom division). */
+function folderBox(n: SimNode, scale = 1): { w: number; h: number } {
+  const h = 26 * scale;
+  const w = Math.max(64, (n.label.length * 7 + 32) * scale);
+  return { w, h };
 }
 
 /** R276: stable 32-bit hash for deterministic initial node placement. */
@@ -178,9 +224,17 @@ function toGraph(t: Transform, sx: number, sy: number): [number, number] {
 function pickNode(s: GraphState, gx: number, gy: number): SimNode | null {
   for (let i = s.nodes.length - 1; i >= 0; i--) {
     const n = s.nodes[i];
+    const x = n.x ?? 0;
+    const y = n.y ?? 0;
+    if (n.nodeKind === "folder") {
+      const { w, h } = folderBox(n, s.prefs.display.nodeSize);
+      const pad = 3 / s.transform.k;
+      if (Math.abs(gx - x) <= w / 2 + pad && Math.abs(gy - y) <= h / 2 + pad) return n;
+      continue;
+    }
     const r = nodeRadius(n, s.prefs.display.nodeSize) + 3 / s.transform.k;
-    const dx = (n.x ?? 0) - gx;
-    const dy = (n.y ?? 0) - gy;
+    const dx = x - gx;
+    const dy = y - gy;
     if (dx * dx + dy * dy <= r * r) return n;
   }
   return null;
@@ -223,6 +277,7 @@ export function GraphView() {
   const rev = useStore(app.metadata.revision);
   const lastActiveFile = useStore(app.workspace.lastActiveFile);
   const excluded = useStore(excludedRaw); // R96: rebuild when the exclude list changes
+  const report = useStore(app.workspace.referenceReport); // folder mode: three-state entries
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [prefs, setPrefs] = useState<GraphPrefs>(loadPrefs);
@@ -271,6 +326,10 @@ export function GraphView() {
     drag: null,
     palette: FALLBACK_PALETTE,
     prefs: DEFAULT_PREFS,
+    folderGraph: null,
+    visibility: null,
+    selectedFolder: null,
+    collapsed: new Set<string>(),
     width: 0,
     height: 0,
     dpr: 1,
@@ -326,6 +385,41 @@ export function GraphView() {
       // skip edges fully outside the viewport (a crossing edge with both
       // endpoints out is rare and clipped for a frame at most)
       if (!inView(ax, ay) && !inView(bx, by)) continue;
+
+      // ---- folder-mode aggregated edges ----
+      if (link.linkKind === "folder" || link.linkKind === "internal") {
+        const status = link.status ?? "resolved";
+        const count = link.count ?? 1;
+        const lit = hovered !== null && (a.id === hovered.id || b.id === hovered.id);
+        if (link.linkKind === "internal") {
+          // same-folder reference: thin dotted self-loop beside the container
+          const { w } = folderBox(a, disp.nodeSize);
+          ctx.strokeStyle = p.textMuted;
+          ctx.globalAlpha = lit ? 0.7 : 0.35;
+          ctx.lineWidth = 0.8 / t.k;
+          ctx.setLineDash([2 / t.k, 3 / t.k]);
+          ctx.beginPath();
+          ctx.arc(ax - w / 2 - 7 / t.k, ay, 8 / t.k, -Math.PI / 2, Math.PI / 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          continue;
+        }
+        const width = (disp.linkThickness * (1 + Math.min(2, Math.log10(count + 1)))) / t.k;
+        ctx.strokeStyle =
+          lit ? p.accent : status === "broken" ? p.broken : status === "unresolved" ? p.unresolved : p.borderStrong;
+        ctx.globalAlpha = lit ? 0.85 : 0.75;
+        ctx.lineWidth = width;
+        ctx.setLineDash(
+          status === "broken" ? [5 / t.k, 4 / t.k] : status === "unresolved" ? [2 / t.k, 4 / t.k] : [],
+        );
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(bx, by);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        continue;
+      }
+
       const lit = hovered !== null && (a.id === hovered.id || b.id === hovered.id);
       const broken = link.kind === "broken";
       ctx.strokeStyle = lit ? p.accent : broken ? p.broken : p.borderStrong;
@@ -372,6 +466,7 @@ export function GraphView() {
       const x = n.x ?? 0;
       const y = n.y ?? 0;
       if (!inView(x, y)) continue;
+      if (n.nodeKind === "folder") continue; // containers drawn as boxes below
       if (hovered !== null && n.id === hovered.id) continue; // drawn individually below
       const r = nodeRadius(n, disp.nodeSize);
       const dim = isDim(n.id);
@@ -445,6 +540,51 @@ export function GraphView() {
       ctx.stroke();
     }
 
+    // folder-mode container boxes: label + doc-count badge + collapse toggle
+    for (const n of s.nodes) {
+      if (n.nodeKind !== "folder") continue;
+      const x = n.x ?? 0;
+      const y = n.y ?? 0;
+      if (!inView(x, y)) continue;
+      const { w, h } = folderBox(n, disp.nodeSize);
+      const hover = hovered?.id === n.id;
+      const selected = s.selectedFolder?.id === n.id;
+      const halfW = w / 2;
+      const halfH = h / 2;
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = p.bgPanel;
+      ctx.strokeStyle = hover || selected ? p.accent : p.borderStrong;
+      ctx.lineWidth = (hover || selected ? 1.8 : 1.2) / t.k;
+      ctx.beginPath();
+      ctx.roundRect(x - halfW, y - halfH, w, h, 6 / t.k);
+      ctx.fill();
+      ctx.stroke();
+      // collapse chevron — its own hit area, separate from the node click/dblclick
+      const triX = x - halfW + 11 / t.k;
+      ctx.fillStyle = p.textMuted;
+      ctx.beginPath();
+      if (n.collapsed) {
+        ctx.moveTo(triX - 2 / t.k, y - 4 / t.k);
+        ctx.lineTo(triX + 3 / t.k, y);
+        ctx.lineTo(triX - 2 / t.k, y + 4 / t.k);
+      } else {
+        ctx.moveTo(triX - 3 / t.k, y - 2 / t.k);
+        ctx.lineTo(triX + 3 / t.k, y - 2 / t.k);
+        ctx.lineTo(triX, y + 3 / t.k);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.font = `${11 / t.k}px "Segoe UI", system-ui, sans-serif`;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = p.text;
+      ctx.fillText(n.label, triX + 8 / t.k, y);
+      const count = n.docCount ?? 0;
+      ctx.textAlign = "right";
+      ctx.fillStyle = p.textMuted;
+      ctx.fillText(String(count), x + halfW - 8 / t.k, y);
+    }
+
     // labels (constant on-screen size); anchor label is always visible.
     // While the simulation is still hot, batch labels are suppressed — at 3k
     // nodes the fillText pass throttles ticks ~10x (43s settle vs ~5s), and
@@ -460,6 +600,7 @@ export function GraphView() {
       for (const n of s.nodes) {
         const x = n.x ?? 0;
         const y = n.y ?? 0;
+        if (n.nodeKind === "folder") continue; // folder label rides on its box
         const isAnchor = anchorNode !== null && n.id === anchorNode.id;
         const hl =
           hovered !== null && (n.id === hovered.id || (neighbors?.has(n.id) ?? false));
@@ -507,7 +648,7 @@ export function GraphView() {
     let maxX = -Infinity;
     let maxY = -Infinity;
     for (const n of s.nodes) {
-      const r = nodeRadius(n, s.prefs.display.nodeSize);
+      const r = n.nodeKind === "folder" ? folderRadius(n, s.prefs.display.nodeSize) : nodeRadius(n, s.prefs.display.nodeSize);
       const x = n.x ?? 0;
       const y = n.y ?? 0;
       if (x - r < minX) minX = x - r;
@@ -618,6 +759,158 @@ export function GraphView() {
     }
     const data = applyGraphFilters(exNodes, exEdges, prefs.filters);
     const buildStart = performance.now();
+
+    // ---- folder mode: aggregated folder containers + three-state bridge edges ----
+    if (prefs.mode === "folder") {
+      const notesOnly = data.nodes.filter(
+        (n) => n.resolved && !n.id.startsWith(TAG_PREFIX) && !n.id.startsWith(ATTACHMENT_PREFIX),
+      );
+      const entries = (report?.entries ?? []).map((e) => ({
+        sourcePath: e.path,
+        target: e.target,
+        status: e.status,
+      }));
+      const folderGraph = buildFolderGraph(notesOnly, entries, {
+        resolveTarget: (target, sourcePath) => {
+          const hit = report?.entries.find((e) => e.path === sourcePath && e.target === target);
+          const kind = hit?.kind ?? "wikilink";
+          return app.metadata.resolveByKind({ target, kind, from: 0, to: 0 }, sourcePath);
+        },
+      });
+      const visibility = selectVisible(folderGraph, {
+        collapsed: s.collapsed,
+        depthCap: prefs.folderDepth,
+      });
+
+      const prev = new Map(s.nodes.map((n) => [n.id, n]));
+      const nodes: SimNode[] = [];
+      const folderNode = new Map<string, SimNode>();
+      for (const fid of visibility.visibleFolders) {
+        const f = folderGraph.folders.get(fid);
+        if (!f) continue;
+        const id = `folder:${f.id}`;
+        const old = prev.get(id);
+        const node: SimNode = old ?? {
+          id,
+          label: f.label,
+          resolved: true,
+          degree: 0,
+          nodeKind: "folder",
+          folderId: f.id,
+          docCount: f.docCount,
+          childCount: f.childFolders.length,
+          collapsed: s.collapsed.has(f.id),
+        };
+        node.docCount = f.docCount;
+        node.childCount = f.childFolders.length;
+        node.collapsed = s.collapsed.has(f.id);
+        nodes.push(node);
+        folderNode.set(f.id, node);
+      }
+      for (const docId of visibility.visibleDocs) {
+        const d = folderGraph.docs.get(docId);
+        if (!d) continue;
+        const old = prev.get(d.id);
+        const node: SimNode = old ?? {
+          id: d.id,
+          label: d.label,
+          resolved: true,
+          degree: d.degree,
+          nodeKind: "doc",
+          folderId: d.folder,
+        };
+        node.degree = d.degree;
+        node.folderId = d.folder;
+        nodes.push(node);
+      }
+
+      const { bridge, internal } = splitVisibleLinks(folderGraph, visibility, prefs.folderInternal);
+      const links: SimLink[] = [];
+      for (const l of bridge) {
+        const a = folderNode.get(l.source);
+        const b = folderNode.get(l.target);
+        if (!a || !b) continue;
+        links.push({
+          source: a.id,
+          target: b.id,
+          linkKind: "folder",
+          status: l.status,
+          count: l.count,
+          kind: l.status === "broken" ? "broken" : undefined,
+        });
+      }
+      for (const l of internal) {
+        const a = folderNode.get(l.source);
+        if (!a) continue;
+        links.push({ source: a.id, target: a.id, linkKind: "internal", status: l.status, count: l.count });
+      }
+
+      const folderDeg = new Map<string, number>();
+      for (const l of [...bridge, ...internal]) {
+        folderDeg.set(l.source, (folderDeg.get(l.source) ?? 0) + l.count);
+      }
+      for (const n of nodes) {
+        if (n.nodeKind === "folder") n.degree = folderDeg.get(n.folderId ?? "") ?? 0;
+      }
+
+      s.sim?.stop();
+      let sim: Simulation<SimNode, SimLink> | null = null;
+      if (nodes.length > 0) {
+        const f = s.prefs.forces;
+        sim = forceSimulation<SimNode>(nodes)
+          .force(
+            "link",
+            forceLink<SimNode, SimLink>(links).id((d) => d.id).distance(f.linkDistance).strength(f.linkForce),
+          )
+          .force("charge", forceManyBody<SimNode>().strength(-f.repel).distanceMax(420))
+          .force("center", forceCenter(0, 0).strength(f.center))
+          .force("collide", forceCollide<SimNode>((d) => folderRadius(d, s.prefs.display.nodeSize)))
+          .alpha(prev.size > 0 ? 0.45 : 1)
+          .alphaDecay(0.03);
+        sim.on("tick", requestDraw);
+        let settled = false;
+        sim.on("end", () => {
+          if (settled) return;
+          settled = true;
+          perfMark("graphSettleMs", performance.now() - buildStart);
+          const wantFit =
+            fitOnSettleRef.current || (!firstSettleDoneRef.current && !interactedRef.current);
+          firstSettleDoneRef.current = true;
+          fitOnSettleRef.current = false;
+          if (wantFit) fitToView();
+          else requestDraw();
+        });
+      }
+
+      s.nodes = nodes;
+      s.links = links;
+      const folderAdjacency = new Map<string, Set<string>>();
+      for (const l of links) {
+        const a = typeof l.source === "object" ? l.source.id : String(l.source);
+        const b = typeof l.target === "object" ? l.target.id : String(l.target);
+        if (!folderAdjacency.has(a)) folderAdjacency.set(a, new Set());
+        if (!folderAdjacency.has(b)) folderAdjacency.set(b, new Set());
+        folderAdjacency.get(a)!.add(b);
+        folderAdjacency.get(b)!.add(a);
+      }
+      s.adjacency = folderAdjacency;
+      s.sim = sim;
+      s.folderGraph = folderGraph;
+      s.visibility = visibility;
+      s.anchorNode = null;
+      if (s.hovered && !nodes.includes(s.hovered)) s.hovered = null;
+      const brokenEdges = links.filter((l) => l.status === "broken").length;
+      setInfo({
+        nodes: nodes.length,
+        edges: links.length,
+        totalNodes: nodes.length,
+        capped: false,
+        localEmpty: false,
+        brokenEdges,
+      });
+      requestDraw();
+      return;
+    }
 
     // pick the rendered node set: local BFS subgraph, then degree sampling
     let picked: GraphNode[] = data.nodes;
@@ -743,12 +1036,15 @@ export function GraphView() {
     prefs.outgoing,
     prefs.incoming,
     prefs.neighborLinks,
+    prefs.folderDepth,
+    prefs.folderInternal,
     prefs.showAll,
     prefs.filters.orphans,
     prefs.filters.existingOnly,
     prefs.display.tags,
     prefs.display.attachments,
     excluded,
+    report,
     anchor,
   ]);
 
