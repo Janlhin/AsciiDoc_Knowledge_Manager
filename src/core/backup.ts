@@ -23,6 +23,13 @@ import { Store } from "./store";
 import { normalizeSchedule } from "./backupSchedule";
 import type { BackupSchedule } from "./backupSchedule";
 import { decryptArchive, encryptArchive, isEncryptedArchive } from "./backupCrypto";
+import {
+  buildManifest,
+  parseManifest,
+  serializeManifest,
+  type BackupDiff,
+  type BackupManifest,
+} from "./backupManifest";
 import type { Vault } from "./vault";
 
 const STORAGE_KEY = "adkm.backup";
@@ -70,6 +77,34 @@ export function saveBackupSettings(next: BackupSettings): void {
   }
 }
 
+const BASELINE_KEY = "adkm.backup.baseline";
+
+/** Last successful backup's baseline manifest; null on a fresh or corrupt store. */
+function loadBaseline(): BackupManifest | null {
+  try {
+    const raw = localStorage.getItem(BASELINE_KEY);
+    return raw === null ? null : parseManifest(raw);
+  } catch {
+    return null;
+  }
+}
+
+function saveBaseline(manifest: BackupManifest): void {
+  try {
+    localStorage.setItem(BASELINE_KEY, serializeManifest(manifest));
+  } catch {
+    /* storage full / blocked — this session still uses the in-memory value */
+  }
+}
+
+/** Snapshots for the change-detection baseline: path → mtime + size. */
+function currentSnapshots(vault: Vault): { path: string; mtime: number; size: number }[] {
+  return vault
+    .getFiles()
+    .filter((f) => isBackedUpPath(f.path))
+    .map((f) => ({ path: f.path, mtime: f.mtime ?? 0, size: f.size ?? 0 }));
+}
+
 /* ------------------------------- pure rules ------------------------------ */
 
 /** `adkm-backup-20261116-121930.zip` — sortable, and the only name we may prune. */
@@ -82,6 +117,28 @@ export function backupFileName(ts: number): string {
 
 export function isBackupFileName(name: string): boolean {
   return name.startsWith(BACKUP_PREFIX) && name.endsWith(BACKUP_SUFFIX);
+}
+
+const SIDECAR_SUFFIX = ".manifest.json";
+
+/**
+ * Manifest sidecar sitting next to the archive: strip the archive suffix (`.zip`
+ * or `.adkmenc`) and append `.manifest.json`. The archive itself gains no member,
+ * so the existing on-disk ZIP format is untouched.
+ */
+export function manifestSidecarName(archiveName: string): string {
+  const base = archiveName.replace(/\.(zip|adkmenc)$/, "");
+  return `${base}${SIDECAR_SUFFIX}`;
+}
+
+async function writeManifestSidecar(
+  io: BackupIO,
+  dir: string,
+  archiveName: string,
+  manifest: BackupManifest,
+): Promise<void> {
+  const body = new TextEncoder().encode(serializeManifest(manifest));
+  await io.writeBinary(joinPath(dir, manifestSidecarName(archiveName)), body);
 }
 
 /** Accept `C:\x`, `C:/x`, `\\server\share`, `/home/x`; reject plain relative names. */
@@ -204,7 +261,7 @@ async function collectConfig(vault: Vault): Promise<Record<string, string>> {
 }
 
 export type BackupResult =
-  | { ok: true; name: string; documents: number; configFiles: number; pruned: string[] }
+  | { ok: true; name: string; documents: number; configFiles: number; pruned: string[]; diff: BackupDiff }
   | { ok: false; reason: "no-dir" | "empty" | "relative" | "inside-vault" | "io"; message?: string };
 
 /**
@@ -256,9 +313,16 @@ async function runBackupOnce(
 
   try {
     const { zip, plan, config } = await buildBackup(vault);
+    const { manifest, diff } = buildManifest(
+      currentSnapshots(vault),
+      loadBaseline(),
+      opts.now,
+      backupSettings.get().lastName,
+    );
     const bytes = await zip.generateAsync({ type: "uint8array" });
     const name = backupFileName(opts.now).replace(/\.zip$/, `-${crypto.randomUUID()}.zip`);
     await io.writeBinary(joinPath(dir, name), bytes);
+    await writeManifestSidecar(io, dir, name, manifest);
 
     // The listing already contains the archive we just wrote; only add the name
     // when a cached/mocked lister has not caught up, never twice (a duplicate
@@ -271,12 +335,14 @@ async function runBackupOnce(
     }
 
     saveBackupSettings({ ...backupSettings.get(), dir, keep: opts.keep, lastAt: opts.now, lastName: name });
+    saveBaseline(manifest);
     return {
       ok: true,
       name,
       documents: plan.text.length + plan.binary.length,
       configFiles: Object.keys(config).length,
       pruned,
+      diff,
     };
   } catch (err) {
     return { ok: false, reason: "io", message: err instanceof Error ? err.message : String(err) };
@@ -310,18 +376,27 @@ export async function runEncryptedBackup(
     if (!check.ok) return { ok: false, reason: check.reason ?? "io" };
 
     const { zip, plan, config } = await buildBackup(vault);
+    const { manifest, diff } = buildManifest(
+      currentSnapshots(vault),
+      loadBaseline(),
+      opts.now,
+      backupSettings.get().lastName,
+    );
     const plain = await zip.generateAsync({ type: "uint8array" });
     const envelope = await encryptArchive(plain, credential.password, credential.recoveryCode);
     const name = backupFileName(opts.now).replace(/\.zip$/, `-${crypto.randomUUID()}${ENCRYPTED_SUFFIX}`);
     await io.writeBinary(joinPath(dir, name), envelope);
+    await writeManifestSidecar(io, dir, name, manifest);
 
     saveBackupSettings({ ...backupSettings.get(), dir, keep: opts.keep, lastAt: opts.now, lastName: name });
+    saveBaseline(manifest);
     return {
       ok: true,
       name,
       documents: plan.text.length + plan.binary.length,
       configFiles: Object.keys(config).length,
       pruned: [],
+      diff,
     };
   } catch (err) {
     return { ok: false, reason: "io", message: err instanceof Error ? err.message : String(err) };
