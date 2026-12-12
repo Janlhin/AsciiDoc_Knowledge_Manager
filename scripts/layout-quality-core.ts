@@ -43,7 +43,8 @@ import type { GpuEdge, GpuGraph, GpuNode } from "../src/features/graph/gpu/types
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.dirname(HERE);
-const TOOLS_DIR = process.env.ADKM_TOOLS_DIR || "D:\\Projects\\ADKM-1127-wt\\t063-tools";
+const TOOLS_DIR =
+  process.env.ADKM_TOOLS_DIR || path.join(REPO_ROOT, "t063-tools");
 
 /* ------------------------------------------------------------------ */
 /* CLI                                                                  */

@@ -90,7 +90,7 @@ npm run build         # tsc --noEmit && vite build
 node scripts/t063-pool-bench.mjs
 ----
 
-证据落在仓外：`D:\Projects\ADKM-1127-wt\t063-tools\p063-pool\pool-bench.json`（schema `t063-pool-bench/v1`，含每配置原始样本数、分阶段计时、Worker 缓冲估算、跨片边统计）。
+证据默认落在仓内 `t063-tools/p063-pool/pool-bench.json`（可用 `ADKM_TOOLS_DIR` 改到仓外任意可写目录；schema `t063-pool-bench/v1`，含每配置原始样本数、分阶段计时、Worker 缓冲估算、跨片边统计）。
 
 == 实测证据
 

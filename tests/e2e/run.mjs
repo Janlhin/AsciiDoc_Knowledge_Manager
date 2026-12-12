@@ -7,7 +7,9 @@
  *                                          is inverted (guards the guard)
  *   node tests/e2e/run.mjs --prepare <dir> # write fixture notes for that vault
  *
- * Env overrides: GEODE_EXE, GEODE_E2E_VAULT, E2E_PORT.
+ * Env: E2E_PORT (CDP port; `--port=` works too) and GEODE_E2E_BACKUP (backup
+ * target for the backup case). This runner only attaches to a running instance,
+ * so it takes no exe or vault path.
  */
 import { mkdirSync, writeFileSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";

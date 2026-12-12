@@ -105,10 +105,10 @@ npm run dev          # 浏览器里跑前端（vite-plus dev server）
 npx tauri dev        # 桌面窗口开发模式
 npm run typecheck    # tsc --noEmit
 npm test             # vitest
-npm run verify       # typecheck + 脚本 typecheck + 命令注册校验 + 单测 + 生产构建
+npm run verify       # typecheck + 脚本 typecheck + 命令注册 + 文档链接 + 单测 + 生产构建
 ----
 
-样式改动提交前请先 `npm run build`，并确认编译后的 CSS 规则集合没有意外变化。两个文件永远保持 `.css` 不要转 SCSS：`src/compat/obsidian/theme-bridge.css`、`src/features/export/export.css`（它们通过 `?raw` 原文注入）。调色板（`:root` 与 `html[data-theme]`）保持 CSS 自定义属性，Obsidian 主题会在运行时覆盖。
+样式改动提交前请先 `npm run build`，并确认编译后的 CSS 规则集合没有意外变化。两个文件的正文永远保持纯 CSS 写法（不使用 Sass 专有语法）：`src/compat/obsidian/theme-bridge.scss`、`src/features/export/export.scss`（它们通过 `?raw` 原文注入，绕过编译）。调色板（`:root` 与 `html[data-theme]`）保持 CSS 自定义属性，Obsidian 主题会在运行时覆盖。
 
 == 技术栈
 
@@ -121,10 +121,10 @@ npm run verify       # typecheck + 脚本 typecheck + 命令注册校验 + 单�
 |编辑器 |CodeMirror |6.43
 |构建 |vite-plus（内含 Vite 8 + Rolldown） |1.6
 |样式 |Sass（SCSS） |1.108
-|AsciiDoc 渲染 |`@asciidoctor/core`（浏览器构建） |4.2.1
+|AsciiDoc 渲染 |`@asciidoctor/core`（浏览器构建） |4.3.0
 |===
 
-Rust 侧很薄（约 800 行），只负责文件系统、监听、对话框与打包；业务逻辑全在 TypeScript。
+Rust 侧很薄（6 个文件、约 3.2k 行），只负责文件系统、监听、对话框与打包；业务逻辑全在 TypeScript。
 
 == 目录结构
 

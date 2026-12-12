@@ -8,7 +8,7 @@
  *   node tests/e2e/gpu-graph.e2e.mjs
  *   ADKM_E2E_ATTACH=1 node tests/e2e/gpu-graph.e2e.mjs
  *
- * Env overrides: ADKM_EXE, ADKM_E2E_VAULT, ADKM_E2E_PORT, ADKM_TOOLS_DIR.
+ * Env: ADKM_EXE, ADKM_E2E_VAULT (required), ADKM_E2E_PORT, ADKM_TOOLS_DIR.
  * Evidence (screenshots + JSON) lands in the tools directory.
  */
 import { mkdirSync, writeFileSync, existsSync } from "node:fs";
@@ -33,14 +33,23 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.dirname(path.dirname(HERE));
 
 const TOOLS_DIR =
-  process.env.ADKM_TOOLS_DIR || "D:\\Projects\\ADKM-1127-wt\\t063-tools";
+  process.env.ADKM_TOOLS_DIR || path.join(REPO_ROOT, "t063-tools");
 const EVIDENCE_DIR = path.join(TOOLS_DIR, "gpu-e2e-evidence");
 const EXE =
   process.env.ADKM_EXE ||
   path.join(REPO_ROOT, "src-tauri", "target", "release", "adkm.exe");
-const VAULT =
-  process.env.ADKM_E2E_VAULT ||
-  "D:\\Projects\\ADKM-1127-wt\\t063-fixtures\\real-vault";
+/**
+ * Fixture vault for the graph benchmark. Deliberately has no built-in default:
+ * the numbers only mean something against a vault with the expected node and
+ * edge counts, so the path has to be supplied explicitly.
+ */
+const VAULT = process.env.ADKM_E2E_VAULT || "";
+if (!VAULT) {
+  console.error(
+    "ADKM_E2E_VAULT is not set — point it at the graph fixture vault before running this suite.",
+  );
+  process.exit(2);
+}
 const PORT = Number(process.env.ADKM_E2E_PORT || 9444);
 const ATTACH = process.env.ADKM_E2E_ATTACH === "1";
 

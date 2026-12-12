@@ -63,7 +63,7 @@
 
 |样式 |sass（SCSS） |未引入 |1.108.2
 
-|AsciiDoc |@asciidoctor/core（浏览器构建） |**无** |4.2.1
+|AsciiDoc |@asciidoctor/core（浏览器构建） |**无** |4.3.0
 
 |状态管理 |**无第三方库**，自研 `useStore` |同 |同
 
@@ -71,11 +71,11 @@
 
 |office 预览 |mammoth / jszip / epubjs / x-data-spreadsheet / xlsx |**均无** |1.13.0 / 3.10.2 / 0.3.93 / 1.1.9 / 0.18.5
 
-|Rust 侧 |serde / serde_json / notify / ureq / base64 |— |1 / 1 / 8 / 2 / 0.22
+|Rust 侧 |serde / serde_json / notify / ureq / base64 |— |1.0.229 / 1.0.154 / 9.0.0 / 3.5.2 / 0.23.1
 
 |Rust 编译档 |`panic=abort`、`lto=true`、`opt-level="s"` |— |同
 
-|Node |.nvmrc 已登记 |未登记 |26.13.0
+|Node |.nvmrc 已登记 |未登记 |22.23.2
 
 |依赖条目总数 |package.json |46 |60
 |===
@@ -87,16 +87,16 @@
 |位置 |值 |作用
 
 |`src-tauri/tauri.conf.json`
-|`0.269.0`
+|`0.0.1`
 |**Tauri 打包与更新器实际认的版本号**。
 
 |`package.json`
-|`0.269.0`
+|`0.0.1`
 |npm 侧版本，与上者一致。
 
 |`src-tauri/Cargo.toml`
-|`0.269.0`
-|原为上游遗留的 `0.22.0`——该字段自 vendor 快照引入后从未修改，Tauri v2 不读取它。已于 2026-11-13 对齐为 `0.269.0`，避免后来者误改错文件。
+|`0.0.1`
+|原为上游遗留的 `0.22.0`——该字段自 vendor 快照引入后从未修改，Tauri v2 不读取它。2026-11-13 曾对齐到上游基线号 `0.269.0`，项目自有版本改为 `0.0.1` 后三处同步，避免后来者误改错文件。
 |===
 
 == 差异对照

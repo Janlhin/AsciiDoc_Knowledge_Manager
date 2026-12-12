@@ -24,7 +24,7 @@ curl 探活记得加 `--noproxy '*'`（见 CLAUDE.md 环境口径）。
 
 == CI
 
-`.github/workflows/ci.yml` 在 push / PR 自动跑：typecheck → build → 浏览器 E2E（r23 / r24）。 桌面端（Tauri + WKWebView probe）不在 CI，留本地（见 data-safety skill §D 时序纪律）。
+`.github/workflows/ci.yml` 在 push / PR 自动跑：typecheck、脚本 typecheck、命令注册校验、文档链接校验、单测、生产构建（`npm run verify` 链），另加四个独立校验脚本，以及 Rust 侧 fmt / clippy / 单测与 Windows 未签名 NSIS 构建。浏览器 E2E（含 r23 / r24）*不在* `ci.yml` 内，走手动 workflow `.github/workflows/e2e-manual.yml`。桌面端（Tauri + WKWebView probe）不在 CI，留本地（见 data-safety skill §D 时序纪律）。
 
 == 待重建清单（换机未随迁，动对应代码前先建）
 
