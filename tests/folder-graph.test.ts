@@ -1,22 +1,23 @@
 /**
- * Pure-layer tests for the folder-aggregated graph build (folder mode).
+ * Pure-layer tests for the folder-clustered graph (folder mode).
  *
- * Covers: cross-folder aggregation counts, three-state edge splitting, pseudo
- * bucket attribution (unresolved != broken), same-folder internal edges, path
- * normalization (./, .., backslash, case, deep dirs), collapse/expand sets,
- * LOD depth boundary, and visible-link splitting.
+ * Covers: path normalization, folder attribution of every reference, the
+ * node-level LOD (folded → folders only, unfolded → docs + child folders),
+ * depth cap / roll-up, and representative edges — one reference becomes exactly
+ * one visible edge (doc↔doc, doc↔folder, folder↔folder, same-folder loop).
  */
 import { describe, expect, it } from "vitest";
 import type { GraphNode } from "@core/types";
 import {
   buildFolderGraph,
+  buildRepresentativeEdges,
+  edgeStyleForStatus,
   folderOfPath,
   normalizePath,
   PSEUDO_FOLDER_ID,
   ROOT_FOLDER_ID,
   selectVisible,
-  splitVisibleLinks,
-  edgeStyleForStatus,
+  type FolderEndpoint,
   type FolderEntry,
 } from "@features/graph/folderGraph";
 
@@ -35,6 +36,13 @@ function resolverFor(notes: GraphNode[]) {
     notes.find((n) => normalizePath(n.id) === normalizePath(target))?.id ?? null;
 }
 
+/** Readable endpoint label: `folder:<key>` or the doc path. */
+const label = (ep: FolderEndpoint): string => (ep.kind === "doc" ? ep.id : `folder:${ep.key}`);
+
+/** Every folder folded (default view: folder nodes only). */
+const allFolded = (graph: ReturnType<typeof buildFolderGraph>): Set<string> =>
+  new Set([...graph.folders.keys()].filter((k) => k !== ROOT_FOLDER_ID));
+
 describe("path normalization", () => {
   it("collapses ./, repeated slashes and trailing slashes", () => {
     expect(normalizePath("./a/./b.adoc")).toBe("a/b.adoc");
@@ -45,7 +53,6 @@ describe("path normalization", () => {
   it("resolves .. segments and clamps them at the vault root", () => {
     expect(normalizePath("a/../b.adoc")).toBe("b.adoc");
     expect(normalizePath("a/b/../../c.adoc")).toBe("c.adoc");
-    // popping above the root clamps instead of producing leading ..
     expect(normalizePath("../../etc/x.adoc")).toBe("etc/x.adoc");
   });
 
@@ -61,97 +68,80 @@ describe("path normalization", () => {
   });
 });
 
-describe("folder aggregation", () => {
-  it("groups cross-folder references into one edge with a summed count", () => {
+describe("reference attribution", () => {
+  it("resolves targets to their owning folder and keeps the three-state verdict", () => {
     const notes = [note("A/a.adoc"), note("B/b.adoc")];
-    const entries = [
-      entry("A/a.adoc", "B/b.adoc", "resolved"),
-      entry("A/a.adoc", "B/b.adoc", "resolved"),
-    ];
-    const graph = buildFolderGraph(notes, entries, { resolveTarget: resolverFor(notes) });
-    expect(graph.links).toHaveLength(1);
-    const link = graph.links[0];
-    expect(link.source).toBe("a");
-    expect(link.target).toBe("b");
-    expect(link.status).toBe("resolved");
-    expect(link.count).toBe(2);
-    expect(link.internal).toBe(false);
+    const graph = buildFolderGraph(
+      notes,
+      [
+        entry("A/a.adoc", "B/b.adoc", "resolved"),
+        entry("A/a.adoc", "ghost.adoc", "broken"),
+        entry("A/a.adoc", "{undefined-attr}.adoc", "unresolved"),
+      ],
+      { resolveTarget: resolverFor(notes) },
+    );
+    expect(graph.refs).toHaveLength(3);
+    const [resolved, broken, unresolved] = graph.refs;
+    expect(resolved.targetFolder).toBe("b");
+    expect(resolved.status).toBe("resolved");
+    // missing basename and grammar-level placeholders land in the pseudo bucket
+    expect(broken.targetFolder).toBe(PSEUDO_FOLDER_ID);
+    expect(broken.status).toBe("broken");
+    expect(unresolved.targetFolder).toBe(PSEUDO_FOLDER_ID);
+    expect(unresolved.status).toBe("unresolved");
   });
 
-  it("splits the same pair by three-state instead of merging into one edge", () => {
-    const notes = [note("A/a.adoc"), note("B/b.adoc")];
-    const entries = [
-      entry("A/a.adoc", "B/b.adoc", "resolved"),
-      entry("A/a.adoc", "ghost.adoc", "broken"),
-      entry("A/a.adoc", "{undefined-attr}.adoc", "unresolved"),
-    ];
-    const graph = buildFolderGraph(notes, entries, { resolveTarget: resolverFor(notes) });
-    const byStatus = Object.fromEntries(graph.links.map((l) => [l.status, l]));
-    expect(Object.keys(byStatus).sort()).toEqual(["broken", "resolved", "unresolved"]);
-    expect(byStatus.resolved.target).toBe("b");
-    // broken (missing note) and unresolved both land in the pseudo bucket
-    expect(byStatus.broken.target).toBe(PSEUDO_FOLDER_ID);
-    expect(byStatus.unresolved.target).toBe(PSEUDO_FOLDER_ID);
-    for (const link of graph.links) expect(link.count).toBe(1);
-  });
-
-  it("routes unresolved attribute / rejected targets to the pseudo bucket, not broken", () => {
+  it("routes unresolved attribute / rejected / absolute targets to the pseudo bucket", () => {
     const notes = [note("A/a.adoc")];
-    const entries = [
+    const graph = buildFolderGraph(notes, [
       entry("A/a.adoc", "{undefined-attr}-target.adoc", "unresolved"),
       entry("A/a.adoc", "../escaped/outside.adoc", "unresolved"),
-    ];
-    const graph = buildFolderGraph(notes, entries);
-    expect(graph.links).toHaveLength(1);
-    expect(graph.links[0].target).toBe(PSEUDO_FOLDER_ID);
-    expect(graph.links[0].status).toBe("unresolved");
-    expect(graph.links[0].count).toBe(2);
-    const pseudo = graph.folders.get(PSEUDO_FOLDER_ID);
-    expect(pseudo?.pseudo).toBe(true);
+      entry("A/a.adoc", "C:/win/x.adoc", "broken"),
+      entry("A/a.adoc", "\\\\server\\share\\y.adoc", "broken"),
+      entry("A/a.adoc", "/etc/z.adoc", "broken"),
+    ]);
+    expect(graph.refs).toHaveLength(5);
+    for (const ref of graph.refs) expect(ref.targetFolder).toBe(PSEUDO_FOLDER_ID);
+    expect(graph.folders.get(PSEUDO_FOLDER_ID)?.pseudo).toBe(true);
   });
 
-  it("keeps same-folder references as internal edges", () => {
-    const notes = [note("A/a.adoc"), note("A/b.adoc")];
-    const entries = [
-      entry("A/a.adoc", "A/b.adoc", "resolved"),
-      entry("A/b.adoc", "A/a.adoc", "resolved"),
-    ];
-    const graph = buildFolderGraph(notes, entries, { resolveTarget: resolverFor(notes) });
-    expect(graph.links).toHaveLength(1);
-    const link = graph.links[0];
-    expect(link.internal).toBe(true);
-    expect(link.source).toBe("a");
-    expect(link.target).toBe("a");
-    expect(link.count).toBe(2);
+  it("attaches a broken path target to an existing folder, unknown folder stays pseudo", () => {
+    const notes = [note("a/a.adoc"), note("b/b.adoc")];
+    const graph = buildFolderGraph(notes, [
+      entry("a/a.adoc", "b/missing.adoc", "broken"),
+      entry("a/a.adoc", "z/missing.adoc", "broken"),
+    ]);
+    expect(graph.refs[0].targetFolder).toBe("b");
+    expect(graph.refs[0].target).toBeNull();
+    expect(graph.refs[1].targetFolder).toBe(PSEUDO_FOLDER_ID);
   });
 
-  it("attributes a broken missing-target edge to the pseudo bucket while keeping broken status", () => {
-    const notes = [note("A/a.adoc")];
-    const entries = [entry("A/a.adoc", "ghost.adoc", "broken")];
-    const graph = buildFolderGraph(notes, entries);
-    expect(graph.links).toHaveLength(1);
-    expect(graph.links[0].status).toBe("broken");
-    expect(graph.links[0].target).toBe(PSEUDO_FOLDER_ID);
-  });
-
-  it("uses the injected resolver when present, matching against the note set", () => {
+  it("uses the injected resolver and keeps anchor-missing on the real folder", () => {
     const notes = [note("docs/guide/a.adoc"), note("wiki/b.adoc")];
-    const resolver = (target: string, fromPath: string) =>
-      fromPath.startsWith("docs/") ? "wiki/b.adoc" : null;
-    const entries = [entry("docs/guide/a.adoc", "b.adoc", "resolved")];
-    const graph = buildFolderGraph(notes, entries, { resolveTarget: resolver });
-    expect(graph.links[0].target).toBe("wiki");
+    const graph = buildFolderGraph(
+      notes,
+      [
+        entry("docs/guide/a.adoc", "b.adoc", "anchor-missing"),
+        entry("docs/guide/a.adoc", "c.adoc", "resolved"),
+      ],
+      {
+        resolveTarget: (target) => (target === "b.adoc" ? "wiki/b.adoc" : null),
+      },
+    );
+    expect(graph.refs[0].target).toBe("wiki/b.adoc");
+    expect(graph.refs[0].targetFolder).toBe("wiki");
+    expect(graph.refs[0].status).toBe("anchor-missing");
+    expect(graph.refs[1].targetFolder).toBe(PSEUDO_FOLDER_ID);
   });
 
-  it("ignores entries whose source is not an indexed note", () => {
+  it("ignores references whose source is not an indexed note", () => {
     const notes = [note("A/a.adoc")];
-    const entries = [entry("Ghost/ghost.adoc", "A/a.adoc", "resolved")];
-    const graph = buildFolderGraph(notes, entries);
-    expect(graph.links).toHaveLength(0);
+    const graph = buildFolderGraph(notes, [entry("Ghost/ghost.adoc", "A/a.adoc", "resolved")]);
+    expect(graph.refs).toHaveLength(0);
   });
 });
 
-describe("LOD visibility", () => {
+describe("node-level LOD", () => {
   const notes = [
     note("root-note.adoc"),
     note("F1/f1.adoc"),
@@ -159,189 +149,109 @@ describe("LOD visibility", () => {
     note("F1/G1/H1/h1.adoc"),
   ];
 
-  it("depthCap 1 shows root + top-level folders but hides nested folders", () => {
+  it("every folder folded: only folder nodes at depth 1 (plus root-level docs)", () => {
     const graph = buildFolderGraph(notes, []);
-    const vis = selectVisible(graph, { collapsed: new Set(), depthCap: 1 });
+    const vis = selectVisible(graph, { collapsed: allFolded(graph), depthCap: 3 });
     expect([...vis.visibleFolders].sort()).toEqual(["", "f1"]);
-    expect([...vis.visibleDocs].sort()).toEqual(["F1/f1.adoc", "root-note.adoc"]);
+    // the synthetic root always shows the notes sitting directly at the vault root
+    expect([...vis.visibleDocs]).toEqual(["root-note.adoc"]);
   });
 
-  it("depthCap 2 descends one more level, hiding only the deepest folder", () => {
+  it("unfolding a folder swaps its docs in and keeps the folder node", () => {
     const graph = buildFolderGraph(notes, []);
-    const vis = selectVisible(graph, { collapsed: new Set(), depthCap: 2 });
-    expect([...vis.visibleFolders].sort()).toEqual(["", "f1", "f1/g1"]);
+    const folded = allFolded(graph);
+    folded.delete("f1");
+    const vis = selectVisible(graph, { collapsed: folded, depthCap: 3 });
+    expect(vis.visibleFolders.has("f1")).toBe(true);
+    expect(vis.visibleDocs.has("F1/f1.adoc")).toBe(true);
+    // its child folder appears too, but stays folded (no deeper docs)
+    expect(vis.visibleFolders.has("f1/g1")).toBe(true);
+    expect(vis.visibleDocs.has("F1/G1/g1.adoc")).toBe(false);
     expect(vis.visibleDocs.has("F1/G1/H1/h1.adoc")).toBe(false);
   });
 
-  it("a collapsed folder hides its child folders and docs but stays visible itself", () => {
+  it("depthCap caps how many folder levels unfold, independent of expansion", () => {
     const graph = buildFolderGraph(notes, []);
-    const vis = selectVisible(graph, { collapsed: new Set(["f1"]), depthCap: 3 });
-    expect(vis.visibleFolders.has("f1")).toBe(true);
-    expect(vis.visibleFolders.has("f1/g1")).toBe(false);
-    expect(vis.visibleDocs.has("F1/f1.adoc")).toBe(false);
+    const vis = selectVisible(graph, { collapsed: new Set(), depthCap: 1 });
+    expect([...vis.visibleFolders].sort()).toEqual(["", "f1"]);
     expect(vis.visibleDocs.has("F1/G1/g1.adoc")).toBe(false);
   });
 
-  it("splits visible bridge vs internal edges and respects the internal toggle", () => {
-    const notes = [note("F1/a.adoc"), note("F1/b.adoc"), note("F2/c.adoc")];
-    const rebuilt = buildFolderGraph(
-      notes,
-      [
-        entry("F1/a.adoc", "F2/c.adoc", "resolved"),
-        entry("F1/a.adoc", "F1/b.adoc", "resolved"),
-      ],
-      { resolveTarget: resolverFor(notes) },
-    );
-    const vis = selectVisible(rebuilt, { collapsed: new Set(), depthCap: 1 });
-    const withInternal = splitVisibleLinks(rebuilt, vis, true);
-    const withoutInternal = splitVisibleLinks(rebuilt, vis, false);
-    expect(withInternal.bridge).toHaveLength(1);
-    expect(withInternal.internal).toHaveLength(1);
-    expect(withoutInternal.internal).toHaveLength(0);
-  });
-});
-
-describe("R1 fixes: pseudo bucket, roll-up, path attribution", () => {
-  it("B1: broken + unresolved edges land in a visible pseudo bucket node, not dropped", () => {
-    const notes = [note("a/one.adoc"), note("b/two.adoc"), note("c/three.adoc")];
-    const graph = buildFolderGraph(
-      notes,
-      [
-        entry("a/one.adoc", "b/two.adoc", "resolved"),
-        entry("a/one.adoc", "ghost/missing.adoc", "broken"),
-        entry("a/one.adoc", "{attr}/x.adoc", "unresolved"),
-      ],
-      { resolveTarget: resolverFor(notes) },
-    );
-    const vis = selectVisible(graph, { collapsed: new Set(), depthCap: 1 });
-    expect(vis.visibleFolders.has(PSEUDO_FOLDER_ID)).toBe(true);
-    const pseudo = graph.folders.get(PSEUDO_FOLDER_ID);
-    expect(pseudo?.pseudo).toBe(true);
-    expect(pseudo?.docCount).toBe(0);
-    expect(pseudo?.childFolders).toHaveLength(0);
-
-    const { bridge } = splitVisibleLinks(graph, vis, true);
-    const toPseudo = bridge.filter((l) => l.target === PSEUDO_FOLDER_ID);
-    const statuses = toPseudo.map((l) => l.status).sort();
-    expect(statuses).toEqual(["broken", "unresolved"]);
-    expect(toPseudo.every((l) => l.count === 1)).toBe(true);
+  it("a folded folder hides its child folders and docs but stays visible itself", () => {
+    const graph = buildFolderGraph(notes, []);
+    const vis = selectVisible(graph, { collapsed: allFolded(graph), depthCap: 3 });
+    expect(vis.visibleFolders.has("f1")).toBe(true);
+    expect(vis.visibleFolders.has("f1/g1")).toBe(false);
+    expect(vis.visibleDocs.has("F1/f1.adoc")).toBe(false);
   });
 
-  it("B2: hidden deep-folder references roll up to the nearest visible ancestor at cap 1", () => {
-    const notes = [note("a/b/x.adoc"), note("c/y.adoc")];
-    const graph = buildFolderGraph(
-      notes,
-      [entry("a/b/x.adoc", "c/y.adoc", "resolved")],
-      { resolveTarget: resolverFor(notes) },
-    );
-    const cap1 = selectVisible(graph, { collapsed: new Set(), depthCap: 1 });
-    expect(cap1.visibleFolders.has("a/b")).toBe(false);
-    const rolled = splitVisibleLinks(graph, cap1, true).bridge;
-    expect(rolled).toHaveLength(1);
-    expect(rolled[0].source).toBe("a"); // a/b rolled up to a
-    expect(rolled[0].target).toBe("c");
-    expect(rolled[0].count).toBe(1);
-
-    const cap2 = selectVisible(graph, { collapsed: new Set(), depthCap: 2 });
-    const deep = splitVisibleLinks(graph, cap2, true).bridge;
-    expect(deep[0].source).toBe("a/b");
-  });
-
-  it("M1: broken target with an existing folder prefix attaches to that folder; unknown folder stays pseudo", () => {
-    const notes = [note("a/a.adoc"), note("b/b.adoc")];
-    const graph = buildFolderGraph(notes, [
-      entry("a/a.adoc", "b/missing.adoc", "broken"),
-      entry("a/a.adoc", "z/missing.adoc", "broken"),
-    ]);
-    const byTarget = Object.fromEntries(graph.links.map((l) => [l.target, l]));
-    expect(byTarget["b"]).toBeDefined();
-    expect(byTarget["b"].status).toBe("broken");
-    expect(byTarget[PSEUDO_FOLDER_ID]).toBeDefined();
-  });
-
-  it("M1b: vault-relative target resolves by direct match even without a resolver", () => {
-    const notes = [note("a/one.adoc"), note("b/two.adoc")];
-    const graph = buildFolderGraph(notes, [entry("a/one.adoc", "b/two.adoc", "resolved")]);
-    expect(graph.links).toHaveLength(1);
-    expect(graph.links[0].target).toBe("b");
-  });
-
-  it("M2: doc-level detail edges are kept among visible notes", () => {
-    const notes = [note("a/one.adoc"), note("a/two.adoc")];
-    const graph = buildFolderGraph(
-      notes,
-      [entry("a/one.adoc", "a/two.adoc", "resolved")],
-      { resolveTarget: resolverFor(notes) },
-    );
-    const vis = selectVisible(graph, { collapsed: new Set(), depthCap: 1 });
-    const { doc, internal } = splitVisibleLinks(graph, vis, true);
-    expect(doc).toHaveLength(1);
-    expect(doc[0].source).toBe("a/one.adoc");
-    expect(doc[0].target).toBe("a/two.adoc");
-    // same-folder reference still also reports as an internal folder edge; the
-    // internal self-loop must carry the same folder key on both endpoints.
-    expect(internal).toHaveLength(1);
-    expect(internal[0].source).toBe("a");
-    expect(internal[0].target).toBe("a");
-    expect(internal[0].internal).toBe(true);
-  });
-
-  it("m2: absolute, UNC and root-anchored targets go to the pseudo bucket", () => {
-    const notes = [note("a/one.adoc")];
-    const graph = buildFolderGraph(notes, [
-      entry("a/one.adoc", "C:/win/x.adoc", "broken"),
-      entry("a/one.adoc", "\\\\server\\share\\y.adoc", "broken"),
-      entry("a/one.adoc", "/etc/z.adoc", "broken"),
-    ]);
-    expect(graph.links).toHaveLength(1);
-    expect(graph.links[0].target).toBe(PSEUDO_FOLDER_ID);
-    expect(graph.links[0].count).toBe(3);
-  });
-});
-
-describe("R2 fixes: roll-up fallback", () => {
-  it("m-3: a roll-up endpoint never stays on an invisible folder (guard-exhausted chain falls back to root)", () => {
-    // 66 nested folders: the 64-step guard runs out before reaching the visible
-    // top-level ancestor, so the old code could pin a hidden endpoint.
+  it("a roll-up endpoint never stays on an invisible folder (guard-exhausted chain falls back to root)", () => {
     const depth = 66;
     const segs = Array.from({ length: depth }, (_, i) => `l${String(i + 1).padStart(2, "0")}`);
     const notes = [note(`${segs.join("/")}/n.adoc`)];
     const graph = buildFolderGraph(notes, []);
-    const vis = selectVisible(graph, { collapsed: new Set(), depthCap: 1 });
+    const vis = selectVisible(graph, { collapsed: allFolded(graph), depthCap: 1 });
     for (const [folderId, rolled] of vis.rollup) {
       expect(vis.visibleFolders.has(rolled) || rolled === ROOT_FOLDER_ID).toBe(true);
-      // a hidden folder's roll-up must not point back at itself
       if (!vis.visibleFolders.has(folderId)) expect(rolled).not.toBe(folderId);
     }
-    // leaf's walk exhausts the guard on a hidden ancestor, so it falls back to root
-    const leafFolder = segs.join("/");
-    expect(vis.rollup.get(leafFolder)).toBe(ROOT_FOLDER_ID);
+    expect(vis.rollup.get(segs.join("/"))).toBe(ROOT_FOLDER_ID);
   });
 });
 
-describe("R3 fixes: edge style mapping, attribution, roll-up aggregation", () => {
-  it("M2: status maps to the expected dash and tone", () => {
-    expect(edgeStyleForStatus("broken")).toEqual({ dash: "dashed", tone: "broken" });
-    expect(edgeStyleForStatus("unresolved")).toEqual({ dash: "dotted", tone: "unresolved" });
-    expect(edgeStyleForStatus("resolved")).toEqual({ dash: "solid", tone: "neutral" });
-    // anchor-missing targets an existing file: neutral solid, like resolved
-    expect(edgeStyleForStatus("anchor-missing")).toEqual({ dash: "solid", tone: "neutral" });
-  });
-
-  it("m1: anchor-missing target resolves to its real folder, not the pseudo bucket", () => {
-    const notes = [note("a/a.adoc"), note("b/b.adoc")];
+describe("representative edges", () => {
+  it("a reference between two visible docs becomes one doc→doc edge", () => {
+    const notes = [note("A/a.adoc"), note("B/b.adoc")];
     const graph = buildFolderGraph(
       notes,
-      [entry("a/a.adoc", "b/b.adoc", "anchor-missing")],
+      [entry("A/a.adoc", "B/b.adoc", "resolved"), entry("A/a.adoc", "B/b.adoc", "resolved")],
       { resolveTarget: resolverFor(notes) },
     );
-    expect(graph.links).toHaveLength(1);
-    expect(graph.links[0].target).toBe("b");
-    expect(graph.links[0].target).not.toBe(PSEUDO_FOLDER_ID);
-    expect(graph.links[0].status).toBe("anchor-missing");
+    const vis = selectVisible(graph, { collapsed: new Set(), depthCap: 1 });
+    const edges = buildRepresentativeEdges(graph, vis, { showInternal: true });
+    expect(edges).toHaveLength(1);
+    expect(label(edges[0].source)).toBe("A/a.adoc");
+    expect(label(edges[0].target)).toBe("B/b.adoc");
+    expect(edges[0].count).toBe(2);
+    expect(edges[0].internal).toBe(false);
   });
 
-  it("m3: two hidden deep folders rolling up to the same ancestor merge into one count=2 edge", () => {
+  it("a folded target folder collapses the edge onto doc→folder, counted once", () => {
+    const notes = [note("A/a.adoc"), note("B/b.adoc")];
+    const graph = buildFolderGraph(
+      notes,
+      [entry("A/a.adoc", "B/b.adoc", "resolved")],
+      { resolveTarget: resolverFor(notes) },
+    );
+    const folded = allFolded(graph);
+    folded.delete("a"); // A is unfolded, B stays folded
+    const vis = selectVisible(graph, { collapsed: folded, depthCap: 1 });
+    expect(vis.visibleDocs.has("A/a.adoc")).toBe(true);
+    expect(vis.visibleDocs.has("B/b.adoc")).toBe(false);
+
+    const edges = buildRepresentativeEdges(graph, vis, { showInternal: true });
+    expect(edges).toHaveLength(1);
+    expect(label(edges[0].source)).toBe("A/a.adoc");
+    expect(label(edges[0].target)).toBe("folder:b");
+    // one reference, one edge: no parallel doc→doc + folder→folder double count
+    expect(edges.reduce((n, e) => n + e.count, 0)).toBe(1);
+  });
+
+  it("both folders folded: the same reference becomes folder→folder", () => {
+    const notes = [note("A/a.adoc"), note("B/b.adoc")];
+    const graph = buildFolderGraph(
+      notes,
+      [entry("A/a.adoc", "B/b.adoc", "resolved")],
+      { resolveTarget: resolverFor(notes) },
+    );
+    const vis = selectVisible(graph, { collapsed: allFolded(graph), depthCap: 1 });
+    const edges = buildRepresentativeEdges(graph, vis, { showInternal: true });
+    expect(edges).toHaveLength(1);
+    expect(label(edges[0].source)).toBe("folder:a");
+    expect(label(edges[0].target)).toBe("folder:b");
+  });
+
+  it("refs rolled up from hidden deep folders merge into one edge with the summed count", () => {
     const notes = [note("a/b1/x.adoc"), note("a/b2/x.adoc"), note("c/y.adoc")];
     const graph = buildFolderGraph(
       notes,
@@ -351,26 +261,129 @@ describe("R3 fixes: edge style mapping, attribution, roll-up aggregation", () =>
       ],
       { resolveTarget: resolverFor(notes) },
     );
-    const vis = selectVisible(graph, { collapsed: new Set(), depthCap: 1 });
-    const bridge = splitVisibleLinks(graph, vis, true).bridge;
-    expect(bridge).toHaveLength(1);
-    expect(bridge[0].source).toBe("a");
-    expect(bridge[0].target).toBe("c");
-    expect(bridge[0].count).toBe(2);
+    const vis = selectVisible(graph, { collapsed: allFolded(graph), depthCap: 1 });
+    const edges = buildRepresentativeEdges(graph, vis, { showInternal: true });
+    expect(edges).toHaveLength(1);
+    expect(label(edges[0].source)).toBe("folder:a");
+    expect(label(edges[0].target)).toBe("folder:c");
+    expect(edges[0].count).toBe(2);
   });
 
-  it("m4: unknown-folder broken target lands in the pseudo bucket per target, not by key existence", () => {
-    const notes = [note("a/a.adoc"), note("b/b.adoc")];
-    const graph = buildFolderGraph(notes, [
-      entry("a/a.adoc", "b/missing.adoc", "broken"),
-      entry("a/a.adoc", "z/missing.adoc", "broken"),
-    ]);
-    const byTarget = Object.fromEntries(graph.links.map((l) => [l.target, l]));
-    // existing folder prefix attaches to b
-    expect(byTarget["b"]).toBeDefined();
-    expect(byTarget["b"].status).toBe("broken");
-    // unknown folder prefix goes to the pseudo bucket specifically
-    expect(byTarget[PSEUDO_FOLDER_ID]).toBeDefined();
-    expect(byTarget[PSEUDO_FOLDER_ID].count).toBe(1);
+  it("documents every reference exactly once across folds (no double counting)", () => {
+    const notes = [note("A/a.adoc"), note("A/b.adoc"), note("B/c.adoc"), note("C/d.adoc")];
+    const graph = buildFolderGraph(
+      notes,
+      [
+        entry("A/a.adoc", "A/b.adoc", "resolved"),
+        entry("A/a.adoc", "B/c.adoc", "resolved"),
+        entry("A/b.adoc", "C/d.adoc", "broken"),
+      ],
+      { resolveTarget: resolverFor(notes) },
+    );
+    for (const collapsed of [new Set<string>(), allFolded(graph), new Set(["b"])]) {
+      const vis = selectVisible(graph, { collapsed, depthCap: 3 });
+      const edges = buildRepresentativeEdges(graph, vis, { showInternal: true });
+      const total = edges.reduce((n, e) => n + e.count, 0);
+      expect(total).toBe(3);
+      // every edge is a distinct visible pair
+      const keys = edges.map((e) => `${label(e.source)}|${label(e.target)}|${e.status}`);
+      expect(new Set(keys).size).toBe(keys.length);
+    }
+  });
+
+  it("a same-folder reference folds into an internal loop on the folder, and the toggle drops it", () => {
+    const notes = [note("A/a.adoc"), note("A/b.adoc")];
+    const graph = buildFolderGraph(
+      notes,
+      [entry("A/a.adoc", "A/b.adoc", "resolved"), entry("A/b.adoc", "A/a.adoc", "resolved")],
+      { resolveTarget: resolverFor(notes) },
+    );
+    const vis = selectVisible(graph, { collapsed: allFolded(graph), depthCap: 1 });
+    const withInternal = buildRepresentativeEdges(graph, vis, { showInternal: true });
+    expect(withInternal).toHaveLength(1);
+    expect(withInternal[0].internal).toBe(true);
+    expect(withInternal[0].source).toEqual({ kind: "folder", key: "a" });
+    expect(withInternal[0].target).toEqual({ kind: "folder", key: "a" });
+    expect(withInternal[0].count).toBe(2);
+
+    const withoutInternal = buildRepresentativeEdges(graph, vis, { showInternal: false });
+    expect(withoutInternal).toHaveLength(0);
+  });
+
+  it("the same reference switches from folder loop to doc→doc when the folder unfolds", () => {
+    const notes = [note("A/a.adoc"), note("A/b.adoc")];
+    const graph = buildFolderGraph(
+      notes,
+      [entry("A/a.adoc", "A/b.adoc", "resolved")],
+      { resolveTarget: resolverFor(notes) },
+    );
+    const folded = selectVisible(graph, { collapsed: allFolded(graph), depthCap: 1 });
+    const foldedEdges = buildRepresentativeEdges(graph, folded, { showInternal: true });
+    expect(foldedEdges[0].internal).toBe(true);
+    expect(foldedEdges[0].count).toBe(1);
+
+    const unfolded = selectVisible(graph, { collapsed: new Set(), depthCap: 1 });
+    const unfoldedEdges = buildRepresentativeEdges(graph, unfolded, { showInternal: true });
+    expect(unfoldedEdges).toHaveLength(1);
+    expect(label(unfoldedEdges[0].source)).toBe("A/a.adoc");
+    expect(label(unfoldedEdges[0].target)).toBe("A/b.adoc");
+    expect(unfoldedEdges[0].internal).toBe(false);
+    // still one reference, never two
+    expect(unfoldedEdges.reduce((n, e) => n + e.count, 0)).toBe(1);
+  });
+
+  it("a note pointing at itself counts as a folder loop, not a doc self-loop", () => {
+    const notes = [note("A/a.adoc")];
+    const graph = buildFolderGraph(
+      notes,
+      [entry("A/a.adoc", "A/a.adoc", "resolved")],
+      { resolveTarget: resolverFor(notes) },
+    );
+    const vis = selectVisible(graph, { collapsed: new Set(), depthCap: 1 });
+    const edges = buildRepresentativeEdges(graph, vis, { showInternal: true });
+    expect(edges).toHaveLength(1);
+    expect(edges[0].internal).toBe(true);
+    expect(edges[0].source).toEqual({ kind: "folder", key: "a" });
+  });
+
+  it("keeps the three-state verdict on every representative edge", () => {
+    const notes = [note("a/one.adoc"), note("b/two.adoc"), note("c/three.adoc")];
+    const graph = buildFolderGraph(
+      notes,
+      [
+        entry("a/one.adoc", "b/two.adoc", "resolved"),
+        entry("a/one.adoc", "ghost/missing.adoc", "broken"),
+        entry("a/one.adoc", "{attr}/x.adoc", "unresolved"),
+        entry("a/one.adoc", "c/three.adoc", "anchor-missing"),
+      ],
+      { resolveTarget: resolverFor(notes) },
+    );
+    const vis = selectVisible(graph, { collapsed: allFolded(graph), depthCap: 1 });
+    const edges = buildRepresentativeEdges(graph, vis, { showInternal: true });
+    const statuses = edges.map((e) => e.status).sort();
+    expect(statuses).toEqual(["anchor-missing", "broken", "resolved", "unresolved"]);
+
+    const toPseudo = edges.filter(
+      (e) => e.target.kind === "folder" && e.target.key === PSEUDO_FOLDER_ID,
+    );
+    expect(toPseudo.map((e) => e.status).sort()).toEqual(["broken", "unresolved"]);
+    // pseudo bucket joins the visible set exactly when it carries a reference
+    expect(vis.visibleFolders.has(PSEUDO_FOLDER_ID)).toBe(true);
+  });
+
+  it("hides the pseudo bucket when nothing points into it", () => {
+    const notes = [note("a/one.adoc")];
+    const graph = buildFolderGraph(notes, []);
+    const vis = selectVisible(graph, { collapsed: new Set(), depthCap: 1 });
+    expect(vis.visibleFolders.has(PSEUDO_FOLDER_ID)).toBe(false);
+  });
+});
+
+describe("edge style mapping", () => {
+  it("maps each verdict to the expected dash and tone", () => {
+    expect(edgeStyleForStatus("broken")).toEqual({ dash: "dashed", tone: "broken" });
+    expect(edgeStyleForStatus("unresolved")).toEqual({ dash: "dotted", tone: "unresolved" });
+    expect(edgeStyleForStatus("resolved")).toEqual({ dash: "solid", tone: "neutral" });
+    expect(edgeStyleForStatus("anchor-missing")).toEqual({ dash: "solid", tone: "neutral" });
   });
 });
