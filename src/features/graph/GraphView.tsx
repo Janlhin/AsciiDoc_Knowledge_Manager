@@ -1531,8 +1531,23 @@ export function GraphView() {
         transform: { ...s.transform },
         nodes,
         links,
+        /** contract: the fold transition is a short 200–300 ms slide */
+        tweenMs: TWEEN_MS,
+        tween: s.tween
+          ? {
+              entering: s.tween.entering.map((m) => ({
+                id: m.node.id,
+                fromX: m.fromX,
+                fromY: m.fromY,
+                toX: m.toX,
+                toY: m.toY,
+              })),
+              leaving: s.tween.leaving.map((m) => m.node.id),
+            }
+          : null,
         rebuildMs: (globalThis as { __geodePerf?: Record<string, number> }).__geodePerf?.graphRebuildMs ?? null,
         settleMs: (globalThis as { __geodePerf?: Record<string, number> }).__geodePerf?.graphSettleMs ?? null,
+        tweenRanMs: (globalThis as { __geodePerf?: Record<string, number> }).__geodePerf?.graphTweenMs ?? null,
       };
     };
     g.__geodeFolderToggle = (folderId: string) => toggleFolder(folderId);

@@ -75,9 +75,19 @@ let reveal: ReturnType<typeof vi.fn>;
 let GraphView: typeof import("@features/graph/GraphView").GraphView;
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
+/** Wait out the 250 ms rebuild debounce, then any running fold transition, with a
+ *  hard cap — polling beats a fixed sleep if the transition duration changes. */
 const settle = async () => {
   await flush();
-  await new Promise((r) => setTimeout(r, 420));
+  const deadline = Date.now() + 2500;
+  let waited = 0;
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 30));
+    waited += 30;
+    const g = globalThis as Record<string, unknown>;
+    const snap = (g.__geodeFolderGraph as (() => { tweening?: boolean } | null) | undefined)?.();
+    if (waited >= 400 && (!snap || snap.tweening !== true)) break;
+  }
   await flush();
 };
 
@@ -214,6 +224,11 @@ interface LinkSnap {
   count: number;
 }
 
+interface TweenSnap {
+  entering: { id: string; fromX: number; fromY: number; toX: number; toY: number }[];
+  leaving: string[];
+}
+
 interface FolderSnap {
   mode: string;
   folders: string[];
@@ -221,6 +236,8 @@ interface FolderSnap {
   selected: string | null;
   expanded: string[];
   tweening: boolean;
+  tweenMs: number;
+  tween: TweenSnap | null;
   rendered: number;
   totalNodes: number;
   capped: boolean;
@@ -413,6 +430,40 @@ describe("folder-mode graph shell", () => {
     expect(p.folder()!.expanded).not.toContain("notes");
   });
 
+  it("M1: double-clicking the badge itself neither reveals nor folds the folder", async () => {
+    await switchToFolder();
+    const react = await import("react");
+    const p = probe();
+    const snap = p.folder()!;
+    const notes = folderNode(snap, "notes")!;
+    expect(notes.toggleX).not.toBeNull();
+
+    await react.act(() => {
+      fireAt(snap, notes.toggleX!, notes.toggleY!, "dblclick");
+    });
+
+    expect(reveal).not.toHaveBeenCalled();
+    expect(p.folder()!.expanded).not.toContain("notes");
+  });
+
+  it("M1: releasing a badge press outside the badge cancels the toggle", async () => {
+    await switchToFolder();
+    const react = await import("react");
+    const p = probe();
+    const snap = p.folder()!;
+    const notes = folderNode(snap, "notes")!;
+
+    await react.act(() => {
+      fireAt(snap, notes.toggleX!, notes.toggleY!, "pointerdown");
+    });
+    await react.act(() => {
+      fireAt(snap, notes.x + notes.r * 4, notes.y + notes.r * 4, "pointerup");
+    });
+
+    expect(p.folder()!.expanded).not.toContain("notes");
+    expect(reveal).not.toHaveBeenCalled();
+  });
+
   it("M1: the pseudo bucket has no badge and cannot be located or revealed", async () => {
     await switchToFolder();
     const react = await import("react");
@@ -510,7 +561,14 @@ describe("folder-mode graph shell", () => {
     });
     const during = p.folder()!;
     expect(during.tweening).toBe(true);
-    // entering nodes start on the hub and are pushed out from there
+    // the transition is the user-facing 200–300 ms slide
+    expect(during.tweenMs).toBeGreaterThanOrEqual(200);
+    expect(during.tweenMs).toBeLessThanOrEqual(300);
+    // entering nodes are keyed to the hub: that is where the slide starts from
+    const entry = during.tween!.entering.find((e) => e.id === "notes/alpha.adoc")!;
+    expect(entry).toBeDefined();
+    expect(Math.hypot(entry.fromX - hub.x, entry.fromY - hub.y)).toBeLessThan(1);
+    expect(Math.hypot(entry.toX - entry.fromX, entry.toY - entry.fromY)).toBeGreaterThan(25);
     const entering = docNode(during, "notes/alpha.adoc")!;
     expect(Math.hypot(entering.x - hub.x, entering.y - hub.y)).toBeLessThan(40);
 
@@ -639,7 +697,9 @@ describe("folder-mode graph shell", () => {
       `[folder-graph] 1000 notes switch=${switchMs}ms (rebuild ${rebuildMs}ms) expand=${expandMs}ms (rebuild ${expandRebuildMs}ms)`,
     );
     expect(snap.rebuildMs).not.toBeNull();
-    expect(rebuildMs).toBeLessThan(3000);
-    expect(expandRebuildMs).toBeLessThan(3000);
+    // rebuild marks, not wall clock (the harness deliberately waits): both are
+    // ~35–45 ms on this vault, so 600 ms leaves headroom for a loaded CI box.
+    expect(rebuildMs).toBeLessThan(600);
+    expect(expandRebuildMs).toBeLessThan(600);
   });
 });
