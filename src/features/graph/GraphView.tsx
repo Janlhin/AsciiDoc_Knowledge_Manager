@@ -120,6 +120,7 @@ const FALLBACK_PALETTE: Palette = {
 
 type DragState =
   | { kind: "node"; node: SimNode; moved: boolean; startX: number; startY: number }
+  | { kind: "collapse"; node: SimNode; moved: boolean; startX: number; startY: number }
   | { kind: "pan"; moved: boolean; startX: number; startY: number; origin: Transform }
   | null;
 
@@ -177,6 +178,15 @@ function folderBox(n: SimNode, scale = 1): { w: number; h: number } {
   const h = 26 * scale;
   const w = Math.max(64, (n.label.length * 7 + 32) * scale);
   return { w, h };
+}
+
+/** Hit test for a folder's collapse chevron — its own area, kept separate from
+ *  the box body so click / double-click never fight the collapse toggle. */
+function hitChevron(n: SimNode, gx: number, gy: number, k: number): boolean {
+  const { w } = folderBox(n, 1);
+  const triX = (n.x ?? 0) - w / 2 + 11 / k;
+  const triY = n.y ?? 0;
+  return Math.abs(gx - triX) <= 6 / k && Math.abs(gy - triY) <= 6 / k;
 }
 
 /** R276: stable 32-bit hash for deterministic initial node placement. */
@@ -1092,6 +1102,39 @@ export function GraphView() {
     [app],
   );
 
+  /* ---------- folder-mode interactions ---------- */
+
+  /** Toggle a folder's collapsed state, then rebuild the LOD pass. */
+  const toggleFolder = useCallback(
+    (folderId: string) => {
+      const s = stateRef.current;
+      const next = new Set(s.collapsed);
+      if (next.has(folderId)) next.delete(folderId);
+      else next.add(folderId);
+      s.collapsed = next;
+      rebuild();
+    },
+    [rebuild],
+  );
+
+  /** Single-click a folder: locate / highlight it (does not open a note). */
+  const selectFolder = useCallback(
+    (node: SimNode) => {
+      const s = stateRef.current;
+      s.selectedFolder = node;
+      requestDraw();
+    },
+    [requestDraw],
+  );
+
+  /** Double-click a folder: reveal its doc list in the explorer tree. */
+  const revealFolder = useCallback(
+    (node: SimNode) => {
+      if (node.folderId) app.workspace.requestRevealInExplorer(node.folderId);
+    },
+    [app],
+  );
+
   // R99 probe: route a click to a node by id (canvas has no DOM nodes to click in E2E),
   // so the tag-node click path (search, never openFile) is testable. Browser-E2E only.
   useEffect(() => {
@@ -1106,6 +1149,43 @@ export function GraphView() {
       delete g.__geodeGraphClickNode;
     };
   }, [openNode]);
+
+  // Folder-mode probe: read the LOD folder/doc set + selection, and toggle a
+  // folder's collapse state by id (canvas has no DOM folders to click in tests).
+  useEffect(() => {
+    const g = globalThis as unknown as {
+      __geodeFolderGraph?: () => Record<string, unknown> | null;
+      __geodeFolderToggle?: (folderId: string) => void;
+      __geodeFolderSelect?: (folderId: string) => void;
+      __geodeFolderReveal?: (folderId: string) => void;
+    };
+    g.__geodeFolderGraph = () => {
+      const s = stateRef.current;
+      if (!s.folderGraph || !s.visibility) return null;
+      return {
+        mode: prefs.mode,
+        folders: [...s.visibility.visibleFolders],
+        docs: [...s.visibility.visibleDocs],
+        selected: s.selectedFolder?.folderId ?? null,
+        collapsed: [...s.collapsed],
+      };
+    };
+    g.__geodeFolderToggle = (folderId: string) => toggleFolder(folderId);
+    g.__geodeFolderSelect = (folderId: string) => {
+      const node = stateRef.current.nodes.find((n) => n.folderId === folderId);
+      if (node) selectFolder(node);
+    };
+    g.__geodeFolderReveal = (folderId: string) => {
+      const node = stateRef.current.nodes.find((n) => n.folderId === folderId);
+      if (node) revealFolder(node);
+    };
+    return () => {
+      delete g.__geodeFolderGraph;
+      delete g.__geodeFolderToggle;
+      delete g.__geodeFolderSelect;
+      delete g.__geodeFolderReveal;
+    };
+  }, [prefs.mode, toggleFolder, selectFolder, revealFolder]);
 
   // R276 probe: read-only layout metrics for the E2E aspect-ratio / radius assertions.
   useEffect(() => {
@@ -1171,7 +1251,7 @@ export function GraphView() {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    const localPoint = (e: PointerEvent | WheelEvent): [number, number] => {
+    const localPoint = (e: MouseEvent): [number, number] => {
       const rect = canvas.getBoundingClientRect();
       return [e.clientX - rect.left, e.clientY - rect.top];
     };
@@ -1188,11 +1268,16 @@ export function GraphView() {
         /* pointer already gone */
       }
       if (node) {
-        // pin while dragging + reheat
-        node.fx = node.x;
-        node.fy = node.y;
-        s.drag = { kind: "node", node, moved: false, startX: e.clientX, startY: e.clientY };
-        s.sim?.alphaTarget(0.3).restart();
+        if (node.nodeKind === "folder" && hitChevron(node, gx, gy, s.transform.k)) {
+          // collapse chevron: independent hit area — no node pin / reheat
+          s.drag = { kind: "collapse", node, moved: false, startX: e.clientX, startY: e.clientY };
+        } else {
+          // pin while dragging + reheat
+          node.fx = node.x;
+          node.fy = node.y;
+          s.drag = { kind: "node", node, moved: false, startX: e.clientX, startY: e.clientY };
+          s.sim?.alphaTarget(0.3).restart();
+        }
         canvas.style.cursor = "grabbing";
       } else {
         s.drag = {
@@ -1213,6 +1298,10 @@ export function GraphView() {
         const dx = e.clientX - d.startX;
         const dy = e.clientY - d.startY;
         if (Math.abs(dx) > CLICK_SLOP || Math.abs(dy) > CLICK_SLOP) d.moved = true;
+        if (d.kind === "collapse") {
+          // chevron drag: no node pin, no pan — only the moved flag matters
+          return;
+        }
         if (d.kind === "node") {
           const [sx, sy] = localPoint(e);
           const [gx, gy] = toGraph(s.transform, sx, sy);
@@ -1251,11 +1340,16 @@ export function GraphView() {
       }
       canvas.style.cursor = "grab";
       if (!d) return;
-      if (d.kind === "node") {
+      if (d.kind === "collapse") {
+        if (!d.moved && d.node.folderId) toggleFolder(d.node.folderId);
+      } else if (d.kind === "node") {
         s.sim?.alphaTarget(0);
         d.node.fx = null;
         d.node.fy = null;
-        if (!d.moved) openNode(d.node);
+        if (!d.moved) {
+          if (d.node.nodeKind === "folder") selectFolder(d.node);
+          else openNode(d.node);
+        }
       }
       requestDraw();
     };
@@ -1286,12 +1380,23 @@ export function GraphView() {
       requestDraw();
     };
 
+    const onDblClick = (e: MouseEvent) => {
+      const s = stateRef.current;
+      const [sx, sy] = localPoint(e);
+      const [gx, gy] = toGraph(s.transform, sx, sy);
+      const node = pickNode(s, gx, gy);
+      // double-click on the box body reveals the folder; the chevron owns its
+      // own hit area and must not trigger this path
+      if (node?.nodeKind === "folder" && !hitChevron(node, gx, gy, s.transform.k)) revealFolder(node);
+    };
+
     canvas.addEventListener("pointerdown", onPointerDown);
     canvas.addEventListener("pointermove", onPointerMove);
     canvas.addEventListener("pointerup", onPointerUp);
     canvas.addEventListener("pointercancel", onPointerUp);
     canvas.addEventListener("pointerleave", onPointerLeave);
     canvas.addEventListener("wheel", onWheel, { passive: false });
+    canvas.addEventListener("dblclick", onDblClick);
     return () => {
       canvas.removeEventListener("pointerdown", onPointerDown);
       canvas.removeEventListener("pointermove", onPointerMove);
@@ -1299,12 +1404,13 @@ export function GraphView() {
       canvas.removeEventListener("pointercancel", onPointerUp);
       canvas.removeEventListener("pointerleave", onPointerLeave);
       canvas.removeEventListener("wheel", onWheel);
+      canvas.removeEventListener("dblclick", onDblClick);
     };
-  }, [requestDraw, openNode]);
+  }, [requestDraw, openNode, selectFolder, revealFolder, toggleFolder]);
 
   /* ---------- render ---------- */
 
-  const setMode = (mode: "global" | "local") =>
+  const setMode = (mode: "global" | "local" | "folder") =>
     setPrefs((p) => (p.mode === mode ? p : { ...p, mode }));
 
   /* ---------- R78: graph settings (forces + display) ---------- */
@@ -1392,6 +1498,14 @@ export function GraphView() {
           >
             {t("graph.local")}
           </button>
+          <button
+            type="button"
+            className={prefs.mode === "folder" ? "is-active" : ""}
+            data-testid="graph-mode-folder"
+            onClick={() => setMode("folder")}
+          >
+            {t("graph.folder")}
+          </button>
         </div>
         {prefs.mode === "local" && (
           <select
@@ -1401,6 +1515,20 @@ export function GraphView() {
             onChange={(e) => setPrefs((p) => ({ ...p, depth: Number(e.target.value) }))}
           >
             {[1, 2, 3, 4, 5].map((n) => (
+              <option key={n} value={n}>
+                {t("graph.depthLevel", { n: String(n) })}
+              </option>
+            ))}
+          </select>
+        )}
+        {prefs.mode === "folder" && (
+          <select
+            className="graph-depth-select"
+            data-testid="graph-folder-depth"
+            value={prefs.folderDepth}
+            onChange={(e) => setPrefs((p) => ({ ...p, folderDepth: Number(e.target.value) }))}
+          >
+            {[1, 2, 3].map((n) => (
               <option key={n} value={n}>
                 {t("graph.depthLevel", { n: String(n) })}
               </option>
@@ -1504,6 +1632,20 @@ export function GraphView() {
                   onChange={(e) => setPrefs((p) => ({ ...p, neighborLinks: e.target.checked }))}
                 />
                 <span>{t("graph.localNeighbor")}</span>
+              </label>
+            </>
+          )}
+          {prefs.mode === "folder" && (
+            <>
+              <div className="graph-settings-group">{t("graph.folder")}</div>
+              <label className="graph-toggle">
+                <input
+                  type="checkbox"
+                  data-testid="graph-folder-internal"
+                  checked={prefs.folderInternal}
+                  onChange={(e) => setPrefs((p) => ({ ...p, folderInternal: e.target.checked }))}
+                />
+                <span>{t("graph.folderInternal")}</span>
               </label>
             </>
           )}
@@ -1623,7 +1765,7 @@ export function GraphView() {
           </div>
         </div>
       )}
-      {prefs.mode === "global" && info.nodes === 0 && (
+      {(prefs.mode === "global" || prefs.mode === "folder") && info.nodes === 0 && (
         <div className="graph-empty" data-testid="graph-empty">
           <div className="graph-empty-card">
             <Icon name="graph" size={30} />
