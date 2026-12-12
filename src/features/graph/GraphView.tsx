@@ -45,6 +45,7 @@ import {
   splitVisibleLinks,
   PSEUDO_FOLDER_ID,
   ROOT_FOLDER_ID,
+  edgeStyleForStatus,
   type FolderGraph,
   type FolderStatus,
   type FolderVisibility,
@@ -426,12 +427,18 @@ export function GraphView() {
           continue;
         }
         const width = (disp.linkThickness * (1 + Math.min(2, Math.log10(count + 1)))) / t.k;
+        const bridgeStyle = edgeStyleForStatus(status);
         ctx.strokeStyle =
-          lit ? p.accent : status === "broken" ? p.broken : status === "unresolved" ? p.unresolved : p.borderStrong;
+          lit ? p.accent
+            : bridgeStyle.tone === "broken" ? p.broken
+            : bridgeStyle.tone === "unresolved" ? p.unresolved
+            : p.borderStrong;
         ctx.globalAlpha = lit ? 0.85 : 0.75;
         ctx.lineWidth = width;
         ctx.setLineDash(
-          status === "broken" ? [5 / t.k, 4 / t.k] : status === "unresolved" ? [2 / t.k, 4 / t.k] : [],
+          bridgeStyle.dash === "dashed" ? [5 / t.k, 4 / t.k]
+            : bridgeStyle.dash === "dotted" ? [2 / t.k, 4 / t.k]
+            : [],
         );
         ctx.beginPath();
         ctx.moveTo(ax, ay);
@@ -443,21 +450,26 @@ export function GraphView() {
 
       const lit = hovered !== null && (a.id === hovered.id || b.id === hovered.id);
       const status = link.status ?? "resolved";
-      const broken = link.kind === "broken" || status === "broken";
-      const unresolved = status === "unresolved";
+      const docStyle = edgeStyleForStatus(status);
+      const broken = link.kind === "broken" || docStyle.tone === "broken";
+      const unresolved = docStyle.tone === "unresolved";
       ctx.strokeStyle = lit
         ? p.accent
-        : broken
+        : docStyle.tone === "broken"
           ? p.broken
           : unresolved
             ? p.unresolved
             : p.borderStrong;
       ctx.globalAlpha = lit ? 0.8 : dimAlpha;
       ctx.lineWidth = (lit ? disp.linkThickness * 1.6 : disp.linkThickness) / t.k;
-      // T-070 (D-19 B): broken edges render dashed in the broken palette colour;
-      // unresolved edges render dotted in the unresolved colour; resolved-to-resolved
-      // edges keep the prior solid border-strong look.
-      ctx.setLineDash(broken ? [4 / t.k, 4 / t.k] : unresolved ? [2 / t.k, 4 / t.k] : []);
+      // Broken edges render dashed in the broken palette colour; unresolved edges
+      // render dotted in the unresolved colour; resolved / anchor-missing edges keep
+      // the prior solid border-strong look.
+      ctx.setLineDash(
+        docStyle.dash === "dashed" ? [4 / t.k, 4 / t.k]
+          : docStyle.dash === "dotted" ? [2 / t.k, 4 / t.k]
+          : [],
+      );
       ctx.beginPath();
       ctx.moveTo(ax, ay);
       ctx.lineTo(bx, by);
@@ -1253,6 +1265,31 @@ export function GraphView() {
     g.__geodeFolderGraph = () => {
       const s = stateRef.current;
       if (!s.folderGraph || !s.visibility) return null;
+      const nodeSize = s.prefs.display.nodeSize;
+      const nodes = s.nodes.map((n) => {
+        const box = n.nodeKind === "folder" ? folderBox(n, nodeSize) : null;
+        const chevX = box ? (n.x ?? 0) - box.w / 2 + 11 / s.transform.k : null;
+        return {
+          id: n.id,
+          folderId: n.folderId ?? null,
+          nodeKind: n.nodeKind ?? "doc",
+          pseudo: !!n.pseudo,
+          x: n.x ?? 0,
+          y: n.y ?? 0,
+          w: box?.w ?? null,
+          h: box?.h ?? null,
+          chevX,
+          chevY: box ? n.y ?? 0 : null,
+        };
+      });
+      const linkId = (x: unknown) => (typeof x === "object" && x !== null ? (x as SimNode).id : String(x));
+      const links = s.links.map((l) => ({
+        source: linkId(l.source),
+        target: linkId(l.target),
+        status: l.status ?? "resolved",
+        linkKind: l.linkKind ?? "doc",
+        count: l.count ?? 1,
+      }));
       return {
         mode: prefs.mode,
         folders: [...s.visibility.visibleFolders],
@@ -1262,6 +1299,9 @@ export function GraphView() {
         rendered: s.nodes.length,
         totalNodes: s.totalNodes,
         capped: s.capped,
+        transform: { ...s.transform },
+        nodes,
+        links,
       };
     };
     g.__geodeFolderToggle = (folderId: string) => toggleFolder(folderId);

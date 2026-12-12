@@ -77,6 +77,25 @@ export interface FolderDocLink {
   count: number;
 }
 
+/** Stroke dash pattern for an aggregated edge, decided from its reference status. */
+export type EdgeDash = "solid" | "dashed" | "dotted";
+/** Colour tone an edge is drawn in; the palette resolves the actual colour. */
+export type EdgeTone = "neutral" | "broken" | "unresolved";
+
+/** Pure mapping from reference status to edge stroke style. Shared by the folder
+ *  bridge/internal/doc edge rendering so the canvas and the unit tests agree. */
+export function edgeStyleForStatus(status: FolderStatus): { dash: EdgeDash; tone: EdgeTone } {
+  switch (status) {
+    case "broken":
+      return { dash: "dashed", tone: "broken" };
+    case "unresolved":
+      return { dash: "dotted", tone: "unresolved" };
+    default:
+      // resolved and anchor-missing: the target file exists, draw a neutral solid edge.
+      return { dash: "solid", tone: "neutral" };
+  }
+}
+
 export interface FolderGraph {
   folders: Map<string, FolderNode>;
   docs: Map<string, FolderDoc>;
