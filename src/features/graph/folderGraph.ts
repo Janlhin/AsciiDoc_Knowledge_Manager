@@ -1,16 +1,18 @@
 /**
  * Folder-aggregated graph — pure build layer for the canvas graph's "folder" mode.
  *
- * Folders become first-class containers; notes become child docs inside them.
- * Cross-folder references are grouped by (sourceFolder, targetFolder, status)
- * with a count; same-folder references are flagged internal. References whose
- * target cannot be attributed to a folder (undefined attribute placeholder,
- * rejected/escaped target, dynamic id, or a missing note) land in a dedicated
- * pseudo bucket — they are NOT silently counted as broken links.
+ * Folders are ordinary graph nodes: they take part in the same force layout as
+ * the notes, and expanding one swaps a single aggregated node for its children
+ * (child folders + direct docs) inside that same simulation. Nothing here draws
+ * a container box; the view only needs folder nodes, visible docs and a single
+ * de-duplicated edge list.
  *
- * Three-state authority: this layer never re-judges a reference. Statuses arrive
- * already classified from the shared reference report (`ReferenceReport`); this
- * module only attributes them to folders and aggregates counts.
+ * Every reference is classified upstream (three-state authority) and attributed
+ * here to a folder key or the unattributable pseudo bucket. Edges are then
+ * derived from those raw references, mapping each endpoint to the node a user
+ * can actually see: a visible doc, or the nearest visible folder above it. One
+ * reference therefore yields exactly one edge — no folder-level and doc-level
+ * double counting.
  *
  * No I/O, no app singletons, no rendering — fully unit-testable off the Tauri
  * runtime.
@@ -30,7 +32,7 @@ export interface FolderEntry {
   status: FolderStatus;
 }
 
-/** A note living inside a folder container. */
+/** A note living inside a folder node. */
 export interface FolderDoc {
   /** Note path (graph node id). */
   id: string;
@@ -40,7 +42,7 @@ export interface FolderDoc {
   folder: string;
 }
 
-/** A folder container node in the aggregated graph. */
+/** A folder node in the graph. */
 export interface FolderNode {
   /** Normalized folder key; "" = the synthetic vault root. */
   id: string;
@@ -58,50 +60,24 @@ export interface FolderNode {
   pseudo: boolean;
 }
 
-/** An aggregated folder→folder link. */
-export interface FolderLink {
+/** One classified reference with both endpoints already attributed. */
+export interface FolderRef {
+  /** Source note path (always an indexed note). */
   source: string;
-  target: string;
+  /** Folder key owning the source note. */
+  sourceFolder: string;
+  /** Resolved target note path, or null when the target is not an indexed note. */
+  target: string | null;
+  /** Folder key (or pseudo bucket id) owning the target side. */
+  targetFolder: string;
   status: FolderStatus;
-  /** Number of references folded into this aggregated edge. */
-  count: number;
-  /** Both endpoints are the same real folder (same-folder internal reference). */
-  internal: boolean;
-}
-
-/** A doc→doc reference kept for the expanded LOD pass (both endpoints are notes). */
-export interface FolderDocLink {
-  source: string;
-  target: string;
-  status: FolderStatus;
-  count: number;
-}
-
-/** Stroke dash pattern for an aggregated edge, decided from its reference status. */
-export type EdgeDash = "solid" | "dashed" | "dotted";
-/** Colour tone an edge is drawn in; the palette resolves the actual colour. */
-export type EdgeTone = "neutral" | "broken" | "unresolved";
-
-/** Pure mapping from reference status to edge stroke style. Shared by the folder
- *  bridge/internal/doc edge rendering so the canvas and the unit tests agree. */
-export function edgeStyleForStatus(status: FolderStatus): { dash: EdgeDash; tone: EdgeTone } {
-  switch (status) {
-    case "broken":
-      return { dash: "dashed", tone: "broken" };
-    case "unresolved":
-      return { dash: "dotted", tone: "unresolved" };
-    default:
-      // resolved and anchor-missing: the target file exists, draw a neutral solid edge.
-      return { dash: "solid", tone: "neutral" };
-  }
 }
 
 export interface FolderGraph {
   folders: Map<string, FolderNode>;
   docs: Map<string, FolderDoc>;
-  links: FolderLink[];
-  /** Doc-level references between indexed notes (expanded-view detail edges). */
-  docLinks: FolderDocLink[];
+  /** Raw classified references, attributed to folders. Edge lists derive from these. */
+  refs: FolderRef[];
   /** Folder id of the unattributable-target pseudo bucket. */
   pseudoId: string;
 }
@@ -176,8 +152,8 @@ export interface BuildFolderGraphOptions {
 }
 
 /**
- * Build the folder-aggregated graph from the plain graph nodes + classified
- * report entries. Does not mutate the inputs.
+ * Build the folder graph from the plain graph nodes + classified report entries.
+ * Does not mutate the inputs.
  *
  * Only resolved notes become docs; unresolved ghost nodes are not folder
  * members. References whose target resolves to a known note are attributed to
@@ -303,50 +279,24 @@ export function buildFolderGraph(
     return PSEUDO_FOLDER_ID;
   };
 
-  const linkMap = new Map<string, FolderLink>();
-  const pushLink = (source: string, target: string, status: FolderStatus) => {
-    const internal = source !== PSEUDO_FOLDER_ID && source === target;
-    const mapKey = `${source}\u0000${target}\u0000${status}`;
-    const existing = linkMap.get(mapKey);
-    if (existing) {
-      existing.count += 1;
-      return;
-    }
-    linkMap.set(mapKey, { source, target, status, count: 1, internal });
-  };
-
-  const docLinkMap = new Map<string, FolderDocLink>();
-  const pushDocLink = (source: string, target: string, status: FolderStatus) => {
-    const mapKey = `${source}\u0000${target}\u0000${status}`;
-    const existing = docLinkMap.get(mapKey);
-    if (existing) {
-      existing.count += 1;
-      return;
-    }
-    docLinkMap.set(mapKey, { source, target, status, count: 1 });
-  };
-
+  const refs: FolderRef[] = [];
   for (const entry of entries) {
     const sourceKey = folderOfPath(entry.sourcePath);
     if (!folders.has(sourceKey)) continue; // source not an indexed note — skip
     const resolvedId = resolveNote(entry);
-    const targetKey = targetFolderKey(entry, resolvedId);
-    pushLink(sourceKey, targetKey, entry.status);
-    if (resolvedId !== null && resolvedId !== entry.sourcePath) {
-      pushDocLink(entry.sourcePath, resolvedId, entry.status);
-    }
+    refs.push({
+      source: entry.sourcePath,
+      sourceFolder: sourceKey,
+      target: resolvedId,
+      targetFolder: targetFolderKey(entry, resolvedId),
+      status: entry.status,
+    });
   }
 
-  return {
-    folders,
-    docs,
-    links: [...linkMap.values()],
-    docLinks: [...docLinkMap.values()],
-    pseudoId: PSEUDO_FOLDER_ID,
-  };
+  return { folders, docs, refs, pseudoId: PSEUDO_FOLDER_ID };
 }
 
-/** Which folders/docs the LOD pass draws for a given collapse state. */
+/** Which folders/docs the LOD pass draws for a given fold state. */
 export interface FolderVisibility {
   visibleFolders: ReadonlySet<string>;
   visibleDocs: ReadonlySet<string>;
@@ -355,21 +305,21 @@ export interface FolderVisibility {
 }
 
 export interface SelectVisibleOptions {
-  /** Folders the user collapsed; their whole subtree is hidden. */
+  /** Folders the user folded; their whole subtree is hidden (root never folds). */
   collapsed: ReadonlySet<string>;
   /** Max folder depth shown (root = 0, top-level folders = 1). */
   depthCap: number;
 }
 
 /**
- * Decide the visible folder/doc set under the forced LOD rule:
+ * Decide the visible folder/doc set under the node-level LOD rule:
  *
- * - a collapsed folder draws only itself — its child folders and docs are hidden;
+ * - an unfolded folder shows its direct docs and its direct child folders;
+ * - a folded folder draws only itself — its child folders and docs are hidden;
  * - folders deeper than `depthCap` are not descended into;
- * - docs belong only to their direct folder (subfolder docs show with the subfolder);
  * - the pseudo bucket appears only when it actually carries an edge;
  * - a hidden folder's references roll up to its nearest visible ancestor so the
- *   collapsed view never silently drops a cross-folder count.
+ *   folded view never silently drops a cross-folder count.
  */
 export function selectVisible(
   graph: FolderGraph,
@@ -391,9 +341,7 @@ export function selectVisible(
 
   // The pseudo bucket is a special terminal node: it joins the visible set only
   // when some edge actually points into or out of it.
-  const pseudoActive = graph.links.some(
-    (l) => l.source === graph.pseudoId || l.target === graph.pseudoId,
-  );
+  const pseudoActive = graph.refs.some((r) => r.targetFolder === graph.pseudoId);
   if (pseudoActive) visibleFolders.add(graph.pseudoId);
 
   const visibleDocs = new Set<string>();
@@ -426,45 +374,99 @@ export function selectVisible(
   return { visibleFolders, visibleDocs, rollup };
 }
 
+/** One end of a representative edge: a visible doc, or a visible folder node. */
+export type FolderEndpoint =
+  | { kind: "doc"; id: string }
+  | { kind: "folder"; key: string };
+
+/** An edge between the nodes a user can actually see, de-duplicated by pair. */
+export interface RepresentativeEdge {
+  source: FolderEndpoint;
+  target: FolderEndpoint;
+  status: FolderStatus;
+  /** References folded into this visible edge. */
+  count: number;
+  /** Both ends are the same visible folder (a folded same-folder reference). */
+  internal: boolean;
+}
+
+const endpointKey = (ep: FolderEndpoint): string =>
+  ep.kind === "doc" ? `doc\u0000${ep.id}` : `folder\u0000${ep.key}`;
+
 /**
- * Split aggregated links into folder-level bridge edges and same-folder internal
- * edges, keeping only endpoints visible in the given LOD pass. Hidden endpoints
- * roll up to their nearest visible ancestor; counts are re-aggregated after the
- * roll-up so collapsed subfolders do not lose references. Doc-level detail edges
- * are returned separately for the expanded view.
+ * Collapse every raw reference onto its visible representative:
+ *
+ * - doc → doc when both notes are rendered (expanded folders);
+ * - doc → folder when the target sits inside a folded folder;
+ * - folder → folder when both sides are folded;
+ * - a reference that starts and ends in the same folded folder is `internal`
+ *   (drawn as a loop on that folder node, and only when the internal toggle is on);
+ * - a note pointing at itself counts as a same-folder reference, not a self-loop.
+ *
+ * Each reference contributes exactly once, so an aggregated folder edge and a
+ * doc-level edge can never describe the same link twice.
  */
-export function splitVisibleLinks(
+export function buildRepresentativeEdges(
   graph: FolderGraph,
   visibility: FolderVisibility,
-  showInternal: boolean,
-): { bridge: FolderLink[]; internal: FolderLink[]; doc: FolderDocLink[] } {
-  const bridgeMap = new Map<string, FolderLink>();
-  const internalMap = new Map<string, FolderLink>();
+  opts: { showInternal: boolean },
+): RepresentativeEdge[] {
+  const roll = (key: string): string => visibility.rollup.get(key) ?? key;
+  const map = new Map<string, RepresentativeEdge>();
 
-  const roll = (folderId: string): string => visibility.rollup.get(folderId) ?? folderId;
-
-  for (const link of graph.links) {
-    const rs = roll(link.source);
-    const rt = roll(link.target);
-    if (!visibility.visibleFolders.has(rs) || !visibility.visibleFolders.has(rt)) continue;
-    const internal = rs !== graph.pseudoId && rs === rt;
-    const map = internal ? internalMap : bridgeMap;
-    const mapKey = `${rs}\u0000${rt}\u0000${link.status}`;
-    const existing = map.get(mapKey);
+  const push = (source: FolderEndpoint, target: FolderEndpoint, status: FolderStatus) => {
+    const internal =
+      source.kind === "folder" &&
+      target.kind === "folder" &&
+      source.key === target.key &&
+      source.key !== graph.pseudoId;
+    if (internal && !opts.showInternal) return;
+    const key = `${endpointKey(source)}\u0000${endpointKey(target)}\u0000${status}`;
+    const existing = map.get(key);
     if (existing) {
-      existing.count += link.count;
-    } else {
-      map.set(mapKey, { source: rs, target: rt, status: link.status, count: link.count, internal });
+      existing.count += 1;
+      return;
     }
+    map.set(key, { source, target, status, count: 1, internal });
+  };
+
+  const docEndpoint = (docId: string, folderKey: string): FolderEndpoint =>
+    visibility.visibleDocs.has(docId)
+      ? { kind: "doc", id: docId }
+      : { kind: "folder", key: roll(folderKey) };
+
+  for (const ref of graph.refs) {
+    const source = docEndpoint(ref.source, ref.sourceFolder);
+    if (ref.target !== null && ref.target === ref.source) {
+      const key = roll(ref.sourceFolder);
+      push({ kind: "folder", key }, { kind: "folder", key }, ref.status);
+      continue;
+    }
+    const target: FolderEndpoint =
+      ref.target !== null
+        ? docEndpoint(ref.target, ref.targetFolder)
+        : { kind: "folder", key: roll(ref.targetFolder) };
+    push(source, target, ref.status);
   }
 
-  const doc: FolderDocLink[] = [];
-  for (const link of graph.docLinks) {
-    if (!visibility.visibleDocs.has(link.source)) continue;
-    if (!visibility.visibleDocs.has(link.target)) continue;
-    doc.push(link);
-  }
+  return [...map.values()];
+}
 
-  const internal = showInternal ? [...internalMap.values()] : [];
-  return { bridge: [...bridgeMap.values()], internal, doc };
+/** Stroke dash pattern for an aggregated edge, decided from its reference status. */
+export type EdgeDash = "solid" | "dashed" | "dotted";
+/** Colour tone an edge is drawn in; the palette resolves the actual colour. */
+export type EdgeTone = "neutral" | "broken" | "unresolved";
+
+/** Pure mapping from reference status to edge stroke style. Shared by the folder
+ *  bridge/internal/doc edge rendering so the canvas and the unit tests agree. */
+export function edgeStyleForStatus(status: FolderStatus): { dash: EdgeDash; tone: EdgeTone } {
+  switch (status) {
+    case "broken":
+      return { dash: "dashed", tone: "broken" };
+    case "unresolved":
+      return { dash: "dotted", tone: "unresolved" };
+    default:
+      // resolved and anchor-missing: the target file exists, draw a neutral solid edge.
+      return { dash: "solid", tone: "neutral" };
+  }
 }
