@@ -194,18 +194,10 @@ pub(crate) fn restore_write_file(dir: String, rel_path: String, data: String) ->
         fs::create_dir_all(parent)
             .map_err(|e| format!("restore_write_file: mkdir {}: {e}", parent.display()))?;
     }
-    let mut tmp_name = target
-        .file_name()
-        .map(|n| n.to_os_string())
-        .unwrap_or_default();
-    tmp_name.push(".geode-restore.tmp");
-    let tmp = target.with_file_name(tmp_name);
-    fs::write(&tmp, &bytes)
-        .and_then(|_| binary_export::publish_new(&tmp, &target))
-        .map_err(|e| {
-            let _ = fs::remove_file(&tmp);
-            format!("restore_write_file {}: {e}", target.display())
-        })
+    // Create-only through the shared staged publish: a private temp per call,
+    // synced and length-checked, then published without replacing anything
+    // (an existing file is an error, as before).
+    write_new(&target, &bytes).map_err(|e| format!("restore_write_file {}: {e}", target.display()))
 }
 
 /// Dotted-name contracts used to decide what the app may delete.
@@ -245,6 +237,90 @@ mod restore_write_tests {
         )
         .unwrap();
         assert_eq!(fs::read(s.path("notes/a.md")).unwrap(), b"hello vault");
+    }
+
+    fn enc(text: &str) -> String {
+        base64::engine::general_purpose::STANDARD.encode(text)
+    }
+
+    fn staged_leftovers(dir: &Path) -> Vec<String> {
+        fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| {
+                n.ends_with(".geode-tmp") || n.ends_with(".geode-restore.tmp.geode-restore.tmp")
+            })
+            .collect()
+    }
+
+    // An archive can legitimately hold a file named exactly like a fixed
+    // "<name>.geode-restore.tmp" staging path. Each order must restore both.
+    #[test]
+    fn restore_keeps_an_entry_named_like_the_staging_file_restored_first() {
+        let s = Scratch::new("restore-shared-temp");
+        let root = s.0.to_string_lossy().into_owned();
+        restore_write_file(
+            root.clone(),
+            "a.md.geode-restore.tmp".into(),
+            enc("user file"),
+        )
+        .unwrap();
+        restore_write_file(root, "a.md".into(), enc("note body")).unwrap();
+        assert_eq!(fs::read(s.path("a.md")).unwrap(), b"note body");
+        assert_eq!(
+            fs::read(s.path("a.md.geode-restore.tmp")).unwrap(),
+            b"user file",
+            "restoring a.md consumed an unrelated restored file"
+        );
+        assert_eq!(staged_leftovers(&s.0), Vec::<String>::new());
+    }
+
+    #[test]
+    fn restore_keeps_an_entry_named_like_the_staging_file_restored_second() {
+        let s = Scratch::new("restore-shared-temp-rev");
+        let root = s.0.to_string_lossy().into_owned();
+        restore_write_file(root.clone(), "a.md".into(), enc("note body")).unwrap();
+        restore_write_file(root, "a.md.geode-restore.tmp".into(), enc("user file")).unwrap();
+        assert_eq!(fs::read(s.path("a.md")).unwrap(), b"note body");
+        assert_eq!(
+            fs::read(s.path("a.md.geode-restore.tmp")).unwrap(),
+            b"user file"
+        );
+        assert_eq!(staged_leftovers(&s.0), Vec::<String>::new());
+    }
+
+    #[test]
+    fn restore_refuses_to_overwrite_an_existing_file() {
+        let s = Scratch::new("restore-no-clobber");
+        let root = s.0.to_string_lossy().into_owned();
+        fs::write(s.path("keep.md"), b"original").unwrap();
+        let err = restore_write_file(root, "keep.md".into(), enc("replacement")).unwrap_err();
+        assert!(
+            err.starts_with("restore_write_file ") && err.contains("keep.md"),
+            "error prefix changed: {err}"
+        );
+        assert_eq!(fs::read(s.path("keep.md")).unwrap(), b"original");
+        assert_eq!(staged_leftovers(&s.0), Vec::<String>::new());
+    }
+
+    // A refused restore (destination already exists) must not touch a file that
+    // merely sits where a fixed staging name would point.
+    #[test]
+    fn refused_restore_leaves_an_unrelated_sibling_alone() {
+        let s = Scratch::new("restore-refused-sibling");
+        let root = s.0.to_string_lossy().into_owned();
+        fs::write(s.path("keep.md"), b"original").unwrap();
+        fs::write(s.path("keep.md.geode-restore.tmp"), b"unrelated").unwrap();
+        assert!(restore_write_file(root, "keep.md".into(), enc("replacement")).is_err());
+        assert_eq!(fs::read(s.path("keep.md")).unwrap(), b"original");
+        assert_eq!(
+            fs::read(s.path("keep.md.geode-restore.tmp"))
+                .ok()
+                .as_deref(),
+            Some(&b"unrelated"[..]),
+            "a refused restore deleted or rewrote an unrelated file"
+        );
     }
 
     #[test]
