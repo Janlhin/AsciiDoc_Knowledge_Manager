@@ -44,9 +44,11 @@ import {
   selectVisible,
   splitVisibleLinks,
   PSEUDO_FOLDER_ID,
+  ROOT_FOLDER_ID,
   type FolderGraph,
   type FolderStatus,
   type FolderVisibility,
+  type FolderDoc,
 } from "./folderGraph";
 import "./graph.scss";
 
@@ -148,6 +150,9 @@ interface GraphState {
   selectedFolder: SimNode | null;
   /** Folder-mode: collapsed folder keys. */
   collapsed: Set<string>;
+  /** Folder-mode: pre-sampling node total + whether the render budget capped it. */
+  totalNodes: number;
+  capped: boolean;
   width: number;
   height: number;
   dpr: number;
@@ -183,9 +188,11 @@ function folderBox(n: SimNode, scale = 1): { w: number; h: number } {
 }
 
 /** Hit test for a folder's collapse chevron — its own area, kept separate from
- *  the box body so click / double-click never fight the collapse toggle. */
-function hitChevron(n: SimNode, gx: number, gy: number, k: number): boolean {
-  const { w } = folderBox(n, 1);
+ *  the box body so click / double-click never fight the collapse toggle. The
+ *  box width uses the same display node-size scale as the draw pass. */
+function hitChevron(n: SimNode, gx: number, gy: number, k: number, nodeSize: number): boolean {
+  if (n.folderId === ROOT_FOLDER_ID) return false; // synthetic root has no toggle
+  const { w } = folderBox(n, nodeSize);
   const triX = (n.x ?? 0) - w / 2 + 11 / k;
   const triY = n.y ?? 0;
   return Math.abs(gx - triX) <= 6 / k && Math.abs(gy - triY) <= 6 / k;
@@ -342,6 +349,8 @@ export function GraphView() {
     visibility: null,
     selectedFolder: null,
     collapsed: new Set<string>(),
+    totalNodes: 0,
+    capped: false,
     width: 0,
     height: 0,
     dpr: 1,
@@ -433,13 +442,22 @@ export function GraphView() {
       }
 
       const lit = hovered !== null && (a.id === hovered.id || b.id === hovered.id);
-      const broken = link.kind === "broken";
-      ctx.strokeStyle = lit ? p.accent : broken ? p.broken : p.borderStrong;
+      const status = link.status ?? "resolved";
+      const broken = link.kind === "broken" || status === "broken";
+      const unresolved = status === "unresolved";
+      ctx.strokeStyle = lit
+        ? p.accent
+        : broken
+          ? p.broken
+          : unresolved
+            ? p.unresolved
+            : p.borderStrong;
       ctx.globalAlpha = lit ? 0.8 : dimAlpha;
       ctx.lineWidth = (lit ? disp.linkThickness * 1.6 : disp.linkThickness) / t.k;
       // T-070 (D-19 B): broken edges render dashed in the broken palette colour;
-      // resolved-to-resolved edges keep the prior solid border-strong look.
-      ctx.setLineDash(broken ? [4 / t.k, 4 / t.k] : []);
+      // unresolved edges render dotted in the unresolved colour; resolved-to-resolved
+      // edges keep the prior solid border-strong look.
+      ctx.setLineDash(broken ? [4 / t.k, 4 / t.k] : unresolved ? [2 / t.k, 4 / t.k] : []);
       ctx.beginPath();
       ctx.moveTo(ax, ay);
       ctx.lineTo(bx, by);
@@ -572,9 +590,10 @@ export function GraphView() {
       ctx.fill();
       ctx.stroke();
       // collapse chevron — its own hit area, separate from the node click/dblclick.
-      // The pseudo bucket has no expand/collapse control.
+      // The pseudo bucket and the synthetic root have no expand/collapse control.
       const triX = x - halfW + 11 / t.k;
-      if (!n.pseudo) {
+      const hasToggle = !n.pseudo && n.folderId !== ROOT_FOLDER_ID;
+      if (hasToggle) {
         ctx.fillStyle = p.textMuted;
         ctx.beginPath();
         if (n.collapsed) {
@@ -593,7 +612,7 @@ export function GraphView() {
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
       ctx.fillStyle = p.text;
-      const labelX = n.pseudo ? x - halfW + 10 / t.k : triX + 8 / t.k;
+      const labelX = n.pseudo || !hasToggle ? x - halfW + 10 / t.k : triX + 8 / t.k;
       ctx.fillText(n.label, labelX, y);
       if (!n.pseudo) {
         const count = n.docCount ?? 0;
@@ -833,9 +852,32 @@ export function GraphView() {
         nodes.push(node);
         folderNode.set(f.id, node);
       }
+
+      // Visible doc entries, pre-sampling. Folders always stay; docs share the
+      // render budget so a 10k-note vault cannot flood the simulation the way
+      // the global view's degree-sampled node set does.
+      const docEntries: FolderDoc[] = [];
       for (const docId of visibility.visibleDocs) {
         const d = folderGraph.docs.get(docId);
-        if (!d) continue;
+        if (d) docEntries.push(d);
+      }
+      const selectedFolderId = s.selectedFolder?.folderId ?? null;
+      const budgetDocs = Math.max(0, RENDER_CAP - nodes.length);
+      let capped = false;
+      let keptDocEntries = docEntries;
+      if (docEntries.length > budgetDocs && !prefs.showAll) {
+        const sorted = [...docEntries].sort(
+          (a, b) => b.degree - a.degree || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+        );
+        const keptIds = new Set(sorted.slice(0, budgetDocs).map((d) => d.id));
+        // Docs in the currently located folder are never dropped by the sample.
+        for (const d of docEntries) {
+          if (selectedFolderId !== null && d.folder === selectedFolderId) keptIds.add(d.id);
+        }
+        keptDocEntries = docEntries.filter((d) => keptIds.has(d.id));
+        capped = true;
+      }
+      for (const d of keptDocEntries) {
         const old = prev.get(d.id);
         const node: SimNode = old ?? {
           id: d.id,
@@ -849,6 +891,7 @@ export function GraphView() {
         node.folderId = d.folder;
         nodes.push(node);
       }
+      const keptDocIds = new Set(keptDocEntries.map((d) => d.id));
 
       const { bridge, internal, doc: docEdges } = splitVisibleLinks(
         folderGraph,
@@ -875,9 +918,11 @@ export function GraphView() {
         if (!a) continue;
         links.push({ source: a.id, target: a.id, linkKind: "internal", status: l.status, count: l.count });
       }
-      // Doc-level detail edges among visible notes; capped to the render budget so an
-      // expanded large vault cannot blow up the simulation.
-      const detailEdges = docEdges.slice(0, RENDER_CAP);
+      // Doc-level detail edges among kept notes; filtered to the rendered subset
+      // and capped to the render budget so a large vault cannot blow up the sim.
+      const detailEdges = docEdges
+        .filter((l) => keptDocIds.has(l.source) && keptDocIds.has(l.target))
+        .slice(0, RENDER_CAP);
       for (const l of detailEdges) {
         const a = docNode.get(l.source);
         const b = docNode.get(l.target);
@@ -947,11 +992,14 @@ export function GraphView() {
       s.anchorNode = null;
       if (s.hovered && !nodes.includes(s.hovered)) s.hovered = null;
       const brokenEdges = links.filter((l) => l.status === "broken" || l.kind === "broken").length;
+      const totalNodes = nodes.length - keptDocEntries.length + docEntries.length;
+      s.totalNodes = totalNodes;
+      s.capped = capped;
       setInfo({
         nodes: nodes.length,
         edges: links.length,
-        totalNodes: nodes.length,
-        capped: false,
+        totalNodes,
+        capped,
         localEmpty: false,
         brokenEdges,
       });
@@ -1147,6 +1195,7 @@ export function GraphView() {
   /** Toggle a folder's collapsed state, then rebuild the LOD pass. */
   const toggleFolder = useCallback(
     (folderId: string) => {
+      if (folderId === ROOT_FOLDER_ID) return; // synthetic root cannot collapse
       const s = stateRef.current;
       const next = new Set(s.collapsed);
       if (next.has(folderId)) next.delete(folderId);
@@ -1210,6 +1259,9 @@ export function GraphView() {
         docs: [...s.visibility.visibleDocs],
         selected: s.selectedFolder?.folderId ?? null,
         collapsed: [...s.collapsed],
+        rendered: s.nodes.length,
+        totalNodes: s.totalNodes,
+        capped: s.capped,
       };
     };
     g.__geodeFolderToggle = (folderId: string) => toggleFolder(folderId);
@@ -1310,7 +1362,7 @@ export function GraphView() {
         /* pointer already gone */
       }
       if (node) {
-        if (node.nodeKind === "folder" && !node.pseudo && hitChevron(node, gx, gy, s.transform.k)) {
+        if (node.nodeKind === "folder" && !node.pseudo && hitChevron(node, gx, gy, s.transform.k, s.prefs.display.nodeSize)) {
           // collapse chevron: independent hit area — no node pin / reheat
           s.drag = { kind: "collapse", node, moved: false, startX: e.clientX, startY: e.clientY };
         } else {
@@ -1430,7 +1482,7 @@ export function GraphView() {
       // double-click on the box body reveals the folder; the chevron owns its
       // own hit area and must not trigger this path; the pseudo bucket has no
       // directory to reveal.
-      if (node?.nodeKind === "folder" && !node.pseudo && !hitChevron(node, gx, gy, s.transform.k)) {
+      if (node?.nodeKind === "folder" && !node.pseudo && !hitChevron(node, gx, gy, s.transform.k, s.prefs.display.nodeSize)) {
         revealFolder(node);
       }
     };
