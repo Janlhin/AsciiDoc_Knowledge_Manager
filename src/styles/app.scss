@@ -1,4 +1,6 @@
 /* ADKM: converted from CSS to SCSS (2026-11-13). See docs/PROVENANCE.adoc. */
+/* XLSX editable grid styles (jspreadsheet-ce replaces x-data-spreadsheet). */
+@import "jspreadsheet-ce/dist/jspreadsheet.css";
 /* ============ Geode theme system ============ */
 /* All colors flow from these variables. data-theme on <html> switches. */
 /* NOTE (R20): the Obsidian variable bridge mirrors these literals — when a
@@ -879,7 +881,7 @@ textarea:focus {
   height: auto;
 }
 
-/* XLSX — editable grid (x-spreadsheet). */
+/* XLSX — editable grid (jspreadsheet-ce). */
 .format-xlsx {
   display: flex;
   flex-direction: column;

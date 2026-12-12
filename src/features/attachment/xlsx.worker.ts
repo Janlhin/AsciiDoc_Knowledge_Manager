@@ -2,9 +2,10 @@
  * P1-2: XLSX parsing worker.
  *
  * SheetJS `read()` + `sheet_to_json()` turn OOXML into plain cell arrays; that
- * is CPU-bound and can be large. The grid itself (x-data-spreadsheet) must stay
- * on the main thread because it owns DOM. This worker returns only serialisable
- * sheet objects, built with the same shape as the caller's aoaToSheet helper.
+ * is CPU-bound and can be large. The grid itself (jspreadsheet-ce) must stay on
+ * the main thread because it owns DOM. This worker returns only serialisable
+ * `{ name, data }` sheet objects — a grid-agnostic shape the caller maps to the
+ * editor's own format.
  */
 interface ParseRequest {
   id: number;
@@ -20,25 +21,17 @@ interface ParseResponse {
 
 interface SheetData {
   name: string;
-  freeze: string;
-  styles: unknown[];
-  merges: unknown[];
-  cols: { len: number };
-  rows: Record<string, unknown> & { len: number };
+  /** Plain rows of primitive cell values; no HTML, no editor-specific shape. */
+  data: string[][];
 }
 
 function aoaToSheet(name: string, aoa: unknown[][]): SheetData {
-  const rows: SheetData["rows"] = { len: aoa.length + 50 };
-  let maxC = 0;
-  aoa.forEach((row, r) => {
-    const cells: Record<string, { text: string }> = {};
-    row.forEach((v, c) => {
-      if (v !== "" && v != null) cells[c] = { text: String(v) };
-      if (c > maxC) maxC = c;
-    });
-    if (Object.keys(cells).length) rows[r] = { cells };
-  });
-  return { name, freeze: "", styles: [], merges: [], cols: { len: maxC + 10 }, rows };
+  // Keep cells as text. jspreadsheet renders values with textContent by
+  // default; nothing here is ever interpreted as HTML.
+  return {
+    name,
+    data: aoa.map((row) => row.map((v) => (v == null ? "" : String(v)))),
+  };
 }
 
 let modulePromise: Promise<typeof import("xlsx")> | null = null;

@@ -2,95 +2,53 @@ import { useEffect, useRef, useState } from "react";
 import { useApp } from "@app/AppContext";
 import { useI18n } from "@core/i18n";
 import { workerPool, TaskCanceledError } from "@core/workers/workerPool";
-// x-data-spreadsheet's source (`src/index.js`, the package `main`) imports its own
-// `.less` stylesheet; `less` is installed as a devDependency so Vite compiles it.
-// No explicit CSS import is needed here.
 
 /**
  * Excel preview (ADKM L4) — the one format we make genuinely EDITABLE (the user
- * asked for editable, and x-spreadsheet is a real in-browser grid). SheetJS
- * parses the .xlsx into cell data; x-spreadsheet renders an interactive grid. A
+ * asked for editable). SheetJS parses the .xlsx into plain cell arrays in a
+ * worker; jspreadsheet-ce renders an interactive grid on the main thread. A
  * "Save" button serializes the grid back to .xlsx via SheetJS and writes it to
- * the vault (vault.modifyBinary) — so edits persist, but the file is ONLY ever
- * written through the explicit Save action, never the markdown autosave path
- * (R102 data-safety boundary preserved).
+ * the vault (vault.modifyBinary) — edits persist only through the explicit Save
+ * action, never the markdown autosave path (R102 data-safety boundary preserved).
  *
- * Both SheetJS and x-spreadsheet are lazy-loaded via dynamic import.
+ * Security: jspreadsheet-ce renders ordinary cells with `textContent` and only
+ * uses innerHTML when `parseHTML` / a `html` column type is explicitly enabled.
+ * We never enable either, and the worker hands over plain strings, so workbook
+ * cell content can never become executable markup. This replaces
+ * x-data-spreadsheet, which rendered every value through `innerHTML`.
+ *
+ * Both SheetJS and jspreadsheet-ce are lazy-loaded via dynamic import.
  */
-type XSpreadsheet = any;
 
-/** x-spreadsheet loadData expects {name, freeze, styles, merges, cols, rows},
- *  with rows an object keyed by row index → { cells: { colIndex: { text } } }. */
-function aoaToSheet(name: string, aoa: unknown[][]): any {
-  const rows: any = { len: aoa.length + 50 };
-  let maxC = 0;
-  aoa.forEach((row, r) => {
-    const cells: any = {};
-    row.forEach((v, c) => {
-      if (v !== "" && v != null) cells[c] = { text: String(v) };
-      if (c > maxC) maxC = c;
-    });
-    if (Object.keys(cells).length) rows[r] = { cells };
-  });
-  return {
-    name,
-    freeze: "",
-    styles: [],
-    merges: [],
-    cols: { len: maxC + 10 },
-    rows,
-  };
+/** Grid-agnostic sheet payload produced by the worker. */
+interface SheetPayload {
+  name: string;
+  data: string[][];
 }
 
-/** Inverse of aoaToSheet: works for both object rows (classic x-spreadsheet)
- *  and array rows (some builds), reading `text` off each cell. */
-function sheetToAoa(sheet: any): unknown[][] {
-  const rows = sheet?.rows || {};
-  const isArray = Array.isArray(rows);
-  let maxR = isArray ? rows.length - 1 : -1;
-  let maxC = -1;
-  const scan = (cells: any) => {
-    if (!cells) return;
-    for (const ck of Object.keys(cells)) {
-      const c = Number(ck);
-      if (c > maxC) maxC = c;
-    }
-  };
-  if (!isArray) {
-    for (const rk of Object.keys(rows)) {
-      if (rk === "len") continue;
-      const r = Number(rk);
-      scan(rows[rk]?.cells);
-      if (r > maxR) maxR = r;
-    }
-  } else {
-    for (let r = 0; r < rows.length; r++) scan(rows[r]?.cells);
-  }
-  const aoa: unknown[][] = [];
-  for (let r = 0; r <= maxR; r++) {
-    const line: unknown[] = [];
-    const cells = (isArray ? rows[r]?.cells : rows[r]?.cells) || {};
-    for (let c = 0; c <= maxC; c++) {
-      const cell = cells[c];
-      line.push(cell && cell.text != null ? cell.text : "");
-    }
-    aoa.push(line);
-  }
-  return aoa;
+/** Minimal surface of a jspreadsheet worksheet we actually use. */
+interface GridSheet {
+  /** Raw cell values. jspreadsheet escapes only for display; reading here
+   *  avoids writing HTML entities back into the saved workbook. */
+  options: { data: (string | number | boolean)[][] };
+}
+
+function toPayload(name: string, aoa: unknown[][]): SheetPayload {
+  return { name, data: aoa.map((row) => row.map((v) => (v == null ? "" : String(v)))) };
 }
 
 /*
  * T-063: SheetJS parsing runs through the shared WorkerPool (P1-2); only the
- * x-data-spreadsheet grid and the explicit Save serialization stay on the main
- * thread (DOM / user action).
+ * jspreadsheet grid and the explicit Save serialization stay on the main thread
+ * (DOM / user action).
  */
-async function parseInWorker(bytes: Uint8Array, signal?: AbortSignal): Promise<unknown[]> {
+async function parseInWorker(bytes: Uint8Array, signal?: AbortSignal): Promise<SheetPayload[]> {
   // Transfer the buffer only when the view owns the whole backing store; a
   // view over a larger pooled buffer must stay a structured clone.
   const backing = bytes.buffer;
   const transfer: Transferable[] =
     bytes.byteOffset === 0 && bytes.byteLength === backing.byteLength ? [backing] : [];
-  return workerPool.submit<unknown[]>({
+  return workerPool.submit<SheetPayload[]>({
     spec: {
       kind: "xlsx",
       url: new URL("./xlsx.worker.ts", import.meta.url),
@@ -101,7 +59,7 @@ async function parseInWorker(bytes: Uint8Array, signal?: AbortSignal): Promise<u
     priority: "visible",
     signal,
     decode: (reply) => {
-      if (Array.isArray(reply.sheets)) return reply.sheets as unknown[];
+      if (Array.isArray(reply.sheets)) return reply.sheets as SheetPayload[];
       throw new Error(
         typeof reply.error === "string" && reply.error !== ""
           ? reply.error
@@ -111,12 +69,12 @@ async function parseInWorker(bytes: Uint8Array, signal?: AbortSignal): Promise<u
   });
 }
 
-async function parseInPage(bytes: Uint8Array, signal?: AbortSignal): Promise<unknown[]> {
+async function parseInPage(bytes: Uint8Array, signal?: AbortSignal): Promise<SheetPayload[]> {
   const XLSX = await import("xlsx");
   if (signal?.aborted) throw new TaskCanceledError();
   const wb = XLSX.read(bytes, { type: "array" });
   return wb.SheetNames.map((name: string) =>
-    aoaToSheet(
+    toPayload(
       name,
       XLSX.utils.sheet_to_json(wb.Sheets[name], {
         header: 1,
@@ -132,7 +90,7 @@ export function isXlsxWorkerActive(): boolean {
   return workerPool.hasActiveKind("xlsx");
 }
 
-export async function parseXlsx(bytes: Uint8Array, options: { forceInPage?: boolean; signal?: AbortSignal } = {}): Promise<unknown[]> {
+export async function parseXlsx(bytes: Uint8Array, options: { forceInPage?: boolean; signal?: AbortSignal } = {}): Promise<SheetPayload[]> {
   if (options.signal?.aborted) throw new TaskCanceledError();
   if (options.forceInPage) return parseInPage(bytes, options.signal);
   try {
@@ -147,7 +105,8 @@ export function XlsxPreview({ path }: { path: string }) {
   const app = useApp();
   const t = useI18n();
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const sheetRef = useRef<XSpreadsheet | null>(null);
+  const sheetsRef = useRef<GridSheet[] | null>(null);
+  const sheetNamesRef = useRef<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -156,38 +115,56 @@ export function XlsxPreview({ path }: { path: string }) {
   useEffect(() => {
     let cancelled = false;
     const controller = new AbortController();
-    let instance: XSpreadsheet | null = null;
+    let destroyGrid: (() => void) | null = null;
     setReady(false);
     setError(null);
     void (async () => {
       try {
         const bytes = await app.vault.readBinary(path);
         if (controller.signal.aborted) return;
-        const data = await parseXlsx(bytes, { signal: controller.signal });
+        const sheets = await parseXlsx(bytes, { signal: controller.signal });
         if (controller.signal.aborted) return;
         const el = containerRef.current;
         if (!el) return;
-        const Spreadsheet = (await import("x-data-spreadsheet")).default as new (
-          el: HTMLElement,
-          opts?: any,
-        ) => XSpreadsheet;
+        const jspreadsheet = (await import("jspreadsheet-ce")).default;
         if (controller.signal.aborted) return;
-        instance = new Spreadsheet(el, {
-          showToolbar: true,
-          showGrid: true,
-          mode: "edit",
-          view: {
-            height: () => el.clientHeight,
-            width: () => el.clientWidth,
-          },
+        // parseHTML stays off (the default): cells render via textContent, so a
+        // malicious string in a workbook can never become live markup.
+        const worksheets = sheets.map((sheet) => ({
+          name: sheet.name,
+          data: sheet.data,
+          minDimensions: [Math.max(sheet.data[0]?.length ?? 1, 1), Math.max(sheet.data.length, 1)] as [
+            number,
+            number,
+          ],
+        }));
+        // The library attaches an internal `spreadsheet` handle to the root
+        // element; cast to its declared element type (we never read that field).
+        const gridEl = el as Parameters<typeof jspreadsheet.destroy>[0];
+        // Security hardening: disable formula evaluation so a workbook cell
+        // beginning with "=" is shown as plain text. jspreadsheet's formula
+        // dependency resolver uses eval(); untrusted workbooks must never reach it.
+        const instances = jspreadsheet(gridEl, {
+          worksheets,
+          tabs: sheets.length > 1,
+          parseFormulas: false,
         });
-        instance.loadData(data);
-        sheetRef.current = instance;
-        // x-spreadsheet reads dimensions once at construction; re-render after
-        // layout settles so it fills the (flex) container correctly.
-        requestAnimationFrame(() => {
-          if (!cancelled) instance?.reRender?.();
-        });
+        destroyGrid = () => {
+          try {
+            jspreadsheet.destroy(gridEl);
+          } catch {
+            /* ignore teardown errors */
+          }
+        };
+        if (controller.signal.aborted) {
+          destroyGrid();
+          destroyGrid = null;
+          return;
+        }
+        // We always pass array-form data, so every worksheet's options.data is
+        // a CellValue[][] at runtime; narrow to the surface we consume.
+        sheetsRef.current = instances as unknown as GridSheet[];
+        sheetNamesRef.current = sheets.map((sheet) => sheet.name);
         if (!cancelled) setReady(true);
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : String(err));
@@ -196,19 +173,20 @@ export function XlsxPreview({ path }: { path: string }) {
     return () => {
       cancelled = true;
       controller.abort();
-      try {
-        instance?.destroy?.();
-      } catch {
-        /* ignore teardown errors */
-      }
-      sheetRef.current = null;
+      destroyGrid?.();
+      destroyGrid = null;
+      sheetsRef.current = null;
     };
   }, [app, path]);
 
-  // re-render the grid on window resize so it keeps filling the container
+  // jspreadsheet sizes itself from its container; nudge the browser layout on
+  // resize so wide/narrow panes keep showing the full grid.
   useEffect(() => {
     if (!ready) return;
-    const onResize = () => sheetRef.current?.reRender?.();
+    const onResize = () => {
+      const el = containerRef.current;
+      if (el) el.style.width = `${el.clientWidth}px`;
+    };
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, [ready]);
@@ -218,23 +196,22 @@ export function XlsxPreview({ path }: { path: string }) {
     setSaving(true);
     setSavedFlash(false);
     try {
-      const instance = sheetRef.current;
+      const worksheets = sheetsRef.current;
       const XLSX = await import("xlsx");
-      const data = instance?.getData?.() as any[] | undefined;
       // Never overwrite the user's file with an empty workbook: a transient
-      // getData() failure (or a grid with no sheets) would destroy every sheet.
-      if (!Array.isArray(data) || data.length === 0) {
+      // read failure (or a grid with no sheets) would destroy every sheet.
+      if (!Array.isArray(worksheets) || worksheets.length === 0) {
         throw new Error(t("attachment.xlsxNoData"));
       }
       const wb = XLSX.utils.book_new();
-      data.forEach((sheet) => {
-        const aoa = sheetToAoa(sheet);
+      worksheets.forEach((sheet, index) => {
+        // Read the raw data model, not rendered innerHTML: jspreadsheet escapes
+        // values for display, so saving through the DOM would corrupt `"<"` into
+        // `"&lt;"`. Reading options.data keeps the original text intact.
+        const aoa = sheet.options.data;
         const ws = XLSX.utils.aoa_to_sheet(aoa);
-        XLSX.utils.book_append_sheet(
-          wb,
-          ws,
-          (sheet?.name as string) || `Sheet${wb.SheetNames.length + 1}`,
-        );
+        const name = sheetNamesRef.current[index] || `Sheet${wb.SheetNames.length + 1}`;
+        XLSX.utils.book_append_sheet(wb, ws, name);
       });
       const out = XLSX.write(wb, { type: "array", bookType: "xlsx" });
       await app.vault.modifyBinary(path, new Uint8Array(out));
