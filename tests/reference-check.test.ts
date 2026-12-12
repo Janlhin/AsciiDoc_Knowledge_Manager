@@ -5,8 +5,11 @@
  *
  *  - resolved / broken / unresolved classification, per the charter §5.1 conditions;
  *  - undefined attribute and include escape-root resolve to `unresolved`;
- *  - an existing file reached through `file.adoc#missing-anchor` stays `resolved`
- *    (D-20 B: anchor existence is NOT judged this round);
+ *  - A5: anchor existence is judged against the target model. A present anchor
+ *    resolves; a missing anchor on a complete, exact model is `broken`
+ *    (`anchor-missing`); an incomplete/approximate model stays `unresolved`
+ *    (`incomplete-target`) and is never confirmed missing. The old D-20 B rule
+ *    ("existing file + missing anchor = resolved") is superseded by this gate;
  *  - md / adoc / txt cross-format resolution; txt bodies never emit references;
  *  - one record per source location (same offsets reached twice are deduped);
  *  - `sourceLine` recorded at parse time (frontmatter + multi-line scenarios);
@@ -183,6 +186,44 @@ describe("T-070 classifier — pure three-state mapping", () => {
     expect(includeEscapesVaultRoot("docs/page.adoc", "../other.adoc")).toBe(false);
     expect(includeEscapesVaultRoot("docs/page.adoc", "/absolute/root.adoc")).toBe(false);
   });
+
+  it("A5: resolves when the anchor exists in the target", () => {
+    const r = classifyReferenceStatus({
+      target: "foo.adoc#sec",
+      resolvedPath: "foo.adoc",
+      anchorCheck: { anchor: "sec", exists: true, targetComplete: true, exactModel: true },
+    });
+    expect(r).toEqual({ status: "resolved", reason: "missing" });
+  });
+
+  it("A5: breaks only on a complete, exact model that confirms the anchor absent", () => {
+    const r = classifyReferenceStatus({
+      target: "foo.adoc#sec",
+      resolvedPath: "foo.adoc",
+      anchorCheck: { anchor: "sec", exists: false, targetComplete: true, exactModel: true },
+    });
+    expect(r).toEqual({ status: "broken", reason: "anchor-missing" });
+  });
+
+  it("A5: does not confirm missing when the target model is incomplete", () => {
+    const r = classifyReferenceStatus({
+      target: "foo.adoc#sec",
+      resolvedPath: "foo.adoc",
+      anchorCheck: { anchor: "sec", exists: false, targetComplete: false, exactModel: false },
+    });
+    expect(r.status).toBe("unresolved");
+    expect(r.reason).toBe("incomplete-target");
+  });
+
+  it("A5: unknown presence is incomplete-target, never broken", () => {
+    const r = classifyReferenceStatus({
+      target: "foo.adoc#sec",
+      resolvedPath: "foo.adoc",
+      anchorCheck: { anchor: "sec", exists: null, targetComplete: false, exactModel: false },
+    });
+    expect(r.status).toBe("unresolved");
+    expect(r.reason).toBe("incomplete-target");
+  });
 });
 
 describe("T-070 report engine — three states end to end", () => {
@@ -253,14 +294,17 @@ describe("T-070 report engine — three states end to end", () => {
     expect(escape?.reason).toBe("rejected");
   });
 
-  it("D-20 B regression: a missing anchor on an existing file still resolves", async () => {
+  it("D-20 B (A5 gate): a missing anchor on an existing Tier 1 model is unresolved, not resolved and not confirmed broken", async () => {
     const { metadata } = await makeVault(VAULT);
     const report = buildReferenceReport(notesOf(VAULT), {
       resolveByKind: (link, p) => metadata.resolveByKind(link, p),
       files: Object.keys(VAULT),
     });
     const anchor = report.entries.find((e) => e.target === "existing.md#missing-anchor");
-    expect(anchor?.status).toBe("resolved");
+    // Tier 1 heading ids are approximate (exact:false), so the gate cannot
+    // confirm absence: unresolved / incomplete-target, never broken.
+    expect(anchor?.status).toBe("unresolved");
+    expect(anchor?.reason).toBe("incomplete-target");
   });
 
   it("records the parse-time source line, including past frontmatter", async () => {
@@ -301,6 +345,56 @@ describe("T-070 report engine — three states end to end", () => {
     expect(() =>
       buildReferenceReport(notes, { resolveByKind: () => null, files: [] }),
     ).not.toThrow();
+  });
+});
+
+describe("A5 anchor existence end to end", () => {
+  const FILES: Record<string, string> = {
+    "target.adoc": [
+      "= Target",
+      "",
+      "[[sec-anchor]]",
+      "",
+      "ifdef::missing-attr[]",
+      "== Conditional section",
+      "endif::[]",
+    ].join("\n"),
+    "source.adoc": [
+      "= Source",
+      "xref:target.adoc#sec-anchor[Present]",
+      "xref:target.adoc#gone[Missing]",
+      "xref:existing.md#Existing[MdHeading]",
+    ].join("\n"),
+    "existing.md": "# Existing\n",
+  };
+
+  it("resolves a present anchor; keeps an incomplete target unresolved", async () => {
+    const { metadata } = await makeVault(FILES);
+    const report = buildReferenceReport(notesOf(FILES), {
+      resolveByKind: (link, p) => metadata.resolveByKind(link, p),
+      files: Object.keys(FILES),
+    });
+    const present = report.entries.find((e) => e.target === "target.adoc#sec-anchor");
+    expect(present?.status).toBe("resolved");
+
+    const missing = report.entries.find((e) => e.target === "target.adoc#gone");
+    // The target holds an unknown ifdef condition -> model incomplete; the gate
+    // must not confirm this anchor missing.
+    expect(missing?.status).toBe("unresolved");
+    expect(missing?.reason).toBe("incomplete-target");
+
+    const mdHeading = report.entries.find((e) => e.target === "existing.md#Existing");
+    expect(mdHeading?.status).toBe("resolved");
+  });
+
+  it("groups entries by reason", async () => {
+    const { metadata } = await makeVault(FILES);
+    const report = buildReferenceReport(notesOf(FILES), {
+      resolveByKind: (link, p) => metadata.resolveByKind(link, p),
+      files: Object.keys(FILES),
+    });
+    expect(report.byReason["incomplete-target"]).toBeGreaterThan(0);
+    expect(report.byReason["anchor-missing"]).toBe(0);
   });
 });
 

@@ -18,7 +18,15 @@ use std::path::Path;
 /// Bump whenever the frontend's extraction of title/tags/links changes meaning.
 /// Every stored derivation becomes suspect at that moment, so the store is
 /// rebuilt rather than patched (see the module note).
-pub const PARSE_RULES_VERSION: i64 = 2;
+///
+/// A4 (2 -> 3): the Tier 1 scan now records explicit anchors, condition
+/// directives, body attribute lines / unset traces and preserved include macro
+/// attributes. The SQLite store keeps the whole `meta_json` as JSON, so the new
+/// optional fields need no column migration; on the next open `migrate()` sees a
+/// mismatched `user_version`, DROPs the derived tables and the first sync
+/// re-parses the vault once. Consumers must read the new fields with an
+/// `?? []` / `?? {}` fallback: hydrated rows written before A4 omit them.
+pub const PARSE_RULES_VERSION: i64 = 3;
 
 const CREATE_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS notes (

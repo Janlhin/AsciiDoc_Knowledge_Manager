@@ -7,21 +7,26 @@
  * states directly, one entry per source location, for the independent
  * "reference check" panel.
  *
- * Scope this round (D-20 B): anchor (subpath) existence is NOT judged; a link
- * to an existing file with a missing anchor counts as `resolved`. `.txt` files
- * only appear as targets — their own bodies are never scanned for references.
+ * Scope (A5): anchor existence is judged against the target document's model.
+ * A present anchor resolves; a missing anchor on a complete, exact model is
+ * `broken` (`anchor-missing`); an incomplete/approximate model stays
+ * `unresolved` (`incomplete-target`) and is never confirmed missing. `.txt`
+ * files only appear as targets — their own bodies are never scanned for refs.
  */
 import {
   buildDocIndex,
+  parseXref,
   resolveInclude,
   resolveXref,
   type DocIndex,
 } from "./docsAsCode";
 import type { AntoraIndex } from "./antora";
 import { extensionOf } from "./parsers/indexable";
+import { stripHeadingText } from "./metadata";
 import {
   classifyReferenceStatus,
   includeEscapesVaultRoot,
+  type AnchorCheck,
   type RefStatusReason,
 } from "./referenceStatus";
 import type { LinkRef, LinkRefStatus, NoteMetadata } from "./types";
@@ -51,7 +56,10 @@ export interface ReferenceEntry {
 export interface ReferenceReportNote {
   path: string;
   content: string;
-  meta: Pick<NoteMetadata, "links" | "frontmatter">;
+  meta: Pick<
+    NoteMetadata,
+    "links" | "frontmatter" | "anchors" | "conditions" | "headings" | "attributeUses"
+  >;
 }
 
 export interface ReferenceReportEnv {
@@ -68,6 +76,9 @@ export interface ReferenceReport {
   filesScanned: number;
   byStatus: Record<LinkRefStatus, number>;
   byFormat: Record<RefFormat, number>;
+  /** A5: entries grouped by classifier reason, including the new
+   *  `anchor-missing` / `incomplete-target` buckets. */
+  byReason: Record<RefStatusReason, number>;
 }
 
 const EXTERNAL_SCHEME = /^(?:https?|mailto|tel|ftp|data|file|javascript):/i;
@@ -101,6 +112,73 @@ function excerptAt(content: string, from: number): string {
 
 const EMPTY_STATUS: Record<LinkRefStatus, number> = { resolved: 0, broken: 0, unresolved: 0 };
 const EMPTY_FORMAT: Record<RefFormat, number> = { md: 0, adoc: 0, txt: 0 };
+const EMPTY_REASON: Record<RefStatusReason, number> = {
+  missing: 0,
+  ambiguous: 0,
+  attribute: 0,
+  rejected: 0,
+  dynamic: 0,
+  "anchor-missing": 0,
+  "incomplete-target": 0,
+};
+
+/** Does the target record this anchor? Non-conditional explicit/block anchors
+ *  match by id; headings match by text (case-insensitive + strip pass). Anchors
+ *  inside a conditional block are "possible" only and never confirm presence. */
+function anchorRecordedIn(target: NoteMetadata, anchor: string): boolean {
+  const sub = anchor.trim();
+  if (!sub) return false;
+  const lower = sub.toLowerCase();
+  for (const a of target.anchors ?? []) {
+    if (a.conditional) continue;
+    if (a.id.toLowerCase() === lower) return true;
+  }
+  const stripped = stripHeadingText(sub);
+  for (const h of target.headings) {
+    if (h.text.toLowerCase() === lower) return true;
+    if (stripHeadingText(h.text) === stripped) return true;
+  }
+  return false;
+}
+
+/** A4 `complete` gate: decidable conditions, no unresolved attribute use, every
+ *  include resolved and inside the vault root. */
+function targetModelComplete(
+  target: NoteMetadata,
+  index: DocIndex | null,
+  antora?: AntoraIndex,
+): boolean {
+  const conditions = target.conditions ?? [];
+  if (conditions.some((c) => c.state === "unknown")) return false;
+  const uses = target.attributeUses ?? [];
+  if (uses.some((u) => u.value === undefined)) return false;
+  if (index !== null) {
+    for (const link of target.links) {
+      if (link.syntax !== "include") continue;
+      if (includeEscapesVaultRoot(target.path, link.target)) return false;
+      const res = resolveInclude(link.target, target.path, index, antora);
+      if (res.status !== "resolved") return false;
+    }
+  }
+  return true;
+}
+
+/** Assemble the pure-function anchor verdict for one reference. */
+function buildAnchorCheck(
+  target: NoteMetadata | undefined,
+  anchor: string,
+  index: DocIndex | null,
+  antora?: AntoraIndex,
+): AnchorCheck | undefined {
+  if (!anchor.trim()) return undefined;
+  if (!target) return { anchor, exists: null, targetComplete: false, exactModel: false };
+  const exists = anchorRecordedIn(target, anchor);
+  const complete = targetModelComplete(target, index, antora);
+  const anchors = target.anchors ?? [];
+  // Tier 1 anchors are exact:false; only an exact-source model may confirm absence.
+  const exactModel = anchors.length > 0 && anchors.every((a) => a.exact);
+  return { anchor, exists, targetComplete: complete, exactModel };
+}
 
 /** Build the vault-wide three-state reference report. Pure. */
 export function buildReferenceReport(
@@ -112,6 +190,8 @@ export function buildReferenceReport(
   const seen = new Set<string>();
   const byStatus = { ...EMPTY_STATUS };
   const byFormat = { ...EMPTY_FORMAT };
+  const byReason = { ...EMPTY_REASON };
+  const metaByPath = new Map<string, NoteMetadata>(notes.map((n) => [n.path, n.meta as NoteMetadata]));
 
   for (const note of notes) {
     const { path, content, meta } = note;
@@ -136,16 +216,29 @@ export function buildReferenceReport(
       const resolvedPath =
         docResolution === null ? env.resolveByKind(link, path) : docResolution.path ?? null;
 
+      // A5: inject the anchor verdict against the target document's model.
+      const parsed = parseXref(raw);
+      let anchorCheck: AnchorCheck | undefined;
+      if (parsed.anchor) {
+        const targetPath = parsed.anchorOnly ? path : (docResolution?.path ?? resolvedPath);
+        const targetMeta = targetPath
+          ? (metaByPath.get(targetPath) as NoteMetadata | undefined)
+          : (note.meta as NoteMetadata);
+        anchorCheck = buildAnchorCheck(targetMeta, parsed.anchor, index, env.antora);
+      }
+
       const escapesRoot = isInclude ? includeEscapesVaultRoot(path, raw) : false;
       const { status, reason } = classifyReferenceStatus({
         target: raw,
         resolvedPath,
         docResolution,
         includeEscapesRoot: escapesRoot,
+        anchorCheck,
       });
 
       seenStatus(byStatus, status);
       seenFormat(byFormat, formatOf(path));
+      byReason[reason] += 1;
 
       entries.push({
         path,
@@ -164,7 +257,7 @@ export function buildReferenceReport(
   }
 
   entries.sort((a, b) => a.path.localeCompare(b.path) || a.sourceLine - b.sourceLine || a.from - b.from);
-  return { entries, filesScanned: notes.length, byStatus, byFormat };
+  return { entries, filesScanned: notes.length, byStatus, byFormat, byReason };
 }
 
 function seenStatus(counts: Record<LinkRefStatus, number>, status: LinkRefStatus): void {

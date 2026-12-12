@@ -119,6 +119,25 @@ describe("A1 adoc export rendering", () => {
     expect(html).not.toMatch(/javascript:/i);
   });
 
+  it("sanitizes a ++++ passthrough block on the export path as well", async () => {
+    const source = [
+      "= Poc",
+      "",
+      "++++",
+      "<script>alert(1)</script><iframe src='javascript:alert(2)'></iframe>",
+      "++++",
+      "",
+    ].join("\n");
+    const html = await renderAsciiDocForExport(source, { forceInPage: true });
+    expect(html).not.toContain("<script");
+    expect(html).not.toContain("<iframe");
+    expect(html).not.toMatch(/\son\w+\s*=/i);
+    const host = new DOMParser().parseFromString(html, "text/html").body;
+    for (const a of Array.from(host.querySelectorAll("a"))) {
+      expect(/^(javascript|vbscript|data|file|blob|about):/i.test(a.getAttribute("href") ?? "")).toBe(false);
+    }
+  });
+
   it("strips the .adoc extension from the note title", () => {
     expect(noteTitle("docs/guide.adoc")).toBe("guide");
     expect(noteTitle("note.md")).toBe("note");

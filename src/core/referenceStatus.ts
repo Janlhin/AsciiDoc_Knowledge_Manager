@@ -8,15 +8,17 @@
  * and "cannot decide") has exactly one place to be resolved, and it is unit
  * testable off the Tauri runtime.
  *
- * Charter §5.1 conditions (this round):
- *  - resolved   — targetDocId non-empty (the file is in the index). Anchor
- *    (subpath) existence is NOT checked this round (D-20 B): an existing file
- *    reached via `foo.adoc#missing` counts as resolved.
+ * Charter §5.1 conditions (A5 anchor gate):
+ *  - resolved   — targetDocId non-empty and the anchor is present in the
+ *    target model.
  *  - broken     — path resolution completed but the target file is not in the
- *    index (deleted / never existed), including a missing `include::` target.
+ *    index (deleted / never existed), including a missing `include::` target;
+ *    or the anchor is confirmed absent on a complete, exact model
+ *    (`anchor-missing`).
  *  - unresolved — grammar-level undecidable: undefined `{attr}`, dynamic /
  *    non-path target, include path rejected / escaped the vault root,
- *    conditional-block evaluation failure.
+ *    conditional-block evaluation failure; or the target model is incomplete
+ *    / approximate, so the anchor cannot be judged (`incomplete-target`).
  */
 import type { DocResolution } from "./docsAsCode";
 import type { LinkRefStatus } from "./types";
@@ -27,7 +29,28 @@ export type RefStatusReason =
   | "ambiguous"
   | "attribute"
   | "rejected"
-  | "dynamic";
+  | "dynamic"
+  | "anchor-missing"
+  | "incomplete-target";
+
+/**
+ * A5: anchor existence verdict supplied by the report engine. The classifier
+ * stays a pure function — it never opens files or talks to the index.
+ *
+ *  - `anchor`        — the subpath after `#` (already split by `parseXref`);
+ *  - `exists`        — `true` confirmed present, `false` confirmed absent,
+ *    `null` the target model is incomplete and presence cannot be judged;
+ *  - `targetComplete` — every condition is decidable, every include resolved,
+ *    no unresolved attribute use (A4 `complete` gate);
+ *  - `exactModel`     — the anchor ids come from an exact source (Tier 2 AST);
+ *    Tier 1 approximate ids are `exact: false`, so this is false there.
+ */
+export interface AnchorCheck {
+  anchor: string;
+  exists: boolean | null;
+  targetComplete: boolean;
+  exactModel: boolean;
+}
 
 export interface StatusClassifyResult {
   status: LinkRefStatus;
@@ -76,25 +99,46 @@ export function includeEscapesVaultRoot(fromPath: string, rel: string): boolean 
  * survived substitution, otherwise broken (the target was a plain path that
  * simply has no file).
  */
+/**
+ * A5 gate: map an anchor verdict onto the charter states. A target whose model
+ * is incomplete (unknown condition, unresolved include, approximate ids,
+ * unknown presence) must never be reported as a confirmed missing anchor —
+ * it stays `unresolved` with `incomplete-target`. Only a complete, exact model
+ * that confirmed the anchor absent produces `broken` / `anchor-missing`.
+ */
+function applyAnchorCheck(anchorCheck: AnchorCheck | undefined): StatusClassifyResult | null {
+  if (anchorCheck === undefined) return null;
+  if (anchorCheck.exists === true) return { status: "resolved", reason: "missing" };
+  if (anchorCheck.targetComplete && anchorCheck.exactModel && anchorCheck.exists === false) {
+    return { status: "broken", reason: "anchor-missing" };
+  }
+  return { status: "unresolved", reason: "incomplete-target" };
+}
+
 export function classifyReferenceStatus(args: {
   target: string;
   resolvedPath: string | null;
   docResolution?: DocResolution | null;
   includeEscapesRoot?: boolean;
+  anchorCheck?: AnchorCheck;
 }): StatusClassifyResult {
-  const { target, resolvedPath, docResolution, includeEscapesRoot = false } = args;
+  const { target, resolvedPath, docResolution, includeEscapesRoot = false, anchorCheck } = args;
 
   if (includeEscapesRoot) return { status: "unresolved", reason: "rejected" };
   if (hasUnresolvedAttribute(target)) return { status: "unresolved", reason: "attribute" };
 
   if (docResolution !== undefined && docResolution !== null) {
-    if (docResolution.status === "resolved") return { status: "resolved", reason: "missing" };
+    if (docResolution.status === "resolved") {
+      return applyAnchorCheck(anchorCheck) ?? { status: "resolved", reason: "missing" };
+    }
     if (docResolution.status === "unresolved") {
       return { status: "unresolved", reason: docResolution.reason === "versions" ? "dynamic" : "ambiguous" };
     }
     return { status: "broken", reason: "missing" };
   }
 
-  if (resolvedPath !== null) return { status: "resolved", reason: "missing" };
+  if (resolvedPath !== null) {
+    return applyAnchorCheck(anchorCheck) ?? { status: "resolved", reason: "missing" };
+  }
   return { status: "broken", reason: "missing" };
 }

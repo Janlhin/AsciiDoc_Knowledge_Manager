@@ -54,6 +54,12 @@ import { hydrateCodeCopy } from "./codeCopy";
 import { runMarkdownPostProcessors } from "./markdownPostProcess";
 import { renderPreview, toggleTaskOnLine } from "./preview";
 import { isAsciiDocPath, renderAsciiDocPreview } from "@core/asciidoctorPreview";
+import {
+  hydrateAdocChecklists,
+  parseAdocChecklist,
+  toggleAdocChecklistLine,
+} from "@core/adocChecklist";
+import { restrictAdocPassthrough } from "@core/security";
 import { adocFoldService, markdownFoldService } from "./folding";
 import { PropertiesPanel } from "./PropertiesPanel";
 import { BacklinksInDocument } from "./BacklinksInDocument";
@@ -959,7 +965,15 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
     }
     let cancelled = false;
     const source = handle.getText();
-    void renderAsciiDocPreview(source)
+    // A6: hand the source path + vault reader to the preview so resolvable
+    // `include::` partials are pre-expanded before conversion. Warnings come
+    // back on the result; the warning-bar UI is not wired yet (see report).
+    void renderAsciiDocPreview(source, {
+      path: handle.path,
+      read: (p) => app.vault.read(p),
+      files: app.vault.getFiles().map((f) => f.path),
+      restrict: restrictAdocPassthrough.get(),
+    })
       .then(({ html }) => {
         if (!cancelled) setAdocResult({ html });
       })
@@ -1017,6 +1031,13 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
     hydrateCodeCopy(el); // R95: code-fence copy buttons (post-render, byte-neutral)
     // R132 plugin reading-view post-processors; R136 passes the render-time source so getSectionInfo
     // (data-line DOM-walk) can return the note text the data-line numbers index into.
+    // A7: AsciiDoc checklist hydration — Asciidoctor keeps the [ ]/[x] prefix
+    // as plain list text; this pass pairs source-ordered scanner items with the
+    // matching <li>s and prepends real checkboxes. Markdown checkboxes are
+    // already inputs from the markdown-it rule and are left untouched.
+    if (isAsciiDocPath(handle.path)) {
+      hydrateAdocChecklists(el, parseAdocChecklist(handle.getText()));
+    }
     const owner = runMarkdownPostProcessors(el, app, handle.path, handle.getText());
     // R135: unload any children the processors added when this render is torn down — React replaces the
     // dangerouslySetInnerHTML subtree on previewHtml change, so onunload fires before the next render's
@@ -1192,7 +1213,11 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
       if (checkbox) {
         e.preventDefault();
         const line = Number(checkbox.dataset.line);
-        const next = toggleTaskOnLine(handle.getText(), line);
+        // A7: `.adoc` checkboxes rewrite through the adoc line toggle; the
+        // Markdown path keeps its existing toggleTaskOnLine behaviour.
+        const next = isAsciiDocPath(handle.path)
+          ? toggleAdocChecklistLine(handle.getText(), line)
+          : toggleTaskOnLine(handle.getText(), line);
         if (next !== null) {
           const path = handle.path;
           // setText syncs every attached view (other panes) without marking
