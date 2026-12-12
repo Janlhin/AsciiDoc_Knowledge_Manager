@@ -30,6 +30,9 @@ import { Vault, type BaseVersion, type WriteOutcome } from "./vault";
 
 export const SAVE_DEBOUNCE_MS = 600;
 
+/** A3: the three ways a blocked save conflict can be resolved. */
+export type ConflictAction = "keep-mine" | "accept-disk" | "save-copy";
+
 /** Marks transactions produced by the sync glue (forwarded changes, external
  *  reloads, setText). They are never re-forwarded and never mark dirty. */
 const syncAnnotation = Annotation.define<boolean>();
@@ -368,14 +371,14 @@ export class DocumentHandle {
    */
   private resolutionTail: Promise<void> = Promise.resolve();
 
-  async resolveConflict(action: "keep-mine" | "accept-disk" | "save-copy"): Promise<string | null> {
+  async resolveConflict(action: ConflictAction): Promise<string | null> {
     const result = this.resolutionTail.then(() => this.resolveConflictNow(action));
     this.resolutionTail = result.then(() => undefined, () => undefined);
     return result;
   }
 
   private async resolveConflictNow(
-    action: "keep-mine" | "accept-disk" | "save-copy",
+    action: ConflictAction,
   ): Promise<string | null> {
     if (this.conflict === null) return null;
     const path = this.currentPath;
@@ -664,10 +667,16 @@ export class DocumentManager {
     return this.handles.get(path) ?? null;
   }
 
+  /** A3: current conflict state for an open document; null when clean / not open. */
+  getConflict(path: string): WriteOutcome | null {
+    const handle = this.handles.get(path);
+    return handle ? handle.getConflict() : null;
+  }
+
   /** A3: resolve a conflict on an open document; null if it is not open. */
   async resolveConflict(
     path: string,
-    action: "keep-mine" | "accept-disk" | "save-copy",
+    action: ConflictAction,
   ): Promise<string | null> {
     const handle = this.handles.get(path);
     return handle ? handle.resolveConflict(action) : null;

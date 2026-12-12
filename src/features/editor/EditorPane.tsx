@@ -49,11 +49,14 @@ import {
   refreshWikilinks,
   revealFlash,
 } from "./cmExtensions";
-import { hydrateEmbeds } from "./embeds";
+import { getEmbedUrl, hydrateEmbeds } from "./embeds";
 import { hydrateCodeCopy } from "./codeCopy";
 import { runMarkdownPostProcessors } from "./markdownPostProcess";
 import { renderPreview, toggleTaskOnLine } from "./preview";
 import { isAsciiDocPath, renderAsciiDocPreview } from "@core/asciidoctorPreview";
+import { localizeAdocImages } from "@core/adocImages";
+import type { IncludeWarning } from "@core/includeExpand";
+import { IncludeWarningBar } from "./IncludeWarningBar";
 import {
   hydrateAdocChecklists,
   parseAdocChecklist,
@@ -370,7 +373,11 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
   const [previewBump, setPreviewBump] = useState(0);
   /** ADKM L3: AsciiDoc reading view is rendered asynchronously (the converter
    *  is lazy-loaded); Markdown stays on the synchronous renderPreview path. */
-  const [adocResult, setAdocResult] = useState<{ html: string; error?: string } | null>(null);
+  const [adocResult, setAdocResult] = useState<{
+    html: string;
+    error?: string;
+    warnings: IncludeWarning[];
+  } | null>(null);
 
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -967,21 +974,22 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
     const source = handle.getText();
     // A6: hand the source path + vault reader to the preview so resolvable
     // `include::` partials are pre-expanded before conversion. Warnings come
-    // back on the result; the warning-bar UI is not wired yet (see report).
+    // back on the result and feed the warning bar above the reading view.
     void renderAsciiDocPreview(source, {
       path: handle.path,
       read: (p) => app.vault.read(p),
       files: app.vault.getFiles().map((f) => f.path),
       restrict: restrictAdocPassthrough.get(),
     })
-      .then(({ html }) => {
-        if (!cancelled) setAdocResult({ html });
+      .then(({ html, warnings }) => {
+        if (!cancelled) setAdocResult({ html, warnings });
       })
       .catch((err: unknown) => {
         if (!cancelled) {
           setAdocResult({
             html: "",
             error: err instanceof Error ? err.message : String(err),
+            warnings: [],
           });
         }
       });
@@ -1037,6 +1045,14 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
     // already inputs from the markdown-it rule and are left untouched.
     if (isAsciiDocPath(handle.path)) {
       hydrateAdocChecklists(el, parseAdocChecklist(handle.getText()));
+      // A6: localize local <img src> values to real attachments through the
+      // shared blob-URL cache; unresolved / unreadable images degrade to a
+      // faded placeholder rather than a broken webview request.
+      void localizeAdocImages(el, {
+        resolveAttachment: (target, from) => app.metadata.resolveAttachment(target, from),
+        imageSrc: (p) => getEmbedUrl(app, p),
+        fromPath: handle.path,
+      });
     }
     const owner = runMarkdownPostProcessors(el, app, handle.path, handle.getText());
     // R135: unload any children the processors added when this render is torn down — React replaces the
@@ -1465,6 +1481,11 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
             path={handle.path}
             revision={docRevision}
           />
+        )}
+        {/* A6: include-expansion warnings (remote / cycle / over-limit / …);
+            renders nothing when every include expanded cleanly. */}
+        {isAsciiDocPath(handle.path) && adocResult && (
+          <IncludeWarningBar warnings={adocResult.warnings} />
         )}
         <div
           className={
