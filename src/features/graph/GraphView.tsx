@@ -73,12 +73,14 @@ interface SimNode extends SimulationNodeDatum, GraphNode {
   childCount?: number;
   /** Folder-mode: this folder is collapsed in the LOD pass. */
   collapsed?: boolean;
+  /** Folder-mode: unattributable-target pseudo bucket (not openable, no docs). */
+  pseudo?: boolean;
 }
 interface SimLink extends SimulationLinkDatum<SimNode> {
   /** T-070 (D-19 B): edge to a missing / unresolved target. Only this member rides along. */
   kind?: "broken";
-  /** Folder-mode: aggregated folder bridge edge vs same-folder internal edge. */
-  linkKind?: "folder" | "internal";
+  /** Folder-mode: aggregated folder bridge, same-folder internal, or doc-level detail edge. */
+  linkKind?: "folder" | "internal" | "doc";
   /** Folder-mode: three-state verdict carried by the aggregated edge. */
   status?: FolderStatus;
   /** Folder-mode: references folded into this aggregated edge. */
@@ -569,30 +571,36 @@ export function GraphView() {
       ctx.roundRect(x - halfW, y - halfH, w, h, 6 / t.k);
       ctx.fill();
       ctx.stroke();
-      // collapse chevron — its own hit area, separate from the node click/dblclick
+      // collapse chevron — its own hit area, separate from the node click/dblclick.
+      // The pseudo bucket has no expand/collapse control.
       const triX = x - halfW + 11 / t.k;
-      ctx.fillStyle = p.textMuted;
-      ctx.beginPath();
-      if (n.collapsed) {
-        ctx.moveTo(triX - 2 / t.k, y - 4 / t.k);
-        ctx.lineTo(triX + 3 / t.k, y);
-        ctx.lineTo(triX - 2 / t.k, y + 4 / t.k);
-      } else {
-        ctx.moveTo(triX - 3 / t.k, y - 2 / t.k);
-        ctx.lineTo(triX + 3 / t.k, y - 2 / t.k);
-        ctx.lineTo(triX, y + 3 / t.k);
+      if (!n.pseudo) {
+        ctx.fillStyle = p.textMuted;
+        ctx.beginPath();
+        if (n.collapsed) {
+          ctx.moveTo(triX - 2 / t.k, y - 4 / t.k);
+          ctx.lineTo(triX + 3 / t.k, y);
+          ctx.lineTo(triX - 2 / t.k, y + 4 / t.k);
+        } else {
+          ctx.moveTo(triX - 3 / t.k, y - 2 / t.k);
+          ctx.lineTo(triX + 3 / t.k, y - 2 / t.k);
+          ctx.lineTo(triX, y + 3 / t.k);
+        }
+        ctx.closePath();
+        ctx.fill();
       }
-      ctx.closePath();
-      ctx.fill();
       ctx.font = `${11 / t.k}px "Segoe UI", system-ui, sans-serif`;
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
       ctx.fillStyle = p.text;
-      ctx.fillText(n.label, triX + 8 / t.k, y);
-      const count = n.docCount ?? 0;
-      ctx.textAlign = "right";
-      ctx.fillStyle = p.textMuted;
-      ctx.fillText(String(count), x + halfW - 8 / t.k, y);
+      const labelX = n.pseudo ? x - halfW + 10 / t.k : triX + 8 / t.k;
+      ctx.fillText(n.label, labelX, y);
+      if (!n.pseudo) {
+        const count = n.docCount ?? 0;
+        ctx.textAlign = "right";
+        ctx.fillStyle = p.textMuted;
+        ctx.fillText(String(count), x + halfW - 8 / t.k, y);
+      }
     }
 
     // labels (constant on-screen size); anchor label is always visible.
@@ -775,15 +783,21 @@ export function GraphView() {
       const notesOnly = data.nodes.filter(
         (n) => n.resolved && !n.id.startsWith(TAG_PREFIX) && !n.id.startsWith(ATTACHMENT_PREFIX),
       );
-      const entries = (report?.entries ?? []).map((e) => ({
+      const reportEntries = report?.entries ?? [];
+      // Resolve each entry's kind once up front (avoid an O(n²) entries.find per link).
+      const kindByKey = new Map<string, string>();
+      for (const e of reportEntries) {
+        kindByKey.set(`${e.path}\u0000${e.target}`, e.kind ?? "wikilink");
+      }
+      const entries = reportEntries.map((e) => ({
         sourcePath: e.path,
         target: e.target,
         status: e.status,
       }));
       const folderGraph = buildFolderGraph(notesOnly, entries, {
         resolveTarget: (target, sourcePath) => {
-          const hit = report?.entries.find((e) => e.path === sourcePath && e.target === target);
-          const kind = hit?.kind ?? "wikilink";
+          const kind = (kindByKey.get(`${sourcePath}\u0000${target}`) ??
+            "wikilink") as "wikilink" | "markdown";
           return app.metadata.resolveByKind({ target, kind, from: 0, to: 0 }, sourcePath);
         },
       });
@@ -807,13 +821,15 @@ export function GraphView() {
           degree: 0,
           nodeKind: "folder",
           folderId: f.id,
-          docCount: f.docCount,
-          childCount: f.childFolders.length,
-          collapsed: s.collapsed.has(f.id),
+          pseudo: f.pseudo,
+          docCount: f.pseudo ? 0 : f.docCount,
+          childCount: f.pseudo ? 0 : f.childFolders.length,
+          collapsed: f.pseudo ? false : s.collapsed.has(f.id),
         };
-        node.docCount = f.docCount;
-        node.childCount = f.childFolders.length;
-        node.collapsed = s.collapsed.has(f.id);
+        node.docCount = f.pseudo ? 0 : f.docCount;
+        node.childCount = f.pseudo ? 0 : f.childFolders.length;
+        node.collapsed = f.pseudo ? false : s.collapsed.has(f.id);
+        node.pseudo = f.pseudo;
         nodes.push(node);
         folderNode.set(f.id, node);
       }
@@ -834,7 +850,12 @@ export function GraphView() {
         nodes.push(node);
       }
 
-      const { bridge, internal } = splitVisibleLinks(folderGraph, visibility, prefs.folderInternal);
+      const { bridge, internal, doc: docEdges } = splitVisibleLinks(
+        folderGraph,
+        visibility,
+        prefs.folderInternal,
+      );
+      const docNode = new Map(nodes.filter((n) => n.nodeKind === "doc").map((n) => [n.id, n]));
       const links: SimLink[] = [];
       for (const l of bridge) {
         const a = folderNode.get(l.source);
@@ -853,6 +874,22 @@ export function GraphView() {
         const a = folderNode.get(l.source);
         if (!a) continue;
         links.push({ source: a.id, target: a.id, linkKind: "internal", status: l.status, count: l.count });
+      }
+      // Doc-level detail edges among visible notes; capped to the render budget so an
+      // expanded large vault cannot blow up the simulation.
+      const detailEdges = docEdges.slice(0, RENDER_CAP);
+      for (const l of detailEdges) {
+        const a = docNode.get(l.source);
+        const b = docNode.get(l.target);
+        if (!a || !b) continue;
+        links.push({
+          source: a.id,
+          target: b.id,
+          linkKind: "doc",
+          status: l.status,
+          count: l.count,
+          kind: l.status === "broken" ? "broken" : undefined,
+        });
       }
 
       const folderDeg = new Map<string, number>();
@@ -909,7 +946,7 @@ export function GraphView() {
       s.visibility = visibility;
       s.anchorNode = null;
       if (s.hovered && !nodes.includes(s.hovered)) s.hovered = null;
-      const brokenEdges = links.filter((l) => l.status === "broken").length;
+      const brokenEdges = links.filter((l) => l.status === "broken" || l.kind === "broken").length;
       setInfo({
         nodes: nodes.length,
         edges: links.length,
@@ -1077,6 +1114,9 @@ export function GraphView() {
 
   const openNode = useCallback(
     (node: SimNode) => {
+      // Folder containers (and the pseudo bucket) are not files — opening one would
+      // spawn a phantom tab; locate / reveal happen through their own gestures.
+      if (node.nodeKind === "folder") return;
       // R99: a tag node is NOT a file — clicking it searches the tag (mirrors the Tags
       // pane / Obsidian), never openFile("tag:…") which would spawn a broken phantom tab
       if (node.id.startsWith(TAG_PREFIX)) {
@@ -1120,6 +1160,7 @@ export function GraphView() {
   /** Single-click a folder: locate / highlight it (does not open a note). */
   const selectFolder = useCallback(
     (node: SimNode) => {
+      if (node.pseudo) return; // pseudo bucket has no directory to locate
       const s = stateRef.current;
       s.selectedFolder = node;
       requestDraw();
@@ -1130,6 +1171,7 @@ export function GraphView() {
   /** Double-click a folder: reveal its doc list in the explorer tree. */
   const revealFolder = useCallback(
     (node: SimNode) => {
+      if (node.pseudo) return; // pseudo bucket is not an on-disk directory
       if (node.folderId) app.workspace.requestRevealInExplorer(node.folderId);
     },
     [app],
@@ -1268,7 +1310,7 @@ export function GraphView() {
         /* pointer already gone */
       }
       if (node) {
-        if (node.nodeKind === "folder" && hitChevron(node, gx, gy, s.transform.k)) {
+        if (node.nodeKind === "folder" && !node.pseudo && hitChevron(node, gx, gy, s.transform.k)) {
           // collapse chevron: independent hit area — no node pin / reheat
           s.drag = { kind: "collapse", node, moved: false, startX: e.clientX, startY: e.clientY };
         } else {
@@ -1386,8 +1428,11 @@ export function GraphView() {
       const [gx, gy] = toGraph(s.transform, sx, sy);
       const node = pickNode(s, gx, gy);
       // double-click on the box body reveals the folder; the chevron owns its
-      // own hit area and must not trigger this path
-      if (node?.nodeKind === "folder" && !hitChevron(node, gx, gy, s.transform.k)) revealFolder(node);
+      // own hit area and must not trigger this path; the pseudo bucket has no
+      // directory to reveal.
+      if (node?.nodeKind === "folder" && !node.pseudo && !hitChevron(node, gx, gy, s.transform.k)) {
+        revealFolder(node);
+      }
     };
 
     canvas.addEventListener("pointerdown", onPointerDown);

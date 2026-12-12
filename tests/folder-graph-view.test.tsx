@@ -7,6 +7,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Root } from "react-dom/client";
+import { PSEUDO_FOLDER_ID } from "@features/graph/folderGraph";
 
 const NOTES = [
   "notes/alpha.adoc",
@@ -213,6 +214,20 @@ describe("folder-mode graph shell", () => {
     const p = probe();
     p.reveal("notes");
     expect(reveal).toHaveBeenCalledWith("notes");
+    expect(openFile).not.toHaveBeenCalled();
+  });
+
+  it("pseudo bucket appears for unattributable references but cannot be located or revealed", async () => {
+    await switchToFolder();
+    const p = probe();
+    const snap = p.folder()!;
+    expect(snap.folders).toContain(PSEUDO_FOLDER_ID);
+
+    p.select(PSEUDO_FOLDER_ID);
+    expect(p.folder()!.selected).toBeNull();
+
+    p.reveal(PSEUDO_FOLDER_ID);
+    expect(reveal).not.toHaveBeenCalledWith(PSEUDO_FOLDER_ID);
     expect(openFile).not.toHaveBeenCalled();
   });
 
