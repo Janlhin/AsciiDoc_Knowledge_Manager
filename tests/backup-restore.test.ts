@@ -77,9 +77,9 @@ function makeRestoreIO() {
 }
 
 function archiveBytes(written: Map<string, Uint8Array>): Uint8Array {
-  const first = [...written.values()][0];
-  if (!first) throw new Error("no archive written");
-  return first;
+  const entry = [...written.entries()].find(([p]) => /\.(zip|adkmenc)$/.test(p));
+  if (!entry) throw new Error("no archive written");
+  return entry[1];
 }
 
 describe("restoreArchiveToDir", () => {
@@ -110,6 +110,11 @@ describe("restoreArchiveToDir", () => {
       { password, recoveryCode: code },
     );
     expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    const sidecar = [...written.entries()].find(([p]) => p.endsWith(".manifest.json"));
+    expect(sidecar).toBeDefined();
+    expect(sidecar![0].split("/").pop()).toBe(`${result.name.replace(/\.adkmenc$/, "")}.manifest.json`);
 
     const restore = makeRestoreIO();
     await restoreArchiveToDir(archiveBytes(written), OUT_DIR, { password }, restore.io);
