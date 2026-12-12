@@ -69,10 +69,20 @@ export interface FolderLink {
   internal: boolean;
 }
 
+/** A doc→doc reference kept for the expanded LOD pass (both endpoints are notes). */
+export interface FolderDocLink {
+  source: string;
+  target: string;
+  status: FolderStatus;
+  count: number;
+}
+
 export interface FolderGraph {
   folders: Map<string, FolderNode>;
   docs: Map<string, FolderDoc>;
   links: FolderLink[];
+  /** Doc-level references between indexed notes (expanded-view detail edges). */
+  docLinks: FolderDocLink[];
   /** Folder id of the unattributable-target pseudo bucket. */
   pseudoId: string;
 }
@@ -114,6 +124,16 @@ export function folderOfPath(path: string): string {
   const norm = normalizePath(path);
   const i = norm.lastIndexOf("/");
   return i < 0 ? ROOT_FOLDER_ID : norm.slice(0, i);
+}
+
+/**
+ * Absolute / UNC / root-anchored targets name something outside the vault and
+ * cannot be attributed to any indexed folder — they go straight to the pseudo
+ * bucket instead of synthesizing a phantom top-level directory.
+ */
+const ABSOLUTE_RE = /^([A-Za-z]:[\\/]|\\\\|\/)/;
+export function isUnattributableTarget(target: string): boolean {
+  return ABSOLUTE_RE.test(target.trim());
 }
 
 /** Original-casing folder label for a path (last folder segment; "Root" for root). */
@@ -214,29 +234,53 @@ export function buildFolderGraph(
     folder.docCount += 1;
   }
 
-  // Resolve a raw target to a known-note folder key, or null when unattributable.
-  const targetFolderKey = (entry: FolderEntry): string => {
-    // Undecidable-by-grammar references (undefined attribute, rejected escape,
-    // dynamic/ambiguous id) cannot name a folder — straight to the pseudo bucket.
-    if (entry.status === "unresolved") return PSEUDO_FOLDER_ID;
+  const noteIdByKey = new Map<string, string>();
+  for (const note of notes) {
+    if (!note.resolved) continue;
+    noteIdByKey.set(normalizePath(note.id), note.id);
+  }
 
+  // Resolve a raw target to an indexed note id. Order: injected resolver, then a
+  // vault-relative direct match, then a source-folder-relative match (a vault
+  // absolute-style target must not be forced onto the source folder).
+  const resolveNote = (entry: FolderEntry): string | null => {
     const resolved = opts.resolveTarget?.(entry.target, entry.sourcePath) ?? null;
-    const resolvedKey = resolved !== null ? normalizePath(resolved) : null;
-    if (resolvedKey !== null && noteKeys.has(resolvedKey)) {
-      return folderOfPath(resolvedKey);
+    if (resolved !== null) {
+      const key = normalizePath(resolved);
+      if (noteKeys.has(key)) return noteIdByKey.get(key) ?? null;
     }
-
-    // Fall back to joining the raw target onto the source folder and matching
-    // against the normalized note set (plain relative-path links).
+    const direct = normalizePath(entry.target);
+    if (noteKeys.has(direct)) return noteIdByKey.get(direct) ?? null;
     const sourceDir = folderOfPath(entry.sourcePath);
     const joined = normalizePath(
       sourceDir === ROOT_FOLDER_ID ? entry.target : `${sourceDir}/${entry.target}`,
     );
-    if (joined && noteKeys.has(joined)) return folderOfPath(joined);
+    if (noteKeys.has(joined)) return noteIdByKey.get(joined) ?? null;
+    return null;
+  };
 
-    // Broken (missing/deleted) target or an unresolvable target: no folder owns
-    // it. The edge keeps its own status (broken dashed), but the target sits in
-    // the pseudo bucket rather than being judged a folder-to-folder broken link.
+  // Resolve a raw target to a known-note folder key, or the pseudo bucket.
+  const targetFolderKey = (entry: FolderEntry, resolvedId: string | null): string => {
+    // Undecidable-by-grammar references (undefined attribute, rejected escape,
+    // dynamic/ambiguous id) and absolute / UNC / root-anchored targets cannot name
+    // a folder — straight to the pseudo bucket.
+    if (entry.status === "unresolved" || isUnattributableTarget(entry.target)) {
+      return PSEUDO_FOLDER_ID;
+    }
+    if (resolvedId !== null) return folderOfPath(normalizePath(resolvedId));
+
+    // A broken target that carries a path segment names a folder: attach to the
+    // inferred owning folder only when that folder actually exists; otherwise the
+    // reference stays in the pseudo bucket. A basename-only target has no folder.
+    if (entry.target.includes("/")) {
+      const vaultPrefix = folderOfPath(normalizePath(entry.target));
+      if (folders.has(vaultPrefix)) return vaultPrefix;
+      const sourceDir = folderOfPath(entry.sourcePath);
+      const sourcePrefix = folderOfPath(
+        normalizePath(sourceDir === ROOT_FOLDER_ID ? entry.target : `${sourceDir}/${entry.target}`),
+      );
+      if (folders.has(sourcePrefix)) return sourcePrefix;
+    }
     return PSEUDO_FOLDER_ID;
   };
 
@@ -252,20 +296,43 @@ export function buildFolderGraph(
     linkMap.set(mapKey, { source, target, status, count: 1, internal });
   };
 
+  const docLinkMap = new Map<string, FolderDocLink>();
+  const pushDocLink = (source: string, target: string, status: FolderStatus) => {
+    const mapKey = `${source}\u0000${target}\u0000${status}`;
+    const existing = docLinkMap.get(mapKey);
+    if (existing) {
+      existing.count += 1;
+      return;
+    }
+    docLinkMap.set(mapKey, { source, target, status, count: 1 });
+  };
+
   for (const entry of entries) {
     const sourceKey = folderOfPath(entry.sourcePath);
     if (!folders.has(sourceKey)) continue; // source not an indexed note — skip
-    const targetKey = targetFolderKey(entry);
+    const resolvedId = resolveNote(entry);
+    const targetKey = targetFolderKey(entry, resolvedId);
     pushLink(sourceKey, targetKey, entry.status);
+    if (resolvedId !== null && resolvedId !== entry.sourcePath) {
+      pushDocLink(entry.sourcePath, resolvedId, entry.status);
+    }
   }
 
-  return { folders, docs, links: [...linkMap.values()], pseudoId: PSEUDO_FOLDER_ID };
+  return {
+    folders,
+    docs,
+    links: [...linkMap.values()],
+    docLinks: [...docLinkMap.values()],
+    pseudoId: PSEUDO_FOLDER_ID,
+  };
 }
 
 /** Which folders/docs the LOD pass draws for a given collapse state. */
 export interface FolderVisibility {
   visibleFolders: ReadonlySet<string>;
   visibleDocs: ReadonlySet<string>;
+  /** Hidden folder → nearest visible ancestor (for depth-cap roll-up). */
+  rollup: ReadonlyMap<string, string>;
 }
 
 export interface SelectVisibleOptions {
@@ -280,7 +347,10 @@ export interface SelectVisibleOptions {
  *
  * - a collapsed folder draws only itself — its child folders and docs are hidden;
  * - folders deeper than `depthCap` are not descended into;
- * - docs belong only to their direct folder (subfolder docs show with the subfolder).
+ * - docs belong only to their direct folder (subfolder docs show with the subfolder);
+ * - the pseudo bucket appears only when it actually carries an edge;
+ * - a hidden folder's references roll up to its nearest visible ancestor so the
+ *   collapsed view never silently drops a cross-folder count.
  */
 export function selectVisible(
   graph: FolderGraph,
@@ -300,6 +370,13 @@ export function selectVisible(
     for (const child of folder.childFolders) queue.push(child);
   }
 
+  // The pseudo bucket is a special terminal node: it joins the visible set only
+  // when some edge actually points into or out of it.
+  const pseudoActive = graph.links.some(
+    (l) => l.source === graph.pseudoId || l.target === graph.pseudoId,
+  );
+  if (pseudoActive) visibleFolders.add(graph.pseudoId);
+
   const visibleDocs = new Set<string>();
   for (const id of visibleFolders) {
     const folder = graph.folders.get(id);
@@ -308,29 +385,65 @@ export function selectVisible(
     for (const doc of folder.docs) visibleDocs.add(doc);
   }
 
-  return { visibleFolders, visibleDocs };
+  // Nearest visible ancestor roll-up for every folder (visible folders map to
+  // themselves; the pseudo bucket maps to itself when active).
+  const rollup = new Map<string, string>();
+  for (const id of graph.folders.keys()) {
+    if (visibleFolders.has(id)) {
+      rollup.set(id, id);
+      continue;
+    }
+    let cur: string | null = id;
+    let guard = 0;
+    while (cur !== null && !visibleFolders.has(cur) && guard < 64) {
+      cur = graph.folders.get(cur)?.parent ?? null;
+      guard += 1;
+    }
+    rollup.set(id, cur ?? ROOT_FOLDER_ID);
+  }
+
+  return { visibleFolders, visibleDocs, rollup };
 }
 
 /**
  * Split aggregated links into folder-level bridge edges and same-folder internal
- * edges, keeping only endpoints that are visible in the given LOD pass. Pure
- * helper for the render layer.
+ * edges, keeping only endpoints visible in the given LOD pass. Hidden endpoints
+ * roll up to their nearest visible ancestor; counts are re-aggregated after the
+ * roll-up so collapsed subfolders do not lose references. Doc-level detail edges
+ * are returned separately for the expanded view.
  */
 export function splitVisibleLinks(
   graph: FolderGraph,
   visibility: FolderVisibility,
   showInternal: boolean,
-): { bridge: FolderLink[]; internal: FolderLink[] } {
-  const bridge: FolderLink[] = [];
-  const internal: FolderLink[] = [];
+): { bridge: FolderLink[]; internal: FolderLink[]; doc: FolderDocLink[] } {
+  const bridgeMap = new Map<string, FolderLink>();
+  const internalMap = new Map<string, FolderLink>();
+
+  const roll = (folderId: string): string => visibility.rollup.get(folderId) ?? folderId;
+
   for (const link of graph.links) {
-    if (!visibility.visibleFolders.has(link.source)) continue;
-    if (!visibility.visibleFolders.has(link.target)) continue;
-    if (link.internal) {
-      if (showInternal) internal.push(link);
+    const rs = roll(link.source);
+    const rt = roll(link.target);
+    if (!visibility.visibleFolders.has(rs) || !visibility.visibleFolders.has(rt)) continue;
+    const internal = rs !== graph.pseudoId && rs === rt;
+    const map = internal ? internalMap : bridgeMap;
+    const mapKey = `${rs}\u0000${rt}\u0000${link.status}`;
+    const existing = map.get(mapKey);
+    if (existing) {
+      existing.count += link.count;
     } else {
-      bridge.push(link);
+      map.set(mapKey, { source: rs, target: rt, status: link.status, count: link.count, internal });
     }
   }
-  return { bridge, internal };
+
+  const doc: FolderDocLink[] = [];
+  for (const link of graph.docLinks) {
+    if (!visibility.visibleDocs.has(link.source)) continue;
+    if (!visibility.visibleDocs.has(link.target)) continue;
+    doc.push(link);
+  }
+
+  const internal = showInternal ? [...internalMap.values()] : [];
+  return { bridge: [...bridgeMap.values()], internal, doc };
 }

@@ -199,3 +199,97 @@ describe("LOD visibility", () => {
     expect(withoutInternal.internal).toHaveLength(0);
   });
 });
+
+describe("R1 fixes: pseudo bucket, roll-up, path attribution", () => {
+  it("B1: broken + unresolved edges land in a visible pseudo bucket node, not dropped", () => {
+    const notes = [note("a/one.adoc"), note("b/two.adoc"), note("c/three.adoc")];
+    const graph = buildFolderGraph(
+      notes,
+      [
+        entry("a/one.adoc", "b/two.adoc", "resolved"),
+        entry("a/one.adoc", "ghost/missing.adoc", "broken"),
+        entry("a/one.adoc", "{attr}/x.adoc", "unresolved"),
+      ],
+      { resolveTarget: resolverFor(notes) },
+    );
+    const vis = selectVisible(graph, { collapsed: new Set(), depthCap: 1 });
+    expect(vis.visibleFolders.has(PSEUDO_FOLDER_ID)).toBe(true);
+    const pseudo = graph.folders.get(PSEUDO_FOLDER_ID);
+    expect(pseudo?.pseudo).toBe(true);
+    expect(pseudo?.docCount).toBe(0);
+    expect(pseudo?.childFolders).toHaveLength(0);
+
+    const { bridge } = splitVisibleLinks(graph, vis, true);
+    const toPseudo = bridge.filter((l) => l.target === PSEUDO_FOLDER_ID);
+    const statuses = toPseudo.map((l) => l.status).sort();
+    expect(statuses).toEqual(["broken", "unresolved"]);
+    expect(toPseudo.every((l) => l.count === 1)).toBe(true);
+  });
+
+  it("B2: hidden deep-folder references roll up to the nearest visible ancestor at cap 1", () => {
+    const notes = [note("a/b/x.adoc"), note("c/y.adoc")];
+    const graph = buildFolderGraph(
+      notes,
+      [entry("a/b/x.adoc", "c/y.adoc", "resolved")],
+      { resolveTarget: resolverFor(notes) },
+    );
+    const cap1 = selectVisible(graph, { collapsed: new Set(), depthCap: 1 });
+    expect(cap1.visibleFolders.has("a/b")).toBe(false);
+    const rolled = splitVisibleLinks(graph, cap1, true).bridge;
+    expect(rolled).toHaveLength(1);
+    expect(rolled[0].source).toBe("a"); // a/b rolled up to a
+    expect(rolled[0].target).toBe("c");
+    expect(rolled[0].count).toBe(1);
+
+    const cap2 = selectVisible(graph, { collapsed: new Set(), depthCap: 2 });
+    const deep = splitVisibleLinks(graph, cap2, true).bridge;
+    expect(deep[0].source).toBe("a/b");
+  });
+
+  it("M1: broken target with an existing folder prefix attaches to that folder; unknown folder stays pseudo", () => {
+    const notes = [note("a/a.adoc"), note("b/b.adoc")];
+    const graph = buildFolderGraph(notes, [
+      entry("a/a.adoc", "b/missing.adoc", "broken"),
+      entry("a/a.adoc", "z/missing.adoc", "broken"),
+    ]);
+    const byTarget = Object.fromEntries(graph.links.map((l) => [l.target, l]));
+    expect(byTarget["b"]).toBeDefined();
+    expect(byTarget["b"].status).toBe("broken");
+    expect(byTarget[PSEUDO_FOLDER_ID]).toBeDefined();
+  });
+
+  it("M1b: vault-relative target resolves by direct match even without a resolver", () => {
+    const notes = [note("a/one.adoc"), note("b/two.adoc")];
+    const graph = buildFolderGraph(notes, [entry("a/one.adoc", "b/two.adoc", "resolved")]);
+    expect(graph.links).toHaveLength(1);
+    expect(graph.links[0].target).toBe("b");
+  });
+
+  it("M2: doc-level detail edges are kept among visible notes", () => {
+    const notes = [note("a/one.adoc"), note("a/two.adoc")];
+    const graph = buildFolderGraph(
+      notes,
+      [entry("a/one.adoc", "a/two.adoc", "resolved")],
+      { resolveTarget: resolverFor(notes) },
+    );
+    const vis = selectVisible(graph, { collapsed: new Set(), depthCap: 1 });
+    const { doc, internal } = splitVisibleLinks(graph, vis, true);
+    expect(doc).toHaveLength(1);
+    expect(doc[0].source).toBe("a/one.adoc");
+    expect(doc[0].target).toBe("a/two.adoc");
+    // same-folder reference still also reports as an internal folder edge
+    expect(internal).toHaveLength(1);
+  });
+
+  it("m2: absolute, UNC and root-anchored targets go to the pseudo bucket", () => {
+    const notes = [note("a/one.adoc")];
+    const graph = buildFolderGraph(notes, [
+      entry("a/one.adoc", "C:/win/x.adoc", "broken"),
+      entry("a/one.adoc", "\\\\server\\share\\y.adoc", "broken"),
+      entry("a/one.adoc", "/etc/z.adoc", "broken"),
+    ]);
+    expect(graph.links).toHaveLength(1);
+    expect(graph.links[0].target).toBe(PSEUDO_FOLDER_ID);
+    expect(graph.links[0].count).toBe(3);
+  });
+});
