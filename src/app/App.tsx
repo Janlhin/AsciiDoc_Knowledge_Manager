@@ -83,6 +83,7 @@ import {
   saveBackupSettings,
   tauriBackupIO,
 } from "@core/backup";
+import { evaluateSchedule } from "@core/backupSchedule";
 import { t, useI18n, locale } from "@core/i18n";
 import { PRODUCT } from "@core/product";
 import { loadObsidianPlugins } from "@compat/obsidian/loader";
@@ -203,6 +204,36 @@ export function App() {
   useEffect(() => {
     startSearchIndex(app);
   }, [app]);
+
+  /* ---- scheduled backup: poll while the app is open (no OS service / cron) ---- */
+  useEffect(() => {
+    const SCHEDULE_POLL_MS = 30_000;
+    let missedReported = false;
+    const poll = () => {
+      const settings = backupSettings.get();
+      const decision = evaluateSchedule(settings.schedule, Date.now(), settings.lastAt);
+      if (decision.state === "due" && settings.dir !== null && app.vault.isOpen) {
+        missedReported = false;
+        void runBackup(app.vault, tauriBackupIO(), {
+          dir: settings.dir,
+          keep: settings.keep,
+          now: Date.now(),
+        }).then((result) => {
+          if (!result.ok) {
+            showCommandNotice(t("backup.failed", { reason: result.reason }));
+            if (result.message) console.error("[backup] scheduled run failed", result.message);
+          }
+        });
+      } else if (decision.missed && !missedReported) {
+        missedReported = true;
+        const time = settings.lastAt !== null ? new Date(settings.lastAt).toLocaleString() : "";
+        showCommandNotice(t("backup.missed", { time }));
+      }
+    };
+    poll();
+    const timer = window.setInterval(poll, SCHEDULE_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [app, t]);
 
   /* ---- register core commands once ---- */
   useEffect(() => {

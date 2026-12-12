@@ -20,6 +20,8 @@
 import JSZip from "jszip";
 import { isEditableTextPath } from "./attachments";
 import { Store } from "./store";
+import { normalizeSchedule } from "./backupSchedule";
+import type { BackupSchedule } from "./backupSchedule";
 import type { Vault } from "./vault";
 
 const STORAGE_KEY = "adkm.backup";
@@ -27,11 +29,14 @@ export const BACKUP_PREFIX = "adkm-backup-";
 export const BACKUP_SUFFIX = ".zip";
 const DEFAULT_KEEP = 10;
 
+export type BackupFrequency = "daily" | "weekly";
+
 export interface BackupSettings {
   dir: string | null;
   keep: number;
   lastAt: number | null;
   lastName: string | null;
+  schedule: BackupSchedule;
 }
 
 function readInitial(): BackupSettings {
@@ -44,12 +49,13 @@ function readInitial(): BackupSettings {
         keep: typeof p.keep === "number" && p.keep > 0 ? Math.min(p.keep, 100) : DEFAULT_KEEP,
         lastAt: typeof p.lastAt === "number" ? p.lastAt : null,
         lastName: typeof p.lastName === "string" ? p.lastName : null,
+        schedule: normalizeSchedule(p.schedule),
       };
     }
   } catch {
     /* corrupt settings → defaults; never block startup */
   }
-  return { dir: null, keep: DEFAULT_KEEP, lastAt: null, lastName: null };
+  return { dir: null, keep: DEFAULT_KEEP, lastAt: null, lastName: null, schedule: normalizeSchedule(null) };
 }
 
 export const backupSettings = new Store<BackupSettings>(readInitial());

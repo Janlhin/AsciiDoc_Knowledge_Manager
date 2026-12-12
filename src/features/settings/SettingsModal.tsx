@@ -143,6 +143,8 @@ import {
   type PluginSource,
 } from "@core/plugins";
 import { pluginWarningsMuted, setPluginWarningsMuted } from "@core/pluginWarnings";
+import { backupSettings, checkBackupDir, pickBackupDir, saveBackupSettings } from "@core/backup";
+import { evaluateSchedule, type BackupSchedule } from "@core/backupSchedule";
 import { useStore } from "@core/store";
 import { CORE_PLUGIN_ROWS, corePluginRowForBuiltin } from "./corePluginRows";
 import { testProvider } from "@core/llm/client";
@@ -190,6 +192,7 @@ type SectionId =
   | "files-and-links"
   | "appearance"
   | "startup"
+  | "backup"
   | "hotkeys"
   | "keychain"
   | "ai"
@@ -232,6 +235,7 @@ const NAV_GROUPS: Array<{
       { id: "files-and-links", labelKey: "settings.filesAndLinks", icon: "file-text" },
       { id: "appearance", labelKey: "settings.section.appearance", icon: "sun" },
       { id: "startup", labelKey: "settings.section.startup", icon: "clock" },
+      { id: "backup", labelKey: "settings.section.backup", icon: "clock" },
       { id: "hotkeys", labelKey: "settings.section.hotkeys", icon: "command" },
       { id: "keychain", labelKey: "settings.section.keychain", icon: "key" },
       { id: "ai", labelKey: "settings.section.ai", icon: "sparkles" },
@@ -380,6 +384,7 @@ export function SettingsModal() {
           {section === "files-and-links" && <FilesAndLinksSection />}
           {section === "appearance" && <AppearanceSection />}
           {section === "startup" && <StartupSection />}
+          {section === "backup" && <BackupSection />}
           {section === "hotkeys" && <HotkeysSection />}
           {section === "keychain" && <KeychainSection />}
           {section === "ai" && <AiSection />}
@@ -485,6 +490,148 @@ function StartupSection() {
         ))}
       </div>
     </>
+  );
+}
+
+/* ---------------- Backup ---------------- */
+
+function BackupSection() {
+  const t = useI18n();
+  const app = useApp();
+  const settings = useStore(backupSettings);
+
+  const chooseFolder = async () => {
+    const picked = await pickBackupDir(settings.dir);
+    if (picked === null) return;
+    const check = checkBackupDir(picked, app.vault.getVaultPath());
+    if (!check.ok) return; // an invalid target is not persisted
+    saveBackupSettings({ ...backupSettings.get(), dir: picked });
+  };
+
+  const patchSchedule = (patch: Partial<BackupSchedule>) => {
+    saveBackupSettings({
+      ...backupSettings.get(),
+      schedule: { ...backupSettings.get().schedule, ...patch },
+    });
+  };
+
+  const decision = evaluateSchedule(settings.schedule, Date.now(), settings.lastAt);
+  const lastText = settings.lastAt !== null ? new Date(settings.lastAt).toLocaleString() : t("backup.neverBackedUp");
+  const pad = (n: number) => String(n).padStart(2, "0");
+
+  return (
+    <section>
+      <h2 className="settings-heading">{t("settings.section.backup")}</h2>
+
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("backup.folderLabel")}</div>
+          <div className="setting-desc">{settings.dir ?? t("backup.folderNotSet")}</div>
+        </div>
+        <button
+          className="settings-action-btn"
+          onClick={() => void chooseFolder()}
+          data-testid="settings-backup-folder-btn"
+        >
+          {t("cmd.backupChooseFolder")}
+        </button>
+      </div>
+
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("backup.scheduleLabel")}</div>
+          <div className="setting-desc">{t("backup.scheduleDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${settings.schedule.enabled ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={settings.schedule.enabled}
+          aria-label={t("backup.scheduleLabel")}
+          data-testid="settings-backup-schedule-toggle"
+          onClick={() => patchSchedule({ enabled: !settings.schedule.enabled })}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+
+      {settings.schedule.enabled && (
+        <div className="settings-card">
+          <div className="setting-item">
+            <div className="setting-info">
+              <div className="setting-name">{t("backup.frequencyLabel")}</div>
+            </div>
+            <select
+              className="settings-text-input"
+              value={settings.schedule.frequency}
+              aria-label={t("backup.frequencyLabel")}
+              data-testid="settings-backup-frequency"
+              onChange={(e) => patchSchedule({ frequency: e.target.value as BackupSchedule["frequency"] })}
+            >
+              <option value="daily">{t("backup.frequencyDaily")}</option>
+              <option value="weekly">{t("backup.frequencyWeekly")}</option>
+            </select>
+          </div>
+
+          {settings.schedule.frequency === "weekly" && (
+            <div className="setting-item">
+              <div className="setting-info">
+                <div className="setting-name">{t("backup.weekdayLabel")}</div>
+              </div>
+              <select
+                className="settings-text-input"
+                value={settings.schedule.weekday}
+                aria-label={t("backup.weekdayLabel")}
+                data-testid="settings-backup-weekday"
+                onChange={(e) => patchSchedule({ weekday: Number(e.target.value) })}
+              >
+                {[0, 1, 2, 3, 4, 5, 6].map((w) => (
+                  <option key={w} value={w}>{t(`backup.weekday.${w}` as I18nKey)}</option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div className="setting-item">
+            <div className="setting-info">
+              <div className="setting-name">{t("backup.timeLabel")}</div>
+            </div>
+            <div className="ai-preset-row">
+              <select
+                className="settings-text-input"
+                value={settings.schedule.hour}
+                aria-label={`${t("backup.timeLabel")} (hh)`}
+                data-testid="settings-backup-hour"
+                onChange={(e) => patchSchedule({ hour: Number(e.target.value) })}
+              >
+                {Array.from({ length: 24 }, (_, i) => (
+                  <option key={i} value={i}>{pad(i)}</option>
+                ))}
+              </select>
+              <select
+                className="settings-text-input"
+                value={settings.schedule.minute}
+                aria-label={`${t("backup.timeLabel")} (mm)`}
+                data-testid="settings-backup-minute"
+                onChange={(e) => patchSchedule({ minute: Number(e.target.value) })}
+              >
+                {Array.from({ length: 60 }, (_, i) => (
+                  <option key={i} value={i}>{pad(i)}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("backup.lastBackup", { time: lastText })}</div>
+          {decision.missed && (
+            <div className="setting-desc">{t("backup.missed", { time: lastText })}</div>
+          )}
+        </div>
+      </div>
+    </section>
   );
 }
 
