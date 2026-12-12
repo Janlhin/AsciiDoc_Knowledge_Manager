@@ -9,6 +9,7 @@
 interface ConversionRequest {
   id: number;
   source: string;
+  options?: { attributes?: Record<string, string> };
 }
 
 interface ConversionResponse {
@@ -42,7 +43,7 @@ const ctx = self as unknown as {
 };
 
 ctx.onmessage = (event) => {
-  const { id, source } = event.data;
+  const { id, source, options } = event.data;
   void (async () => {
     const t0 = performance.now();
     try {
@@ -52,10 +53,11 @@ ctx.onmessage = (event) => {
         // secure disables include:: and file-reading attributes
         safe: "secure",
         attributes: {
-          showtitle: true,
+          showtitle: "true",
           outfilesuffix: ".adoc",
           icons: "font",
-          sectanchors: false,
+          sectanchors: "false",
+          ...(options?.attributes ?? {}),
         },
       });
       ctx.postMessage({ id, html: String(raw), computeMs: performance.now() - t0 });

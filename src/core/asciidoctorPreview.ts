@@ -25,7 +25,22 @@ import { workerPool } from "./workers/workerPool";
  * dynamic import so previews still work.
  */
 
-async function convertInWorker(source: string): Promise<string> {
+/** Shared Asciidoctor convert attributes for both the preview and the export
+ *  pipeline. `icons: font` renders admonition icons as glyphs (no icon image
+ *  fetch); `outfilesuffix` keeps cross-reference links in `.adoc` form. */
+const BASE_ATTRIBUTES: Record<string, string> = {
+  showtitle: "true",
+  outfilesuffix: ".adoc",
+  icons: "font",
+  sectanchors: "false",
+};
+
+/** Extra convert options the caller may supply (additive over the defaults). */
+export interface AdocConvertOptions {
+  attributes?: Record<string, string>;
+}
+
+async function convertInWorker(source: string, options?: AdocConvertOptions): Promise<string> {
   return workerPool.submit<string>({
     spec: {
       kind: "adoc",
@@ -33,7 +48,7 @@ async function convertInWorker(source: string): Promise<string> {
       create: () =>
         new Worker(new URL("./asciidoctor.worker.ts", import.meta.url), { type: "module" }),
     },
-    payload: { source },
+    payload: { source, options: options ?? {} },
     priority: "visible",
     dedupeKey: `adoc:${source}`,
     decode: (reply) => {
@@ -47,19 +62,14 @@ async function convertInWorker(source: string): Promise<string> {
   });
 }
 
-async function convertInPage(source: string): Promise<string> {
+async function convertInPage(source: string, options?: AdocConvertOptions): Promise<string> {
   const mod = (await import("@asciidoctor/core")) as unknown as {
     convert(source: string, options?: Record<string, unknown>): Promise<string> | string;
   };
   return String(await mod.convert(source, {
     standalone: false,
     safe: "secure",
-    attributes: {
-      showtitle: true,
-      outfilesuffix: ".adoc",
-      icons: "font",
-      sectanchors: false,
-    },
+    attributes: { ...BASE_ATTRIBUTES, ...(options?.attributes ?? {}) },
   }));
 }
 
@@ -258,6 +268,21 @@ export async function renderAsciiDocPreview(
   lastSource = source;
   lastHtml = html;
   return { html, elapsedMs: performance.now() - t0 };
+}
+
+/**
+ * Render one AsciiDoc source into a sanitized HTML fragment for EXPORT / print.
+ * Reuses the preview's Worker→in-page fallback and sanitize pipeline (no second
+ * converter), but always bypasses the preview's one-entry cache so a stale
+ * fragment can never land in the exported file. Local image inlining and
+ * application-link neutralization happen in the export layer after this returns.
+ */
+export async function renderAsciiDocForExport(
+  source: string,
+  options: { forceInPage?: boolean } = {},
+): Promise<string> {
+  const result = await renderAsciiDocPreview(source, { skipCache: true, ...options });
+  return result.html;
 }
 
 /** True once a pooled Worker lane for AsciiDoc conversion has been spawned.
