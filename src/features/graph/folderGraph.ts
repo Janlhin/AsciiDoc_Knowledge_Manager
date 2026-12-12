@@ -386,7 +386,9 @@ export function selectVisible(
   }
 
   // Nearest visible ancestor roll-up for every folder (visible folders map to
-  // themselves; the pseudo bucket maps to itself when active).
+  // themselves; the pseudo bucket maps to itself when active). If the walk
+  // exhausts the guard or lands on another hidden ancestor, fall back to the
+  // root so an edge never stays pinned to an invisible endpoint.
   const rollup = new Map<string, string>();
   for (const id of graph.folders.keys()) {
     if (visibleFolders.has(id)) {
@@ -399,7 +401,7 @@ export function selectVisible(
       cur = graph.folders.get(cur)?.parent ?? null;
       guard += 1;
     }
-    rollup.set(id, cur ?? ROOT_FOLDER_ID);
+    rollup.set(id, cur !== null && visibleFolders.has(cur) ? cur : ROOT_FOLDER_ID);
   }
 
   return { visibleFolders, visibleDocs, rollup };

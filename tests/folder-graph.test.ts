@@ -293,3 +293,23 @@ describe("R1 fixes: pseudo bucket, roll-up, path attribution", () => {
     expect(graph.links[0].count).toBe(3);
   });
 });
+
+describe("R2 fixes: roll-up fallback", () => {
+  it("m-3: a roll-up endpoint never stays on an invisible folder (guard-exhausted chain falls back to root)", () => {
+    // 66 nested folders: the 64-step guard runs out before reaching the visible
+    // top-level ancestor, so the old code could pin a hidden endpoint.
+    const depth = 66;
+    const segs = Array.from({ length: depth }, (_, i) => `l${String(i + 1).padStart(2, "0")}`);
+    const notes = [note(`${segs.join("/")}/n.adoc`)];
+    const graph = buildFolderGraph(notes, []);
+    const vis = selectVisible(graph, { collapsed: new Set(), depthCap: 1 });
+    for (const [folderId, rolled] of vis.rollup) {
+      expect(vis.visibleFolders.has(rolled) || rolled === ROOT_FOLDER_ID).toBe(true);
+      // a hidden folder's roll-up must not point back at itself
+      if (!vis.visibleFolders.has(folderId)) expect(rolled).not.toBe(folderId);
+    }
+    // leaf's walk exhausts the guard on a hidden ancestor, so it falls back to root
+    const leafFolder = segs.join("/");
+    expect(vis.rollup.get(leafFolder)).toBe(ROOT_FOLDER_ID);
+  });
+});
