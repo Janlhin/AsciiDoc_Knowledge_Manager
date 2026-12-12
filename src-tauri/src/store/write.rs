@@ -165,6 +165,16 @@ mod tests {
     }
 
     #[test]
+    fn write_new_leaves_only_the_destination() {
+        // On non-Windows the create-only publish is a hard link; the staging
+        // name must not survive next to the published file.
+        let s = Scratch::new("create-clean");
+        write_new(&s.path("note.md"), b"body").unwrap();
+        assert_eq!(fs::read(s.path("note.md")).unwrap(), b"body");
+        assert_eq!(fs::read_dir(&s.0).unwrap().count(), 1, "a temp file leaked");
+    }
+
+    #[test]
     fn write_atomic_keeps_the_destination_when_the_write_fails() {
         let s = Scratch::new("atomic-fail");
         // A directory at the destination cannot be replaced by a file, so the
