@@ -292,6 +292,20 @@ function pickNode(s: GraphState, gx: number, gy: number): SimNode | null {
   return null;
 }
 
+/**
+ * Topmost +/− badge under the graph point. The badge sits half outside its
+ * folder's circle, so it needs its own pass — relying on `pickNode` would make
+ * the outer half dead space (or let a neighbour steal the press).
+ */
+function pickToggle(s: GraphState, gx: number, gy: number): SimNode | null {
+  for (let i = s.nodes.length - 1; i >= 0; i--) {
+    const n = s.nodes[i];
+    if (n.nodeKind !== "folder") continue;
+    if (hitToggle(n, gx, gy, s.transform.k, s.prefs.display.nodeSize)) return n;
+  }
+  return null;
+}
+
 /** Top-`cap` nodes by degree, stable tie-break by id; `mustKeep` is always retained. */
 function sampleByDegree(nodes: GraphNode[], cap: number, mustKeep: string | null): GraphNode[] {
   const sorted = [...nodes].sort(
@@ -456,7 +470,13 @@ export function GraphView() {
       // same-folder reference folded onto one folder node → a small loop beside it
       if (link.linkKind === "internal") {
         const r = folderRadius(a, disp.nodeSize);
-        ctx.strokeStyle = lit ? p.accent : style.tone === "broken" ? p.broken : p.textMuted;
+        ctx.strokeStyle = lit
+          ? p.accent
+          : style.tone === "broken"
+            ? p.broken
+            : style.tone === "unresolved"
+              ? p.unresolved
+              : p.textMuted;
         ctx.globalAlpha = lit ? 0.8 : 0.35;
         ctx.lineWidth = (0.9 * (1 + Math.min(2, Math.log10(count + 1)))) / t.k;
         ctx.setLineDash(
@@ -799,6 +819,25 @@ export function GraphView() {
     [requestDraw],
   );
 
+  /** Drop any running fold transition and the sim it was going to resume.
+   *  Every rebuild owns the layout, so a stale tween (or its deferred startSim
+   *  closure, which holds the previous node/link arrays) must never outlive it —
+   *  otherwise switching modes mid-transition would hand the view a frozen sim. */
+  const cancelTween = useCallback(() => {
+    const s = stateRef.current;
+    if (s.tween) {
+      cancelAnimationFrame(s.tween.raf);
+      // land half-slid nodes on their target: the next layout starts continuous
+      for (const m of s.tween.entering) {
+        m.node.x = m.toX;
+        m.node.y = m.toY;
+      }
+      s.tween = null;
+    }
+    pendingSimRef.current = null;
+    pendingTweenRef.current = null;
+  }, []);
+
   /* ---------- fit to view ---------- */
 
   const fitToView = useCallback(() => {
@@ -894,6 +933,10 @@ export function GraphView() {
 
   const rebuild = useCallback(() => {
     const s = stateRef.current;
+    // A pending toggle belongs to the rebuild that triggered it; any transition
+    // still running (mode switch, filter change, rapid double toggle) is stale.
+    const pend = pendingTweenRef.current;
+    cancelTween();
     // R84 (㊵): client-side filters (orphans / existing-files-only) applied to the
     // full graph BEFORE local-BFS + degree sampling, so both see the filtered set.
     const raw = app.metadata.getGraph();
@@ -1078,8 +1121,6 @@ export function GraphView() {
       for (const n of nodes) n.degree = folderDeg.get(n.id) ?? 0;
 
       // ---- expand / collapse: 240 ms node swap around the toggled folder ----
-      const pend = pendingTweenRef.current;
-      pendingTweenRef.current = null;
       const aliveIds = new Set(nodes.map((n) => n.id));
       let tween: TweenState | null = null;
       const hub = pend ? folderNode.get(pend.folderKey) ?? null : null;
@@ -1113,10 +1154,6 @@ export function GraphView() {
         if (entering.length > 0 || leaving.length > 0) {
           tween = { raf: 0, start: 0, entering, leaving };
         }
-      }
-      if (s.tween) {
-        cancelAnimationFrame(s.tween.raf);
-        s.tween = null;
       }
 
       s.sim?.stop();
@@ -1325,6 +1362,7 @@ export function GraphView() {
     requestDraw,
     fitToView,
     startTween,
+    cancelTween,
     prefs.mode,
     prefs.depth,
     prefs.outgoing,
@@ -1589,22 +1627,24 @@ export function GraphView() {
       const [sx, sy] = localPoint(e);
       const [gx, gy] = toGraph(s.transform, sx, sy);
       const node = pickNode(s, gx, gy);
+      const badge = pickToggle(s, gx, gy);
       try {
         canvas.setPointerCapture(e.pointerId);
       } catch {
         /* pointer already gone */
       }
+      if (badge) {
+        // +/− badge: independent hit area — no node pin / reheat
+        s.drag = { kind: "collapse", node: badge, moved: false, startX: e.clientX, startY: e.clientY };
+        canvas.style.cursor = "grabbing";
+        return;
+      }
       if (node) {
-        if (hitToggle(node, gx, gy, s.transform.k, s.prefs.display.nodeSize)) {
-          // +/− badge: independent hit area — no node pin / reheat
-          s.drag = { kind: "collapse", node, moved: false, startX: e.clientX, startY: e.clientY };
-        } else {
-          // pin while dragging + reheat
-          node.fx = node.x;
-          node.fy = node.y;
-          s.drag = { kind: "node", node, moved: false, startX: e.clientX, startY: e.clientY };
-          s.sim?.alphaTarget(0.3).restart();
-        }
+        // pin while dragging + reheat (never reheat the frozen sim of a tween)
+        node.fx = node.x;
+        node.fy = node.y;
+        s.drag = { kind: "node", node, moved: false, startX: e.clientX, startY: e.clientY };
+        if (!s.tween) s.sim?.alphaTarget(0.3).restart();
         canvas.style.cursor = "grabbing";
       } else {
         s.drag = {
@@ -1645,10 +1685,10 @@ export function GraphView() {
         requestDraw();
         return;
       }
-      // hover
+      // hover (a badge outside the circle still reads as its folder)
       const [sx, sy] = localPoint(e);
       const [gx, gy] = toGraph(s.transform, sx, sy);
-      const node = pickNode(s, gx, gy);
+      const node = pickNode(s, gx, gy) ?? pickToggle(s, gx, gy);
       canvas.style.cursor = node ? "pointer" : "grab";
       if (node !== s.hovered) {
         s.hovered = node;
@@ -1668,7 +1708,14 @@ export function GraphView() {
       canvas.style.cursor = "grab";
       if (!d) return;
       if (d.kind === "collapse") {
-        if (!d.moved && d.node.folderId) toggleFolder(d.node.folderId);
+        // release must still be on the badge: dragging off a toggle cancels it
+        if (!d.moved && d.node.folderId) {
+          const [sx, sy] = localPoint(e);
+          const [gx, gy] = toGraph(s.transform, sx, sy);
+          if (hitToggle(d.node, gx, gy, s.transform.k, s.prefs.display.nodeSize)) {
+            toggleFolder(d.node.folderId);
+          }
+        }
       } else if (d.kind === "node") {
         s.sim?.alphaTarget(0);
         d.node.fx = null;
