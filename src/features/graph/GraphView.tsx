@@ -41,15 +41,17 @@ import {
 import { createNewNote } from "@core/newNote";
 import {
   buildFolderGraph,
+  buildRepresentativeEdges,
   selectVisible,
-  splitVisibleLinks,
   PSEUDO_FOLDER_ID,
   ROOT_FOLDER_ID,
   edgeStyleForStatus,
+  type FolderDoc,
+  type FolderEndpoint,
   type FolderGraph,
   type FolderStatus,
   type FolderVisibility,
-  type FolderDoc,
+  type RepresentativeEdge,
 } from "./folderGraph";
 import "./graph.scss";
 
@@ -66,7 +68,7 @@ function applyForces(sim: Simulation<SimNode, SimLink>, f: GraphForces): void {
 /* ---------------- types & helpers ---------------- */
 
 interface SimNode extends SimulationNodeDatum, GraphNode {
-  /** Folder-mode node role: folder container vs child doc. Undefined on aux/global nodes. */
+  /** Folder-mode node role: folder node vs child doc. Undefined on aux/global nodes. */
   nodeKind?: "folder" | "doc";
   /** Folder-mode: owning folder key (folder node itself, or doc's parent folder). */
   folderId?: string;
@@ -74,20 +76,41 @@ interface SimNode extends SimulationNodeDatum, GraphNode {
   docCount?: number;
   /** Folder-mode: immediate child folder count. */
   childCount?: number;
-  /** Folder-mode: this folder is collapsed in the LOD pass. */
-  collapsed?: boolean;
+  /** Folder-mode: this folder is unfolded (its docs / child folders are nodes). */
+  expanded?: boolean;
   /** Folder-mode: unattributable-target pseudo bucket (not openable, no docs). */
   pseudo?: boolean;
 }
+
 interface SimLink extends SimulationLinkDatum<SimNode> {
   /** T-070 (D-19 B): edge to a missing / unresolved target. Only this member rides along. */
   kind?: "broken";
-  /** Folder-mode: aggregated folder bridge, same-folder internal, or doc-level detail edge. */
-  linkKind?: "folder" | "internal" | "doc";
+  /**
+   * Folder-mode edge role: folder↔folder aggregate, doc↔doc detail,
+   * doc↔folder target-folded aggregate, same-folder loop, or a layout-only
+   * membership edge (hub → child) that is never stroked.
+   */
+  linkKind?: "folder" | "doc" | "doc-folder" | "internal" | "member";
   /** Folder-mode: three-state verdict carried by the aggregated edge. */
   status?: FolderStatus;
   /** Folder-mode: references folded into this aggregated edge. */
   count?: number;
+}
+
+/** One node sliding in (expand) or out (collapse) during a 240 ms LOD transition. */
+interface TweenEntry {
+  node: SimNode;
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+}
+
+interface TweenState {
+  raf: number;
+  start: number;
+  entering: TweenEntry[];
+  leaving: TweenEntry[];
 }
 
 interface Transform {
@@ -149,8 +172,10 @@ interface GraphState {
   visibility: FolderVisibility | null;
   /** Folder-mode: folder the user single-clicked to locate (accent ring). */
   selectedFolder: SimNode | null;
-  /** Folder-mode: collapsed folder keys. */
-  collapsed: Set<string>;
+  /** Folder-mode: folders the user unfolded (root is always unfolded). */
+  expanded: Set<string>;
+  /** Folder-mode: running expand/collapse position transition (null when idle). */
+  tween: TweenState | null;
   /** Folder-mode: pre-sampling node total + whether the render budget capped it. */
   totalNodes: number;
   capped: boolean;
@@ -176,27 +201,33 @@ function nodeRadius(n: SimNode, scale = 1): number {
   return (Math.min(14, 4 + Math.sqrt(n.degree) * 2)) * scale;
 }
 
-/** Folder-mode container node: collision / bbox radius (bigger than a doc node). */
+/** Expand/collapse position transition, ms. */
+const TWEEN_MS = 240;
+
+/** Folder-mode node: an ordinary graph circle sized by its member count. */
 function folderRadius(n: SimNode, scale = 1): number {
-  return 26 * scale;
+  if (n.pseudo) return 10 * scale;
+  const members = (n.docCount ?? 0) + (n.childCount ?? 0);
+  return Math.min(22, 8 + 2.2 * Math.sqrt(members)) * scale;
 }
 
-/** Folder-mode container box dimensions (css px, before zoom division). */
-function folderBox(n: SimNode, scale = 1): { w: number; h: number } {
-  const h = 26 * scale;
-  const w = Math.max(64, (n.label.length * 7 + 32) * scale);
-  return { w, h };
+/** Graph-space centre + screen-constant radius of a folder's expand/collapse badge. */
+function toggleBadge(n: SimNode, scale: number, k: number): { x: number; y: number; r: number } {
+  const off = folderRadius(n, scale) * 0.72;
+  return { x: (n.x ?? 0) + off, y: (n.y ?? 0) - off, r: 6 / k };
 }
 
-/** Hit test for a folder's collapse chevron — its own area, kept separate from
- *  the box body so click / double-click never fight the collapse toggle. The
- *  box width uses the same display node-size scale as the draw pass. */
-function hitChevron(n: SimNode, gx: number, gy: number, k: number, nodeSize: number): boolean {
-  if (n.folderId === ROOT_FOLDER_ID) return false; // synthetic root has no toggle
-  const { w } = folderBox(n, nodeSize);
-  const triX = (n.x ?? 0) - w / 2 + 11 / k;
-  const triY = n.y ?? 0;
-  return Math.abs(gx - triX) <= 6 / k && Math.abs(gy - triY) <= 6 / k;
+/** The pseudo bucket and the synthetic root carry no expand/collapse control. */
+function hasToggle(n: SimNode): boolean {
+  return n.nodeKind === "folder" && !n.pseudo && !!n.folderId;
+}
+
+/** Hit test for the +/− badge — its own area, so click / double-click never
+ *  fight the expand toggle. Radius is screen-constant, like the drawn badge. */
+function hitToggle(n: SimNode, gx: number, gy: number, k: number, nodeSize: number): boolean {
+  if (!hasToggle(n)) return false;
+  const b = toggleBadge(n, nodeSize, k);
+  return Math.hypot(gx - b.x, gy - b.y) <= b.r + 3 / k;
 }
 
 /** R276: stable 32-bit hash for deterministic initial node placement. */
@@ -247,9 +278,10 @@ function pickNode(s: GraphState, gx: number, gy: number): SimNode | null {
     const x = n.x ?? 0;
     const y = n.y ?? 0;
     if (n.nodeKind === "folder") {
-      const { w, h } = folderBox(n, s.prefs.display.nodeSize);
-      const pad = 3 / s.transform.k;
-      if (Math.abs(gx - x) <= w / 2 + pad && Math.abs(gy - y) <= h / 2 + pad) return n;
+      const r = folderRadius(n, s.prefs.display.nodeSize) + 3 / s.transform.k;
+      const dx = x - gx;
+      const dy = y - gy;
+      if (dx * dx + dy * dy <= r * r) return n;
       continue;
     }
     const r = nodeRadius(n, s.prefs.display.nodeSize) + 3 / s.transform.k;
@@ -320,6 +352,10 @@ export function GraphView() {
   /** anchor used by the previous LOCAL rebuild (null while in global mode) */
   const lastAnchorRef = useRef<string | null>(null);
   const rafRef = useRef(0);
+  /** folder-mode: the toggle that triggered the next rebuild (drives the tween) */
+  const pendingTweenRef = useRef<{ folderKey: string } | null>(null);
+  /** folder-mode: simulation starter deferred until the position tween finishes */
+  const pendingSimRef = useRef<(() => void) | null>(null);
 
   // anchor only matters (and only triggers rebuilds) in local mode
   const anchor = prefs.mode === "local" ? lastActiveFile : null;
@@ -349,7 +385,8 @@ export function GraphView() {
     folderGraph: null,
     visibility: null,
     selectedFolder: null,
-    collapsed: new Set<string>(),
+    expanded: new Set<string>(),
+    tween: null,
     totalNodes: 0,
     capped: false,
     width: 0,
@@ -408,65 +445,50 @@ export function GraphView() {
       // endpoints out is rare and clipped for a frame at most)
       if (!inView(ax, ay) && !inView(bx, by)) continue;
 
-      // ---- folder-mode aggregated edges ----
-      if (link.linkKind === "folder" || link.linkKind === "internal") {
-        const status = link.status ?? "resolved";
-        const count = link.count ?? 1;
-        const lit = hovered !== null && (a.id === hovered.id || b.id === hovered.id);
-        if (link.linkKind === "internal") {
-          // same-folder reference: thin dotted self-loop beside the container
-          const { w } = folderBox(a, disp.nodeSize);
-          ctx.strokeStyle = p.textMuted;
-          ctx.globalAlpha = lit ? 0.7 : 0.35;
-          ctx.lineWidth = 0.8 / t.k;
-          ctx.setLineDash([2 / t.k, 3 / t.k]);
-          ctx.beginPath();
-          ctx.arc(ax - w / 2 - 7 / t.k, ay, 8 / t.k, -Math.PI / 2, Math.PI / 2);
-          ctx.stroke();
-          ctx.setLineDash([]);
-          continue;
-        }
-        const width = (disp.linkThickness * (1 + Math.min(2, Math.log10(count + 1)))) / t.k;
-        const bridgeStyle = edgeStyleForStatus(status);
-        ctx.strokeStyle =
-          lit ? p.accent
-            : bridgeStyle.tone === "broken" ? p.broken
-            : bridgeStyle.tone === "unresolved" ? p.unresolved
-            : p.borderStrong;
-        ctx.globalAlpha = lit ? 0.85 : 0.75;
-        ctx.lineWidth = width;
+      // layout-only membership edge (folder hub → child): never stroked
+      if (link.linkKind === "member") continue;
+
+      const lit = hovered !== null && (a.id === hovered.id || b.id === hovered.id);
+      const status = link.status ?? "resolved";
+      const style = edgeStyleForStatus(status);
+      const count = link.count ?? 1;
+
+      // same-folder reference folded onto one folder node → a small loop beside it
+      if (link.linkKind === "internal") {
+        const r = folderRadius(a, disp.nodeSize);
+        ctx.strokeStyle = lit ? p.accent : style.tone === "broken" ? p.broken : p.textMuted;
+        ctx.globalAlpha = lit ? 0.8 : 0.35;
+        ctx.lineWidth = (0.9 * (1 + Math.min(2, Math.log10(count + 1)))) / t.k;
         ctx.setLineDash(
-          bridgeStyle.dash === "dashed" ? [5 / t.k, 4 / t.k]
-            : bridgeStyle.dash === "dotted" ? [2 / t.k, 4 / t.k]
-            : [],
+          style.dash === "dashed" ? [4 / t.k, 4 / t.k] : style.dash === "dotted" ? [2 / t.k, 3 / t.k] : [],
         );
         ctx.beginPath();
-        ctx.moveTo(ax, ay);
-        ctx.lineTo(bx, by);
+        ctx.arc(ax, ay - r, r * 0.55, Math.PI * 0.15, Math.PI * 1.85);
         ctx.stroke();
         ctx.setLineDash([]);
         continue;
       }
 
-      const lit = hovered !== null && (a.id === hovered.id || b.id === hovered.id);
-      const status = link.status ?? "resolved";
-      const docStyle = edgeStyleForStatus(status);
-      const unresolved = docStyle.tone === "unresolved";
+      // aggregated edges (folder↔folder and doc↔folder) scale width with count
+      const aggregated = link.linkKind === "folder" || link.linkKind === "doc-folder";
+      const width = aggregated
+        ? (disp.linkThickness * (1 + Math.min(2, Math.log10(count + 1)))) / t.k
+        : (lit ? disp.linkThickness * 1.6 : disp.linkThickness) / t.k;
       ctx.strokeStyle = lit
         ? p.accent
-        : docStyle.tone === "broken"
+        : style.tone === "broken"
           ? p.broken
-          : unresolved
+          : style.tone === "unresolved"
             ? p.unresolved
             : p.borderStrong;
-      ctx.globalAlpha = lit ? 0.8 : dimAlpha;
-      ctx.lineWidth = (lit ? disp.linkThickness * 1.6 : disp.linkThickness) / t.k;
+      ctx.globalAlpha = lit ? 0.85 : aggregated ? 0.7 : dimAlpha;
+      ctx.lineWidth = width;
       // Broken edges render dashed in the broken palette colour; unresolved edges
       // render dotted in the unresolved colour; resolved / anchor-missing edges keep
       // the prior solid border-strong look.
       ctx.setLineDash(
-        docStyle.dash === "dashed" ? [4 / t.k, 4 / t.k]
-          : docStyle.dash === "dotted" ? [2 / t.k, 4 / t.k]
+        style.dash === "dashed" ? [5 / t.k, 4 / t.k]
+          : style.dash === "dotted" ? [2 / t.k, 4 / t.k]
           : [],
       );
       ctx.beginPath();
@@ -475,7 +497,7 @@ export function GraphView() {
       ctx.stroke();
       ctx.setLineDash([]);
       // R78: optional directional arrowhead, placed just outside the target node
-      if (disp.arrows) {
+      if (disp.arrows && link.linkKind === "doc") {
         const dx = bx - ax;
         const dy = by - ay;
         const len = Math.hypot(dx, dy);
@@ -507,7 +529,7 @@ export function GraphView() {
       const x = n.x ?? 0;
       const y = n.y ?? 0;
       if (!inView(x, y)) continue;
-      if (n.nodeKind === "folder") continue; // containers drawn as boxes below
+      if (n.nodeKind === "folder") continue; // folder nodes drawn as circles below
       if (hovered !== null && n.id === hovered.id) continue; // drawn individually below
       const r = nodeRadius(n, disp.nodeSize);
       const dim = isDim(n.id);
@@ -553,8 +575,8 @@ export function GraphView() {
     ctx.fill(hollowDim);
     ctx.stroke(hollowDim);
 
-    // hovered node on top
-    if (hovered) {
+    // hovered node on top (folder nodes get their accent ring in the loop below)
+    if (hovered && hovered.nodeKind !== "folder") {
       const r = nodeRadius(hovered, disp.nodeSize);
       ctx.globalAlpha = 1;
       ctx.beginPath();
@@ -581,56 +603,96 @@ export function GraphView() {
       ctx.stroke();
     }
 
-    // folder-mode container boxes: label + doc-count badge + collapse toggle
+    // folder-mode folder nodes: an ordinary circle + doc-count + expand badge.
+    // No container box: folders are graph nodes and their children are siblings
+    // in the same force layout.
     for (const n of s.nodes) {
-      if (n.nodeKind !== "folder") continue;
       const x = n.x ?? 0;
       const y = n.y ?? 0;
+      if (n.nodeKind !== "folder") continue;
       if (!inView(x, y)) continue;
-      const { w, h } = folderBox(n, disp.nodeSize);
+      const r = folderRadius(n, disp.nodeSize);
       const hover = hovered?.id === n.id;
       const selected = s.selectedFolder?.id === n.id;
-      const halfW = w / 2;
-      const halfH = h / 2;
       ctx.globalAlpha = 1;
-      ctx.fillStyle = p.bgPanel;
-      ctx.strokeStyle = hover || selected ? p.accent : p.borderStrong;
-      ctx.lineWidth = (hover || selected ? 1.8 : 1.2) / t.k;
       ctx.beginPath();
-      ctx.roundRect(x - halfW, y - halfH, w, h, 6 / t.k);
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fillStyle = p.bgPanel;
       ctx.fill();
-      ctx.stroke();
-      // collapse chevron — its own hit area, separate from the node click/dblclick.
-      // The pseudo bucket and the synthetic root have no expand/collapse control.
-      const triX = x - halfW + 11 / t.k;
-      const hasToggle = !n.pseudo && n.folderId !== ROOT_FOLDER_ID;
-      if (hasToggle) {
-        ctx.fillStyle = p.textMuted;
-        ctx.beginPath();
-        if (n.collapsed) {
-          ctx.moveTo(triX - 2 / t.k, y - 4 / t.k);
-          ctx.lineTo(triX + 3 / t.k, y);
-          ctx.lineTo(triX - 2 / t.k, y + 4 / t.k);
-        } else {
-          ctx.moveTo(triX - 3 / t.k, y - 2 / t.k);
-          ctx.lineTo(triX + 3 / t.k, y - 2 / t.k);
-          ctx.lineTo(triX, y + 3 / t.k);
-        }
-        ctx.closePath();
-        ctx.fill();
-      }
-      ctx.font = `${11 / t.k}px "Segoe UI", system-ui, sans-serif`;
-      ctx.textAlign = "left";
-      ctx.textBaseline = "middle";
-      ctx.fillStyle = p.text;
-      const labelX = n.pseudo || !hasToggle ? x - halfW + 10 / t.k : triX + 8 / t.k;
-      ctx.fillText(n.label, labelX, y);
-      if (!n.pseudo) {
+      if (n.pseudo) {
+        // unattributable bucket: dashed ring, not a box, not openable
+        ctx.setLineDash([3 / t.k, 3 / t.k]);
+        ctx.strokeStyle = p.textMuted;
+        ctx.lineWidth = 1.2 / t.k;
+        ctx.stroke();
+        ctx.setLineDash([]);
+      } else {
+        ctx.strokeStyle = hover || selected ? p.accent : p.borderStrong;
+        ctx.lineWidth = (hover || selected ? 2 : 1.4) / t.k;
+        ctx.stroke();
+        // doc count inside the node (folders that hold notes only)
         const count = n.docCount ?? 0;
-        ctx.textAlign = "right";
-        ctx.fillStyle = p.textMuted;
-        ctx.fillText(String(count), x + halfW - 8 / t.k, y);
+        if (count > 0 && r >= 9 * disp.nodeSize) {
+          ctx.font = `${Math.max(8, Math.min(11, r * 0.6)) / t.k}px "Segoe UI", system-ui, sans-serif`;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = hover || selected ? p.text : p.textMuted;
+          ctx.fillText(String(count), x, y);
+        }
       }
+      // expand / collapse badge: + when folded, − when unfolded (own hit area)
+      if (hasToggle(n)) {
+        const b = toggleBadge(n, disp.nodeSize, t.k);
+        ctx.globalAlpha = 1;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+        ctx.fillStyle = p.bgPanel;
+        ctx.fill();
+        ctx.strokeStyle = hover || selected ? p.accent : p.borderStrong;
+        ctx.lineWidth = 1 / t.k;
+        ctx.stroke();
+        ctx.strokeStyle = p.textMuted;
+        ctx.lineWidth = 1.2 / t.k;
+        ctx.beginPath();
+        ctx.moveTo(b.x - b.r * 0.55, b.y);
+        ctx.lineTo(b.x + b.r * 0.55, b.y);
+        if (!n.expanded) {
+          ctx.moveTo(b.x, b.y - b.r * 0.55);
+          ctx.lineTo(b.x, b.y + b.r * 0.55);
+        }
+        ctx.stroke();
+      }
+      // folder label rides under the node, like every other graph node
+      ctx.font = `${10 / t.k}px "Segoe UI", system-ui, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      ctx.fillStyle = hover || selected ? p.text : p.textMuted;
+      ctx.fillText(n.label, x, y + r + 3 / t.k);
+    }
+
+    // transition ghosts: nodes sliding back into their parent folder on collapse
+    if (s.tween) {
+      for (const g of s.tween.leaving) {
+        const n = g.node;
+        const x = n.x ?? 0;
+        const y = n.y ?? 0;
+        if (!inView(x, y)) continue;
+        ctx.globalAlpha = 0.35;
+        ctx.beginPath();
+        if (n.nodeKind === "folder") {
+          ctx.arc(x, y, folderRadius(n, disp.nodeSize), 0, Math.PI * 2);
+          ctx.fillStyle = p.bgPanel;
+          ctx.fill();
+          ctx.strokeStyle = p.borderStrong;
+        } else {
+          ctx.arc(x, y, nodeRadius(n, disp.nodeSize), 0, Math.PI * 2);
+          ctx.fillStyle = p.accent;
+          ctx.fill();
+        }
+        ctx.lineWidth = 1 / t.k;
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
     }
 
     // labels (constant on-screen size); anchor label is always visible.
@@ -648,7 +710,7 @@ export function GraphView() {
       for (const n of s.nodes) {
         const x = n.x ?? 0;
         const y = n.y ?? 0;
-        if (n.nodeKind === "folder") continue; // folder label rides on its box
+        if (n.nodeKind === "folder") continue; // folder label rides under its node
         const isAnchor = anchorNode !== null && n.id === anchorNode.id;
         const hl =
           hovered !== null && (n.id === hovered.id || (neighbors?.has(n.id) ?? false));
@@ -682,8 +744,59 @@ export function GraphView() {
         cancelAnimationFrame(rafRef.current);
         rafRef.current = 0;
       }
+      const s = stateRef.current;
+      if (s.tween) {
+        cancelAnimationFrame(s.tween.raf);
+        s.tween = null;
+      }
+      pendingSimRef.current = null;
     },
     [],
+  );
+
+  /** Slide entering nodes out of (and leaving nodes back into) the toggled folder.
+   *  The layout is held still for TWEEN_MS so the rest of the graph does not
+   *  re-shuffle; the force simulation resumes from the settled positions. */
+  const startTween = useCallback(
+    (tween: TweenState) => {
+      const s = stateRef.current;
+      const started = performance.now();
+      tween.start = started;
+      s.tween = tween;
+      const step = () => {
+        const cur = stateRef.current.tween;
+        if (cur !== tween) return; // superseded by another rebuild
+        const t = Math.min(1, (performance.now() - started) / TWEEN_MS);
+        const e = 1 - Math.pow(1 - t, 3); // ease-out
+        for (const m of tween.entering) {
+          m.node.x = m.fromX + (m.toX - m.fromX) * e;
+          m.node.y = m.fromY + (m.toY - m.fromY) * e;
+        }
+        for (const g of tween.leaving) {
+          g.node.x = g.fromX + (g.toX - g.fromX) * e;
+          g.node.y = g.fromY + (g.toY - g.fromY) * e;
+        }
+        requestDraw();
+        if (t < 1) {
+          tween.raf = requestAnimationFrame(step);
+          return;
+        }
+        stateRef.current.tween = null;
+        for (const m of tween.entering) {
+          m.node.x = m.toX;
+          m.node.y = m.toY;
+          m.node.vx = 0;
+          m.node.vy = 0;
+        }
+        const resume = pendingSimRef.current;
+        pendingSimRef.current = null;
+        resume?.();
+        perfMark("graphTweenMs", performance.now() - started);
+        requestDraw();
+      };
+      tween.raf = requestAnimationFrame(step);
+    },
+    [requestDraw],
   );
 
   /* ---------- fit to view ---------- */
@@ -808,7 +921,7 @@ export function GraphView() {
     const data = applyGraphFilters(exNodes, exEdges, prefs.filters);
     const buildStart = performance.now();
 
-    // ---- folder mode: aggregated folder containers + three-state bridge edges ----
+    // ---- folder mode: folders are graph nodes; folding swaps nodes in place ----
     if (prefs.mode === "folder") {
       const notesOnly = data.nodes.filter(
         (n) => n.resolved && !n.id.startsWith(TAG_PREFIX) && !n.id.startsWith(ATTACHMENT_PREFIX),
@@ -831,10 +944,15 @@ export function GraphView() {
           return app.metadata.resolveByKind({ target, kind, from: 0, to: 0 }, sourcePath);
         },
       });
-      const visibility = selectVisible(folderGraph, {
-        collapsed: s.collapsed,
-        depthCap: prefs.folderDepth,
-      });
+
+      // Fold model: a folder shows its children only once the user unfolds it;
+      // the synthetic root always shows its children (notes at the vault root).
+      const collapsed = new Set<string>();
+      for (const key of folderGraph.folders.keys()) {
+        if (key === ROOT_FOLDER_ID) continue;
+        if (!s.expanded.has(key)) collapsed.add(key);
+      }
+      const visibility = selectVisible(folderGraph, { collapsed, depthCap: prefs.folderDepth });
 
       const prev = new Map(s.nodes.map((n) => [n.id, n]));
       const nodes: SimNode[] = [];
@@ -852,13 +970,10 @@ export function GraphView() {
           nodeKind: "folder",
           folderId: f.id,
           pseudo: f.pseudo,
-          docCount: f.pseudo ? 0 : f.docCount,
-          childCount: f.pseudo ? 0 : f.childFolders.length,
-          collapsed: f.pseudo ? false : s.collapsed.has(f.id),
         };
         node.docCount = f.pseudo ? 0 : f.docCount;
         node.childCount = f.pseudo ? 0 : f.childFolders.length;
-        node.collapsed = f.pseudo ? false : s.collapsed.has(f.id);
+        node.expanded = f.pseudo ? false : f.id === ROOT_FOLDER_ID || s.expanded.has(f.id);
         node.pseudo = f.pseudo;
         nodes.push(node);
         folderNode.set(f.id, node);
@@ -902,73 +1017,151 @@ export function GraphView() {
         node.folderId = d.folder;
         nodes.push(node);
       }
-      const keptDocIds = new Set(keptDocEntries.map((d) => d.id));
+      const nodeById = new Map(nodes.map((n) => [n.id, n]));
 
-      const { bridge, internal, doc: docEdges } = splitVisibleLinks(
-        folderGraph,
-        visibility,
-        prefs.folderInternal,
-      );
-      const docNode = new Map(nodes.filter((n) => n.nodeKind === "doc").map((n) => [n.id, n]));
+      // One reference → exactly one edge between the nodes the user can see.
+      // Sampled-out docs fall back to their folder hub so no reference vanishes.
+      const repEdges = buildRepresentativeEdges(folderGraph, visibility, {
+        showInternal: prefs.folderInternal,
+      });
+      const resolveEndpoint = (ep: FolderEndpoint): SimNode | null => {
+        if (ep.kind === "folder") return folderNode.get(ep.key) ?? null;
+        const hit = nodeById.get(ep.id);
+        if (hit) return hit;
+        const doc = folderGraph.docs.get(ep.id);
+        return doc ? folderNode.get(doc.folder) ?? null : null;
+      };
       const links: SimLink[] = [];
-      for (const l of bridge) {
-        const a = folderNode.get(l.source);
-        const b = folderNode.get(l.target);
+      const edgeBudget = Math.min(RENDER_CAP, repEdges.length);
+      const sortedEdges = [...repEdges].sort((a, b) => b.count - a.count);
+      for (const e of sortedEdges.slice(0, edgeBudget)) {
+        const a = resolveEndpoint(e.source);
+        const b = resolveEndpoint(e.target);
         if (!a || !b) continue;
+        const edgeKind: NonNullable<SimLink["linkKind"]> = e.internal
+          ? "internal"
+          : a.nodeKind === "folder" && b.nodeKind === "folder"
+            ? "folder"
+            : a.nodeKind === "doc" && b.nodeKind === "doc"
+              ? "doc"
+              : "doc-folder";
         links.push({
           source: a.id,
           target: b.id,
-          linkKind: "folder",
-          status: l.status,
-          count: l.count,
-          kind: l.status === "broken" ? "broken" : undefined,
+          linkKind: edgeKind,
+          status: e.status,
+          count: e.count,
+          kind: e.status === "broken" ? "broken" : undefined,
         });
       }
-      for (const l of internal) {
-        const a = folderNode.get(l.source);
-        if (!a) continue;
-        links.push({ source: a.id, target: a.id, linkKind: "internal", status: l.status, count: l.count });
+      // layout-only membership: each rendered child keeps a spring to its hub
+      for (const d of keptDocEntries) {
+        const hub = folderNode.get(d.folder);
+        if (hub) links.push({ source: hub.id, target: d.id, linkKind: "member" });
       }
-      // Doc-level detail edges among kept notes; filtered to the rendered subset
-      // and capped to the render budget so a large vault cannot blow up the sim.
-      const detailEdges = docEdges
-        .filter((l) => keptDocIds.has(l.source) && keptDocIds.has(l.target))
-        .slice(0, RENDER_CAP);
-      for (const l of detailEdges) {
-        const a = docNode.get(l.source);
-        const b = docNode.get(l.target);
-        if (!a || !b) continue;
-        links.push({
-          source: a.id,
-          target: b.id,
-          linkKind: "doc",
-          status: l.status,
-          count: l.count,
-          kind: l.status === "broken" ? "broken" : undefined,
-        });
+      for (const [key, fn] of folderNode) {
+        if (key === ROOT_FOLDER_ID || key === PSEUDO_FOLDER_ID) continue;
+        const parent = folderGraph.folders.get(key)?.parent;
+        if (parent === null || parent === undefined) continue;
+        const ph = folderNode.get(parent);
+        if (ph) links.push({ source: ph.id, target: fn.id, linkKind: "member" });
       }
 
       const folderDeg = new Map<string, number>();
-      for (const l of [...bridge, ...internal]) {
-        folderDeg.set(l.source, (folderDeg.get(l.source) ?? 0) + l.count);
+      for (const l of links) {
+        if (l.linkKind === "member") continue;
+        const a = typeof l.source === "object" ? l.source.id : String(l.source);
+        const b = typeof l.target === "object" ? l.target.id : String(l.target);
+        folderDeg.set(a, (folderDeg.get(a) ?? 0) + (l.count ?? 1));
+        folderDeg.set(b, (folderDeg.get(b) ?? 0) + (l.count ?? 1));
       }
-      for (const n of nodes) {
-        if (n.nodeKind === "folder") n.degree = folderDeg.get(n.folderId ?? "") ?? 0;
+      for (const n of nodes) n.degree = folderDeg.get(n.id) ?? 0;
+
+      // ---- expand / collapse: 240 ms node swap around the toggled folder ----
+      const pend = pendingTweenRef.current;
+      pendingTweenRef.current = null;
+      const aliveIds = new Set(nodes.map((n) => n.id));
+      let tween: TweenState | null = null;
+      const hub = pend ? folderNode.get(pend.folderKey) ?? null : null;
+      if (hub) {
+        const hx = hub.x ?? 0;
+        const hy = hub.y ?? 0;
+        const enteringNodes = nodes.filter((n) => !prev.has(n.id));
+        const ringR = Math.max(70, Math.min(240, 26 * Math.sqrt(Math.max(1, enteringNodes.length))));
+        const entering: TweenEntry[] = enteringNodes.map((n, i) => {
+          const h = hashString(n.id);
+          const angle = (i * GOLDEN_ANGLE + ((h % 1000) / 1000) * Math.PI * 2) % (Math.PI * 2);
+          const dist = ringR * (0.7 + 0.3 * ((h % 100000) / 100000));
+          const toX = hx + Math.cos(angle) * dist;
+          const toY = hy + Math.sin(angle) * dist;
+          n.x = hx;
+          n.y = hy;
+          return { node: n, fromX: hx, fromY: hy, toX, toY };
+        });
+        const leaving: TweenEntry[] = [];
+        for (const oldNode of prev.values()) {
+          if (aliveIds.has(oldNode.id)) continue;
+          if (oldNode.nodeKind !== "doc" && oldNode.nodeKind !== "folder") continue;
+          leaving.push({
+            node: oldNode,
+            fromX: oldNode.x ?? hx,
+            fromY: oldNode.y ?? hy,
+            toX: hx,
+            toY: hy,
+          });
+        }
+        if (entering.length > 0 || leaving.length > 0) {
+          tween = { raf: 0, start: 0, entering, leaving };
+        }
+      }
+      if (s.tween) {
+        cancelAnimationFrame(s.tween.raf);
+        s.tween = null;
       }
 
       s.sim?.stop();
-      let sim: Simulation<SimNode, SimLink> | null = null;
-      if (nodes.length > 0) {
+      s.nodes = nodes;
+      s.links = links;
+      const folderAdjacency = new Map<string, Set<string>>();
+      for (const l of links) {
+        if (l.linkKind === "member") continue;
+        const a = typeof l.source === "object" ? l.source.id : String(l.source);
+        const b = typeof l.target === "object" ? l.target.id : String(l.target);
+        if (!folderAdjacency.has(a)) folderAdjacency.set(a, new Set());
+        if (!folderAdjacency.has(b)) folderAdjacency.set(b, new Set());
+        folderAdjacency.get(a)!.add(b);
+        folderAdjacency.get(b)!.add(a);
+      }
+      s.adjacency = folderAdjacency;
+      s.folderGraph = folderGraph;
+      s.visibility = visibility;
+      s.anchorNode = null;
+      if (s.hovered && !nodes.includes(s.hovered)) s.hovered = null;
+      if (s.selectedFolder && !nodes.includes(s.selectedFolder)) s.selectedFolder = null;
+
+      const startSim = (alpha: number) => {
+        s.sim?.stop();
+        if (nodes.length === 0) {
+          s.sim = null;
+          return;
+        }
         const f = s.prefs.forces;
-        sim = forceSimulation<SimNode>(nodes)
+        const sim = forceSimulation<SimNode>(nodes)
           .force(
             "link",
             forceLink<SimNode, SimLink>(links).id((d) => d.id).distance(f.linkDistance).strength(f.linkForce),
           )
           .force("charge", forceManyBody<SimNode>().strength(-f.repel).distanceMax(420))
           .force("center", forceCenter(0, 0).strength(f.center))
-          .force("collide", forceCollide<SimNode>((d) => folderRadius(d, s.prefs.display.nodeSize)))
-          .alpha(prev.size > 0 ? 0.45 : 1)
+          .force(
+            "collide",
+            forceCollide<SimNode>((d) =>
+              d.nodeKind === "folder"
+                ? folderRadius(d, s.prefs.display.nodeSize) + 4
+                : nodeRadius(d, s.prefs.display.nodeSize) + 5,
+            ),
+          )
+          .alpha(alpha)
           .alphaDecay(0.03);
         sim.on("tick", requestDraw);
         let settled = false;
@@ -983,37 +1176,31 @@ export function GraphView() {
           if (wantFit) fitToView();
           else requestDraw();
         });
-      }
+        s.sim = sim;
+      };
 
-      s.nodes = nodes;
-      s.links = links;
-      const folderAdjacency = new Map<string, Set<string>>();
-      for (const l of links) {
-        const a = typeof l.source === "object" ? l.source.id : String(l.source);
-        const b = typeof l.target === "object" ? l.target.id : String(l.target);
-        if (!folderAdjacency.has(a)) folderAdjacency.set(a, new Set());
-        if (!folderAdjacency.has(b)) folderAdjacency.set(b, new Set());
-        folderAdjacency.get(a)!.add(b);
-        folderAdjacency.get(b)!.add(a);
-      }
-      s.adjacency = folderAdjacency;
-      s.sim = sim;
-      s.folderGraph = folderGraph;
-      s.visibility = visibility;
-      s.anchorNode = null;
-      if (s.hovered && !nodes.includes(s.hovered)) s.hovered = null;
-      const brokenEdges = links.filter((l) => l.status === "broken" || l.kind === "broken").length;
+      const brokenEdges = links.filter((l) => l.linkKind !== "member" && (l.status === "broken" || l.kind === "broken")).length;
+      const visibleEdgeCount = links.filter((l) => l.linkKind !== "member").length;
       const totalNodes = nodes.length - keptDocEntries.length + docEntries.length;
       s.totalNodes = totalNodes;
       s.capped = capped;
+      perfMark("graphRebuildMs", performance.now() - buildStart);
       setInfo({
         nodes: nodes.length,
-        edges: links.length,
+        edges: visibleEdgeCount,
         totalNodes,
         capped,
         localEmpty: false,
         brokenEdges,
       });
+      if (tween) {
+        // hold the layout still, slide the children out of / back into the hub,
+        // then hand the settled positions to the simulation
+        pendingSimRef.current = () => startSim(0.25);
+        startTween(tween);
+      } else {
+        startSim(prev.size > 0 ? 0.4 : 1);
+      }
       requestDraw();
       return;
     }
@@ -1137,6 +1324,7 @@ export function GraphView() {
     app,
     requestDraw,
     fitToView,
+    startTween,
     prefs.mode,
     prefs.depth,
     prefs.outgoing,
@@ -1203,15 +1391,16 @@ export function GraphView() {
 
   /* ---------- folder-mode interactions ---------- */
 
-  /** Toggle a folder's collapsed state, then rebuild the LOD pass. */
+  /** Unfold / fold a folder node: swap its children in or out of the same graph. */
   const toggleFolder = useCallback(
     (folderId: string) => {
-      if (folderId === ROOT_FOLDER_ID) return; // synthetic root cannot collapse
+      if (!folderId || folderId === PSEUDO_FOLDER_ID) return; // root / pseudo have no toggle
       const s = stateRef.current;
-      const next = new Set(s.collapsed);
+      const next = new Set(s.expanded);
       if (next.has(folderId)) next.delete(folderId);
       else next.add(folderId);
-      s.collapsed = next;
+      s.expanded = next;
+      pendingTweenRef.current = { folderKey: folderId };
       rebuild();
     },
     [rebuild],
@@ -1266,19 +1455,21 @@ export function GraphView() {
       if (!s.folderGraph || !s.visibility) return null;
       const nodeSize = s.prefs.display.nodeSize;
       const nodes = s.nodes.map((n) => {
-        const box = n.nodeKind === "folder" ? folderBox(n, nodeSize) : null;
-        const chevX = box ? (n.x ?? 0) - box.w / 2 + 11 / s.transform.k : null;
+        const isFolder = n.nodeKind === "folder";
+        const badge = isFolder && hasToggle(n) ? toggleBadge(n, nodeSize, s.transform.k) : null;
         return {
           id: n.id,
           folderId: n.folderId ?? null,
           nodeKind: n.nodeKind ?? "doc",
           pseudo: !!n.pseudo,
+          expanded: !!n.expanded,
+          docCount: n.docCount ?? 0,
           x: n.x ?? 0,
           y: n.y ?? 0,
-          w: box?.w ?? null,
-          h: box?.h ?? null,
-          chevX,
-          chevY: box ? n.y ?? 0 : null,
+          r: isFolder ? folderRadius(n, nodeSize) : nodeRadius(n, nodeSize),
+          toggleX: badge?.x ?? null,
+          toggleY: badge?.y ?? null,
+          toggleR: badge?.r ?? null,
         };
       });
       const linkId = (x: unknown) => (typeof x === "object" && x !== null ? (x as SimNode).id : String(x));
@@ -1294,13 +1485,16 @@ export function GraphView() {
         folders: [...s.visibility.visibleFolders],
         docs: [...s.visibility.visibleDocs],
         selected: s.selectedFolder?.folderId ?? null,
-        collapsed: [...s.collapsed],
+        expanded: [...s.expanded],
+        tweening: s.tween !== null,
         rendered: s.nodes.length,
         totalNodes: s.totalNodes,
         capped: s.capped,
         transform: { ...s.transform },
         nodes,
         links,
+        rebuildMs: (globalThis as { __geodePerf?: Record<string, number> }).__geodePerf?.graphRebuildMs ?? null,
+        settleMs: (globalThis as { __geodePerf?: Record<string, number> }).__geodePerf?.graphSettleMs ?? null,
       };
     };
     g.__geodeFolderToggle = (folderId: string) => toggleFolder(folderId);
@@ -1401,8 +1595,8 @@ export function GraphView() {
         /* pointer already gone */
       }
       if (node) {
-        if (node.nodeKind === "folder" && !node.pseudo && hitChevron(node, gx, gy, s.transform.k, s.prefs.display.nodeSize)) {
-          // collapse chevron: independent hit area — no node pin / reheat
+        if (hitToggle(node, gx, gy, s.transform.k, s.prefs.display.nodeSize)) {
+          // +/− badge: independent hit area — no node pin / reheat
           s.drag = { kind: "collapse", node, moved: false, startX: e.clientX, startY: e.clientY };
         } else {
           // pin while dragging + reheat
@@ -1518,10 +1712,10 @@ export function GraphView() {
       const [sx, sy] = localPoint(e);
       const [gx, gy] = toGraph(s.transform, sx, sy);
       const node = pickNode(s, gx, gy);
-      // double-click on the box body reveals the folder; the chevron owns its
-      // own hit area and must not trigger this path; the pseudo bucket has no
-      // directory to reveal.
-      if (node?.nodeKind === "folder" && !node.pseudo && !hitChevron(node, gx, gy, s.transform.k, s.prefs.display.nodeSize)) {
+      // double-click on a folder node reveals the folder in the explorer; the
+      // +/− badge owns its own hit area and must not trigger this path; the
+      // pseudo bucket has no directory to reveal.
+      if (node?.nodeKind === "folder" && !node.pseudo && !hitToggle(node, gx, gy, s.transform.k, s.prefs.display.nodeSize)) {
         revealFolder(node);
       }
     };
