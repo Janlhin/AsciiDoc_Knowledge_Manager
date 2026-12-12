@@ -1,11 +1,12 @@
 /**
- * T-064 — Settings → Backup.
+ * T-064 / PR #122 / PR #137 — Settings → Backup.
  *
- * Two independent channels live here:
- *   1. the existing off-disk ZIP backup (unchanged semantics — this section only
- *      surfaces the same `runBackup` + `backupSettings` the commands use), and
- *   2. the new remote-repository backup: one card per remote (GitHub / GitLab /
- *      Hugging Face dataset), any subset enabled, git push of a snapshot.
+ * Three independent channels live here:
+ *   1. the off-disk ZIP backup (`runBackup` + `backupSettings`, unchanged
+ *      semantics), now with a scheduler, AES-GCM encrypted archives, a
+ *      change-detection manifest and restore-to-directory (#137);
+ *   2. the remote-repository backup: one card per remote (GitHub / GitLab /
+ *      Hugging Face dataset), any subset enabled, git push of a snapshot (#122).
  *
  * All copy goes through the i18n dictionaries; all failures are reported per
  * remote, with a reason code the dictionary turns into a readable sentence.
@@ -17,10 +18,15 @@ import {
   backupSettings,
   checkBackupDir,
   pickBackupDir,
+  restoreArchiveToDir,
   runBackup,
+  runEncryptedBackup,
   saveBackupSettings,
   tauriBackupIO,
+  tauriRestoreIO,
 } from "@core/backup";
+import { evaluateSchedule, type BackupSchedule } from "@core/backupSchedule";
+import { generateRecoveryCode } from "@core/backupCrypto";
 import { confirmAction } from "@core/confirm";
 import {
   checkRemote,
@@ -326,6 +332,7 @@ export function BackupSection() {
         <div className="settings-subheader">{t("backup.localHeading")}</div>
         <div className="settings-note">{t("backup.localDesc")}</div>
         <LocalZipBlock />
+        <ScheduledBackupBlock />
       </div>
 
       <div className="backup-block" data-testid="backup-remote-block">
@@ -732,6 +739,280 @@ function LocalZipBlock() {
           {note.text}
         </div>
       )}
+    </div>
+  );
+}
+
+/* --------------------- scheduled / encrypted / restore (PR #137) --------------------- */
+
+/**
+ * The #137 additions to the off-disk backup channel: a daily/weekly schedule
+ * (evaluated by App.tsx while the app is open), AES-GCM encrypted archives with
+ * a one-time recovery code, and restore-to-directory. It shares `backupSettings`
+ * (and therefore the folder chosen in `LocalZipBlock`) with the plain ZIP path.
+ */
+function ScheduledBackupBlock() {
+  const t = useI18n();
+  const app = useApp();
+  const settings = useStore(backupSettings);
+
+  const patchSchedule = (patch: Partial<BackupSchedule>) => {
+    saveBackupSettings({
+      ...backupSettings.get(),
+      schedule: { ...backupSettings.get().schedule, ...patch },
+    });
+  };
+
+  const decision = evaluateSchedule(settings.schedule, Date.now(), settings.lastAt);
+  const lastText = settings.lastAt !== null ? new Date(settings.lastAt).toLocaleString() : t("backup.neverBackedUp");
+  const pad = (n: number) => String(n).padStart(2, "0");
+
+  const [notice, setNotice] = useState<string | null>(null);
+  const [encryptPw, setEncryptPw] = useState("");
+  const [encrypting, setEncrypting] = useState(false);
+  const [shownCode, setShownCode] = useState<string | null>(null);
+  const [restorePw, setRestorePw] = useState("");
+  const [restoreCode, setRestoreCode] = useState("");
+  const [restoring, setRestoring] = useState(false);
+
+  const resolveDir = async (): Promise<string | null> => {
+    if (settings.dir) return settings.dir;
+    const picked = await pickBackupDir(null);
+    if (picked === null) return null;
+    return checkBackupDir(picked, app.vault.getVaultPath()).ok ? picked : null;
+  };
+
+  const onEncrypt = async () => {
+    if (encryptPw === "" || encrypting) return;
+    const dir = await resolveDir();
+    if (!dir) {
+      setNotice(t("backup.noDir"));
+      return;
+    }
+    setEncrypting(true);
+    setNotice(null);
+    const code = generateRecoveryCode();
+    try {
+      const result = await runEncryptedBackup(app.vault, tauriBackupIO(), {
+        dir,
+        keep: settings.keep,
+        now: Date.now(),
+      }, { password: encryptPw, recoveryCode: code });
+      if (!result.ok) {
+        setNotice(t("backup.encryptFailed", { reason: result.reason }));
+        return;
+      }
+      setShownCode(code);
+      setEncryptPw("");
+      setNotice(t("backup.encryptDone", { name: result.name }));
+    } finally {
+      setEncrypting(false);
+    }
+  };
+
+  const onRestore = async () => {
+    if (restoring) return;
+    const input = document.createElement("input");
+    input.type = "file";
+    const file = await new Promise<File | null>((resolve) => {
+      input.addEventListener("change", () => resolve(input.files?.[0] ?? null));
+      input.addEventListener("cancel", () => resolve(null));
+      document.body.appendChild(input);
+      input.click();
+    });
+    input.remove();
+    if (!file) return;
+    const archive = new Uint8Array(await file.arrayBuffer());
+    const dir = await pickBackupDir(null);
+    if (!dir) return;
+    if (!checkBackupDir(dir, app.vault.getVaultPath()).ok) {
+      setNotice(t("backup.badDir"));
+      return;
+    }
+    setRestoring(true);
+    setNotice(null);
+    try {
+      const { count } = await restoreArchiveToDir(
+        archive,
+        dir,
+        { password: restorePw || undefined, recoveryCode: restoreCode || undefined },
+        tauriRestoreIO(),
+      );
+      setNotice(t("backup.restoreDone", { n: count, dir }));
+    } catch (err) {
+      setNotice(t("backup.restoreFailed", { reason: err instanceof Error ? err.message : String(err) }));
+    } finally {
+      setRestoring(false);
+      setRestorePw("");
+      setRestoreCode("");
+    }
+  };
+
+  return (
+    <div className="settings-card backup-scheduled-card" data-testid="backup-scheduled-card">
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("backup.scheduleLabel")}</div>
+          <div className="setting-desc">{t("backup.scheduleDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${settings.schedule.enabled ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={settings.schedule.enabled}
+          aria-label={t("backup.scheduleLabel")}
+          data-testid="settings-backup-schedule-toggle"
+          onClick={() => patchSchedule({ enabled: !settings.schedule.enabled })}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+
+      {settings.schedule.enabled && (
+        <div className="settings-card">
+          <div className="setting-item">
+            <div className="setting-info">
+              <div className="setting-name">{t("backup.frequencyLabel")}</div>
+            </div>
+            <select
+              className="settings-text-input"
+              value={settings.schedule.frequency}
+              aria-label={t("backup.frequencyLabel")}
+              data-testid="settings-backup-frequency"
+              onChange={(e) => patchSchedule({ frequency: e.target.value as BackupSchedule["frequency"] })}
+            >
+              <option value="daily">{t("backup.frequencyDaily")}</option>
+              <option value="weekly">{t("backup.frequencyWeekly")}</option>
+            </select>
+          </div>
+
+          {settings.schedule.frequency === "weekly" && (
+            <div className="setting-item">
+              <div className="setting-info">
+                <div className="setting-name">{t("backup.weekdayLabel")}</div>
+              </div>
+              <select
+                className="settings-text-input"
+                value={settings.schedule.weekday}
+                aria-label={t("backup.weekdayLabel")}
+                data-testid="settings-backup-weekday"
+                onChange={(e) => patchSchedule({ weekday: Number(e.target.value) })}
+              >
+                {[0, 1, 2, 3, 4, 5, 6].map((w) => (
+                  <option key={w} value={w}>{t(`backup.weekday.${w}` as I18nKey)}</option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div className="setting-item">
+            <div className="setting-info">
+              <div className="setting-name">{t("backup.timeLabel")}</div>
+            </div>
+            <div className="ai-preset-row">
+              <select
+                className="settings-text-input"
+                value={settings.schedule.hour}
+                aria-label={`${t("backup.timeLabel")} (hh)`}
+                data-testid="settings-backup-hour"
+                onChange={(e) => patchSchedule({ hour: Number(e.target.value) })}
+              >
+                {Array.from({ length: 24 }, (_, i) => (
+                  <option key={i} value={i}>{pad(i)}</option>
+                ))}
+              </select>
+              <select
+                className="settings-text-input"
+                value={settings.schedule.minute}
+                aria-label={`${t("backup.timeLabel")} (mm)`}
+                data-testid="settings-backup-minute"
+                onChange={(e) => patchSchedule({ minute: Number(e.target.value) })}
+              >
+                {Array.from({ length: 60 }, (_, i) => (
+                  <option key={i} value={i}>{pad(i)}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("backup.lastBackup", { time: lastText })}</div>
+          {decision.missed && (
+            <div className="setting-desc">{t("backup.missed", { time: lastText })}</div>
+          )}
+        </div>
+      </div>
+
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("backup.encryptPasswordLabel")}</div>
+          <div className="setting-desc">{t("backup.encryptPasswordHint")}</div>
+        </div>
+        <div className="ai-preset-row">
+          <input
+            type="password"
+            className="settings-text-input"
+            value={encryptPw}
+            aria-label={t("backup.encryptPasswordLabel")}
+            data-testid="settings-backup-encrypt-pw"
+            onChange={(e) => setEncryptPw(e.target.value)}
+          />
+          <button
+            className="settings-action-btn"
+            disabled={encryptPw === "" || encrypting}
+            onClick={() => void onEncrypt()}
+            data-testid="settings-backup-encrypt-btn"
+          >
+            {t("backup.encryptAction")}
+          </button>
+        </div>
+      </div>
+
+      {shownCode !== null && (
+        <div className="settings-card" data-testid="settings-backup-recovery-code">
+          <div className="setting-name">{t("backup.recoveryCodeTitle")}</div>
+          <div className="setting-desc">{t("backup.recoveryCodeHint")}</div>
+          <div className="settings-backup-code" style={{ fontFamily: "monospace" }}>{shownCode}</div>
+        </div>
+      )}
+
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("backup.restoreCredentialLabel")}</div>
+        </div>
+        <div className="ai-preset-row">
+          <input
+            type="password"
+            className="settings-text-input"
+            value={restorePw}
+            placeholder={t("backup.restorePasswordPlaceholder")}
+            aria-label={t("backup.restorePasswordPlaceholder")}
+            data-testid="settings-backup-restore-pw"
+            onChange={(e) => setRestorePw(e.target.value)}
+          />
+          <input
+            type="text"
+            className="settings-text-input"
+            value={restoreCode}
+            placeholder={t("backup.restoreCodePlaceholder")}
+            aria-label={t("backup.restoreCodePlaceholder")}
+            data-testid="settings-backup-restore-code"
+            onChange={(e) => setRestoreCode(e.target.value)}
+          />
+          <button
+            className="settings-action-btn"
+            disabled={restoring}
+            onClick={() => void onRestore()}
+            data-testid="settings-backup-restore-btn"
+          >
+            {t("backup.restoreAction")}
+          </button>
+        </div>
+      </div>
+
+      {notice !== null && <div className="setting-desc" role="status">{notice}</div>}
     </div>
   );
 }
