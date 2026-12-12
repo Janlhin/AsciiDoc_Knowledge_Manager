@@ -1,0 +1,201 @@
+/**
+ * Pure-layer tests for the folder-aggregated graph build (folder mode).
+ *
+ * Covers: cross-folder aggregation counts, three-state edge splitting, pseudo
+ * bucket attribution (unresolved != broken), same-folder internal edges, path
+ * normalization (./, .., backslash, case, deep dirs), collapse/expand sets,
+ * LOD depth boundary, and visible-link splitting.
+ */
+import { describe, expect, it } from "vitest";
+import type { GraphNode } from "@core/types";
+import {
+  buildFolderGraph,
+  folderOfPath,
+  normalizePath,
+  PSEUDO_FOLDER_ID,
+  ROOT_FOLDER_ID,
+  selectVisible,
+  splitVisibleLinks,
+  type FolderEntry,
+} from "@features/graph/folderGraph";
+
+function note(id: string, label = id.split("/").pop() ?? id, degree = 1): GraphNode {
+  return { id, label, resolved: true, degree };
+}
+
+function entry(sourcePath: string, target: string, status: FolderEntry["status"]): FolderEntry {
+  return { sourcePath, target, status };
+}
+
+/** Test resolver: exact normalized-path match against the note set (mirrors the
+ *  metadata-index resolver the component binds in for real links). */
+function resolverFor(notes: GraphNode[]) {
+  return (target: string): string | null =>
+    notes.find((n) => normalizePath(n.id) === normalizePath(target))?.id ?? null;
+}
+
+describe("path normalization", () => {
+  it("collapses ./, repeated slashes and trailing slashes", () => {
+    expect(normalizePath("./a/./b.adoc")).toBe("a/b.adoc");
+    expect(normalizePath("a//b///c.adoc")).toBe("a/b/c.adoc");
+    expect(normalizePath("a/b/")).toBe("a/b");
+  });
+
+  it("resolves .. segments and clamps them at the vault root", () => {
+    expect(normalizePath("a/../b.adoc")).toBe("b.adoc");
+    expect(normalizePath("a/b/../../c.adoc")).toBe("c.adoc");
+    // popping above the root clamps instead of producing leading ..
+    expect(normalizePath("../../etc/x.adoc")).toBe("etc/x.adoc");
+  });
+
+  it("treats backslashes as slashes and folds case", () => {
+    expect(normalizePath("A\\B\\C.adoc")).toBe("a/b/c.adoc");
+    expect(normalizePath("a/B/c.adoc")).toBe(normalizePath("A/b/C.adoc"));
+  });
+
+  it("derives the folder key for deep directories and root-level notes", () => {
+    expect(folderOfPath("x/y/z/n.adoc")).toBe("x/y/z");
+    expect(folderOfPath("n.adoc")).toBe(ROOT_FOLDER_ID);
+    expect(folderOfPath("X\\Y\\n.adoc")).toBe("x/y");
+  });
+});
+
+describe("folder aggregation", () => {
+  it("groups cross-folder references into one edge with a summed count", () => {
+    const notes = [note("A/a.adoc"), note("B/b.adoc")];
+    const entries = [
+      entry("A/a.adoc", "B/b.adoc", "resolved"),
+      entry("A/a.adoc", "B/b.adoc", "resolved"),
+    ];
+    const graph = buildFolderGraph(notes, entries, { resolveTarget: resolverFor(notes) });
+    expect(graph.links).toHaveLength(1);
+    const link = graph.links[0];
+    expect(link.source).toBe("a");
+    expect(link.target).toBe("b");
+    expect(link.status).toBe("resolved");
+    expect(link.count).toBe(2);
+    expect(link.internal).toBe(false);
+  });
+
+  it("splits the same pair by three-state instead of merging into one edge", () => {
+    const notes = [note("A/a.adoc"), note("B/b.adoc")];
+    const entries = [
+      entry("A/a.adoc", "B/b.adoc", "resolved"),
+      entry("A/a.adoc", "ghost.adoc", "broken"),
+      entry("A/a.adoc", "{undefined-attr}.adoc", "unresolved"),
+    ];
+    const graph = buildFolderGraph(notes, entries, { resolveTarget: resolverFor(notes) });
+    const byStatus = Object.fromEntries(graph.links.map((l) => [l.status, l]));
+    expect(Object.keys(byStatus).sort()).toEqual(["broken", "resolved", "unresolved"]);
+    expect(byStatus.resolved.target).toBe("b");
+    // broken (missing note) and unresolved both land in the pseudo bucket
+    expect(byStatus.broken.target).toBe(PSEUDO_FOLDER_ID);
+    expect(byStatus.unresolved.target).toBe(PSEUDO_FOLDER_ID);
+    for (const link of graph.links) expect(link.count).toBe(1);
+  });
+
+  it("routes unresolved attribute / rejected targets to the pseudo bucket, not broken", () => {
+    const notes = [note("A/a.adoc")];
+    const entries = [
+      entry("A/a.adoc", "{undefined-attr}-target.adoc", "unresolved"),
+      entry("A/a.adoc", "../escaped/outside.adoc", "unresolved"),
+    ];
+    const graph = buildFolderGraph(notes, entries);
+    expect(graph.links).toHaveLength(1);
+    expect(graph.links[0].target).toBe(PSEUDO_FOLDER_ID);
+    expect(graph.links[0].status).toBe("unresolved");
+    expect(graph.links[0].count).toBe(2);
+    const pseudo = graph.folders.get(PSEUDO_FOLDER_ID);
+    expect(pseudo?.pseudo).toBe(true);
+  });
+
+  it("keeps same-folder references as internal edges", () => {
+    const notes = [note("A/a.adoc"), note("A/b.adoc")];
+    const entries = [
+      entry("A/a.adoc", "A/b.adoc", "resolved"),
+      entry("A/b.adoc", "A/a.adoc", "resolved"),
+    ];
+    const graph = buildFolderGraph(notes, entries, { resolveTarget: resolverFor(notes) });
+    expect(graph.links).toHaveLength(1);
+    const link = graph.links[0];
+    expect(link.internal).toBe(true);
+    expect(link.source).toBe("a");
+    expect(link.target).toBe("a");
+    expect(link.count).toBe(2);
+  });
+
+  it("attributes a broken missing-target edge to the pseudo bucket while keeping broken status", () => {
+    const notes = [note("A/a.adoc")];
+    const entries = [entry("A/a.adoc", "ghost.adoc", "broken")];
+    const graph = buildFolderGraph(notes, entries);
+    expect(graph.links).toHaveLength(1);
+    expect(graph.links[0].status).toBe("broken");
+    expect(graph.links[0].target).toBe(PSEUDO_FOLDER_ID);
+  });
+
+  it("uses the injected resolver when present, matching against the note set", () => {
+    const notes = [note("docs/guide/a.adoc"), note("wiki/b.adoc")];
+    const resolver = (target: string, fromPath: string) =>
+      fromPath.startsWith("docs/") ? "wiki/b.adoc" : null;
+    const entries = [entry("docs/guide/a.adoc", "b.adoc", "resolved")];
+    const graph = buildFolderGraph(notes, entries, { resolveTarget: resolver });
+    expect(graph.links[0].target).toBe("wiki");
+  });
+
+  it("ignores entries whose source is not an indexed note", () => {
+    const notes = [note("A/a.adoc")];
+    const entries = [entry("Ghost/ghost.adoc", "A/a.adoc", "resolved")];
+    const graph = buildFolderGraph(notes, entries);
+    expect(graph.links).toHaveLength(0);
+  });
+});
+
+describe("LOD visibility", () => {
+  const notes = [
+    note("root-note.adoc"),
+    note("F1/f1.adoc"),
+    note("F1/G1/g1.adoc"),
+    note("F1/G1/H1/h1.adoc"),
+  ];
+
+  it("depthCap 1 shows root + top-level folders but hides nested folders", () => {
+    const graph = buildFolderGraph(notes, []);
+    const vis = selectVisible(graph, { collapsed: new Set(), depthCap: 1 });
+    expect([...vis.visibleFolders].sort()).toEqual(["", "f1"]);
+    expect([...vis.visibleDocs].sort()).toEqual(["F1/f1.adoc", "root-note.adoc"]);
+  });
+
+  it("depthCap 2 descends one more level, hiding only the deepest folder", () => {
+    const graph = buildFolderGraph(notes, []);
+    const vis = selectVisible(graph, { collapsed: new Set(), depthCap: 2 });
+    expect([...vis.visibleFolders].sort()).toEqual(["", "f1", "f1/g1"]);
+    expect(vis.visibleDocs.has("F1/G1/H1/h1.adoc")).toBe(false);
+  });
+
+  it("a collapsed folder hides its child folders and docs but stays visible itself", () => {
+    const graph = buildFolderGraph(notes, []);
+    const vis = selectVisible(graph, { collapsed: new Set(["f1"]), depthCap: 3 });
+    expect(vis.visibleFolders.has("f1")).toBe(true);
+    expect(vis.visibleFolders.has("f1/g1")).toBe(false);
+    expect(vis.visibleDocs.has("F1/f1.adoc")).toBe(false);
+    expect(vis.visibleDocs.has("F1/G1/g1.adoc")).toBe(false);
+  });
+
+  it("splits visible bridge vs internal edges and respects the internal toggle", () => {
+    const notes = [note("F1/a.adoc"), note("F1/b.adoc"), note("F2/c.adoc")];
+    const rebuilt = buildFolderGraph(
+      notes,
+      [
+        entry("F1/a.adoc", "F2/c.adoc", "resolved"),
+        entry("F1/a.adoc", "F1/b.adoc", "resolved"),
+      ],
+      { resolveTarget: resolverFor(notes) },
+    );
+    const vis = selectVisible(rebuilt, { collapsed: new Set(), depthCap: 1 });
+    const withInternal = splitVisibleLinks(rebuilt, vis, true);
+    const withoutInternal = splitVisibleLinks(rebuilt, vis, false);
+    expect(withInternal.bridge).toHaveLength(1);
+    expect(withInternal.internal).toHaveLength(1);
+    expect(withoutInternal.internal).toHaveLength(0);
+  });
+});
