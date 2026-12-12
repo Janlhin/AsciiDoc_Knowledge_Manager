@@ -436,6 +436,8 @@ export const en = {
   // ---- graph view ----
   "graph.global": "Global",
   "graph.local": "Local",
+  "graph.folder": "Folders",
+  "graph.folderInternal": "Same-folder links",
   "graph.depthLevel": "Depth {n}",
   "graph.localLinks": "Local links",
   "graph.localOutgoing": "Outgoing links",
@@ -982,6 +984,8 @@ export const zh: Record<keyof typeof en, string> = {
   // ---- graph view ----
   "graph.global": "全局",
   "graph.local": "局部",
+  "graph.folder": "文件夹",
+  "graph.folderInternal": "同目录连线",
   "graph.depthLevel": "深度 {n}",
   "graph.localLinks": "局部链接",
   "graph.localOutgoing": "出链",

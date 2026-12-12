@@ -1,0 +1,141 @@
+#!/usr/bin/env node
+/**
+ * Folder-aggregated graph benchmark — pure build layer only.
+ *
+ * Measures the cost of `buildFolderGraph` + LOD visibility + link splitting
+ * on a synthetic 1,000-note vault, and reports the resulting folder / doc /
+ * edge counts the Canvas2D simulation would receive. This does NOT run the d3
+ * layout or the canvas paint step; those are covered by `graph-scale-bench.ts`.
+ *
+ * Usage:
+ *   node scripts/folder-graph-bench.ts [--count=1000] [--runs=9]
+ */
+import { performance } from "node:perf_hooks";
+import { resolve } from "node:path";
+
+const argv = process.argv.slice(2);
+function flagInt(name: string, fallback: number): number {
+  const hit = argv.find((a) => a.startsWith(`${name}=`));
+  if (hit) return Number(hit.slice(name.length + 1));
+  const idx = argv.indexOf(name);
+  if (idx >= 0 && argv[idx + 1] && !argv[idx + 1].startsWith("--")) return Number(argv[idx + 1]);
+  return fallback;
+}
+const COUNT = flagInt("--count", 1000);
+const RUNS = flagInt("--runs", 9);
+
+function rng(seed: number): () => number {
+  let x = seed >>> 0;
+  return () => {
+    x ^= x << 13;
+    x >>>= 0;
+    x ^= x >>> 17;
+    x ^= x << 5;
+    x >>>= 0;
+    return x / 0x100000000;
+  };
+}
+
+const round = (n: number) => Math.round(n * 100) / 100;
+
+const { createServer } = await import("vite");
+const viteConfig = {
+  configFile: false,
+  root: resolve(import.meta.dirname, ".."),
+  logLevel: "error",
+  server: { middlewareMode: true, hmr: false },
+  appType: "custom",
+  optimizeDeps: { noDiscovery: true },
+} as const;
+
+const server = await createServer(viteConfig);
+try {
+  const {
+    buildFolderGraph,
+    selectVisible,
+    splitVisibleLinks,
+    normalizePath,
+  } = await server.ssrLoadModule("/src/features/graph/folderGraph.ts");
+
+  // 10 top folders, notes spread directly across them (typical vault layout).
+  const folders: string[] = Array.from({ length: 10 }, (_, f) => `f${String(f).padStart(3, "0")}`);
+  const notes: { id: string; label: string; resolved: boolean; degree: number }[] = [];
+  for (let i = 0; i < COUNT; i += 1) {
+    const folder = folders[i % folders.length];
+    const id = `${folder}/n${String(i).padStart(5, "0")}.adoc`;
+    notes.push({ id, label: `n${i}`, resolved: true, degree: 2 });
+  }
+  const noteKeys = new Set(notes.map((n) => normalizePath(n.id)));
+
+  const random = rng(0x5f3759df);
+  const entries: { sourcePath: string; target: string; status: "resolved" | "broken" | "unresolved" }[] = [];
+  for (const note of notes) {
+    for (let k = 0; k < 2; k += 1) {
+      const roll = random();
+      let status: "resolved" | "broken" | "unresolved";
+      if (roll < 0.7) status = "resolved";
+      else if (roll < 0.85) status = "broken";
+      else status = "unresolved";
+      let target: string;
+      if (status === "resolved") {
+        const other = notes[Math.floor(random() * notes.length)];
+        target = other.id;
+      } else if (status === "broken") {
+        target = `missing/ghost-${Math.floor(random() * COUNT)}.adoc`;
+      } else {
+        target = "{{attribute}}";
+      }
+      entries.push({ sourcePath: note.id, target, status });
+    }
+  }
+
+  const resolver = (target: string): string | null => {
+    const key = normalizePath(target);
+    return noteKeys.has(key) ? target : null;
+  };
+
+  // Warm module + jit.
+  buildFolderGraph(notes, entries, { resolveTarget: resolver });
+
+  const buildMs: number[] = [];
+  let lastGraph: ReturnType<typeof buildFolderGraph> | null = null;
+  for (let r = 0; r < RUNS; r += 1) {
+    const t0 = performance.now();
+    lastGraph = buildFolderGraph(notes, entries, { resolveTarget: resolver });
+    buildMs.push(performance.now() - t0);
+  }
+
+  const graph = lastGraph!;
+  const lodMs: number[] = [];
+  let cap1 = { folders: 0, docs: 0, bridge: 0, internal: 0 };
+  let cap3 = { folders: 0, docs: 0, bridge: 0, internal: 0 };
+  for (let r = 0; r < RUNS; r += 1) {
+    const t0 = performance.now();
+    const v1 = selectVisible(graph, { collapsed: new Set(), depthCap: 1 });
+    const s1 = splitVisibleLinks(graph, v1, true);
+    const v3 = selectVisible(graph, { collapsed: new Set(), depthCap: 3 });
+    const s3 = splitVisibleLinks(graph, v3, true);
+    lodMs.push(performance.now() - t0);
+    if (r === 0) {
+      cap1 = { folders: v1.visibleFolders.size, docs: v1.visibleDocs.size, bridge: s1.bridge.length, internal: s1.internal.length };
+      cap3 = { folders: v3.visibleFolders.size, docs: v3.visibleDocs.size, bridge: s3.bridge.length, internal: s3.internal.length };
+    }
+  }
+
+  const median = (xs: number[]) => {
+    const sorted = [...xs].sort((a, b) => a - b);
+    return sorted[Math.floor(sorted.length / 2)];
+  };
+
+  console.log(`folder-graph bench  notes=${COUNT} entries=${entries.length} runs=${RUNS}`);
+  console.log(`build median_ms=${round(median(buildMs))} min=${round(Math.min(...buildMs))} max=${round(Math.max(...buildMs))}`);
+  console.log(`LOD(select+split) median_ms=${round(median(lodMs))} min=${round(Math.min(...lodMs))} max=${round(Math.max(...lodMs))}`);
+  console.log(`folders(total)=${graph.folders.size} docs(total)=${graph.docs.size} aggregated_links=${graph.links.length}`);
+  console.log(`depth cap 1: sim_nodes(folders+docs)=${cap1.folders + cap1.docs} folders=${cap1.folders} docs=${cap1.docs} bridge=${cap1.bridge} internal=${cap1.internal}`);
+  console.log(`depth cap 3: sim_nodes(folders+docs)=${cap3.folders + cap3.docs} folders=${cap3.folders} docs=${cap3.docs} bridge=${cap3.bridge} internal=${cap3.internal}`);
+} catch (err) {
+  console.error("folder-graph bench failed:", err);
+  process.exit(1);
+} finally {
+  await server.close();
+}
