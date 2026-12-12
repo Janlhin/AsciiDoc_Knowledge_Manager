@@ -451,7 +451,6 @@ export function GraphView() {
       const lit = hovered !== null && (a.id === hovered.id || b.id === hovered.id);
       const status = link.status ?? "resolved";
       const docStyle = edgeStyleForStatus(status);
-      const broken = link.kind === "broken" || docStyle.tone === "broken";
       const unresolved = docStyle.tone === "unresolved";
       ctx.strokeStyle = lit
         ? p.accent
