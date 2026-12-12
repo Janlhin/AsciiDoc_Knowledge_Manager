@@ -58,6 +58,7 @@ import { adocFoldService, markdownFoldService } from "./folding";
 import { PropertiesPanel } from "./PropertiesPanel";
 import { BacklinksInDocument } from "./BacklinksInDocument";
 import { openWikilink } from "./wikilinks";
+import { ReaderTtsBar } from "@features/readerTts/ReaderTtsBar";
 import { handleObsidianUri } from "./obsidianUriHandler";
 import { uriLinksEnabled } from "@core/obsidianUri";
 import "./editor.scss";
@@ -1441,6 +1442,11 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
             revision={docRevision}
           />
         )}
+        <ReaderTtsBar
+          scrollerRef={previewScrollRef}
+          contentRef={previewContentRef}
+          docPath={handle.path}
+        />
         <div
           className={
             "preview-content markdown-preview-view markdown-rendered" +
