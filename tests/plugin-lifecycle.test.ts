@@ -115,6 +115,33 @@ describe("plugin lifecycle latch", () => {
     expect(onload).toHaveBeenCalledTimes(2);
   });
 
+  it("stays enabled when enable() follows disable() while the load is pending", async () => {
+    const { manager, register, disposers } = makeManager();
+    const gate = deferred();
+    const onunload = vi.fn();
+    const onload = vi.fn(async (handle: AppHandle) => {
+      handle.commands.register({ id: "demo:run", title: "Run" } as never);
+      await gate.promise;
+    });
+    await manager.register({ id: "demo", name: "Demo", onload, onunload }, "builtin", {
+      enabled: false,
+    });
+
+    const first = manager.enable("demo");
+    manager.disable("demo"); // off mid-load...
+    const second = manager.enable("demo"); // ...and back on before it settles
+    gate.resolve();
+    await Promise.all([first, second]);
+
+    // The last intent wins: one load, nothing torn down, persisted as enabled.
+    expect(manager.isEnabled("demo")).toBe(true);
+    expect(onload).toHaveBeenCalledTimes(1);
+    expect(onunload).not.toHaveBeenCalled();
+    expect(register).toHaveBeenCalledTimes(1);
+    expect(disposers[0]).not.toHaveBeenCalled();
+    expect(storedEnabled("demo")).toBe(true);
+  });
+
   it("rolls a failed load back and allows a retry", async () => {
     const { manager, register, disposers } = makeManager();
     const onload = vi

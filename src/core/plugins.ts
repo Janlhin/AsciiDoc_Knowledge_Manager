@@ -336,7 +336,13 @@ export class PluginManager {
     // Lifecycle latch: `enabled` only flips after `onload` resolves, so a second
     // enable() during the load would otherwise run onload (and re-register every
     // command) a second time. Join the attempt in flight instead.
-    if (record.loading) return record.loading;
+    // A disable() that arrived earlier in the same load is superseded by this
+    // later enable(); clear its pending cancel so the load publishes instead of
+    // tearing down (enable -> disable -> enable while onload is still pending).
+    if (record.loading) {
+      record.cancelRequested = false;
+      return record.loading;
+    }
     record.lastError = undefined; // R258: clear any stale failure before this attempt
     record.cancelRequested = false;
     const load = this.runLoad(record, opts);
