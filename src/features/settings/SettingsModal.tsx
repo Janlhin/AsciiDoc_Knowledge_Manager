@@ -182,6 +182,7 @@ import {
   updateSupported,
   type UpdateInfo,
 } from "@core/update";
+import { BackupSection } from "./BackupSection";
 import "./settings.scss";
 
 /** Current app version — single source for the About card and the update row.
@@ -195,6 +196,7 @@ type SectionId =
   | "files-and-links"
   | "appearance"
   | "startup"
+  | "backup"
   | "hotkeys"
   | "keychain"
   | "ai"
@@ -235,6 +237,7 @@ const NAV_GROUPS: Array<{
       { id: "about", labelKey: "settings.section.about", icon: "book-open" },
       { id: "editor", labelKey: "settings.editorHeading", icon: "file-text" },
       { id: "files-and-links", labelKey: "settings.filesAndLinks", icon: "file-text" },
+      { id: "backup", labelKey: "settings.section.backup", icon: "arrow-down-up" },
       { id: "appearance", labelKey: "settings.section.appearance", icon: "sun" },
       { id: "startup", labelKey: "settings.section.startup", icon: "clock" },
       { id: "hotkeys", labelKey: "settings.section.hotkeys", icon: "command" },
@@ -385,6 +388,7 @@ export function SettingsModal() {
           {section === "files-and-links" && <FilesAndLinksSection />}
           {section === "appearance" && <AppearanceSection />}
           {section === "startup" && <StartupSection />}
+          {section === "backup" && <BackupSection />}
           {section === "hotkeys" && <HotkeysSection />}
           {section === "keychain" && <KeychainSection />}
           {section === "ai" && <AiSection />}

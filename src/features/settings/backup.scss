@@ -1,0 +1,146 @@
+/* ADKM T-064 — Settings → Backup (remote repository backup).
+   Scoped to the settings panel so nothing here can collide with app-wide styles. */
+
+.modal-panel.settings-panel {
+  .backup-block {
+    margin-bottom: 22px;
+  }
+
+  .backup-block > .settings-subheader {
+    margin-bottom: 6px;
+  }
+
+  .backup-inline {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .backup-git-path {
+    width: 260px;
+    max-width: 46vw;
+  }
+
+  .backup-token {
+    width: 200px;
+  }
+
+  .backup-keep {
+    width: 72px;
+    text-align: right;
+  }
+
+  .settings-text-input.is-invalid {
+    border-color: var(--danger);
+  }
+
+  /* ---------- notes ---------- */
+
+  .backup-note {
+    margin: 6px 0 10px;
+    font-size: 12px;
+    line-height: 1.5;
+    border-left: 3px solid var(--border-strong);
+    padding: 6px 10px;
+    background: var(--bg-input);
+    border-radius: 4px;
+  }
+
+  .backup-note-ok {
+    border-left-color: var(--callout-success);
+    color: var(--text-normal);
+  }
+
+  .backup-note-warn {
+    border-left-color: var(--callout-warning);
+    color: var(--text-normal);
+  }
+
+  .backup-note-err {
+    border-left-color: var(--danger);
+    color: var(--text-normal);
+  }
+
+  /* ---------- remote card ---------- */
+
+  .backup-card {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 4px 12px;
+    margin-bottom: 12px;
+    background: var(--bg-panel-alt);
+  }
+
+  .backup-card.is-enabled {
+    border-color: var(--accent);
+  }
+
+  .backup-card-head .setting-name {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .backup-badge {
+    font-size: 11px;
+    font-weight: 500;
+    padding: 1px 7px;
+    border-radius: 9px;
+    color: var(--text-muted);
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+  }
+
+  .backup-badge.is-on {
+    color: var(--text-on-accent);
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+
+  .backup-switch {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    color: var(--text-muted);
+    flex-shrink: 0;
+    cursor: pointer;
+  }
+
+  .backup-card-actions .setting-desc {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .backup-large {
+    margin: 0 0 10px;
+  }
+
+  .backup-large ul {
+    margin: 4px 0 8px;
+    padding-left: 18px;
+    font-size: 12px;
+    color: var(--text-muted);
+    max-height: 140px;
+    overflow: auto;
+  }
+
+  .backup-actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 4px;
+  }
+
+  .backup-primary {
+    color: var(--text-on-accent);
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+
+  .backup-primary:hover:not(:disabled) {
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
+  }
+}

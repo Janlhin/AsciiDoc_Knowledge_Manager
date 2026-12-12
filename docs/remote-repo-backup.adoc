@@ -1,0 +1,192 @@
+= 远程仓库备份指南（GitHub / GitLab / Hugging Face）
+:日期: 2026-12-12
+
+== 一句话
+
+除了「分盘 ZIP 备份」之外，应用还有第二条备份通道：把你的库**当成一个 git 仓库**，每次备份提交一个快照，然后推送到你指定的**私有**远端。三端（GitHub、GitLab、Hugging Face 数据集）**各自独立开关**，任选其一或多个——不是主备，也不要求三端齐推。
+
+三个硬边界先说清楚：
+
+. **只推增量**：走 `git push`，第二次以后只传变化的部分，不是每次全量打包。
+. **只接受私有仓库**：推送前先问远端"你是不是私有的"，公开库直接拒绝，**不存在"先传上去再改私有"**。
+. **不加密**：内容在远端是明文（见文末风险提示）。
+
+== 它怎么工作（不污染你的库）
+
+应用不会在你的库目录里创建 `.git`，也不会多写任何文件。它把仓库放在**应用数据目录**：
+
+[source,text]
+----
+<应用数据目录>/repos/github/.git          ← 仓库本体（提交历史在这里）
+<应用数据目录>/repos/gitlab/.git
+<应用数据目录>/repos/huggingface/.git
+----
+
+每次执行的都是同一类命令（等价形态）：
+
+[source,bash]
+----
+git --git-dir=<应用数据目录>/repos/github/.git --work-tree=<你的库> add -A
+git --git-dir=... --work-tree=... commit -m "ADKM backup 2026-12-12T02:00:00Z"
+git --git-dir=... --work-tree=... push https://github.com/你/仓库.git HEAD:refs/heads/main
+----
+
+[NOTE]
+====
+删掉 `<应用数据目录>/repos/` 是安全的：下一次备份会重新初始化仓库、把所有文件当作新内容再提交一次（代价是一次全量上传）。库本身不受影响。
+====
+
+== 三步上手（三端通用）
+
+. 在对应站点建一个**私有**仓库（下面分端写清步骤）。
+. 生成一个有写权限的令牌，回到应用：设置 → 备份 → 远程仓库备份 → 对应卡片里填仓库地址 → 粘贴令牌 → 保存令牌 → 「检查连接」。
+. 卡片开关打开 → 「立即备份」；三端都想推就点顶部的「全部备份」。
+
+== 包里有什么
+
+和 ZIP 备份保持同一套取舍，避免两条通道备份出不同的东西：
+
+[cols="2,1,3",options="header"]
+|===
+| 内容 | 入仓 | 原因
+
+| 原稿（`.md` / `.adoc` / `.txt` / 源码与配置）
+| 是
+| 唯一不可重建的东西
+| 附件（图片、PDF、Office、电子书、音视频）
+| 是
+| 用户资产
+| `.obsidian/` 配置树
+| 是
+| 书签、工作区、插件列表与设置；强制加入
+| `.trash/` 与其他点目录
+| **否**
+| 删除辅助区、机器状态与缓存
+|===
+
+二进制的体积由远端承受：单个文件达到阈值（默认 **100 MB**）时，应用会**在首次推送前把清单列给你**，你确认后才继续。
+
+== 分端建库与令牌权限
+
+=== GitHub
+
+. 新建仓库 → 选 **Private** → 不要勾选自动生成 README（空仓库最省事；有内容也能推，会先做快进检查）。
+. 令牌二选一：
+** Fine-grained token：Repository access 选中该仓库，权限 `Contents: Read and write`（`Metadata: Read` 是强制的，建 token 时会自动带上）。
+** Classic token：勾 `repo`。
+. 仓库地址填 `你的账号/仓库名`，或 `https://github.com/你的账号/仓库名`。
+
+私有性检查读的是 `GET https://api.github.com/repos/{owner}/{repo}` 的 `private` 字段。
+
+=== GitLab
+
+. 新建项目 → Visibility 选 **Private**（**Internal 不算私有**，应用会拒绝）。
+. 令牌（Personal Access Token）勾两个 scope：`read_api`（读项目可见性）+ `write_repository`（推代码）。
+. 仓库地址支持多级子组：`组/子组/项目`，或 `https://gitlab.com/组/项目`；自建实例也可以，填完整 https 地址即可（API 会走同一台机器的 `/api/v4`）。
+
+私有性检查读的是 `GET https://<host>/api/v4/projects/{URL 编码后的完整路径}` 的 `visibility` 字段。
+
+=== Hugging Face（只支持数据集仓库）
+
+. 新建 **Dataset**，Visibility 选 **Private**（模型仓库不支持——那不是备份的地方）。
+. 建一个 **Write** 权限的 token（细粒度 token 请把该数据集加入授权范围）。
+. 卡片里还要填「账号」：拥有这个 token 的 Hugging Face 用户名（git 推送到 HF 要用 `用户名 + token`）。
+. 仓库地址填 `datasets/用户名/数据集名`，或 `https://huggingface.co/datasets/用户名/数据集名`。
+
+私有性检查读的是 `GET https://huggingface.co/api/datasets/{owner}/{name}` 的 `private` 字段。
+
+== 令牌去哪了
+
+* 令牌只存**系统凭据库**（Windows 凭据管理器 / macOS 钥匙串），命名空间 `adkm`，条目 `git-backup:github` 等。
+* 应用配置里只存「已配置 / 未配置」，**不存令牌本身**。
+* 令牌只放在 HTTP 头里（`Authorization: Basic …`），**不会拼进远端 URL**——所以不会写进 `.git/config`，也不会出现在任何"当前远端"字样里。
+* 日志、错误信息、界面提示都经过脱敏：令牌和它的 base64 形态都会被打成 `***`。
+* 首次读取凭据时，桌面端会弹一次系统确认框（和 AI 密钥同一道闸），这是防止脚本静默读凭据。
+
+== 永不覆盖远端
+
+推送前一定先做快进检查：
+
+* 远端分支不存在 → 直接推（首次备份）。
+* 远端是这个库的祖先 → 快进推。
+* 远端比本地新（远端有本地没有的提交）→ **中止**，提示「远端有本地没有的提交」。
+* 两边分叉（各自都有对方没有的提交）→ **中止**，提示「历史已经分叉」。
+
+两种情况都**没有任何 `--force`**，远端一个字节都不会被改写。要恢复推送到这个远端，需要你先人工处理远端（例如把远端的分支挪回去，或换一个空仓库重新开始）。
+
+== 大文件
+
+单文件 ≥ 100 MB 时，第一次推送会被拦下并列出清单（最多 200 个，按体积倒序）。你可以：
+
+* 「仍然推送」——接受体积代价，继续；
+* 或者把大文件移出库/放进附件目录之外，再重新备份。
+
+应用不做 Git LFS（会引入新的服务端依赖与配额问题），也不静默跳过——**不会假装成功**。
+
+== 失败怎么排查
+
+先看卡片下面那行提示，它给出了原因码对应的中文/英文句子。常见几种：
+
+[cols="1,2,3",options="header"]
+|===
+| 提示 | 含义 | 怎么办
+
+| 没有可用的 Git | 找不到 `git` 可执行文件 | 装 Git for Windows；或在「Git 可执行文件」里填 `git.exe` 的完整路径再点「检测」
+| 这个仓库地址无法解析 | 地址格式不对 | GitHub 要 `账号/仓库`；GitLab 支持多级子组；HF 必须 `datasets/用户名/名称`
+| 请用 https:// 地址 | 填了 `http://` | 换成 https
+| 该仓库是公开的 | 私有性检查没通过 | 去站点把仓库改成 Private，再「检查连接」；本次没有推送任何内容
+| GitLab 的 internal 项目不够私有 | visibility 是 internal | 改成 Private
+| 找不到仓库 | 404：地址错，或令牌看不到它 | 核对拼写、账号权限
+| 令牌被拒绝（401） | 令牌失效/无权限 | 重新生成，确认 scope（GitHub `Contents` 写；GitLab `read_api`+`write_repository`；HF Write）
+| 没有权限（403） | 令牌能读不能写，或仓库策略限制 | 补写权限；企业组织可能要求 SSO 授权
+| 远端有本地没有的提交 | 远端被别处推过 | 见上一节，人工处理
+| 历史已经分叉 | 两边各自提交过 | 同上
+| Git 报错 | 其它 git 失败 | 提示里带脱敏后的 git 原文；常见是网络、代理、磁盘满
+| 网络或传输错误 | 请求没发出去/没回来 | 检查代理（TUN 模式通常没问题）、DNS、公司网络
+|===
+
+== 风险提示：不加密
+
+[WARNING]
+====
+这条通道**不做应用层加密**：仓库里的文件就是原稿的明文（远端 = 你自己建的私有库）。这意味着：
+
+* 托管方在技术上能读到内容；私有库只是"不公开"，不等于"只有你能看"。
+* 泄露路径变成"令牌泄露"或"账号被盗"，而不是"文件被破解"。所以令牌只给最小权限、只存系统凭据库、定期轮换。
+* 如果你要"连托管方也读不到"，请用加密卷/容器把**整个库目录**加密后再让本功能备份，或者继续用「分盘 ZIP + 加密盘」那条路。
+====
+
+== 不做的事（诚实边界）
+
+* **不定时**：只有手动按钮与命令；定时属后续工作。
+* **不合并**：没有 pull/merge/冲突解决，远端只被推送，不会被拉回来覆盖本地（从远端恢复是另一件事，本功能不做）。
+* **不 force**：见上。
+* **不换分支**：固定推 `main`；远端默认分支请设为 `main`（GitLab 新项目默认可能是 `main`，GitHub 新仓库默认 `main`；若是 `master`，首次推送后到站点把默认分支改过来即可）。
+* **不做 LFS**：大文件只做确认，不做外置存储。
+* **不影响 ZIP 备份**：两条通道互不依赖，可以只开一条。
+
+== 怎么验证
+
+[source,bash]
+----
+npx vitest run tests/git-backup.test.ts   # 地址解析 / 认证头 / 私有性判定 / 快进判定 / 编排成功与各类失败
+npm run typecheck
+npm run test
+npm run verify:commands
+----
+
+Rust 侧（进程与路径约束）：
+
+[source,bash]
+----
+cd src-tauri && cargo test git_backup
+----
+
+== 文件
+
+* `src/core/gitBackup.ts`（设置、地址解析、认证头、私有性判定、快进判定、编排）
+* `src/core/gitBackupTauri.ts`（git 进程与 HTTP 的桌面适配）
+* `src-tauri/src/git_backup.rs`（`git_backup_probe` / `git_backup_prepare` / `git_backup_exec` / `git_backup_scan_large`）
+* `src/features/settings/BackupSection.tsx` + `backup.scss`（设置 → 备份 界面）
+* `src/core/i18n/dict.app.ts`（文案）、`src/app/App.tsx`（两条命令）
+* `tests/git-backup.test.ts`

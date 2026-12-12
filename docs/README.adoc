@@ -18,6 +18,7 @@
 |格式契约 |AsciiDoc 优先与 Obsidian 插件共处的格式契约 |link:format-contract.adoc[format-contract.adoc]
 |发版清单 |前置检查、版本号同步、构建命令、产物校验与 blocked 项 |link:release-checklist.adoc[release-checklist.adoc]
 |备份指南 |分盘 / 网络盘 ZIP 备份的使用与边界 |link:backup-guide.adoc[backup-guide.adoc]
+|远程仓库备份 |GitHub / GitLab / Hugging Face 三端私有仓库备份：建库、令牌、失败排查与不加密风险 |link:remote-repo-backup.adoc[remote-repo-backup.adoc]
 |变更记录 |版本变更日志（AsciiDoc 格式） |link:../CHANGELOG.adoc[../CHANGELOG.adoc]
 |决策日志 |追加式决策记录 |link:../DECISIONS.adoc[../DECISIONS.adoc]
 |第三方来源登记 |依赖与素材来源台账 |link:../MANIFEST.adoc[../MANIFEST.adoc]

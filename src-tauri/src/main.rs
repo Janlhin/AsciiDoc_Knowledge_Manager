@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 mod binary_export;
 mod features;
+mod git_backup;
 mod security;
 use security::{resolve_under, strip_verbatim, validate_url, UrlPolicy};
 use tauri::{Emitter, Manager};
@@ -1791,6 +1792,10 @@ fn main() {
             export_abort_binary,
             export_list_backups,
             export_delete_backup,
+            git_backup::git_backup_probe,
+            git_backup::git_backup_prepare,
+            git_backup::git_backup_exec,
+            git_backup::git_backup_scan_large,
             secret_set,
             secret_get,
             secret_is_unlocked,
