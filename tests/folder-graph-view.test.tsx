@@ -78,25 +78,30 @@ const settle = async () => {
   await flush();
 };
 
-beforeEach(async () => {
+async function mountGraph(notes: readonly string[], entries: ReturnType<typeof makeReport>["entries"]) {
   vi.resetModules();
   openFile = vi.fn();
   reveal = vi.fn();
 
   const { Store } = await import("@core/store");
-  const report = new Store(makeReport());
+  const report = new Store({
+    entries,
+    filesScanned: notes.length,
+    byStatus: { resolved: 0, broken: 0, unresolved: 0 },
+    byFormat: { md: 0, adoc: notes.length, txt: 0 },
+  });
 
   const fakeApp = {
     metadata: {
       revision: new Store(0),
       getGraph: () => ({
-        nodes: NOTES.map((id) => ({ id, label: id.split("/").pop()!, resolved: true, degree: 1 })),
+        nodes: notes.map((id) => ({ id, label: id.split("/").pop()!, resolved: true, degree: 1 })),
         edges: [],
       }),
       getTagMap: () => new Map(),
       getAttachmentMap: () => new Map(),
       resolveByKind: (link: { target: string }) => {
-        const hit = NOTES.find((id) => id === link.target || id.endsWith("/" + link.target));
+        const hit = notes.find((id) => id === link.target || id.endsWith("/" + link.target));
         return hit ?? null;
       },
     },
@@ -139,6 +144,10 @@ beforeEach(async () => {
     root.render(react.createElement(GraphView));
   });
   await flush();
+}
+
+beforeEach(async () => {
+  await mountGraph(NOTES, makeReport().entries);
 });
 
 afterEach(async () => {
@@ -166,6 +175,9 @@ interface FolderSnap {
   docs: string[];
   selected: string | null;
   collapsed: string[];
+  rendered: number;
+  totalNodes: number;
+  capped: boolean;
 }
 
 async function switchToFolder() {
@@ -270,5 +282,29 @@ describe("folder-mode graph shell", () => {
     const p = probe();
     expect(p.clickNode("notes/alpha.adoc")).toBe(true);
     expect(openFile).toHaveBeenCalledWith("notes/alpha.adoc");
+  });
+
+  it("M-1: over-budget docs are sampled to the render budget; show-all restores them", async () => {
+    const big = Array.from({ length: 3200 }, (_, i) => `f000/n${String(i).padStart(5, "0")}.adoc`);
+    await mountGraph(big, []);
+    await switchToFolder();
+    const p = probe();
+    let snap = p.folder()!;
+    expect(snap.capped).toBe(true);
+    // two folder containers (root + f000) plus every visible doc
+    expect(snap.totalNodes).toBe(big.length + 2);
+    expect(snap.rendered).toBeLessThanOrEqual(3000);
+
+    const showAllBtn = host.querySelector('[data-testid="graph-show-all"]');
+    expect(showAllBtn).not.toBeNull();
+    const react = await import("react");
+    await react.act(async () => {
+      showAllBtn!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await settle();
+
+    snap = p.folder()!;
+    expect(snap.capped).toBe(false);
+    expect(snap.rendered).toBe(big.length + 2);
   });
 });
