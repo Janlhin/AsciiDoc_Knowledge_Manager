@@ -16,6 +16,7 @@ import {
   ROOT_FOLDER_ID,
   selectVisible,
   splitVisibleLinks,
+  edgeStyleForStatus,
   type FolderEntry,
 } from "@features/graph/folderGraph";
 
@@ -277,8 +278,12 @@ describe("R1 fixes: pseudo bucket, roll-up, path attribution", () => {
     expect(doc).toHaveLength(1);
     expect(doc[0].source).toBe("a/one.adoc");
     expect(doc[0].target).toBe("a/two.adoc");
-    // same-folder reference still also reports as an internal folder edge
+    // same-folder reference still also reports as an internal folder edge; the
+    // internal self-loop must carry the same folder key on both endpoints.
     expect(internal).toHaveLength(1);
+    expect(internal[0].source).toBe("a");
+    expect(internal[0].target).toBe("a");
+    expect(internal[0].internal).toBe(true);
   });
 
   it("m2: absolute, UNC and root-anchored targets go to the pseudo bucket", () => {
@@ -311,5 +316,61 @@ describe("R2 fixes: roll-up fallback", () => {
     // leaf's walk exhausts the guard on a hidden ancestor, so it falls back to root
     const leafFolder = segs.join("/");
     expect(vis.rollup.get(leafFolder)).toBe(ROOT_FOLDER_ID);
+  });
+});
+
+describe("R3 fixes: edge style mapping, attribution, roll-up aggregation", () => {
+  it("M2: status maps to the expected dash and tone", () => {
+    expect(edgeStyleForStatus("broken")).toEqual({ dash: "dashed", tone: "broken" });
+    expect(edgeStyleForStatus("unresolved")).toEqual({ dash: "dotted", tone: "unresolved" });
+    expect(edgeStyleForStatus("resolved")).toEqual({ dash: "solid", tone: "neutral" });
+    // anchor-missing targets an existing file: neutral solid, like resolved
+    expect(edgeStyleForStatus("anchor-missing")).toEqual({ dash: "solid", tone: "neutral" });
+  });
+
+  it("m1: anchor-missing target resolves to its real folder, not the pseudo bucket", () => {
+    const notes = [note("a/a.adoc"), note("b/b.adoc")];
+    const graph = buildFolderGraph(
+      notes,
+      [entry("a/a.adoc", "b/b.adoc", "anchor-missing")],
+      { resolveTarget: resolverFor(notes) },
+    );
+    expect(graph.links).toHaveLength(1);
+    expect(graph.links[0].target).toBe("b");
+    expect(graph.links[0].target).not.toBe(PSEUDO_FOLDER_ID);
+    expect(graph.links[0].status).toBe("anchor-missing");
+  });
+
+  it("m3: two hidden deep folders rolling up to the same ancestor merge into one count=2 edge", () => {
+    const notes = [note("a/b1/x.adoc"), note("a/b2/x.adoc"), note("c/y.adoc")];
+    const graph = buildFolderGraph(
+      notes,
+      [
+        entry("a/b1/x.adoc", "c/y.adoc", "resolved"),
+        entry("a/b2/x.adoc", "c/y.adoc", "resolved"),
+      ],
+      { resolveTarget: resolverFor(notes) },
+    );
+    const vis = selectVisible(graph, { collapsed: new Set(), depthCap: 1 });
+    const bridge = splitVisibleLinks(graph, vis, true).bridge;
+    expect(bridge).toHaveLength(1);
+    expect(bridge[0].source).toBe("a");
+    expect(bridge[0].target).toBe("c");
+    expect(bridge[0].count).toBe(2);
+  });
+
+  it("m4: unknown-folder broken target lands in the pseudo bucket per target, not by key existence", () => {
+    const notes = [note("a/a.adoc"), note("b/b.adoc")];
+    const graph = buildFolderGraph(notes, [
+      entry("a/a.adoc", "b/missing.adoc", "broken"),
+      entry("a/a.adoc", "z/missing.adoc", "broken"),
+    ]);
+    const byTarget = Object.fromEntries(graph.links.map((l) => [l.target, l]));
+    // existing folder prefix attaches to b
+    expect(byTarget["b"]).toBeDefined();
+    expect(byTarget["b"].status).toBe("broken");
+    // unknown folder prefix goes to the pseudo bucket specifically
+    expect(byTarget[PSEUDO_FOLDER_ID]).toBeDefined();
+    expect(byTarget[PSEUDO_FOLDER_ID].count).toBe(1);
   });
 });

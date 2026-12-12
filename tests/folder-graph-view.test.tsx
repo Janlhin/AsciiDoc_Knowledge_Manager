@@ -78,7 +78,11 @@ const settle = async () => {
   await flush();
 };
 
-async function mountGraph(notes: readonly string[], entries: ReturnType<typeof makeReport>["entries"]) {
+async function mountGraph(
+  notes: readonly string[],
+  entries: ReturnType<typeof makeReport>["entries"],
+  degrees?: ReadonlyMap<string, number>,
+) {
   vi.resetModules();
   openFile = vi.fn();
   reveal = vi.fn();
@@ -95,7 +99,12 @@ async function mountGraph(notes: readonly string[], entries: ReturnType<typeof m
     metadata: {
       revision: new Store(0),
       getGraph: () => ({
-        nodes: notes.map((id) => ({ id, label: id.split("/").pop()!, resolved: true, degree: 1 })),
+        nodes: notes.map((id) => ({
+          id,
+          label: id.split("/").pop()!,
+          resolved: true,
+          degree: degrees?.get(id) ?? 1,
+        })),
         edges: [],
       }),
       getTagMap: () => new Map(),
@@ -147,6 +156,9 @@ async function mountGraph(notes: readonly string[], entries: ReturnType<typeof m
 }
 
 beforeEach(async () => {
+  // graph prefs persist to localStorage; clear it so a prior test's show-all
+  // toggle does not leak into this mount's render budget.
+  localStorage.clear();
   await mountGraph(NOTES, makeReport().entries);
 });
 
@@ -169,6 +181,27 @@ function probe() {
   };
 }
 
+interface FolderNodeSnap {
+  id: string;
+  folderId: string | null;
+  nodeKind: string;
+  pseudo: boolean;
+  x: number;
+  y: number;
+  w: number | null;
+  h: number | null;
+  chevX: number | null;
+  chevY: number | null;
+}
+
+interface LinkSnap {
+  source: string;
+  target: string;
+  status: string;
+  linkKind: string;
+  count: number;
+}
+
 interface FolderSnap {
   mode: string;
   folders: string[];
@@ -178,6 +211,9 @@ interface FolderSnap {
   rendered: number;
   totalNodes: number;
   capped: boolean;
+  transform: { k: number; x: number; y: number };
+  nodes: FolderNodeSnap[];
+  links: LinkSnap[];
 }
 
 async function switchToFolder() {
@@ -189,6 +225,33 @@ async function switchToFolder() {
   });
   await settle();
 }
+
+function canvasEl() {
+  return host.querySelector("canvas")!;
+}
+
+/** Dispatch a mouse/pointer event at graph-space coordinates through the real
+ *  canvas listeners. Pointer events use the jsdom-provided PointerEvent; the
+ *  handlers only read button/clientX/clientY and wrap pointer capture in try/catch. */
+function fireAt(snap: FolderSnap, fx: number, fy: number, type: string) {
+  const t = snap.transform;
+  const Ctor =
+    type.startsWith("pointer") && typeof globalThis.PointerEvent === "function"
+      ? PointerEvent
+      : MouseEvent;
+  const ev = new Ctor(type, {
+    bubbles: true,
+    button: 0,
+    clientX: fx * t.k + t.x,
+    clientY: fy * t.k + t.y,
+  });
+  canvasEl().dispatchEvent(ev);
+}
+
+const nodeById = (snap: FolderSnap, id: string) => snap.nodes.find((n) => n.id === id);
+const folderNode = (snap: FolderSnap, folderId: string) =>
+  snap.nodes.find((n) => n.nodeKind === "folder" && n.folderId === folderId);
+const renderedIds = (snap: FolderSnap) => new Set(snap.nodes.map((n) => n.id));
 
 describe("folder-mode graph shell", () => {
   it("stays on the global view by default and exposes no folder probe", () => {
@@ -243,12 +306,114 @@ describe("folder-mode graph shell", () => {
     expect(openFile).not.toHaveBeenCalled();
   });
 
+  it("M1: a real canvas click on the chevron toggles collapse and does not reveal", async () => {
+    await switchToFolder();
+    const react = await import("react");
+    const p = probe();
+    let snap = p.folder()!;
+    const notes = folderNode(snap, "notes")!;
+    expect(notes.chevX).not.toBeNull();
+
+    await react.act(() => {
+      fireAt(snap, notes.chevX!, notes.chevY!, "pointerdown");
+    });
+    await react.act(() => {
+      fireAt(snap, notes.chevX!, notes.chevY!, "pointerup");
+    });
+
+    snap = p.folder()!;
+    expect(snap.collapsed).toContain("notes");
+    expect(reveal).not.toHaveBeenCalled();
+  });
+
+  it("M1: a real canvas double-click on a folder body reveals without collapsing", async () => {
+    await switchToFolder();
+    const react = await import("react");
+    const p = probe();
+    let snap = p.folder()!;
+    const notes = folderNode(snap, "notes")!;
+
+    await react.act(() => {
+      fireAt(snap, notes.x, notes.y, "dblclick");
+    });
+
+    expect(reveal).toHaveBeenCalledWith("notes");
+    snap = p.folder()!;
+    expect(snap.collapsed).not.toContain("notes");
+  });
+
+  it("M1: real canvas events on the pseudo bucket neither locate nor reveal it", async () => {
+    await switchToFolder();
+    const react = await import("react");
+    const p = probe();
+    const snap = p.folder()!;
+    const pseudo = snap.nodes.find((n) => n.pseudo)!;
+    expect(pseudo).toBeDefined();
+
+    await react.act(() => {
+      fireAt(snap, pseudo.x, pseudo.y, "pointerdown");
+    });
+    await react.act(() => {
+      fireAt(snap, pseudo.x, pseudo.y, "pointerup");
+    });
+    await react.act(() => {
+      fireAt(snap, pseudo.x, pseudo.y, "dblclick");
+    });
+
+    expect(p.folder()!.selected).toBeNull();
+    expect(reveal).not.toHaveBeenCalled();
+  });
+
+  it("M1/m2: the synthetic root ignores collapse; toggleFolder(\"\") and chevron hit both refuse", async () => {
+    await switchToFolder();
+    const react = await import("react");
+    const p = probe();
+    let snap = p.folder()!;
+    const root = snap.nodes.find((n) => n.nodeKind === "folder" && n.folderId === "")!;
+    expect(root).toBeDefined();
+
+    await react.act(() => {
+      fireAt(snap, root.x, root.y, "pointerdown");
+    });
+    await react.act(() => {
+      fireAt(snap, root.x, root.y, "pointerup");
+    });
+    await react.act(() => {
+      p.toggle("");
+    });
+
+    snap = p.folder()!;
+    expect(snap.collapsed).not.toContain("");
+    expect(reveal).not.toHaveBeenCalled();
+  });
+
+  it("M2: the link snapshot exposes status / kind / count for every visible edge", async () => {
+    await switchToFolder();
+    const p = probe();
+    const snap = p.folder()!;
+    expect(snap.links.length).toBeGreaterThan(0);
+
+    const byStatus = (snap.links ?? []).map((l) => l.status);
+    expect(byStatus).toContain("resolved");
+    expect(byStatus).toContain("broken");
+    expect(byStatus).toContain("unresolved");
+
+    // every snapshot entry carries the kind and count fields used by the drawer
+    for (const l of snap.links) {
+      expect(typeof l.linkKind).toBe("string");
+      expect(l.count).toBeGreaterThanOrEqual(1);
+    }
+  });
+
   it("collapse hides a folder's docs while keeping the container; the control is separate from reveal", async () => {
     await switchToFolder();
+    const react = await import("react");
     const p = probe();
     expect(p.folder()!.docs).toContain("notes/alpha.adoc");
 
-    p.toggle("notes");
+    await react.act(() => {
+      p.toggle("notes");
+    });
     await settle();
 
     const after = p.folder()!;
@@ -306,5 +471,47 @@ describe("folder-mode graph shell", () => {
     snap = p.folder()!;
     expect(snap.capped).toBe(false);
     expect(snap.rendered).toBe(big.length + 2);
+  });
+
+  it("M3: degree-sampled retention keeps high-degree docs by identity and drops low-degree ones", async () => {
+    const big = Array.from({ length: 3200 }, (_, i) => `f000/n${String(i).padStart(5, "0")}.adoc`);
+    const high = big.slice(0, 5);
+    const degrees = new Map<string, number>(high.map((id, i) => [id, 100 - i]));
+    await mountGraph(big, [], degrees);
+    await switchToFolder();
+    const p = probe();
+    const snap = p.folder()!;
+    const ids = renderedIds(snap);
+
+    // high-degree docs are retained by identity, not merely by count
+    for (const id of high) expect(ids.has(id)).toBe(true);
+    // low-degree docs are dropped (the sample is actually capped)
+    expect(snap.rendered).toBeLessThan(big.length + 2);
+    expect(ids.has(big[3100])).toBe(false);
+  });
+
+  it("M3: docs in the currently located folder are exempt from the sample and all render", async () => {
+    const f0 = Array.from({ length: 3190 }, (_, i) => `f0/n${String(i).padStart(5, "0")}.adoc`);
+    const f1 = Array.from({ length: 10 }, (_, i) => `f1/n${String(i).padStart(5, "0")}.adoc`);
+    const notes = [...f0, ...f1];
+    await mountGraph(notes, []);
+    await switchToFolder();
+    const react = await import("react");
+    const p = probe();
+
+    await react.act(() => {
+      p.select("f1");
+    });
+    // force a rebuild so the exemption reads the located folder
+    const depth = host.querySelector('[data-testid="graph-folder-depth"]') as HTMLSelectElement;
+    await react.act(async () => {
+      depth.value = "2";
+      depth.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await settle();
+
+    const snap = p.folder()!;
+    const ids = renderedIds(snap);
+    for (const id of f1) expect(ids.has(id)).toBe(true);
   });
 });
