@@ -1,13 +1,16 @@
 // @vitest-environment jsdom
 /**
- * Folder-mode graph shell tests: the toolbar switch, single-click locate,
- * double-click reveal, collapse control and doc open path are exercised on the
- * real Canvas2D `GraphView` against a stubbed app context. Pure aggregation
- * rules live in `folder-graph.test.ts`.
+ * Folder-mode graph shell tests.
+ *
+ * The folder mode is a node-link graph: folders are ordinary circular nodes and
+ * unfolding one swaps its children into the same force layout. These tests
+ * drive the real Canvas2D `GraphView` (pointer events on real node coordinates,
+ * toolbar controls) and assert node sets, representative edges, the +/− badge
+ * hit area and the expand/collapse transition. Pure aggregation rules live in
+ * `folder-graph.test.ts`.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Root } from "react-dom/client";
-import { PSEUDO_FOLDER_ID } from "@features/graph/folderGraph";
 
 const NOTES = [
   "notes/alpha.adoc",
@@ -74,7 +77,7 @@ let GraphView: typeof import("@features/graph/GraphView").GraphView;
 const flush = () => new Promise((r) => setTimeout(r, 0));
 const settle = async () => {
   await flush();
-  await new Promise((r) => setTimeout(r, 300));
+  await new Promise((r) => setTimeout(r, 420));
   await flush();
 };
 
@@ -110,7 +113,11 @@ async function mountGraph(
       getTagMap: () => new Map(),
       getAttachmentMap: () => new Map(),
       resolveByKind: (link: { target: string }) => {
-        const hit = notes.find((id) => id === link.target || id.endsWith("/" + link.target));
+        // wikilinks name notes without their extension; resolve like the app does
+        const base = (id: string) => id.split("/").pop()!.replace(/\.(adoc|md|txt)$/, "");
+        const hit = notes.find(
+          (id) => id === link.target || id.endsWith("/" + link.target) || base(id) === link.target,
+        );
         return hit ?? null;
       },
     },
@@ -171,13 +178,16 @@ afterEach(async () => {
 });
 
 function probe() {
-  const g = globalThis as Record<string, unknown>;
+  // Resolve the hooks lazily: GraphView re-registers them whenever prefs change,
+  // so a captured reference would go stale after a depth / toggle setting.
+  const g = () => globalThis as Record<string, unknown>;
   return {
-    folder: g.__geodeFolderGraph as () => FolderSnap | null,
-    toggle: g.__geodeFolderToggle as (id: string) => void,
-    select: g.__geodeFolderSelect as (id: string) => void,
-    reveal: g.__geodeFolderReveal as (id: string) => void,
-    clickNode: g.__geodeGraphClickNode as (id: string) => boolean,
+    folder: () => ((g().__geodeFolderGraph as (() => FolderSnap | null) | undefined)?.() ?? null),
+    toggle: (id: string) => (g().__geodeFolderToggle as ((id: string) => void) | undefined)?.(id),
+    select: (id: string) => (g().__geodeFolderSelect as ((id: string) => void) | undefined)?.(id),
+    reveal: (id: string) => (g().__geodeFolderReveal as ((id: string) => void) | undefined)?.(id),
+    clickNode: (id: string) =>
+      (g().__geodeGraphClickNode as ((id: string) => boolean) | undefined)?.(id) ?? false,
   };
 }
 
@@ -186,12 +196,14 @@ interface FolderNodeSnap {
   folderId: string | null;
   nodeKind: string;
   pseudo: boolean;
+  expanded: boolean;
+  docCount: number;
   x: number;
   y: number;
-  w: number | null;
-  h: number | null;
-  chevX: number | null;
-  chevY: number | null;
+  r: number;
+  toggleX: number | null;
+  toggleY: number | null;
+  toggleR: number | null;
 }
 
 interface LinkSnap {
@@ -207,13 +219,16 @@ interface FolderSnap {
   folders: string[];
   docs: string[];
   selected: string | null;
-  collapsed: string[];
+  expanded: string[];
+  tweening: boolean;
   rendered: number;
   totalNodes: number;
   capped: boolean;
   transform: { k: number; x: number; y: number };
   nodes: FolderNodeSnap[];
   links: LinkSnap[];
+  rebuildMs: number | null;
+  settleMs: number | null;
 }
 
 async function switchToFolder() {
@@ -248,10 +263,13 @@ function fireAt(snap: FolderSnap, fx: number, fy: number, type: string) {
   canvasEl().dispatchEvent(ev);
 }
 
-const nodeById = (snap: FolderSnap, id: string) => snap.nodes.find((n) => n.id === id);
 const folderNode = (snap: FolderSnap, folderId: string) =>
   snap.nodes.find((n) => n.nodeKind === "folder" && n.folderId === folderId);
+const docNode = (snap: FolderSnap, id: string) =>
+  snap.nodes.find((n) => n.nodeKind === "doc" && n.id === id);
 const renderedIds = (snap: FolderSnap) => new Set(snap.nodes.map((n) => n.id));
+const visibleLinks = (snap: FolderSnap) => snap.links.filter((l) => l.linkKind !== "member");
+const totalRefs = (snap: FolderSnap) => visibleLinks(snap).reduce((n, l) => n + l.count, 0);
 
 describe("folder-mode graph shell", () => {
   it("stays on the global view by default and exposes no folder probe", () => {
@@ -259,78 +277,132 @@ describe("folder-mode graph shell", () => {
     expect(p.folder()).toBeNull();
   });
 
-  it("switches to folder mode and lists folders and their docs", async () => {
-    const btn = host.querySelector('[data-testid="graph-mode-folder"]');
-    expect(btn).not.toBeNull();
+  it("switches to folder mode: folder nodes only, drawn as circles, no containers", async () => {
     await switchToFolder();
-
     const p = probe();
     const snap = p.folder();
     expect(snap).not.toBeNull();
     expect(snap!.mode).toBe("folder");
+    // folders are nodes (root + notes); folded folders carry no doc nodes
     expect(snap!.folders).toContain("notes");
-    expect(snap!.docs).toContain("notes/alpha.adoc");
-    expect(snap!.docs).toContain("notes/beta.adoc");
-    // depth cap 1: the deeper folder and its doc stay hidden by the LOD pass
-    expect(snap!.folders).not.toContain("notes/deep");
-    expect(snap!.docs).not.toContain("notes/deep/gamma.adoc");
+    expect(snap!.nodes.filter((n) => n.nodeKind === "doc")).toHaveLength(0);
+    const notes = folderNode(snap!, "notes")!;
+    expect(notes).toBeDefined();
+    expect(notes.r).toBeGreaterThan(0);
+    expect(notes.expanded).toBe(false);
+    // no rectangle / box geometry any more — a circle plus an independent badge
+    expect("w" in notes).toBe(false);
+    expect("h" in notes).toBe(false);
+    expect(notes.toggleX).not.toBeNull();
+    expect(notes.toggleR).toBeGreaterThan(0);
+    // fully folded view aggregates every reference at folder level
+    expect(visibleLinks(snap!).every((l) => l.linkKind !== "doc")).toBe(true);
   });
 
-  it("single-click locates a folder without opening a note", async () => {
+  it("unfolding a folder swaps its docs into the graph and keeps the folder node", async () => {
     await switchToFolder();
+    const react = await import("react");
     const p = probe();
-    p.select("notes");
-    expect(p.folder()!.selected).toBe("notes");
-    expect(openFile).not.toHaveBeenCalled();
-  });
-
-  it("double-click reveals the folder in the explorer and does not open a note", async () => {
-    await switchToFolder();
-    const p = probe();
-    p.reveal("notes");
-    expect(reveal).toHaveBeenCalledWith("notes");
-    expect(openFile).not.toHaveBeenCalled();
-  });
-
-  it("pseudo bucket appears for unattributable references but cannot be located or revealed", async () => {
-    await switchToFolder();
-    const p = probe();
+    await react.act(async () => {
+      p.toggle("notes");
+    });
     const snap = p.folder()!;
-    expect(snap.folders).toContain(PSEUDO_FOLDER_ID);
+    expect(snap.expanded).toContain("notes");
+    expect(folderNode(snap, "notes")).toBeDefined();
+    expect(docNode(snap, "notes/alpha.adoc")).toBeDefined();
+    expect(docNode(snap, "notes/beta.adoc")).toBeDefined();
+    // a doc in a still-folded subfolder stays folded into the folder node
+    expect(docNode(snap, "notes/deep/gamma.adoc")).toBeUndefined();
 
-    p.select(PSEUDO_FOLDER_ID);
-    expect(p.folder()!.selected).toBeNull();
-
-    p.reveal(PSEUDO_FOLDER_ID);
-    expect(reveal).not.toHaveBeenCalledWith(PSEUDO_FOLDER_ID);
-    expect(openFile).not.toHaveBeenCalled();
+    const kinds = visibleLinks(snap).map((l) => l.linkKind);
+    expect(kinds).toContain("doc"); // alpha ↔ beta, both visible
+    expect(kinds).toContain("doc-folder"); // doc → folded target / pseudo bucket
+    // the same references are no longer drawn as a folder-level aggregate
+    expect(visibleLinks(snap).some((l) => l.linkKind === "internal")).toBe(false);
   });
 
-  it("M1: a real canvas click on the chevron toggles collapse and does not reveal", async () => {
+  it("folding back returns the docs to the folder node with the counts intact", async () => {
+    await switchToFolder();
+    const react = await import("react");
+    const p = probe();
+    const before = p.folder()!;
+    const refsBefore = totalRefs(before);
+
+    await react.act(async () => {
+      p.toggle("notes");
+    });
+    const unfolded = p.folder()!;
+    expect(totalRefs(unfolded)).toBe(refsBefore);
+
+    await react.act(async () => {
+      p.toggle("notes");
+    });
+    await settle();
+    const folded = p.folder()!;
+    expect(folded.expanded).not.toContain("notes");
+    expect(folded.nodes.filter((n) => n.nodeKind === "doc")).toHaveLength(0);
+    // every reference is back on folder edges / the internal loop, still once
+    expect(totalRefs(folded)).toBe(refsBefore);
+    expect(visibleLinks(folded).some((l) => l.linkKind === "internal")).toBe(true);
+  });
+
+  it("the depth cap bounds how deep a folder can be drilled into", async () => {
+    await switchToFolder();
+    const react = await import("react");
+    const p = probe();
+
+    // default cap 1: unfolding notes reveals its docs but not the nested folder
+    await react.act(async () => {
+      p.toggle("notes");
+    });
+    expect(docNode(p.folder()!, "notes/alpha.adoc")).toBeDefined();
+    expect(folderNode(p.folder()!, "notes/deep")).toBeUndefined();
+
+    // raising the cap to 3 lets the nested folder node appear, still folded
+    const depth = host.querySelector('[data-testid="graph-folder-depth"]') as HTMLSelectElement;
+    await react.act(async () => {
+      depth.value = "3";
+      depth.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await settle();
+    expect(folderNode(p.folder()!, "notes/deep")).toBeDefined();
+    expect(docNode(p.folder()!, "notes/deep/gamma.adoc")).toBeUndefined();
+
+    // unfolding the nested folder swaps in its doc
+    await react.act(async () => {
+      p.toggle("notes/deep");
+    });
+    const snap = p.folder()!;
+    expect(docNode(snap, "notes/deep/gamma.adoc")).toBeDefined();
+    expect(docNode(snap, "notes/alpha.adoc")).toBeDefined();
+  });
+
+  it("M1: a real canvas click on the +/− badge unfolds without revealing the folder", async () => {
     await switchToFolder();
     const react = await import("react");
     const p = probe();
     let snap = p.folder()!;
     const notes = folderNode(snap, "notes")!;
-    expect(notes.chevX).not.toBeNull();
+    expect(notes.toggleX).not.toBeNull();
 
     await react.act(() => {
-      fireAt(snap, notes.chevX!, notes.chevY!, "pointerdown");
+      fireAt(snap, notes.toggleX!, notes.toggleY!, "pointerdown");
     });
     await react.act(() => {
-      fireAt(snap, notes.chevX!, notes.chevY!, "pointerup");
+      fireAt(snap, notes.toggleX!, notes.toggleY!, "pointerup");
     });
 
     snap = p.folder()!;
-    expect(snap.collapsed).toContain("notes");
+    expect(snap.expanded).toContain("notes");
+    expect(docNode(snap, "notes/alpha.adoc")).toBeDefined();
     expect(reveal).not.toHaveBeenCalled();
   });
 
-  it("M1: a real canvas double-click on a folder body reveals without collapsing", async () => {
+  it("M1: a real canvas double-click on the node body reveals without unfolding", async () => {
     await switchToFolder();
     const react = await import("react");
     const p = probe();
-    let snap = p.folder()!;
+    const snap = p.folder()!;
     const notes = folderNode(snap, "notes")!;
 
     await react.act(() => {
@@ -338,17 +410,16 @@ describe("folder-mode graph shell", () => {
     });
 
     expect(reveal).toHaveBeenCalledWith("notes");
-    snap = p.folder()!;
-    expect(snap.collapsed).not.toContain("notes");
+    expect(p.folder()!.expanded).not.toContain("notes");
   });
 
-  it("M1: real canvas events on the pseudo bucket neither locate nor reveal it", async () => {
+  it("M1: the pseudo bucket has no badge and cannot be located or revealed", async () => {
     await switchToFolder();
     const react = await import("react");
     const p = probe();
     const snap = p.folder()!;
     const pseudo = snap.nodes.find((n) => n.pseudo)!;
-    expect(pseudo).toBeDefined();
+    expect(pseudo.toggleX).toBeNull();
 
     await react.act(() => {
       fireAt(snap, pseudo.x, pseudo.y, "pointerdown");
@@ -364,105 +435,109 @@ describe("folder-mode graph shell", () => {
     expect(reveal).not.toHaveBeenCalled();
   });
 
-  it("M1/m2: the synthetic root ignores collapse; toggleFolder(\"\") and chevron hit both refuse", async () => {
+  it("M1/m2: the synthetic root has no badge and ignores the toggle", async () => {
     await switchToFolder();
     const react = await import("react");
     const p = probe();
     let snap = p.folder()!;
-    const root = snap.nodes.find((n) => n.nodeKind === "folder" && n.folderId === "")!;
-    expect(root).toBeDefined();
+    const rootNode = snap.nodes.find((n) => n.nodeKind === "folder" && n.folderId === "")!;
+    expect(rootNode).toBeDefined();
+    expect(rootNode.toggleX).toBeNull();
 
     await react.act(() => {
-      fireAt(snap, root.x, root.y, "pointerdown");
+      fireAt(snap, rootNode.x, rootNode.y, "pointerdown");
     });
     await react.act(() => {
-      fireAt(snap, root.x, root.y, "pointerup");
+      fireAt(snap, rootNode.x, rootNode.y, "pointerup");
     });
     await react.act(() => {
       p.toggle("");
     });
 
     snap = p.folder()!;
-    expect(snap.collapsed).not.toContain("");
+    expect(snap.expanded).not.toContain("");
     expect(reveal).not.toHaveBeenCalled();
   });
 
-  it("M2: the link snapshot exposes status / kind / count for every visible edge", async () => {
+  it("M2: visible edges expose status / kind / count for the three-state styling", async () => {
     await switchToFolder();
     const p = probe();
     const snap = p.folder()!;
-    expect(snap.links.length).toBeGreaterThan(0);
-
-    const byStatus = (snap.links ?? []).map((l) => l.status);
-    expect(byStatus).toContain("resolved");
-    expect(byStatus).toContain("broken");
-    expect(byStatus).toContain("unresolved");
-
-    // every snapshot entry carries the kind and count fields used by the drawer
-    for (const l of snap.links) {
+    const links = visibleLinks(snap);
+    expect(links.length).toBeGreaterThan(0);
+    const statuses = links.map((l) => l.status);
+    expect(statuses).toContain("resolved");
+    expect(statuses).toContain("broken");
+    expect(statuses).toContain("unresolved");
+    for (const l of links) {
       expect(typeof l.linkKind).toBe("string");
       expect(l.count).toBeGreaterThanOrEqual(1);
     }
   });
 
-  it("collapse hides a folder's docs while keeping the container; the control is separate from reveal", async () => {
+  it("M2: the internal-links toggle drops the same-folder loop", async () => {
     await switchToFolder();
     const react = await import("react");
     const p = probe();
-    expect(p.folder()!.docs).toContain("notes/alpha.adoc");
+    expect(visibleLinks(p.folder()!).some((l) => l.linkKind === "internal")).toBe(true);
 
-    await react.act(() => {
+    const settingsBtn = host.querySelector('[data-testid="graph-settings-toggle"]')!;
+    await react.act(async () => {
+      settingsBtn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    const checkbox = host.querySelector('[data-testid="graph-folder-internal"]') as HTMLInputElement;
+    expect(checkbox).not.toBeNull();
+    expect(checkbox.checked).toBe(true);
+    // React routes checkbox onChange through the click event, like a real click
+    await react.act(async () => {
+      checkbox.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await settle();
+
+    expect(checkbox.checked).toBe(false);
+    expect(visibleLinks(p.folder()!).some((l) => l.linkKind === "internal")).toBe(false);
+  });
+
+  it("M4: unfolding runs a short position transition that starts at the folder node", async () => {
+    await switchToFolder();
+    const react = await import("react");
+    const p = probe();
+    const before = p.folder()!;
+    const hub = folderNode(before, "notes")!;
+
+    await react.act(async () => {
       p.toggle("notes");
     });
+    const during = p.folder()!;
+    expect(during.tweening).toBe(true);
+    // entering nodes start on the hub and are pushed out from there
+    const entering = docNode(during, "notes/alpha.adoc")!;
+    expect(Math.hypot(entering.x - hub.x, entering.y - hub.y)).toBeLessThan(40);
+
     await settle();
-
     const after = p.folder()!;
-    expect(after.collapsed).toContain("notes");
-    expect(after.folders).toContain("notes");
-    expect(after.docs).not.toContain("notes/alpha.adoc");
-    // the collapse control must not trigger a reveal
-    expect(reveal).not.toHaveBeenCalled();
+    expect(after.tweening).toBe(false);
+    const moved = docNode(after, "notes/alpha.adoc")!;
+    expect(Math.hypot(moved.x - hub.x, moved.y - hub.y)).toBeGreaterThan(25);
   });
 
-  it("raising the folder depth reveals the deeper subtree's doc", async () => {
-    await switchToFolder();
-    const p = probe();
-    expect(p.folder()!.docs).not.toContain("notes/deep/gamma.adoc");
-
-    const react = await import("react");
-    const depth = host.querySelector('[data-testid="graph-folder-depth"]') as HTMLSelectElement;
-    await react.act(async () => {
-      depth.value = "3";
-      depth.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    await settle();
-
-    const after = p.folder()!;
-    expect(after.folders).toContain("notes/deep");
-    expect(after.docs).toContain("notes/deep/gamma.adoc");
-  });
-
-  it("opening a visible doc node still routes to openFile", async () => {
-    await switchToFolder();
-    const p = probe();
-    expect(p.clickNode("notes/alpha.adoc")).toBe(true);
-    expect(openFile).toHaveBeenCalledWith("notes/alpha.adoc");
-  });
-
-  it("M-1: over-budget docs are sampled to the render budget; show-all restores them", async () => {
+  it("budget: an unfolded 3200-doc folder is sampled; show-all restores every doc", async () => {
     const big = Array.from({ length: 3200 }, (_, i) => `f000/n${String(i).padStart(5, "0")}.adoc`);
     await mountGraph(big, []);
     await switchToFolder();
+    const react = await import("react");
     const p = probe();
+    await react.act(async () => {
+      p.toggle("f000");
+    });
     let snap = p.folder()!;
     expect(snap.capped).toBe(true);
-    // two folder containers (root + f000) plus every visible doc
-    expect(snap.totalNodes).toBe(big.length + 2);
+    // every visible folder node + every visible doc, before sampling
+    expect(snap.totalNodes).toBe(big.length + snap.folders.length);
     expect(snap.rendered).toBeLessThanOrEqual(3000);
 
     const showAllBtn = host.querySelector('[data-testid="graph-show-all"]');
     expect(showAllBtn).not.toBeNull();
-    const react = await import("react");
     await react.act(async () => {
       showAllBtn!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
@@ -470,48 +545,101 @@ describe("folder-mode graph shell", () => {
 
     snap = p.folder()!;
     expect(snap.capped).toBe(false);
-    expect(snap.rendered).toBe(big.length + 2);
+    expect(snap.rendered).toBe(snap.totalNodes);
+    expect(snap.rendered).toBe(big.length + snap.folders.length);
   });
 
-  it("M3: degree-sampled retention keeps high-degree docs by identity and drops low-degree ones", async () => {
+  it("budget: the sample keeps high-degree docs by identity and drops low-degree ones", async () => {
     const big = Array.from({ length: 3200 }, (_, i) => `f000/n${String(i).padStart(5, "0")}.adoc`);
     const high = big.slice(0, 5);
     const degrees = new Map<string, number>(high.map((id, i) => [id, 100 - i]));
     await mountGraph(big, [], degrees);
     await switchToFolder();
+    const react = await import("react");
     const p = probe();
+    await react.act(async () => {
+      p.toggle("f000");
+    });
     const snap = p.folder()!;
     const ids = renderedIds(snap);
-
-    // high-degree docs are retained by identity, not merely by count
     for (const id of high) expect(ids.has(id)).toBe(true);
-    // low-degree docs are dropped (the sample is actually capped)
-    expect(snap.rendered).toBeLessThan(big.length + 2);
+    expect(snap.rendered).toBeLessThan(big.length + 1);
     expect(ids.has(big[3100])).toBe(false);
   });
 
-  it("M3: docs in the currently located folder are exempt from the sample and all render", async () => {
+  it("budget: docs in the located folder are exempt from the sample", async () => {
     const f0 = Array.from({ length: 3190 }, (_, i) => `f0/n${String(i).padStart(5, "0")}.adoc`);
     const f1 = Array.from({ length: 10 }, (_, i) => `f1/n${String(i).padStart(5, "0")}.adoc`);
-    const notes = [...f0, ...f1];
-    await mountGraph(notes, []);
+    await mountGraph([...f0, ...f1], []);
     await switchToFolder();
     const react = await import("react");
     const p = probe();
-
+    await react.act(async () => {
+      p.toggle("f0");
+    });
     await react.act(() => {
       p.select("f1");
     });
-    // force a rebuild so the exemption reads the located folder
-    const depth = host.querySelector('[data-testid="graph-folder-depth"]') as HTMLSelectElement;
     await react.act(async () => {
-      depth.value = "2";
-      depth.dispatchEvent(new Event("change", { bubbles: true }));
+      p.toggle("f1");
     });
     await settle();
 
-    const snap = p.folder()!;
-    const ids = renderedIds(snap);
+    const ids = renderedIds(p.folder()!);
     for (const id of f1) expect(ids.has(id)).toBe(true);
+  });
+
+  it("opening a visible doc node still routes to openFile", async () => {
+    await switchToFolder();
+    const react = await import("react");
+    const p = probe();
+    await react.act(async () => {
+      p.toggle("notes");
+    });
+    expect(p.clickNode("notes/alpha.adoc")).toBe(true);
+    expect(openFile).toHaveBeenCalledWith("notes/alpha.adoc");
+  });
+
+  it("1000-note vault: switching mode and unfolding a folder stay snappy", async () => {
+    const folders = ["f00", "f01", "f02", "f03"];
+    const notes: string[] = [];
+    for (let i = 0; i < 1000; i += 1) {
+      notes.push(`${folders[i % folders.length]}/n${String(i).padStart(4, "0")}.adoc`);
+    }
+    const entries = notes.slice(0, 300).map((id, i) => ({
+      path: id,
+      sourceLine: 1,
+      target: notes[(i * 7) % notes.length].split("/").pop()!,
+      kind: "wikilink" as const,
+      status: "resolved" as const,
+      reason: "missing" as const,
+      from: 0,
+      to: 3,
+    }));
+    await mountGraph(notes, entries);
+
+    const t0 = performance.now();
+    await switchToFolder();
+    const switchMs = Math.round(performance.now() - t0);
+
+    const p = probe();
+    const rebuildMs = p.folder()!.rebuildMs ?? 0;
+    const t1 = performance.now();
+    const react = await import("react");
+    await react.act(async () => {
+      p.toggle("f00");
+    });
+    const expandMs = Math.round(performance.now() - t1);
+    const expandRebuildMs = p.folder()!.rebuildMs ?? 0;
+
+    const snap = p.folder()!;
+    expect(snap.nodes.length).toBeGreaterThan(250);
+    // eslint-disable-next-line no-console
+    console.log(
+      `[folder-graph] 1000 notes switch=${switchMs}ms (rebuild ${rebuildMs}ms) expand=${expandMs}ms (rebuild ${expandRebuildMs}ms)`,
+    );
+    expect(snap.rebuildMs).not.toBeNull();
+    expect(rebuildMs).toBeLessThan(3000);
+    expect(expandRebuildMs).toBeLessThan(3000);
   });
 });
