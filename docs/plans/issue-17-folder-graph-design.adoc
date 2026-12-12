@@ -1,0 +1,332 @@
+= Issue #17 方案设计：预览树状图按文件夹聚合链接模式
+:Author: ARCHITECT (arch17)
+:revnumber: 0.1.0
+:revdate: 2026-12-09
+:lang: zh-CN
+:toc: left
+:toclevels: 3
+:icons: font
+:description: 只读调研与方案设计；不含功能代码，待人类裁决后另行授权执行
+
+本文是 GitHub Issue https://github.com/Janlhin/AsciiDoc_Knowledge_Manager/issues/17[#17] 的**提案**（分析阶段产物），不是实施记录。
+按分发规范「分析与执行分离」执行：本轮只读源码、调研竞品、写方案文档；**未改产品代码、未创建 PR 之外的功能提交、未合并、未关闭 Issue**。
+
+IMPORTANT: 事实基线：`origin/main` = `224cd34`。本文所有代码行号指向该提交下 `src/features/graph/GraphView.tsx`、`src/features/graph/gpu/GpuGraphView.tsx`、`src/core/metadata.ts`、`src/core/referenceStatus.ts`、`src/core/referenceReport.ts`、`src/features/graph/graphPrefs.ts`、`src/features/graph/gpu/model.ts`。竞品结论标注来源与核实日期；凡未拿到官方一手证据的一律标「待核实」。
+
+== 0. 统一提交格式（规范「方案输出格式」表）
+
+[cols="1,3",options="header",]
+|===
+|项目 |内容
+
+|来源 |GitHub Issue https://github.com/Janlhin/AsciiDoc_Knowledge_Manager/issues/17[#17]；作者 2026-11-27 评论（https://api.github.com/repos/Janlhin/AsciiDoc_Knowledge_Manager/issues/comments[issue 评论 API]）
+|问题类型 |Enhancement（图谱交互 / 可视化架构）
+|问题状态 |待处理（Issue 仍为 OPEN；本轮只交方案）
+|严重程度 |Medium（不影响数据安全与正确性；影响千篇级库的可用性）
+|规范依据 |`10b2g_AI_Dispatch_Progression.adoc` §多 Agent 协作与执行报告（行 185–208）、§GitHub Issues 与 Pull Requests / 信息采集与分析（行 441–449）、§方案输出格式（行 451–482）、§分析与执行分离（行 484–486）、§权限边界（行 176–183）、§基本原则（行 94–109）
+|问题分析 |现有两套图谱都是「文档节点铺平」：Canvas2D 版用 `d3-force`，GPU 版用 typed-array 布局 + WebGL2；文件夹只是路径字符串，不是一级节点。全库引用校验有三态，但图谱只携带 `resolved` 与 `kind:"broken"`，属性未定义等 `unresolved` 状态在图谱层退化成普通幽灵节点 + 断链虚线。
+|推荐方案 |**改造现有（adapt）**：以 Canvas2D `GraphView` 为首个落点，引入纯函数「文件夹图构建层」生成文件夹超级节点、跨目录聚合边与三态计数；层级折叠 + LOD 为目标形态，视觉聚类为回退形态。不引入新图库，不重写 GPU 内核。
+|实施步骤 |见 <<execution>>（先人类裁决 4 个待定问题 → 纯数据层与单测 → CPU 视图接线与交互 → 1000 篇基准 → 可选 #70 贡献点 → GPU 后续独立任务）
+|风险 |见 <<risk>>：展开/收起布局跳变、状态语义丢失、双击语义冲突、GPU 双视图一致性、1000 篇布局耗时、文件边界越界
+|验收标准 |见 <<verify>>：沿用 T-069 的 1000 篇脚本切换无明显卡顿；折叠态可见目录间引用、展开态回到文档细节；现有 global 行为与默认设置不变；三态在超级节点上可辨并可下钻
+|所需权限 |本轮只需只读分析 + 独占文档文件 + 创建 PR/Issue 评论；实施阶段需项目负责人裁决待定问题并按 #70 边界授权；**合并 PR、关闭 Issue 均需人类明确授权**
+|===
+
+== 1. 问题定义
+
+Issue #17 要求在「预览树状图」层新增一种「按文件夹」的链接模式，而不是继续叠加全局过滤器。目标交互（引自 issue，事实）：
+
+* 文件夹成为一级容器（cluster / 可折叠节点），文档降为容器内子节点；
+* 跨文件夹引用聚合成 folder → folder 边，同文件夹内部引用降级为细线或可开关隐藏；
+* 文件夹可展开 / 收起；单击定位目录，双击进入该目录的文档列表；
+* 与现有 global / local 视图并存，用切换器切换，**默认行为不变**。
+
+issue 同时给出四个待定问题（见 <<open-questions>>），并要求第一步先做「引依赖 / 改造现有 / 自研」三选一调研。本文给出该三选一结论与三态呈现方案。
+
+边界说明：issue 原文要求结论落到 `docs/graph-folder-mode-research.adoc`，但本任务文件边界仅授予 `docs/plans/issue-17-folder-graph-design.adoc`。因此竞品调研完整收入 <<research>>，**不新建** `docs/graph-folder-mode-research.adoc`；是否补建该独立文件需人类裁决（见 <<gaps>>）。
+
+== 2. 规范依据
+
+[cols="1,3,3",options="header",]
+|===
+|来源 |章节 / 行 |与本方案的关联
+
+|`C:/Users/Janlhin/Desktop/Blueprint/10 Standard/10b Mandate/10b2 Vibe/10b2g_AI_Dispatch_Progression.adoc` (rev 1.0.6) |§基本原则（行 94–109） |事实优先、文档优先、可追溯、不得擅自改变方向：竞品结论必须标来源与核实日期，推测不得写成事实；本轮只写方案不改路线。
+|同上 |§权限边界（行 176–183） |批准/合并 PR、关闭 Issue 需人类授权；因此本 PR 不合并、Issue 不关闭。
+|同上 |§多 Agent 协作与执行报告（行 185–208） |八项执行报告格式；跨 Agent 共享事实基线，不把未核实输出当事实。本任务与 DEVELOPER 的 #70 文件边界互不重叠。
+|同上 |§GitHub Issues 与 Pull Requests / 信息采集与分析（行 441–449） |读全文 + 评论、区分事实/官方要求/推荐/个人意见/待确认；对 issue #17 已执行 `gh issue view 17` 与评论 API。
+|同上 |§方案输出格式（行 451–482） |方案十项 + 统一提交格式表；本文按该表与 <<s1>>–<<s10>> 组织。
+|同上 |§分析与执行分离、闭环（行 484–486、行 512–522） |分析 → 提案 → 授权执行；提交方案不等于解决问题。
+|`docs/gpu-graph-view.adoc` |§定位与入口、§数据管线、§已知缺口 |GPU 视图是**独立单例** `graphgpu`，不替换 `GraphView`；数据管线与 CPU 版逐段对齐；断链虚线未复刻、无视口剔除、节点半径/连线粗细滑块未做。
+|`docs/t063-graph-motion.adoc` |§显示位置与目标位置分离、§视口剔除、§后端能力回退 |GPU 侧 `targets` / `display` 分离、逐帧只传一个标量 `u_t`；分块剔除 O(blocks)；新增节点类别会牵动 motion / culling / picking / geometry / renderer，不宜在本轮顺手改。
+|`src/features/settings/corePluginRows.ts:78-82` |`graph` 行无 `pluginId` |#70 的「真插件化」对照证据：graph 是高成本假开关行，folder mode 的贡献点设计需与 #70 协调。
+|===
+
+NOTE: 规范空缺：上述规范族未给出条款编号（只给章节与行号），且未覆盖「图谱模式如何建模 / 三态如何映射超级节点 / 图库选型门槛」等工程细节。本文按「章节 + 行号」引用，不虚构条款编号；空缺部分作为待裁决项列出，不自行升格为强制规则。
+
+[#s1]
+== 3. 原因分析（问题定义）
+
+现状事实（代码级）：
+
+. `GraphView.tsx:597-650` 从 `metadata.getGraph()` 取全图，经过排除文件、tag/attachment 辅助节点、`applyGraphFilters`、local BFS、`sampleByDegree`（`RENDER_CAP = 3000`，行 128）后才建 `d3-force` simulation；**目录不参与节点集合**。
+. `GraphView.tsx:678-679` 把边映射为 `SimLink`，只有 `kind?: "broken"` 一个附加字段；`GraphView.tsx:330-336` 用虚线 + `--danger` 画断链，其余边实线。
+. `metadata.ts:1164-1213` 生成图时，解析失败的目标统一为 `unresolved:<target.toLowerCase()>` 幽灵节点，`resolved:false`；`resolved === null` 的边统一 `kind:"broken"`。也就是说 **「断链」与「属性未定义 / 动态目标」在图谱层不可区分**。
+. `referenceStatus.ts:79-100` 与 `referenceReport.ts:106-168` 才是三态权威：`resolved` / `broken` / `unresolved`，后者带 `reason: attribute | ambiguous | dynamic | rejected | missing`。但图谱没有消费 `buildReferenceReport()` 的结果。
+. `graphPrefs.ts:50-65,110-165` 的 `mode` 只允许 `"global" | "local"` 且解析时严格回落到 `"global"`；新增模式必须同时改类型、默认值与反序列化，否则旧 localStorage blob 会静默丢弃新值。
+. GPU 侧 `model.ts:70-154` 与 CPU 逐段对齐，`GpuGraphView.tsx:350-359` 随 `prefs` 整体重建；`gpu-graph-view.adoc` §已知缺口明确「断链虚线未复刻」「未做视口剔除」。在 GPU 侧加超级节点需要同步改 model / layout / geometry / renderer / picking / LOD / motion，成本高且不在本轮边界。
+
+结论：根因不是「少一个过滤器」，而是**数据模型缺少目录层级节点与状态化聚合边**；现有两套渲染器都没有可复用的 compound-node 抽象。因此「改造现有」应落在数据层 + CPU 视图，GPU 保持现状并行。
+
+== 4. 解决目标
+
+* 目标 A：折叠态一眼看出目录间引用关系（含状态），展开态回到文档级细节。
+* 目标 B：1000 篇基准库（T-069 脚本）切换模式无肉眼可见卡顿。
+* 目标 C：现有 global / local 默认行为与持久化 prefs 零回归。
+* 目标 D：三态引用在文件夹超级节点上可辨、可计数、可下钻到具体文档与引用位置。
+* 非目标：本轮不实现功能代码、不改 GPU 内核、不改 #70 的插件机制、不引入新依赖。
+
+[#research]
+== 5. 竞品与图库调研（issue 第一步）
+
+核实日期：2026-12-09（WebSearch 返回标注 2026-12-08；issue 作者评论日期 2026-11-27）。
+「官方明确支持」= 拿到项目官方文档 / 官方插件目录页；「社区插件」= 第三方扩展，非核心功能；「待核实」= 检索结果不足，不下结论。
+
+=== 5.1 笔记类应用
+
+[cols="1,2,3,2",options="header",]
+|===
+|产品 |结论 |证据（来源链接） |与需求的贴合点 / 限制
+
+|Obsidian |**核心图谱：未发现内建 folder cluster / 折叠（待核实）**；**社区插件：已确认存在** |官方插件目录 https://obsidian.md/plugins?id=folders2graph[Folders to Graph]（核实 2026-12-09）：目录页写明「display your vault folder structure into your graphs」、Shift+点击折叠子树、ghost 节点、fold 状态持久化；issue 作者另列 https://plugins.semiautonomous.org/plugin/grape-clusters[Grape Clusters]、https://community.obsidian.md/plugins/smart-cluster-graph[Smart Cluster Graph]、https://plugins.semiautonomous.org/plugin/vicinity-graph[Vicinity Graph]、https://community.obsidian.md/plugins/fast-graph[Fast 3D Graph]（作者自述「未逐项装插件实测」，**待核实**）。第三方实测 https://obsidianmate.com/article/obsidian-graph-view-useful[Obsidian Mate] 描述核心 groups 用 `path:` 着色/过滤 |最接近「文件夹即节点 + 折叠 + ghost」；可直接借交互语义，不借代码（许可证/运行时不同）
+|Logseq |**待核实**：未找到官方「按目录分组 / 折叠」图谱说明 |仅拿到通用介绍（https://docs.logseq.com/[docs.logseq.com] 入口、https://versustool.com/tool/logseq[第三方概览 2026]）；检索结果未列 folder clustering |无可用一手证据；不得据此声称支持或不支持
+|Foam |**官方明确：按目录着色/过滤，不是目录节点** |官方 https://docs.foam.md/features/graph-view[Graph Visualization]：`Color by` 可选 `Directory`，custom groups 可按 `path` 匹配；节点仍是文件/标签 |与现有 `path:` colour group 同层，未解决层级折叠
+|Dendron |**官方明确：有 hierarchy 边，不是文件夹超级节点** |官方 https://wiki.dendron.so/notes/587e6d62-3c5b-49b0-aedc-02f62f0448e6[Graph View]：Connections 可勾选 `Hierarchy` 与 `Links`，另有 schema graph、Cytoscape.js 样式 |层级来自点分注记名（如 `alpha.beta`）而非文件系统容器；可借「层级边与链接边分流」思想
+|Quartz |**官方明确：图谱已是社区插件，选项未列目录分组** |官方 https://quartz.jzhao.xyz/features/graph-view[Graph View] 与 https://quartz.jzhao.xyz/plugins/Graph[Graph plugin]：选项只有 local/global、depth、forces、tags、radial 等；图谱读 `contentIndex.json` |无 folder cluster；Explorer 侧的 FileTrie 是树组件，不是图谱分组
+|===
+
+=== 5.2 图库层
+
+[cols="1,2,3",options="header",]
+|===
+|图库 |官方支持情况 |对本项目的影响
+
+|Cytoscape.js |**官方支持 compound nodes**：`data.parent` 定义父子、父节点位置/尺寸由后代推断、`eles.move()` 改父、`neighborhood()` 不自动展开后代（https://js.cytoscape.org/#notation/compound-nodes[官方文档]，核实 2026-12-09） |概念最接近 folder 超级节点；但父节点无独立坐标这一点与「folder 作为可定位一级节点」冲突，需自己做聚合边
+|vis-network |**官方支持 clustering，且 cluster 可嵌套**（https://visjs.github.io/vis-network/docs/[Network 文档]、https://visjs.github.io/vis-network/examples/network/other/clustersOfclusters.html[clusters of clusters 示例]，核实 2026-12-09） |开箱即用的折叠/展开，但需换成 vis.DataSet + 自有渲染栈，与两套既有画布冲突
+|react-force-graph |**未发现内置 compound / folder 节点**；README 只有 `nodeAutoColorBy`、`nodeVal`、`nodeCanvasObject`、`d3Force`、`dagMode` 等（https://github.com/vasturiano/react-force-graph[README]，核实 2026-12-09） |只能提供着色与自定义绘制，仍需自研数据模型；不值得为此换栈
+|Sigma.js |**待核实**：官方文档入口 `https://www.sigmajs.org/documentation/` 返回 404，未取得一手分组/层级说明 |不得作为选型依据
+|===
+
+=== 5.3 三选一结论
+
+[cols="1,3",options="header",]
+|===
+|选项 |结论与代价
+
+|引依赖（Cytoscape.js / vis-network） |*不推荐*。收益是 compound/cluster API 与折叠交互；代价是同时替换 CPU 画布与 GPU 渲染栈、`package.json`/lock 变更（与 sec33 的文件边界冲突）、d3-force 与 prefs/LOD/拾取的全量回归。issue 作者评论亦判断「引依赖空间很小」。
+|改造现有（*推荐*） |在现有 `GraphData → 过滤 → 渲染` 管线前插入**纯函数文件夹图构建层**；CPU `GraphView` 承载交互与绘制；GPU 侧保留并行视图，后续按同一纯层做 parity。代价：新节点 id 规范、展开状态、三态聚合、双击语义、基准验证；不引入运行时依赖。
+|自研通用图引擎 |*不推荐*。仓库已有 d3-force 与 GPU 布局两套内核，再写第三套会放大维护面；只在「聚合/折叠」这一小块自研是必要的，但不是自研图引擎。
+|===
+
+IMPORTANT: 「引依赖 / 改造现有 / 自研」是 issue 指定的三选一；本方案选「改造现有」，其中folder 聚合函数属于小范围自研逻辑，不等同于第三选项「自研图引擎」。
+
+[#open-questions]
+== 6. 待人类裁决的开放问题（issue 原四项 + 本轮新增）
+
+[cols="1,2,2",options="header",]
+|===
+|问题 |本方案建议（非既定决策） |不裁决的后果
+
+|Q1 一级目录还是完整层级？ |建议 **完整层级可折叠，但默认只展开根级目录**；层级深度上限随 `GraphPrefs` 新字段，默认 1。理由：Folders to Graph / Vicinity Graph 都证明多级折叠有价值，但一级目录能先把 1000 篇降到几十个节点。 |影响聚合 id、折叠状态持久化与布局复杂度
+|Q2 跨目录边按次数加权还是只记有无？ |建议 **按 (sourceFolder, targetFolder, status) 分组并保留 count**，绘制宽度 `log(1+count)` 并设上限；hover 显示「N 处引用」。理由：不丢三态，也能表达强弱。 |一旦只记有无，三态与热点关系不可恢复
+|Q3 是否需要 LOD？ |建议 **需要**：折叠态只画文件夹 + 聚合边；展开态才画该子树的文档节点，并继续受 `RENDER_CAP` 约束。 |无 LOD 时 1000 篇展开态仍会回到毛球
+|Q4 三态如何呈现？ |见 <<three-state>>：按状态拆边 + 徽标 + 下钻。 |若沿用现有 `kind:"broken"` 单字段，属性未定义会被误画成断链
+|Q5（新增）双击语义与折叠冲突？ |建议单击=定位/高亮，双击=打开目录文档列表，折叠用节点上的独立控件或 Shift+单击；不覆盖 GPU 视图的 dblclick=fitView 既有语义。 |交互冲突会导致 issue 验收项无法同时满足
+|Q6（新增）issue 指定的 `docs/graph-folder-mode-research.adoc` 是否单独建？ |建议**并入本文即可**；若人类要求独立文件，请授权扩大文件边界后另开任务。 |文件边界不清会造成并行 Agent 冲突
+|===
+
+[#s4]
+== 7. 解决目标（验收映射）
+
+见 <<s10>> 与 <<verify>>。设计原则：新逻辑尽量放在可单测的纯函数层；任何改变 `GraphPrefs.mode` 取值的路径都要保留旧 blob 的 `"global"` 回落（`graphPrefs.ts:110-165`）。
+
+[#s5]
+== 8. 实施方案
+
+=== 8.1 数据模型（提案，未实现）
+
+新增纯模块（建议路径 `src/features/graph/folderGraph.ts`，实施阶段由 DEVELOPER 在授权后创建）：
+
+* 输入：`GraphData` + `ReferenceReport`（来自 `src/core/referenceReport.ts`）+ 折叠状态 + 深度上限。
+* 输出：`FolderGraphData { nodes, edges }`，节点分三类：
+** `folder:<path>`：目录超级节点，`label` = 目录名或完整路径，`docCount`，`statusCounts { resolved, broken, unresolved }`；
+** 文档节点：沿用原 note id / label / resolved 语义，带 `parentFolder`；
+** 伪桶 `folder:<virtual>/unresolved`：属性未定义或目标无路径时的归属，**不是真实目录**，不参与「打开目录」。
+* 边分两类：
+** `parent` 层级边（folder → 子 folder / folder → doc），默认折叠态不画或画极淡；
+** `bridge` 跨目录聚合边，键 `(sourceFolder, targetFolder, status)`，带 `count` 与样例 `(path, sourceLine, target)`（供下钻），同目录边按开关降级/隐藏。
+
+约束：id 前缀需与 `tag:` / `attachment:` / `unresolved:` 区分，并在 `isNoteNodeId` 一类守卫中同步排除，避免打开幽灵标签页（参照 `gpu/model.ts:53-63` 的既有教训）。
+
+[#three-state]
+=== 8.2 三态在文件夹超级节点上的呈现与下钻
+
+事实：三态权威在 `referenceStatus.ts:79-100`，图谱只保留 `resolved` 与 `kind:"broken"`（`metadata.ts:1192-1204`、`GraphView.tsx:58-60`）。因此 folder mode 必须**额外消费 `ReferenceReport`**，不能从现有 `getGraph()` 反推。
+
+[cols="1,3,3",options="header",]
+|===
+|状态 |超级节点上的呈现 |下钻路径
+
+|`resolved`（有效） |bridge 边实线，宽度随 count；目录节点徽标显示有效引用数 |单击目录 → 高亮其 bridge；双击 → 该目录文档列表 → 点文档回到展开态图
+|`broken`（断链 / 目标缺失） |bridge 边虚线 + `--danger`（延续 `GraphView.tsx:334-336` 的既有视觉语言）；徽标显示断链数 |从徽标或边 hover 打开「引用检查」面板并按 `sourceFolder=该目录` + `status=broken` 过滤，定位到 sourceLine
+|`unresolved`（属性未定义 / 动态 / 越界） |bridge 边点线 + 区分色（建议 `--graph-attachment` 或新增变量），目标归入伪桶；徽标显示未解析数 |同上按 `status=unresolved` 过滤；面板显示 `reason`（`attribute` / `ambiguous` / `dynamic` / `rejected`），不把它写成断链
+|===
+
+补充规则：
+
+. 同一对目录之间存在多种状态时，**按状态保留多条 bridge 边**，不合并成一条；否则最需要暴露的断链/属性错误会被有效引用淹没。
+. 目录节点徽标用三态计数，而不是“有/无断链”二值；计数口径与 `ReferenceReport.byStatus` 一致，且注明来源是「索引视图」（参照 `docs/plans/L2-asciidoc-indexing.adoc` 既有口径）。
+. 断链目标若带显式路径（`a/missing.adoc`）可推断目标目录；仅有 basename 或 `{attr}` 的目标无法归属真实目录 → 进伪桶并在 UI 明示「未解析目标」。
+. 展开态仍需保留文档级三态：文档节点 `resolved:false` + 边样式按原始 `status` 渲染；这要求扩展 `GraphEdge` 的样式字段（实施阶段裁决是否新增 `status` 或仅新增 `kind: "unresolved"`）。
+
+=== 8.3 两种文件夹聚合路线与成本
+
+[cols="2,3,3,3",options="header",]
+|===
+|维度 |A 视觉聚类（按目录摆位） |B 层级折叠（文件夹超级节点） |本方案选择
+
+|做法 |给每个目录一个锚点，用 `forceX`/`forceY` 或 cluster force 把成员拉向锚点；节点仍是文档 |生成 `folder:` 超级节点 + 父子边 + 聚合 bridge；折叠态隐藏文档 |目标是 B；若 1000 篇基准不过，先交 A 作为降级形态
+|数据层成本 |低：只加 `folderOf(id)` 与锚点 |中高：id 规范、展开状态、聚合/三态计数、伪桶 |B 的纯函数层是主要工作量
+|CPU 图谱影响 |低：simulation 节点数不变，只加力 |中：节点集合随折叠变化，需扩展 `pickNode` / `openNode` / 图例 / prefs |可在 `GraphView.tsx` 现有状态机上扩展，不动 d3 内核
+|GPU 图谱影响 |低：layout 增加 group 锚点属性，渲染/拾取/LOD 基本不变 |高：`model.ts` 新节点类、layout 分簇、geometry/renderer 画容器、picking/LOD/motion 的 count 变化 |本轮不碰；B 的 GPU parity 另开任务
+|能否 LOD / 一级目录视图 |否，1000 篇仍全画 |是，折叠态节点数≈目录数 |issue 验收项 Q3 指向 B
+|三态呈现 |只能在文档边上呈现，无法在目录层聚合 |可在超级节点徽标与 bridge 上聚合 |只有 B 满足 Q4
+|===
+
+=== 8.4 复用哪一套图谱
+
+* 结论：**首个落点复用 Canvas2D `GraphView`**。
+* 理由：issue 指的是「预览 adoc 时用的图谱视图（`GraphView.tsx`）」；`docs/gpu-graph-view.adoc` §定位与入口明确 GPU 是独立 `graphgpu` 单例、不替换普通 GraphView；1000 篇仍在 `RENDER_CAP = 3000` 内；CPU 侧的 mode 切换、hover、点击、图例、prefs 都已集中在一个组件，改动面可控。
+* GPU 侧：保留 `GpuGraphView` 现状；后续若做 parity，应先复用同一份 `FolderGraphData` 纯层，再按 `docs/t063-graph-motion.adoc` 的冻结契约逐模块改，禁止在视图层直接算逐节点插值。
+* 兼容性：global/local 两条路径的构建顺序、过滤顺序、采样与 fit 行为不动；folder mode 走独立分支。
+
+=== 8.5 与 #70 插件化的关系
+
+事实：`src/features/settings/corePluginRows.ts:78-82` 的 `graph` 行没有 `pluginId`，是 #70 所说的假开关；#70 要把每个功能行接成真 `GeodePlugin`。graph 属于高成本行：同时牵动 `GraphView` / `GpuGraphView` / `graphPrefs` / i18n / 测试 / 基准脚本，不是「一个 onload 监听器」能包住的功能。
+
+建议：
+
+. 本 issue **不等 #70，也不抢 #70 的文件边界**：folder mode 先在图模块内以「模式 + 纯构建层」实现，#70 的 DEVELOPER 仍独占 `src/core/plugins.ts` / `src/plugins/*` / `src/app/App.tsx`。
+. 在方案中预留贡献点形态：若 #70 先落地，可把 `folder mode` 注册为一个插件，贡献 `mode` 标识、图构建器、边样式与双击处理器；核心只保留 `GraphData`、相机、拾取、prefs 存储机制。
+. 卸载/禁用语义：插件 disposer 必须清掉 prefs 监听、工具栏按钮、折叠状态订阅，并回落 `mode: "global"`，否则会出现「开关关了但画布还留着超级节点」的残留（#70 验收项）。
+. 裁决点：是否把 folder mode 列为 #70 的真插件候选，由人类决定；本方案不替 #70 下结论。
+
+[#execution]
+== 9. 执行步骤（分析 → 提案 → 授权执行）
+
+. *[本轮已完成]* 读 issue 全文 + 评论、两套图谱源码、GPU 架构/动效文档、三态权威模块、#70 现状；竞品与图库调研；写本文并提 PR。
+. *[待人类裁决]* Q1–Q6（<<open-questions>>）；未裁决前不进入实现。
+. *[授权后]* 先写纯函数层与单测：目录划分、伪桶、三态聚合、确定性 id/顺序、空输入、旧路径兼容；不改 UI。
+. *[授权后]* 在 `GraphView` 加第三个模式按钮与 prefs 新字段（默认值保持 global）；接折叠状态、单击/双击/折叠控件、三态图例与下钻；同步 i18n 与 graph.scss。
+. *[授权后]* 用 T-069 的 1000 篇脚本跑切换延迟、折叠态节点数、展开态回退、global 行为对比；不达标则启用 A 路线降级并回报。
+. *[授权后/可选]* 若人类确认并入 #70，按贡献点改造并补 disposer 测试；否则保持图模块内实现。
+. *[后续独立任务]* GPU parity：先数据层复用，再按冻结契约逐模块评估，单独评审，不与本 issue 合并提交。
+
+== 10. 影响分析
+
+[cols="2,3",options="header",]
+|===
+|范围 |预期影响
+
+|产品代码 |本轮零改动。实施阶段主要涉及 `src/features/graph/*`（DEVELOPER 需另行授权），不改 `src/core/metadata.ts` / `referenceReport.ts` 的判定逻辑，只读其输出。
+|依赖 |不新增运行时依赖；`package.json` / lock 保持 sec33 独占。
+|插件机制 |不改 `src/core/plugins.ts` / `src/plugins/*` / `App.tsx`；仅在方案中描述可选贡献点。
+|GPU 视图 |本轮不改；未来 parity 需评估 model / layout / renderer / picking / LOD / motion 六处。
+|持久化 |旧 `geode.graphPrefs` blob 必须继续解析为 global；新字段缺失走默认值。
+|文档 |本轮新增 `docs/plans/issue-17-folder-graph-design.adoc`；issue 指定的 `docs/graph-folder-mode-research.adoc` 待裁决。
+|===
+
+[#risk]
+== 11. 风险分析
+
+[cols="1,2,3",options="header",]
+|===
+|风险 |等级 |缓解 / 应对
+
+|三态被压成二态，属性未定义被误画成断链 |High |按 status 拆 bridge 边、消费 `ReferenceReport`、单测覆盖 `{attr}` 与 `missing` 两类样本
+|1000 篇展开态仍卡顿 / 首屏 settle 过长 |Medium |默认折叠只画目录；展开受 `RENDER_CAP` 约束；基准不过则退回视觉聚类 A 并回报
+|折叠/展开导致节点跳位、用户迷失 |Medium |沿用现有「保留存活节点坐标」策略（`GraphView.tsx:661-677`）；展开后按需 fit；交互过 slop 抑制自动 fit
+|双击「进文档列表」与折叠 / GPU dblclick=fitView 冲突 |Medium |折叠用独立控件或 Shift+单击；双击语义仅在 folder mode 生效
+|folder id 与 `tag:` / `attachment:` / `unresolved:` 前缀冲突，点开幽灵标签 |Medium |统一前缀 + 守卫；单测断言 `openNode` 不把超级节点当文件
+|GPU 与 CPU 视图节点/边口径不一致 |Medium |复用同一纯构建层；GPU parity 单独验收，不宣称本轮一致
+|文件边界冲突（#70 DEVELOPER / sec33） |Low |本 PR 仅改独占文档；实施阶段按任务分配重新授权
+|竞品结论不完整（Logseq / Sigma.js 待核实） |Low |本文明确标「待核实」，不作为选型依据；后续补证再更新
+|===
+
+[#verify]
+[#s10]
+== 12. 验证标准
+
+[cols="1,3",options="header",]
+|===
+|项 |可验证条件
+
+|默认行为 |旧 localStorage blob 下 `mode === "global"`；global/local 的节点数、边数、图例与点击行为与本 PR 前一致。
+|折叠态 |1000 篇基准库中切换 folder mode 后，首屏渲染节点数≈目录数（远小于 1000），bridge 边按目录对可见。
+|展开态 |展开任一目录可见其文档子节点，单击仍打开对应文档；再次折叠可回到目录级视图。
+|三态 |构造 `resolved` / `broken` / `unresolved` 各一条样本：三种边样式可区分；目录徽标计数等于 `ReferenceReport.byStatus`；下钻面板过滤条件正确；属性未定义不显示成「断链」。
+|性能 |沿用 T-069 的 1000 篇脚本：切换模式无肉眼可见卡顿；记录切换耗时与 settle 时间，不达阈值则按 Q3 回退路线。
+|交互 |单击目录定位/高亮；双击进入目录文档列表；折叠控件不与双击互相触发。
+|文档 |AsciiDoc 源码无 Markdown 混排；本文竞品表每条都有链接与核实日期；「待核实」项未被写成事实。
+|治理 |本 PR 未合并、Issue 未关闭；执行报告八项齐全。
+|===
+
+[#gaps]
+== 13. 规范空缺与遗留项
+
+. 规范族未给出条款编号；本文用章节 + 行号引用，需规则维护者确认是否补 GOV- 编号。
+. 无既有 ADR 规定「图谱模式 / 超级节点 / 三态映射」；若方案获批，建议补 ADR 记录背景与备选（本任务不写 ADR，文件边界外）。
+. `docs/graph-folder-mode-research.adoc`（issue 指定）未单独创建；见 Q6。
+. Logseq、Sigma.js 的 folder grouping 能力仍未取得官方一手证据；Obsidian 核心是否完全无内建分组也只拿到第三方实测，标待核实。
+. 本轮未执行功能代码测试与 1000 篇基准，原因是范围限定为调研与方案设计（见执行报告第 4 项）。
+
+'''
+
+== 14. 执行报告（八项格式）
+
+任务编号：TASK-0709-03
+任务名称：Issue #17 预览树状图按文件夹聚合链接模式 —— 调研与方案设计
+执行角色（代号）：ARCHITECT（arch17）
+执行状态：TASK_IN_PROGRESS → 方案已提交，等待 TASK_REVIEW / 人类裁决
+
+. *已完成工作*：读 issue #17 全文与作者评论；读两套图谱、GPU 架构/动效文档、三态权威模块、#70 假开关现状；完成竞品与图库调研；产出本方案文档；创建 PR 并在 issue 留言。
+. *修改或新增的文件*：`docs/plans/issue-17-folder-graph-design.adoc`（新增，独占边界内）。
+. *采用的方案*：改造现有；Canvas2D `GraphView` 为首个落点；纯函数文件夹图构建层 + 层级折叠/LOD 为目标、视觉聚类为回退；按状态拆 bridge 边并消费三态报告；#70 贡献点只预留不实施。
+. *测试及验证结果*：`git diff --check` 通过；`asciidoctor -o /tmp/arch17-issue17-design.html docs/plans/issue-17-folder-graph-design.adoc` 渲染成功且无告警；`gh issue view 17` / 评论 API / `gh issue view 70` 均成功返回；`npm run verify` 与功能代码测试、1000 篇基准未执行，原因是本轮禁止写功能代码且范围仅方案设计。
+. *尚未解决的问题*：Q1–Q6 待人类裁决；Logseq / Sigma.js 竞品证据待补；issue 指定研究文件路径待裁决；GPU parity 与 #70 真插件化排期未定。
+. *已知风险*：见 <<risk>>；最高风险是三态在聚合时丢语义与千篇级展开态性能。
+. *后续建议*：先裁决 Q1/Q2/Q3/Q4，再授权 DEVELOPER 实现纯层与 CPU 视图；把 GPU parity 与 #70 贡献点拆成独立任务；补证据后更新本文竞品表。
+. *相关提交记录*：`docs(graph): design folder-clustered link mode for issue 17`（本 PR 唯一提交；基于 `224cd34`，分支 `docs/issue-17-folder-graph-design`）。
+
+PR 号与竞品来源清单见 <<appendix-sources>>。
+
+[#appendix-sources]
+== 15. 附录：PR 与来源清单
+
+* PR：https://github.com/Janlhin/AsciiDoc_Knowledge_Manager/pull/88[#88]；base `main`，head `docs/issue-17-folder-graph-design`。
+* 竞品来源（核实日期均为 2026-12-09，除非另标）：
+** https://obsidian.md/plugins?id=folders2graph[Obsidian 官方插件目录 · Folders to Graph]（社区插件，官方目录页确认）
+** https://community.obsidian.md/plugins/folder-graph-view[Folder Graph View] / https://plugins.semiautonomous.org/plugin/grape-clusters[Grape Clusters] / https://community.obsidian.md/plugins/smart-cluster-graph[Smart Cluster Graph] / https://plugins.semiautonomous.org/plugin/vicinity-graph[Vicinity Graph] / https://community.obsidian.md/plugins/fast-graph[Fast 3D Graph]（来自 issue 作者 2026-11-27 评论，未逐项实测，**待核实**）
+** https://obsidianmate.com/article/obsidian-graph-view-useful[Obsidian Mate：核心 groups 的 path 着色/过滤实测]（第三方，非官方）
+** https://docs.logseq.com/[Logseq 官方文档入口]（未找到 folder clustering 一手证据，**待核实**）
+** https://docs.foam.md/features/graph-view[Foam 官方 Graph Visualization]（官方：Directory 着色与 path 分组）
+** https://wiki.dendron.so/notes/587e6d62-3c5b-49b0-aedc-02f62f0448e6[Dendron 官方 Graph View]（官方：Hierarchy / Links 连接开关）
+** https://quartz.jzhao.xyz/features/graph-view[Quartz 官方 Graph View] 与 https://quartz.jzhao.xyz/plugins/Graph[Graph plugin]（官方：社区插件，选项无目录分组）
+** https://js.cytoscape.org/#notation/compound-nodes[Cytoscape.js 官方 compound nodes]
+** https://visjs.github.io/vis-network/docs/[vis-network 官方 Network 文档] 与 https://visjs.github.io/vis-network/examples/network/other/clustersOfclusters.html[嵌套 cluster 示例]
+** https://github.com/vasturiano/react-force-graph[react-force-graph README]
+** https://www.sigmajs.org/documentation/[Sigma.js 文档入口]（404，**待核实**）
+
+*最需要人类裁决的点*：Q1 一级目录 vs 多级折叠、Q2 聚合边是否保留次数与三态、Q3 是否强制 LOD、Q4 三态超级节点呈现口径；其次 Q6 是否单独建 `docs/graph-folder-mode-research.adoc`。
+
+* 文档结束 *
