@@ -107,8 +107,8 @@ try {
 
   const graph = lastGraph!;
   const lodMs: number[] = [];
-  let cap1 = { folders: 0, docs: 0, bridge: 0, internal: 0 };
-  let cap3 = { folders: 0, docs: 0, bridge: 0, internal: 0 };
+  let cap1 = { folders: 0, docs: 0, bridge: 0, internal: 0, doc: 0 };
+  let cap3 = { folders: 0, docs: 0, bridge: 0, internal: 0, doc: 0 };
   for (let r = 0; r < RUNS; r += 1) {
     const t0 = performance.now();
     const v1 = selectVisible(graph, { collapsed: new Set(), depthCap: 1 });
@@ -117,8 +117,8 @@ try {
     const s3 = splitVisibleLinks(graph, v3, true);
     lodMs.push(performance.now() - t0);
     if (r === 0) {
-      cap1 = { folders: v1.visibleFolders.size, docs: v1.visibleDocs.size, bridge: s1.bridge.length, internal: s1.internal.length };
-      cap3 = { folders: v3.visibleFolders.size, docs: v3.visibleDocs.size, bridge: s3.bridge.length, internal: s3.internal.length };
+      cap1 = { folders: v1.visibleFolders.size, docs: v1.visibleDocs.size, bridge: s1.bridge.length, internal: s1.internal.length, doc: s1.doc.length };
+      cap3 = { folders: v3.visibleFolders.size, docs: v3.visibleDocs.size, bridge: s3.bridge.length, internal: s3.internal.length, doc: s3.doc.length };
     }
   }
 
@@ -130,9 +130,9 @@ try {
   console.log(`folder-graph bench  notes=${COUNT} entries=${entries.length} runs=${RUNS}`);
   console.log(`build median_ms=${round(median(buildMs))} min=${round(Math.min(...buildMs))} max=${round(Math.max(...buildMs))}`);
   console.log(`LOD(select+split) median_ms=${round(median(lodMs))} min=${round(Math.min(...lodMs))} max=${round(Math.max(...lodMs))}`);
-  console.log(`folders(total)=${graph.folders.size} docs(total)=${graph.docs.size} aggregated_links=${graph.links.length}`);
-  console.log(`depth cap 1: sim_nodes(folders+docs)=${cap1.folders + cap1.docs} folders=${cap1.folders} docs=${cap1.docs} bridge=${cap1.bridge} internal=${cap1.internal}`);
-  console.log(`depth cap 3: sim_nodes(folders+docs)=${cap3.folders + cap3.docs} folders=${cap3.folders} docs=${cap3.docs} bridge=${cap3.bridge} internal=${cap3.internal}`);
+  console.log(`folders(total)=${graph.folders.size} docs(total)=${graph.docs.size} aggregated_links=${graph.links.length} doc_links=${graph.docLinks.length}`);
+  console.log(`depth cap 1: sim_nodes(folders+docs)=${cap1.folders + cap1.docs} folders=${cap1.folders} docs=${cap1.docs} bridge=${cap1.bridge} internal=${cap1.internal} doc=${cap1.doc}`);
+  console.log(`depth cap 3: sim_nodes(folders+docs)=${cap3.folders + cap3.docs} folders=${cap3.folders} docs=${cap3.docs} bridge=${cap3.bridge} internal=${cap3.internal} doc=${cap3.doc}`);
 } catch (err) {
   console.error("folder-graph bench failed:", err);
   process.exit(1);
