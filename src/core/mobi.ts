@@ -39,8 +39,9 @@ const TEXT_TAGS = new Set([
   "p", "div", "li", "blockquote", "pre", "section", "article",
   "td", "th", "figcaption", "caption", "h1", "h2", "h3", "h4", "h5", "h6",
 ]);
-/** Parser emits blob: URLs; data:image is accepted for embedded covers. */
-const SAFE_IMAGE_SRC = /^(?:blob:|data:image\/(?:png|jpe?g|gif|webp|bmp|svg\+xml);base64,)/i;
+/** Parser emits blob: URLs; inline images are raster-only, matching the DOCX sanitizer.
+ *  SVG data URIs are rejected on both sides: an SVG can carry script when navigated to. */
+const SAFE_IMAGE_SRC = /^(?:blob:|data:image\/(?:png|jpe?g|gif|bmp|webp);base64,)/i;
 
 function directText(element: Element): string {
   let out = "";
