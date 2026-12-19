@@ -195,7 +195,7 @@ pub(crate) fn llm_cancel(state: tauri::State<'_, LlmCancels>, request_id: String
 
 #[cfg(test)]
 mod ai_tests {
-    use super::{secret_delete, secret_get, secret_set, sse_data_payload, unlock_secrets_for_test};
+    use super::*;
 
     #[test]
     fn sse_frames() {
@@ -210,6 +210,10 @@ mod ai_tests {
     /// Writes to the real OS credential store, then removes what it created.
     /// Ignored by default (a headless CI runner may have no store); run with:
     ///   cargo test -- --ignored
+    ///
+    /// Talks to the keyring directly, not through the command gate: the
+    /// unlock/name/confirm layer is covered in `secret::gate_tests`, and the
+    /// command functions need a native AppHandle a unit test cannot build.
     #[test]
     #[ignore = "writes to the OS credential store"]
     fn credential_store_roundtrip() {
@@ -220,19 +224,14 @@ mod ai_tests {
             "adkm-selftest-roundtrip".to_string(),
             "llm:selftest".to_string(),
         ] {
-            secret_set(name.clone(), "value-1".to_string()).expect("set");
-            assert_eq!(
-                secret_get(name.clone()).expect("get"),
-                Some("value-1".to_string())
-            );
-            secret_set(name.clone(), "value-2".to_string()).expect("overwrite");
-            assert_eq!(
-                secret_get(name.clone()).expect("get overwritten"),
-                Some("value-2".to_string())
-            );
-            secret_delete(name.clone()).expect("delete");
-            assert_eq!(secret_get(name.clone()).expect("get after delete"), None);
-            secret_delete(name).expect("delete is idempotent");
+            let entry = keyring::Entry::new(SECRET_SERVICE, &name).expect("entry");
+            entry.set_password("value-1").expect("set");
+            assert_eq!(entry.get_password().expect("get"), "value-1");
+            entry.set_password("value-2").expect("overwrite");
+            assert_eq!(entry.get_password().expect("get overwritten"), "value-2");
+            entry.delete_credential().expect("delete");
+            assert!(matches!(entry.get_password(), Err(keyring::Error::NoEntry)));
+            entry.delete_credential().expect("delete is idempotent");
         }
     }
 }
