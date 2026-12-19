@@ -60,6 +60,9 @@ jobs:
       - name: 文档链接检查
         run: npm run verify:doc-links
 
+      - name: verify:format-libs
+        run: npm run verify:format-libs
+
       - name: verify:workspace-keys
         run: npm run verify:workspace-keys
 
