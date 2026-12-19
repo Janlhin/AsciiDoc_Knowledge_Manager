@@ -17,9 +17,11 @@
 use serde::Serialize;
 use std::fs;
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
+
+use crate::security::io_error_message;
 
 type CmdResult<T> = Result<T, String>;
 
@@ -31,10 +33,12 @@ const OUTPUT_LIMIT: usize = 64 * 1024;
 /// stay out, while `.obsidian` is force-added by the caller after `add -A`.
 const EXCLUDE_BODY: &str = "/.trash/\n.*\n";
 
+// `config` is deliberately NOT on this list: the prepared repository's settings
+// are written by the backend itself with fixed keys, so a renderer-supplied
+// `config <key> <value>` has no legitimate way through this command surface.
 const ALLOWED_SUBCOMMANDS: &[&str] = &[
     "add",
     "commit",
-    "config",
     "diff",
     "fetch",
     "init",
@@ -61,6 +65,28 @@ const FORBIDDEN_ARGS: &[&str] = &[
     "--receive-pack",
     "--super-prefix",
 ];
+
+/// True when `arg` is (or is attached to) one of the forbidden options.
+/// Covers the bare token (`-C`), the `=` long form (`--git-dir=X`) and the
+/// attached short-option form (`-Cfoo`, `-cfoo`) that an exact/`=` match alone
+/// misses. Any prefix extension of a forbidden option is rejected conservatively.
+fn is_forbidden_arg(arg: &str, bad: &str) -> bool {
+    let lower = arg.to_ascii_lowercase();
+    lower == bad || lower.strip_prefix(bad).is_some_and(|rest| !rest.is_empty())
+}
+
+/// The only binaries this module will ever launch: a real `git` executable
+/// (bare `git` on PATH, or a path whose file name is `git` / `git.exe`). A
+/// renderer-supplied path to some other program (`cmd.exe`, `calc.exe`, …) is
+/// rejected here instead of being spawned with `--version`.
+fn looks_like_git_executable(bin: &str) -> bool {
+    let name = Path::new(bin)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    name == "git" || name == "git.exe"
+}
 
 const MAX_LARGE_ENTRIES: usize = 200;
 
@@ -144,8 +170,16 @@ fn git_candidates(explicit: Option<&str>) -> Vec<String> {
 
 /// Run one git invocation, draining stdout/stderr on their own threads so a
 /// chatty push can never dead-lock on a full pipe. Killed (hard) at `timeout`.
-fn run_capture(bin: &str, args: &[String], timeout: Duration) -> CmdResult<RawRun> {
-    let mut child = Command::new(bin)
+/// `extra_env` carries process-environment variables that must not appear in the
+/// command line (currently the backup auth header, see `auth_env`).
+fn run_capture(
+    bin: &str,
+    args: &[String],
+    timeout: Duration,
+    extra_env: &[(String, String)],
+) -> CmdResult<RawRun> {
+    let mut command = Command::new(bin);
+    command
         .args(args)
         // Never block on an interactive credential prompt: a backup that hangs
         // forever is worse than one that fails with "authentication required".
@@ -155,9 +189,16 @@ fn run_capture(bin: &str, args: &[String], timeout: Duration) -> CmdResult<RawRu
         .env("SSH_ASKPASS", "")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("launch {bin}: {e}"))?;
+        .stderr(Stdio::piped());
+    for (key, value) in extra_env {
+        command.env(key, value);
+    }
+    let mut child = command.spawn().map_err(|e| {
+        // The spawn error text can carry the absolute binary path; keep the
+        // category in the IPC error and log the detail locally.
+        eprintln!("[git-backup] launch {bin}: {e}");
+        "failed to start the git process".to_string()
+    })?;
 
     let mut stdout_pipe = child.stdout.take().ok_or("git: no stdout pipe")?;
     let mut stderr_pipe = child.stderr.take().ok_or("git: no stderr pipe")?;
@@ -174,7 +215,10 @@ fn run_capture(bin: &str, args: &[String], timeout: Duration) -> CmdResult<RawRu
 
     let start = Instant::now();
     let status = loop {
-        match child.try_wait().map_err(|e| format!("git wait: {e}"))? {
+        match child
+            .try_wait()
+            .map_err(|e| io_error_message("git wait", &e))?
+        {
             Some(status) => break status,
             None => {
                 if start.elapsed() > timeout {
@@ -199,7 +243,16 @@ fn run_capture(bin: &str, args: &[String], timeout: Duration) -> CmdResult<RawRu
 fn resolve_git(explicit: Option<&str>) -> CmdResult<String> {
     let mut last_error = String::new();
     for bin in git_candidates(explicit) {
-        match run_capture(&bin, &["--version".to_string()], Duration::from_secs(20)) {
+        if !looks_like_git_executable(&bin) {
+            last_error = format!("'{bin}' is not a git executable");
+            continue;
+        }
+        match run_capture(
+            &bin,
+            &["--version".to_string()],
+            Duration::from_secs(20),
+            &[],
+        ) {
             Ok(run) if run.code == 0 => return Ok(bin),
             Ok(run) => last_error = format!("{bin}: exit {}", run.code),
             Err(e) => last_error = e,
@@ -229,24 +282,24 @@ fn validate_remote_id(id: &str) -> CmdResult<()> {
 
 fn repos_root(app: &tauri::AppHandle) -> CmdResult<PathBuf> {
     use tauri::Manager;
-    let data = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("app_data_dir: {e}"))?;
+    let data = app.path().app_data_dir().map_err(|e| {
+        eprintln!("[git-backup] app_data_dir: {e}");
+        "failed to resolve the app data directory".to_string()
+    })?;
     let root = data.join("repos");
-    fs::create_dir_all(&root).map_err(|e| format!("mkdir {}: {e}", root.display()))?;
+    fs::create_dir_all(&root).map_err(|e| io_error_message("repos directory", &e))?;
     Ok(root)
 }
 
 fn absolute_existing_dir(raw: &str, what: &str) -> CmdResult<PathBuf> {
     let path = PathBuf::from(raw);
     if !path.is_absolute() {
-        return Err(format!("{what} must be absolute, got '{raw}'"));
+        return Err(format!("{what} must be absolute"));
     }
     if !path.is_dir() {
-        return Err(format!("{what} is not a directory: {raw}"));
+        return Err(format!("{what} is not a directory"));
     }
-    fs::canonicalize(&path).map_err(|e| format!("resolve {what} {raw}: {e}"))
+    fs::canonicalize(&path).map_err(|e| io_error_message(&format!("resolve {what}"), &e))
 }
 
 fn validate_args(args: &[String]) -> CmdResult<()> {
@@ -257,9 +310,8 @@ fn validate_args(args: &[String]) -> CmdResult<()> {
         return Err(format!("git subcommand not allowed: '{subcommand}'"));
     }
     for arg in args {
-        let lower = arg.to_ascii_lowercase();
         for bad in FORBIDDEN_ARGS {
-            if lower == *bad || lower.starts_with(&format!("{bad}=")) {
+            if is_forbidden_arg(arg, bad) {
                 return Err(format!("git argument not allowed: '{arg}'"));
             }
         }
@@ -286,7 +338,7 @@ pub fn git_backup_prepare(
     let tree = absolute_existing_dir(&work_tree, "work tree")?;
     let root = repos_root(&app)?;
     let repo_dir = root.join(&remote_id);
-    fs::create_dir_all(&repo_dir).map_err(|e| format!("mkdir {}: {e}", repo_dir.display()))?;
+    fs::create_dir_all(&repo_dir).map_err(|e| io_error_message("prepare repository", &e))?;
     let git_dir = repo_dir.join(".git");
     let bin = resolve_git(git_path.as_deref())?;
 
@@ -295,6 +347,7 @@ pub fn git_backup_prepare(
             &bin,
             &["init".to_string(), repo_dir.to_string_lossy().into_owned()],
             Duration::from_secs(60),
+            &[],
         )?;
         if init.code != 0 {
             let _ = fs::remove_dir_all(&repo_dir);
@@ -315,6 +368,7 @@ pub fn git_backup_prepare(
             &bin,
             &["config".to_string(), key.to_string(), value],
             Duration::from_secs(30),
+            &[],
         )?;
         if run.code != 0 {
             return Err(format!("git config {key} failed: {}", run.stderr.trim()));
@@ -322,11 +376,11 @@ pub fn git_backup_prepare(
     }
 
     let info = git_dir.join("info");
-    fs::create_dir_all(&info).map_err(|e| format!("mkdir {}: {e}", info.display()))?;
+    fs::create_dir_all(&info).map_err(|e| io_error_message("prepare repository info", &e))?;
     let exclude = info.join("exclude");
     let current = fs::read_to_string(&exclude).unwrap_or_default();
     if current != EXCLUDE_BODY {
-        fs::write(&exclude, EXCLUDE_BODY).map_err(|e| format!("write exclude: {e}"))?;
+        fs::write(&exclude, EXCLUDE_BODY).map_err(|e| io_error_message("write exclude", &e))?;
     }
 
     Ok(PreparedRepo {
@@ -335,9 +389,29 @@ pub fn git_backup_prepare(
     })
 }
 
-/// One git invocation against the prepared repository. `auth_header` is passed
-/// as `-c http.extraHeader=Authorization: …` so the token lives in the process
-/// environment only — never in the remote URL, never in `.git/config`.
+/// Environment pairs that carry the backup auth header to git WITHOUT putting
+/// the token on the command line. A Windows process command line is visible to
+/// other same-user processes (Task Manager / Process Explorer / WMI), while the
+/// environment block has a much narrower enumeration surface. Git reads generic
+/// config overrides from `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_n` /
+/// `GIT_CONFIG_VALUE_n`, the env twin of `-c key=value`.
+fn auth_env(header: &str) -> CmdResult<Vec<(String, String)>> {
+    if header.contains('\n') || header.contains('\r') {
+        return Err("auth header must not contain line breaks".into());
+    }
+    Ok(vec![
+        ("GIT_CONFIG_COUNT".into(), "1".into()),
+        ("GIT_CONFIG_KEY_0".into(), "http.extraHeader".into()),
+        (
+            "GIT_CONFIG_VALUE_0".into(),
+            format!("Authorization: {header}"),
+        ),
+    ])
+}
+
+/// One git invocation against the prepared repository. `auth_header` travels in
+/// the process environment only — never in the remote URL, never in
+/// `.git/config`, and never in the argv another local process can read.
 #[tauri::command(async)]
 pub fn git_backup_exec(
     app: tauri::AppHandle,
@@ -353,8 +427,8 @@ pub fn git_backup_exec(
     let root = repos_root(&app)?;
     let root_real = fs::canonicalize(&root).unwrap_or(root);
     let git_dir_path = PathBuf::from(&git_dir);
-    let git_dir_real = fs::canonicalize(&git_dir_path)
-        .map_err(|e| format!("resolve git dir '{}': {e}", git_dir_path.display()))?;
+    let git_dir_real =
+        fs::canonicalize(&git_dir_path).map_err(|e| io_error_message("resolve git dir", &e))?;
     if !git_dir_real.starts_with(&root_real) {
         return Err("git dir is not inside the app-data repos directory".into());
     }
@@ -383,21 +457,14 @@ pub fn git_backup_exec(
         argv.push("-c".into());
         argv.push(format!("{key}={value}"));
     }
-    if let Some(header) = auth_header
-        .as_deref()
-        .map(str::trim)
-        .filter(|h| !h.is_empty())
-    {
-        if header.contains('\n') || header.contains('\r') {
-            return Err("auth header must not contain line breaks".into());
-        }
-        argv.push("-c".into());
-        argv.push(format!("http.extraHeader=Authorization: {header}"));
-    }
+    let extra_env = match auth_header.as_deref().map(str::trim) {
+        Some(header) if !header.is_empty() => auth_env(header)?,
+        _ => Vec::new(),
+    };
     argv.extend(args);
 
     let timeout = Duration::from_secs(timeout_secs.unwrap_or(300).clamp(10, 1800));
-    let run = run_capture(&bin, &argv, timeout)?;
+    let run = run_capture(&bin, &argv, timeout, &extra_env)?;
     Ok(GitExecResult {
         code: run.code,
         stdout: run.stdout,
@@ -470,7 +537,16 @@ pub fn git_backup_probe(git_path: Option<String>) -> GitProbe {
     let explicit = git_path.as_deref();
     let mut last_error: Option<String> = None;
     for bin in git_candidates(explicit) {
-        match run_capture(&bin, &["--version".to_string()], Duration::from_secs(20)) {
+        if !looks_like_git_executable(&bin) {
+            last_error = Some(format!("'{bin}' is not a git executable"));
+            continue;
+        }
+        match run_capture(
+            &bin,
+            &["--version".to_string()],
+            Duration::from_secs(20),
+            &[],
+        ) {
             Ok(run) if run.code == 0 => {
                 return GitProbe {
                     found: true,
@@ -509,6 +585,57 @@ mod tests {
         assert!(validate_args(&strs(&["daemon"])).is_err());
         assert!(validate_args(&strs(&["add", "../outside"])).is_err());
         assert!(validate_args(&[]).is_err());
+    }
+
+    #[test]
+    fn forbidden_options_are_blocked_in_attached_form_too() {
+        // `-Cfoo` / `-cfoo` glue and a `--optionfoo` prefix must not slip past
+        // an exact or `=` match.
+        for bad in [
+            "-Cfoo",
+            "-cfoo",
+            "--work-treefoo",
+            "--git-dirfoo",
+            "--exec-pathfoo",
+        ] {
+            assert!(
+                validate_args(&strs(&["status", bad])).is_err(),
+                "{bad} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn config_subcommand_is_not_on_the_untrusted_surface() {
+        assert!(validate_args(&strs(&["config", "core.worktree", "x"])).is_err());
+        assert!(validate_args(&strs(&["config", "user.name", "x"])).is_err());
+    }
+
+    #[test]
+    fn only_named_git_executables_are_considered() {
+        assert!(looks_like_git_executable("git"));
+        assert!(looks_like_git_executable("C:/Git/cmd/git.exe"));
+        assert!(looks_like_git_executable("git.EXE"));
+        assert!(!looks_like_git_executable("C:/Windows/System32/cmd.exe"));
+        assert!(!looks_like_git_executable("calc.exe"));
+        assert!(!looks_like_git_executable("C:/Git/cmd/git.cmd"));
+    }
+
+    #[test]
+    fn auth_header_travels_via_env_not_argv() {
+        let env = auth_env("Bearer secret-token-123").expect("env");
+        assert_eq!(env[0], ("GIT_CONFIG_COUNT".into(), "1".into()));
+        assert_eq!(
+            env[1],
+            ("GIT_CONFIG_KEY_0".into(), "http.extraHeader".into())
+        );
+        assert!(env[2].1.contains("Authorization: Bearer secret-token-123"));
+        // The token must never be folded into a `-c key=value` argv entry.
+        assert!(!env
+            .iter()
+            .any(|(k, v)| k == "GIT_CONFIG_KEY_0" && v.contains("secret")));
+        assert!(auth_env("bad\rheader").is_err());
+        assert!(auth_env("bad\nheader").is_err());
     }
 
     #[test]
