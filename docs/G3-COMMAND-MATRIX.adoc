@@ -16,20 +16,20 @@ Obsidian command does not exist).
 [options="header"]
 |===
 |Obsidian command |Obsidian id |ADKM id |Status |Feasibility |Note
-|Backlinks: Show backlinks |`backlink:open` |`app:show-backlinks` |full |n/a |`workspace.setRightPanel('backlinks')`, real handler at `src/app/App.tsx:548`.
-|Backlinks: Toggle backlinks in document |`backlink:toggle-backlinks-in-document` |`backlink:toggle-backlinks-in-document` |full |n/a |Registered command (`src/app/App.tsx:409`) that flips the existing `backlinksInDoc` appearance setting (`SettingsModal.tsx`; `core/appearance.ts` renders linked mentions at note bottom).
-|Backlinks: Show backlinks in a tab |`backlink:open-backlinks` |`backlink:open-backlinks` |full |n/a |Main-area view host (`src/app/App.tsx:555`): opens the backlinks panel as a main-workspace tab, singleton, follows the last active file.
+|Backlinks: Show backlinks |`backlink:open` |`app:show-backlinks` |full |n/a |`workspace.setRightPanel('backlinks')`, registered at `src/app/App.tsx:580`.
+|Backlinks: Toggle backlinks in document |`backlink:toggle-backlinks-in-document` |`backlink:toggle-backlinks-in-document` |full |n/a |Registered command (`src/app/App.tsx:441`) that flips the existing `backlinksInDoc` appearance setting (`SettingsModal.tsx`; `core/appearance.ts` renders linked mentions at note bottom).
+|Backlinks: Show backlinks in a tab |`backlink:open-backlinks` |`backlink:open-backlinks` |full |n/a |Main-area view host (`src/app/App.tsx:587`): opens the backlinks panel as a main-workspace tab, singleton, follows the last active file.
 |Backlinks: Open backlinks list in new tab |`backlink:open-in-new-tab` |— |oos |n/a |Not a real Obsidian core command: the Backlinks core plugin only ships `backlink:open`, `backlink:open-backlinks` and `toggle-backlinks-in-document`. Phantom entry, no executable gap.
-|Outgoing links: Show outgoing links |`outgoing-links:open` |`app:show-outgoing-links` |full |n/a |`workspace.setRightPanel('outgoinglinks')`, real handler at `src/app/App.tsx:524`.
-|Outgoing links: Open outgoing links in a tab |`outgoing-links:open-outgoing-links` |`outgoing-links:open-outgoing-links` |full |n/a |Main-area view host (`src/app/App.tsx:561`): opens the outgoing-links panel as a main-workspace tab, singleton, follows the last active file.
+|Outgoing links: Show outgoing links |`outgoing-links:open` |`app:show-outgoing-links` |full |n/a |`workspace.setRightPanel('outgoinglinks')`, registered at `src/app/App.tsx:556`.
+|Outgoing links: Open outgoing links in a tab |`outgoing-links:open-outgoing-links` |`outgoing-links:open-outgoing-links` |full |n/a |Main-area view host (`src/app/App.tsx:593`): opens the outgoing-links panel as a main-workspace tab, singleton, follows the last active file.
 |Outgoing links: Toggle outgoing links in document |`outgoing-links:toggle-outgoing-links-in-document` |— |oos |n/a |Not a real Obsidian command: the Outgoing Links core plugin has no "in document" feature (only Backlinks does, via "Backlink in document"). Earlier rows inferred a symmetric command; that inference was wrong. Do not implement.
-|Outline: Show outline |`outline:open` |`app:show-outline` |full |n/a |`workspace.setRightPanel('outline')`, real handler at `src/app/App.tsx:571`.
-|Outline: Show outline page |`outline:open-outline` |`outline:open-outline` |full |n/a |Main-area view host (`src/app/App.tsx:566`): opens the outline panel as a main-workspace tab, singleton, follows the last active file.
-|Tags view: Show tags |`tag-pane:open` |`app:show-tags` |full |n/a |`workspace.setRightPanel('tags')`, real handler at `src/app/App.tsx:576`.
+|Outline: Show outline |`outline:open` |`app:show-outline` |full |n/a |`workspace.setRightPanel('outline')`, registered at `src/app/App.tsx:603`.
+|Outline: Show outline page |`outline:open-outline` |`outline:open-outline` |full |n/a |Main-area view host (`src/app/App.tsx:598`): opens the outline panel as a main-workspace tab, singleton, follows the last active file.
+|Tags view: Show tags |`tag-pane:open` |`app:show-tags` |full |n/a |`workspace.setRightPanel('tags')`, registered at `src/app/App.tsx:608`.
 |Word count: Show word count (status bar) |— |`word-count` (plugin) |full |n/a |Obsidian's core Word Count plugin shows a status-bar count and registers no palette command (auto-updates, incl. "N selected words"). ADKM mirrors exactly via `src/plugins/word-count.ts`: status-bar item, selection-aware, locale-aware. No command on either side → coverage is full.
-|Properties view: Show all properties |`all-properties:open` |`app:show-all-properties` |full |n/a |`workspace.setRightPanel('allproperties')`, real handler at `src/app/App.tsx:581`. Mirrors Obsidian's vault-wide global Properties view.
-|Properties view: Show file properties (in-document) |`file-properties:open` |`app:show-file-properties` |full |n/a |Obsidian's Properties core plugin also ships "Show file properties", the twin of "Show all properties". Registered command (`src/app/App.tsx:588`) reveals the right-panel file-properties view for the current note.
-|Footnotes: Show footnotes (adjacent right-panel family) |— |`app:show-footnotes` |full |n/a |ADKM-only, adjacent/bonus: `workspace.setRightPanel('footnotes')` at `src/app/App.tsx:529`. Not a stock Obsidian 1.9 core command but in the same right-panel family; listed for completeness.
+|Properties view: Show all properties |`all-properties:open` |`app:show-all-properties` |full |n/a |`workspace.setRightPanel('allproperties')`, registered at `src/app/App.tsx:613`. Mirrors Obsidian's vault-wide global Properties view.
+|Properties view: Show file properties (in-document) |`file-properties:open` |`app:show-file-properties` |full |n/a |Obsidian's Properties core plugin also ships "Show file properties", the twin of "Show all properties". Registered command (`src/app/App.tsx:620`) reveals the right-panel file-properties view for the current note.
+|Footnotes: Show footnotes (adjacent right-panel family) |— |`app:show-footnotes` |full |n/a |ADKM-only, adjacent/bonus: `workspace.setRightPanel('footnotes')` at `src/app/App.tsx:561`. Not a stock Obsidian 1.9 core command but in the same right-panel family; listed for completeness.
 |===
 
 == Summary
