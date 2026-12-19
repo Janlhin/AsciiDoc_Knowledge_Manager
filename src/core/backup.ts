@@ -423,6 +423,103 @@ export async function runEncryptedBackup(
   }
 }
 
+/* --------------------------------- restore ------------------------------- */
+
+/** One extracted archive entry ready to write back. */
+export interface RestoreEntry {
+  relPath: string;
+  bytes: Uint8Array;
+}
+
+/** Pre-write conflict probe result (mirrors the Rust `RestoreProbe` shape). */
+export interface RestoreProbe {
+  conflicts: string[];
+  conflictCount: number;
+  newCount: number;
+}
+
+/** End-of-restore tally. */
+export interface RestoreSummary {
+  written: number;
+  skipped: number;
+}
+
+/** Per-file write back-end for restore; injected so the flow is testable without Tauri. */
+export interface RestoreIO {
+  probe: (session: string, relPaths: string[]) => Promise<RestoreProbe>;
+  confirm: (session: string, total: number) => Promise<boolean>;
+  writeRestoredFile: (session: string, relPath: string, bytes: Uint8Array) => Promise<"written" | "skipped">;
+  finish: (session: string) => Promise<RestoreSummary>;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let bin = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, Math.min(i + chunk, bytes.length)));
+  }
+  return btoa(bin);
+}
+
+/**
+ * Decrypt (when encrypted) and extract an archive into entries. A plain,
+ * unencrypted archive passes straight through, so older backups still restore
+ * through the same path.
+ */
+export async function extractRestoreEntries(
+  envelope: Uint8Array,
+  credential: { password?: string; recoveryCode?: string },
+): Promise<RestoreEntry[]> {
+  const plain = isEncryptedArchive(envelope) ? await decryptArchive(envelope, credential) : envelope;
+  const zip = await JSZip.loadAsync(plain);
+  const entries = Object.values(zip.files).filter((f) => !f.dir);
+  return Promise.all(
+    entries.map(async (entry) => ({ relPath: entry.name, bytes: await entry.async("uint8array") })),
+  );
+}
+
+/**
+ * Write the extracted entries into a confirmed restore session and return the
+ * tally. Conflict probe and the native confirmation gate run before this call.
+ */
+export async function restoreEntries(
+  session: string,
+  entries: RestoreEntry[],
+  io: RestoreIO,
+): Promise<RestoreSummary> {
+  for (const entry of entries) {
+    await io.writeRestoredFile(session, entry.relPath, entry.bytes);
+  }
+  return io.finish(session);
+}
+
+/** Desktop restore back-end. Each entry is confined under the session target. */
+export function tauriRestoreIO(): RestoreIO {
+  const invoke = async <T>(cmd: string, args: Record<string, unknown>): Promise<T> => {
+    const { invoke: call } = await import("@tauri-apps/api/core");
+    return call<T>(cmd, args);
+  };
+  return {
+    async probe(session, relPaths) {
+      return invoke<RestoreProbe>("restore_probe", { session, relPaths });
+    },
+    async confirm(session, total) {
+      return invoke<boolean>("restore_confirm", { session, total });
+    },
+    async writeRestoredFile(session, relPath, bytes) {
+      const res = await invoke<{ status: string }>("restore_write_file", {
+        session,
+        relPath,
+        data: bytesToBase64(bytes),
+      });
+      return res.status === "skipped" ? "skipped" : "written";
+    },
+    async finish(session) {
+      return invoke<RestoreSummary>("restore_finish", { session });
+    },
+  };
+}
+
 /* --------------------------------- Tauri --------------------------------- */
 
 /** Desktop IO. Loaded lazily so the browser build never pulls Tauri in. */
@@ -486,6 +583,19 @@ export async function resolveBackupDir(dir: string): Promise<BackupDirGrant | nu
   try {
     const { invoke } = await import("@tauri-apps/api/core");
     const grant = await invoke<BackupDirGrant | null>("export_resolve_backup_dir", { dir });
+    return grant === null ? null : grant;
+  } catch {
+    return null;
+  }
+}
+
+/** Native "pick restore target folder" dialog. Returns null when cancelled. */
+export async function restorePickDir(current: string | null): Promise<BackupDirGrant | null> {
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const grant = await invoke<BackupDirGrant | null>("restore_pick_dir", {
+      current: current ?? undefined,
+    });
     return grant === null ? null : grant;
   } catch {
     return null;

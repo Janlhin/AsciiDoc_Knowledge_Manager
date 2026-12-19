@@ -334,6 +334,10 @@ export const en = {
   "backup.restoreDone": "Restored {n} files to {dir}",
   "backup.restoreFailed": "Restore failed: {reason}",
   "backup.dirReapprove": "Backup folder must be picked again — it was not approved in this session",
+  "backup.restoreConfirm": "Restore {count} file(s) into {dir}? Existing files will not be overwritten.",
+  "backup.restoreConfirmConflict": "{existing} file(s) already exist and will be skipped; {fresh} new file(s) will be written into {dir}. Continue?",
+  "backup.restoreCancelled": "Restore cancelled",
+  "backup.restoreDoneSkipped": "Restored {written} file(s); skipped {skipped} existing file(s) in {dir}",
   "backup.encryptDone": "Encrypted backup written: {name}",
   "backup.encryptFailed": "Encrypted backup failed: {reason}",
 
@@ -928,6 +932,10 @@ export const zh: Record<keyof typeof en, string> = {
   "backup.restoreDone": "已恢复 {n} 个文件到 {dir}",
   "backup.restoreFailed": "恢复失败：{reason}",
   "backup.dirReapprove": "备份文件夹需要重新选择——本会话尚未批准该目录",
+  "backup.restoreConfirm": "将 {count} 个文件恢复到 {dir}？已存在的文件不会被覆盖。",
+  "backup.restoreConfirmConflict": "已有 {existing} 个文件将被跳过；{fresh} 个新文件将写入 {dir}。是否继续？",
+  "backup.restoreCancelled": "已取消恢复",
+  "backup.restoreDoneSkipped": "已恢复 {written} 个文件；跳过 {skipped} 个已存在文件（{dir}）",
   "backup.encryptDone": "加密备份已写入：{name}",
   "backup.encryptFailed": "加密备份失败：{reason}",
 

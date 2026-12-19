@@ -28,6 +28,7 @@ fn main() {
         .manage(WatcherState(Mutex::new(None)))
         .manage(VaultState::default())
         .manage(BackupTargets::default())
+        .manage(RestoreSessions::default())
         .manage(LlmCancels::default())
         .manage(features::index::IndexState::default())
         .manage(startup::WindowReadyState::default())
@@ -80,6 +81,11 @@ fn main() {
             git_backup_prepare,
             git_backup_exec,
             git_backup_scan_large,
+            restore_pick_dir,
+            restore_probe,
+            restore_confirm,
+            restore_write_file,
+            restore_finish,
             secret_set,
             secret_get,
             secret_is_unlocked,

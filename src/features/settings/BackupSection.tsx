@@ -17,12 +17,16 @@ import { Icon } from "@app/icons";
 import {
   backupSettings,
   checkBackupDir,
+  extractRestoreEntries,
   pickBackupDir,
   resolveBackupDir,
+  restoreEntries,
+  restorePickDir,
   runBackup,
   runEncryptedBackup,
   saveBackupSettings,
   tauriBackupIO,
+  tauriRestoreIO,
   type BackupDirGrant,
 } from "@core/backup";
 import { evaluateSchedule, type BackupSchedule } from "@core/backupSchedule";
@@ -778,6 +782,9 @@ function ScheduledBackupBlock() {
   const [encryptPw, setEncryptPw] = useState("");
   const [encrypting, setEncrypting] = useState(false);
   const [shownCode, setShownCode] = useState<string | null>(null);
+  const [restorePw, setRestorePw] = useState("");
+  const [restoreCode, setRestoreCode] = useState("");
+  const [restoring, setRestoring] = useState(false);
 
   const resolveDir = async (): Promise<BackupDirGrant | null> => {
     if (settings.dir) {
@@ -816,6 +823,76 @@ function ScheduledBackupBlock() {
       setNotice(t("backup.encryptDone", { name: result.name }));
     } finally {
       setEncrypting(false);
+    }
+  };
+
+  const onRestore = async () => {
+    if (restoring) return;
+    const input = document.createElement("input");
+    input.type = "file";
+    const file = await new Promise<File | null>((resolve) => {
+      input.addEventListener("change", () => resolve(input.files?.[0] ?? null));
+      input.addEventListener("cancel", () => resolve(null));
+      document.body.appendChild(input);
+      input.click();
+    });
+    input.remove();
+    if (!file) return;
+    const archive = new Uint8Array(await file.arrayBuffer());
+
+    const grant = await restorePickDir(null);
+    if (!grant) return;
+    if (!checkBackupDir(grant.dir, app.vault.getVaultPath()).ok) {
+      setNotice(t("backup.badDir"));
+      return;
+    }
+
+    setRestoring(true);
+    setNotice(null);
+    try {
+      const io = tauriRestoreIO();
+      const entries = await extractRestoreEntries(archive, {
+        password: restorePw || undefined,
+        recoveryCode: restoreCode || undefined,
+      });
+      const relPaths = entries.map((e) => e.relPath);
+      // F-05: probe conflicts before anything is written. Existing files are
+      // never overwritten; skipped entries are reported in the final tally.
+      const probe = await io.probe(grant.token, relPaths);
+      const confirmMsg = probe.conflictCount > 0
+        ? t("backup.restoreConfirmConflict", {
+            existing: probe.conflictCount,
+            fresh: probe.newCount,
+            dir: grant.dir,
+          })
+        : t("backup.restoreConfirm", { count: relPaths.length, dir: grant.dir });
+      const approved = await confirmAction(confirmMsg, t("backup.restoreAction"));
+      if (!approved) {
+        setNotice(t("backup.restoreCancelled"));
+        return;
+      }
+      // Mandatory native gate in the backend: renderer script cannot approve.
+      const gate = await io.confirm(grant.token, relPaths.length);
+      if (!gate) {
+        setNotice(t("backup.restoreCancelled"));
+        return;
+      }
+      const summary = await restoreEntries(grant.token, entries, io);
+      setNotice(
+        summary.skipped > 0
+          ? t("backup.restoreDoneSkipped", {
+              written: summary.written,
+              skipped: summary.skipped,
+              dir: grant.dir,
+            })
+          : t("backup.restoreDone", { n: summary.written, dir: grant.dir }),
+      );
+    } catch (err) {
+      setNotice(t("backup.restoreFailed", { reason: err instanceof Error ? err.message : String(err) }));
+    } finally {
+      setRestoring(false);
+      setRestorePw("");
+      setRestoreCode("");
     }
   };
 
@@ -948,6 +1025,40 @@ function ScheduledBackupBlock() {
           <div className="settings-backup-code" style={{ fontFamily: "monospace" }}>{shownCode}</div>
         </div>
       )}
+
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("backup.restoreCredentialLabel")}</div>
+        </div>
+        <div className="ai-preset-row">
+          <input
+            type="password"
+            className="settings-text-input"
+            value={restorePw}
+            placeholder={t("backup.restorePasswordPlaceholder")}
+            aria-label={t("backup.restorePasswordPlaceholder")}
+            data-testid="settings-backup-restore-pw"
+            onChange={(e) => setRestorePw(e.target.value)}
+          />
+          <input
+            type="text"
+            className="settings-text-input"
+            value={restoreCode}
+            placeholder={t("backup.restoreCodePlaceholder")}
+            aria-label={t("backup.restoreCodePlaceholder")}
+            data-testid="settings-backup-restore-code"
+            onChange={(e) => setRestoreCode(e.target.value)}
+          />
+          <button
+            className="settings-action-btn"
+            disabled={restoring}
+            onClick={() => void onRestore()}
+            data-testid="settings-backup-restore-btn"
+          >
+            {t("backup.restoreAction")}
+          </button>
+        </div>
+      </div>
 
       {notice !== null && <div className="setting-desc" role="status">{notice}</div>}
     </div>
