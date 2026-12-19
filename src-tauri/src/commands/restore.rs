@@ -129,11 +129,11 @@ pub(crate) fn restore_pick_dir(
     let Some(picked) = builder.blocking_pick_folder() else {
         return Ok(None);
     };
-    let picked = picked
-        .into_path()
-        .map_err(|e| format!("folder dialog returned an invalid path: {e}"))?;
-    let root = fs::canonicalize(&picked)
-        .map_err(|e| format!("restore folder not found or not accessible: {e}"))?;
+    let picked = picked.into_path().map_err(|e| {
+        eprintln!("[restore] folder dialog invalid path: {e}");
+        "folder dialog returned an invalid path".to_string()
+    })?;
+    let root = fs::canonicalize(&picked).map_err(|e| io_error_message("restore folder", &e))?;
     if !root.is_dir() {
         return Err("restore folder is not a directory".into());
     }
@@ -225,12 +225,12 @@ pub(crate) fn restore_write_file(
     }
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent)
-            .map_err(|e| format!("restore_write_file: mkdir {}: {e}", parent.display()))?;
+            .map_err(|e| io_error_message(&format!("restore mkdir {rel_path}"), &e))?;
     }
     // Create-only through the shared staged publish: a private temp per call,
     // synced and length-checked, then published without replacing anything.
     write_new(&target, &bytes)
-        .map_err(|e| format!("restore_write_file {}: {e}", target.display()))?;
+        .map_err(|e| io_error_message(&format!("restore_write_file {rel_path}"), &e))?;
     entry.written += 1;
     Ok(RestoreWriteOutcome {
         status: "written".into(),

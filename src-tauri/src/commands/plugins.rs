@@ -17,9 +17,10 @@ pub(crate) fn vault_plugin_files(
         return Ok(Vec::new());
     }
     let mut files = Vec::new();
-    let entries = fs::read_dir(&dir).map_err(|e| format!("read_dir {}: {e}", dir.display()))?;
+    let entries =
+        fs::read_dir(&dir).map_err(|e| io_error_message("read_dir .geode/plugins", &e))?;
     for entry in entries {
-        let entry = entry.map_err(|e| e.to_string())?;
+        let entry = entry.map_err(|e| io_error_message("entry .geode/plugins", &e))?;
         let path = entry.path();
         let meta = match fs::symlink_metadata(&path) {
             Ok(m) => m,
@@ -33,7 +34,8 @@ pub(crate) fn vault_plugin_files(
             continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
-        let content = fs::read_to_string(&path).map_err(|e| format!("read plugin {name}: {e}"))?;
+        let content = fs::read_to_string(&path)
+            .map_err(|e| io_error_message(&format!("read plugin {name}"), &e))?;
         files.push(PluginFile { name, content });
     }
     files.sort_by(|a, b| a.name.cmp(&b.name));
@@ -76,10 +78,14 @@ pub(crate) fn plugin_trust_prompt(app: tauri::AppHandle, names: Vec<String>) -> 
 /// Read an optional UTF-8 file. Ok(None) when missing, Err(reason) on a real
 /// read failure (permissions, invalid UTF-8, ...).
 pub(crate) fn read_optional(path: &Path) -> Result<Option<String>, String> {
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("config file");
     match fs::read_to_string(path) {
         Ok(s) => Ok(Some(s)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(format!("read {}: {e}", path.display())),
+        Err(e) => Err(io_error_message(&format!("read {name}"), &e)),
     }
 }
 
@@ -97,9 +103,9 @@ pub(crate) fn vault_obsidian_plugins(
     }
     let mut sources = Vec::new();
     let entries = fs::read_dir(&plugins_dir)
-        .map_err(|e| format!("read_dir {}: {e}", plugins_dir.display()))?;
+        .map_err(|e| io_error_message("read_dir .obsidian/plugins", &e))?;
     for entry in entries {
-        let entry = entry.map_err(|e| e.to_string())?;
+        let entry = entry.map_err(|e| io_error_message("entry .obsidian/plugins", &e))?;
         let path = entry.path();
         let meta = match fs::symlink_metadata(&path) {
             Ok(m) => m,
@@ -166,9 +172,10 @@ pub(crate) fn vault_list_config_dir(
         return Ok(Vec::new());
     }
     let mut out = Vec::new();
-    let entries = fs::read_dir(&abs).map_err(|e| format!("read_dir {}: {e}", abs.display()))?;
+    let entries =
+        fs::read_dir(&abs).map_err(|e| io_error_message(&format!("read_dir {path}"), &e))?;
     for entry in entries {
-        let entry = entry.map_err(|e| e.to_string())?;
+        let entry = entry.map_err(|e| io_error_message(&format!("entry {path}"), &e))?;
         let name = entry.file_name().to_string_lossy().into_owned();
         let is_dir = entry.metadata().map(|m| m.is_dir()).unwrap_or(false);
         out.push(ConfigDirEntry { name, is_dir });
@@ -186,9 +193,11 @@ pub(crate) fn vault_write_config(
 ) -> CmdResult<()> {
     let abs = state.resolve_config(&path)?;
     if let Some(parent) = abs.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("mkdir parents for {path}: {e}"))?;
+        fs::create_dir_all(parent)
+            .map_err(|e| io_error_message(&format!("mkdir parents for {path}"), &e))?;
     }
-    write_atomic(&abs, content.as_bytes()).map_err(|e| format!("write config {path}: {e}"))
+    write_atomic(&abs, content.as_bytes())
+        .map_err(|e| io_error_message(&format!("write config {path}"), &e))
 }
 
 #[cfg(test)]
