@@ -1,5 +1,5 @@
 import { markChecklistSource, type ChecklistMarker } from "./adocChecklist";
-import DOMPurify from "dompurify";
+import { sanitizeHtml } from "./htmlSanitize";
 import { workerPool } from "./workers/workerPool";
 import { expandIncludes, type IncludeWarning } from "./includeExpand";
 import { restrictAdocPassthrough } from "./adocPassthrough";
@@ -107,124 +107,6 @@ async function convertInPage(
  * handled as the same value instead of being matched by string regexes.
  * ------------------------------------------------------------------------- */
 
-/** Tags that can execute script or navigate/replace the page. */
-const FORBIDDEN_TAGS = [
-  "script",
-  "iframe",
-  "object",
-  "embed",
-  "form",
-  "input",
-  "button",
-  "select",
-  "textarea",
-  "meta",
-  "base",
-  "link",
-  // A <style> tag can restyle or overlay the whole app UI; remove explicitly
-  // instead of relying on DOMPurify's defaults.
-  "style",
-  // SVG/MathML animation can rewrite an already-sanitized href after load
-  // (mutation-XSS), so drop those elements as well.
-  "animate",
-  "animateMotion",
-  "animateTransform",
-  "set",
-];
-
-/** Attributes that carry a URL and therefore need scheme filtering. */
-const URL_ATTRIBUTES = new Set([
-  "href",
-  "src",
-  "xlink:href",
-  "action",
-  "formaction",
-  "poster",
-  "background",
-  "cite",
-  "longdesc",
-]);
-
-function fromCodePointSafe(code: number): string {
-  if (!Number.isFinite(code) || code < 0 || code > 0x10ffff) return "";
-  try {
-    return String.fromCodePoint(code);
-  } catch {
-    return "";
-  }
-}
-
-/** Defense-in-depth entity decoding (DOMPurify's parser already decodes once). */
-function decodeCharacterReferences(value: string): string {
-  return value
-    .replace(/&#x([0-9a-fA-F]+);?/g, (_full, hex: string) =>
-      fromCodePointSafe(Number.parseInt(hex, 16)),
-    )
-    .replace(/&#([0-9]+);?/g, (_full, dec: string) =>
-      fromCodePointSafe(Number.parseInt(dec, 10)),
-    )
-    .replace(/&(?:tab|newline|colon|sol|ast|amp);/gi, (full) => {
-      switch (full.toLowerCase()) {
-        case "&tab;":
-        case "&newline;":
-          return "\t";
-        case "&colon;":
-          return ":";
-        case "&sol;":
-          return "/";
-        case "&ast;":
-          return "*";
-        default:
-          return "&";
-      }
-    });
-}
-
-/**
- * Return an allowlisted URL, or `null` for a dangerous scheme.
- *
- * Browsers strip ASCII control characters while parsing URLs, so
- * `" \tjava\nscript:alert(1)"` is still `javascript:` to the click handler.
- * We compact those characters before looking at the scheme.
- */
-function normalizeAttributeUrl(raw: string, attrName: string): string | null {
-  const decoded = decodeCharacterReferences(raw);
-  const compact = decoded.replace(/[\u0000-\u0020\u007f]/g, "");
-  const lower = compact.toLowerCase();
-  if (lower === "" || lower === "#") return "#";
-  // Same-document anchor and protocol-relative network URL: no script scheme.
-  if (lower.startsWith("#") || lower.startsWith("//")) return compact;
-  const schemeMatch = /^([a-z][a-z0-9+.-]*):/.exec(lower);
-  // No scheme => app-relative path / vault xref, which is safe.
-  if (!schemeMatch) return compact;
-  const scheme = schemeMatch[1];
-  if (scheme === "http" || scheme === "https" || scheme === "mailto") return compact;
-  // Raster data images are inert in WebView2; SVG/HTML data URIs are not.
-  if (
-    scheme === "data" &&
-    (attrName === "src" || attrName === "poster") &&
-    /^data:image\/(?:png|gif|jpe?g|webp);base64,/i.test(compact)
-  ) {
-    return compact;
-  }
-  // javascript:, vbscript:, data:text/html, file:, about:, blob:, ...
-  return null;
-}
-
-let urlHookInstalled = false;
-
-function installUrlHook(): void {
-  if (urlHookInstalled) return;
-  DOMPurify.addHook("uponSanitizeAttribute", (_node, data) => {
-    const name = data.attrName.toLowerCase();
-    if (!URL_ATTRIBUTES.has(name)) return;
-    const normalized = normalizeAttributeUrl(data.attrValue, name);
-    // Downgrade to an inert fragment rather than leaving a clickable link.
-    data.attrValue = normalized ?? "#";
-  });
-  urlHookInstalled = true;
-}
-
 /** Per-call sanitizer tuning. `restrict` tightens the allowlist for untrusted
  *  documents (see the restricted-passthrough pipeline); the default keeps the
  *  prior permissive posture so existing vaults render unchanged. */
@@ -233,7 +115,7 @@ export interface SanitizeOptions {
 }
 
 /**
- * Sanitize Asciidoctor output with a real HTML parser, then rewrite
+ * Sanitize Asciidoctor output with the shared DOMPurify policy, then rewrite
  * vault-local xrefs on the resulting DOM (never on the raw string).
  * Exported for the issue #31 regression suite.
  */
@@ -241,25 +123,8 @@ export function sanitizeAsciiDocHtml(html: string, options: SanitizeOptions = {}
   if (typeof window === "undefined" || typeof DOMParser === "undefined") {
     throw new Error("AsciiDoc preview sanitization requires a DOM environment");
   }
-  installUrlHook();
-  const forbidTags = options.restrict ? [...FORBIDDEN_TAGS, "svg"] : FORBIDDEN_TAGS;
-  const clean = DOMPurify.sanitize(html, {
-    FORBID_TAGS: forbidTags,
-    // `style` attributes can lay out overlays or hide content; srcdoc embeds a
-    // full nested document. Both are stripped unconditionally.
-    FORBID_ATTR: ["srcdoc", "style"],
-    ALLOW_DATA_ATTR: true,
-    ADD_ATTR: ["data-target", "data-subpath", "target", "rel"],
-  });
+  const clean = sanitizeHtml(html, { restrict: options.restrict });
   const doc = new DOMParser().parseFromString(clean, "text/html");
-  // Defense in depth: DOMPurify normally strips `on*` handlers, but an explicit
-  // pass here guards against a defaults/version drift. Any attribute whose
-  // name starts with `on` is removed from every element.
-  for (const el of Array.from(doc.body.querySelectorAll("*"))) {
-    for (const attr of Array.from(el.attributes)) {
-      if (/^on/i.test(attr.name)) el.removeAttribute(attr.name);
-    }
-  }
   for (const anchor of Array.from(doc.body.querySelectorAll<HTMLAnchorElement>("a[href]"))) {
     const href = anchor.getAttribute("href") ?? "";
     // Same-document anchor (AsciiDoc :toc: / intra-page xref): keep as-is.
