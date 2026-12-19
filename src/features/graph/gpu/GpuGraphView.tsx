@@ -313,6 +313,16 @@ export function GpuGraphView() {
   const hoverRef = useRef<number | null>(null);
   const rankedRef = useRef<number[]>([]);
   const settledRef = useRef(false);
+  /**
+   * View-level repaint gate (F-03). Starts `true` so the first frame draws;
+   * cleared once a frame has been submitted. Every state that can change the
+   * picture — layout tick, camera move, hover/selection/box, resize, context
+   * restore, reduced-motion switch, graph/prefs/theme change — sets it back to
+   * `true`. While it stays `false` and the motion layer is at rest, the loop
+   * skips `render()` and `drawLabels()` entirely instead of redrawing the same
+   * frame 60 times a second.
+   */
+  const dirtyRef = useRef(true);
   const interactedRef = useRef(false);
   const firstBuildRef = useRef(true);
   const rafRef = useRef(0);
@@ -500,6 +510,8 @@ export function GpuGraphView() {
 
     const offTick = handle.onTick(() => {
       pickTickRef.current += 1;
+      // A layout tick moves positions: the pending frame must redraw.
+      dirtyRef.current = true;
       const now = performance.now();
       const rewind = rewindRef.current;
       if (rewind) {
@@ -540,6 +552,8 @@ export function GpuGraphView() {
       cameraRef.current = { x: 0, y: 0, k: 1 };
       firstBuildRef.current = false;
     }
+    // A rebuilt graph (or rewound positions) always needs a fresh frame.
+    dirtyRef.current = true;
 
     return () => {
       offTick();
@@ -561,7 +575,15 @@ export function GpuGraphView() {
 
   useEffect(() => {
     motionRef.current?.setReducedMotion(reducedMotion, performance.now());
+    // The switch snaps (or releases) the interpolation: repaint the frame.
+    dirtyRef.current = true;
   }, [reducedMotion]);
+
+  // Display-only prefs (node size, tags/attachments, mode) refill the meta
+  // buffer or reshuffle which nodes show; any such change wakes an idle loop.
+  useEffect(() => {
+    dirtyRef.current = true;
+  }, [prefs]);
 
   /* ---------- viewport measurement (shared by creation and resize) ---------- */
 
@@ -595,8 +617,9 @@ export function GpuGraphView() {
         labelRef.current.width = pxW;
         labelRef.current.height = pxH;
       }
-      // Repaint in the same task so the reset buffer never reaches the
-      // compositor as a black frame.
+      // The reset buffers must not reach the compositor as a black frame, and
+      // the label overlay lost its backing store too: flag a repaint frame.
+      dirtyRef.current = true;
       renderer?.render();
     }
   }, []);
@@ -660,6 +683,8 @@ export function GpuGraphView() {
       clearRecoveryTimer();
       recoveryFailuresRef.current = 0;
       setStatus("ready");
+      // The restored context rebuilt every GL object: the next frame must draw.
+      dirtyRef.current = true;
       measure();
     };
 
@@ -731,6 +756,8 @@ export function GpuGraphView() {
     if (!layout) return;
     cameraRef.current = fitBounds(layout.bounds(), sizeRef.current, FIT_PADDING);
     interactedRef.current = true;
+    // A refit moves the camera: the pending frame must redraw.
+    dirtyRef.current = true;
   }, []);
 
   /* ---------- interaction listeners ---------- */
@@ -764,12 +791,16 @@ export function GpuGraphView() {
           origin: { ...cameraRef.current },
         };
       }
+      // Selection changed (or a pan/box is starting): wake the idle loop.
+      dirtyRef.current = true;
     };
 
     const onPointerMove = (e: PointerEvent) => {
       const { sx, sy } = localPoint(e);
       const d = dragRef.current;
       if (d) {
+        // A pan, a node drag or a rubber-band box all move what is drawn.
+        dirtyRef.current = true;
         const dx = sx - d.startSX;
         const dy = sy - d.startSY;
         if (d.kind === "node") {
@@ -806,6 +837,8 @@ export function GpuGraphView() {
       const hit = pickAt(sx, sy);
       hoverRef.current = hit >= 0 ? hit : null;
       selectionRef.current.hovered = hoverRef.current;
+      // Hover highlight changed: wake the idle loop.
+      dirtyRef.current = true;
     };
 
     const onPointerUp = (e: PointerEvent) => {
@@ -825,12 +858,14 @@ export function GpuGraphView() {
           openNode(d.index);
         }
       }
+      dirtyRef.current = true;
     };
 
     const onPointerLeave = () => {
       if (dragRef.current) return;
       hoverRef.current = null;
       selectionRef.current.hovered = null;
+      dirtyRef.current = true;
     };
 
     const onWheel = (e: WheelEvent) => {
@@ -841,6 +876,8 @@ export function GpuGraphView() {
       next.k = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, next.k));
       cameraRef.current = next;
       interactedRef.current = true;
+      // Zoom moves the camera: wake the idle loop.
+      dirtyRef.current = true;
     };
 
     const onDblClick = () => fitView();
@@ -849,6 +886,7 @@ export function GpuGraphView() {
       if (e.key === "Escape") {
         selectionRef.current.boxed = [];
         setBoxed([]);
+        dirtyRef.current = true;
       }
     };
 
@@ -896,6 +934,7 @@ export function GpuGraphView() {
     const off = app.events.on("theme:changed", () => {
       paletteRef.current = readPalette(containerRef.current);
       rendererRef.current?.setPalette(paletteRef.current);
+      dirtyRef.current = true;
     });
     return off;
   }, [app]);
@@ -967,6 +1006,7 @@ export function GpuGraphView() {
       const bench = benchRef.current;
       const handle = bench.handle ?? handleRef.current;
       const now = performance.now();
+      let frameDrawn = false;
 
       if (renderer && handle) {
         if (!settledRef.current && handle.settled()) {
@@ -980,96 +1020,122 @@ export function GpuGraphView() {
           // with the viewport. Bbox-fit once here, matching GraphView's first
           // settle, unless the user already panned/zoomed/fit manually.
           if (!interactedRef.current) fitView();
+          // The final settled frame must be drawn even if the motion layer was
+          // already at rest when the settle fired.
+          dirtyRef.current = true;
         }
 
         const motion = benchMotionRef.current ?? motionRef.current;
-        const t = motion ? motion.t(now) : 1;
-        const intro = motion ? motion.introAlpha(now) : 1;
-        renderer.setMotion?.(t, intro);
+        // Keep drawing while the motion layer is still interpolating (intro
+        // fade or a rewind). Once it has reached its end state, only an explicit
+        // state change — the dirty flag — wakes another frame; an idle loop then
+        // skips `render()` and `drawLabels()` instead of redrawing the same
+        // picture every rAF (F-03).
+        const motionActive = !!motion && !motion.settled(now);
+        const needsRender = dirtyRef.current || motionActive;
 
-        // coarse block-grid cull: O(blocks) per frame, never O(n).
-        const blockLayout = benchBlockLayoutRef.current ?? blockLayoutRef.current;
-        const graphData = bench.graph ?? displayGraphRef.current;
-        const pad = maxNodeRadius(graphData, prefsRef.current.display.nodeSize);
-        const visible = blockLayout
-          ? visibleBlocks(blockLayout, cameraRef.current, sizeRef.current, pad)
-          : null;
-        const visibleEdgeSet = blockLayout
-          ? {
-              normal: visibleEdgeBlocks(blockLayout.edgeBlocks.normal, cameraRef.current, sizeRef.current),
-              broken: visibleEdgeBlocks(blockLayout.edgeBlocks.broken, cameraRef.current, sizeRef.current),
+        if (needsRender) {
+          dirtyRef.current = false;
+          frameDrawn = true;
+          const t = motion ? motion.t(now) : 1;
+          const intro = motion ? motion.introAlpha(now) : 1;
+          renderer.setMotion?.(t, intro);
+
+          // coarse block-grid cull: O(blocks) per frame, never O(n).
+          const blockLayout = benchBlockLayoutRef.current ?? blockLayoutRef.current;
+          const graphData = bench.graph ?? displayGraphRef.current;
+          const pad = maxNodeRadius(graphData, prefsRef.current.display.nodeSize);
+          const visible = blockLayout
+            ? visibleBlocks(blockLayout, cameraRef.current, sizeRef.current, pad)
+            : null;
+          const visibleEdgeSet = blockLayout
+            ? {
+                normal: visibleEdgeBlocks(blockLayout.edgeBlocks.normal, cameraRef.current, sizeRef.current),
+                broken: visibleEdgeBlocks(blockLayout.edgeBlocks.broken, cameraRef.current, sizeRef.current),
+              }
+            : null;
+          renderer.setVisibleBlocks?.(visible);
+          renderer.setVisibleEdgeBlocks?.(visibleEdgeSet);
+          // Display size is a meta-buffer refill, so it can change mid-layout
+          // without restarting the simulation.
+          renderer.setNodeScale?.(prefsRef.current.display.nodeSize);
+          renderer.setCamera(cameraRef.current);
+          renderer.setSelection(selectionRef.current);
+          renderer.render();
+
+          // Label overlay reads the same display positions as the GL frame.
+          drawLabels();
+
+          // HUD: rolling frame-time window + engine stats, refreshed on a cadence.
+          const dt = now - prev;
+          if (dt > 0 && dt < 1000) {
+            frameTimesRef.current.push(dt);
+            if (frameTimesRef.current.length > FRAME_WINDOW) {
+              frameTimesRef.current.shift();
             }
-          : null;
-        renderer.setVisibleBlocks?.(visible);
-        renderer.setVisibleEdgeBlocks?.(visibleEdgeSet);
-        // Display size is a meta-buffer refill, so it can change mid-layout
-        // without restarting the simulation.
-        renderer.setNodeScale?.(prefsRef.current.display.nodeSize);
-        renderer.setCamera(cameraRef.current);
-        renderer.setSelection(selectionRef.current);
-        renderer.render();
-
-        // HUD: rolling frame-time window + engine stats, refreshed on a cadence.
-        const dt = now - prev;
-        if (dt > 0 && dt < 1000) {
-          frameTimesRef.current.push(dt);
-          if (frameTimesRef.current.length > FRAME_WINDOW) {
-            frameTimesRef.current.shift();
           }
-        }
-        hudClockRef.current += dt;
-        if (hudClockRef.current >= HUD_REFRESH_MS) {
-          hudClockRef.current = 0;
-          const summary = summarizeFrames(frameTimesRef.current);
-          const rawStats = typeof handle.stats === "function" ? handle.stats() : null;
-          const stats: LayoutStats = rawStats ?? {
-            workers: 0,
-            cores: 0,
-            sab: false,
-            wasm: false,
-            tier: "C",
-            tierReason: "",
-            frozen: false,
-            tickMedianMs: 0,
-            tickP95Ms: 0,
-            tickCount: 0,
-            queueDepth: 0,
-            droppedTicks: 0,
-          };
-          const visibleCount = visible ? visibleNodeCount(visible) : graphData.nodes.length;
-          const visibleEdgeCountNow = visibleEdgeSet
-            ? visibleEdgeCount(visibleEdgeSet.normal) + visibleEdgeCount(visibleEdgeSet.broken)
-            : graphData.edges.length;
-          setHud({
-            workers: stats.workers,
-            cores: stats.cores,
-            sab: stats.sab,
-            wasm: stats.wasm,
-            tier: stats.tier,
-            tierReason: stats.tierReason,
-            frozen: stats.frozen,
-            medianMs: summary.medianMs,
-            p95Ms: summary.p95Ms,
-            p99Ms: summary.p99Ms,
-            onePercentLowMs: summary.onePercentLowMs,
-            visible: visibleCount,
-            total: graphData.nodes.length,
-            visibleEdges: visibleEdgeCountNow,
-            totalEdges: graphData.edges.length,
-          });
+          hudClockRef.current += dt;
+          if (hudClockRef.current >= HUD_REFRESH_MS) {
+            hudClockRef.current = 0;
+            const summary = summarizeFrames(frameTimesRef.current);
+            const rawStats = typeof handle.stats === "function" ? handle.stats() : null;
+            const stats: LayoutStats = rawStats ?? {
+              workers: 0,
+              cores: 0,
+              sab: false,
+              wasm: false,
+              tier: "C",
+              tierReason: "",
+              frozen: false,
+              tickMedianMs: 0,
+              tickP95Ms: 0,
+              tickCount: 0,
+              queueDepth: 0,
+              droppedTicks: 0,
+            };
+            const visibleCount = visible ? visibleNodeCount(visible) : graphData.nodes.length;
+            const visibleEdgeCountNow = visibleEdgeSet
+              ? visibleEdgeCount(visibleEdgeSet.normal) + visibleEdgeCount(visibleEdgeSet.broken)
+              : graphData.edges.length;
+            setHud({
+              workers: stats.workers,
+              cores: stats.cores,
+              sab: stats.sab,
+              wasm: stats.wasm,
+              tier: stats.tier,
+              tierReason: stats.tierReason,
+              frozen: stats.frozen,
+              medianMs: summary.medianMs,
+              p95Ms: summary.p95Ms,
+              p99Ms: summary.p99Ms,
+              onePercentLowMs: summary.onePercentLowMs,
+              visible: visibleCount,
+              total: graphData.nodes.length,
+              visibleEdges: visibleEdgeCountNow,
+              totalEdges: graphData.edges.length,
+            });
+          }
         }
       }
       prev = now;
 
-      drawLabels();
-      const fps = fpsRef.current;
-      fps.frames += 1;
-      if (fps.windowStart === 0) fps.windowStart = now;
-      if (now - fps.windowStart >= 1000) {
-        fps.fps = Math.round((fps.frames * 1000) / (now - fps.windowStart));
-        fps.frames = 0;
-        fps.windowStart = now;
-        setHudFps(fps.fps);
+      // FPS counts only actually submitted frames; idle skip frames must not
+      // inflate it. After an idle gap the sample window starts fresh so the
+      // first frame on wake is not measured against a stale clock.
+      if (frameDrawn) {
+        const fps = fpsRef.current;
+        if (fps.windowStart !== 0 && now - fps.windowStart > 2000) {
+          fps.frames = 0;
+          fps.windowStart = now;
+        }
+        fps.frames += 1;
+        if (fps.windowStart === 0) fps.windowStart = now;
+        if (now - fps.windowStart >= 1000) {
+          fps.fps = Math.round((fps.frames * 1000) / (now - fps.windowStart));
+          fps.frames = 0;
+          fps.windowStart = now;
+          setHudFps(fps.fps);
+        }
       }
       rafRef.current = requestAnimationFrame(loop);
     };
@@ -1174,6 +1240,7 @@ export function GpuGraphView() {
         benchOffTickRef.current = null;
       }
       const offTick = benchHandle.onTick(() => {
+        dirtyRef.current = true;
         const now = performance.now();
         const rewind = benchRewindRef.current;
         if (rewind) {
