@@ -61,7 +61,7 @@ ADKM 不是"给某个 Markdown 工具加一个 AsciiDoc 渲染器"，而是在�
 环境要求：
 
 * Node.js 22（仓库 `.nvmrc` 固定 `22.23.2`，CI 以该文件为准）
-* Rust stable + Cargo（Tauri 2.12 的 MSRV 为 1.90）
+* Rust stable + Cargo（Tauri 2 桌面壳；MSRV 以 tauri crate 要求为准）
 * Windows 需 Visual Studio 2022 的 C++ 工具链与 WebView2 运行时；其他平台见 https://tauri.app/start/prerequisites/
 
 从源码构建：
@@ -115,16 +115,16 @@ npm run verify       # typecheck + 脚本 typecheck + 命令注册 + 文档链�
 [options="header"]
 |===
 |层 |选型 |版本
-|桌面壳 |Tauri |2.12
-|界面 |React |19.3
-|语言 |TypeScript |7.0
-|编辑器 |CodeMirror |6.43
-|构建 |vite-plus（内含 Vite 8 + Rolldown） |1.6
-|样式 |Sass（SCSS） |1.108
+|桌面壳 |Tauri |2.13（`@tauri-apps/api` 2.13.0；tauri crate 2.13.1）
+|界面 |React |19.3.1
+|语言 |TypeScript |7.0.2
+|编辑器 |CodeMirror |6.43.15（`@codemirror/view`）
+|构建 |vite-plus（内含 Vite 8 + Rolldown） |1.9.0
+|样式 |Sass（SCSS） |1.108.2
 |AsciiDoc 渲染 |`@asciidoctor/core`（浏览器构建） |4.3.0
 |===
 
-Rust 侧很薄（6 个文件、约 3.2k 行），只负责文件系统、监听、对话框与打包；业务逻辑全在 TypeScript。
+版本口径：上表为 `package.json` / `package-lock.json` 与 `src-tauri/Cargo.toml` / `Cargo.lock` 当前解析到的版本。Rust 侧约 26 个 `.rs` 文件、约 5.6k 行（5,573 行，按换行符统计，命令 `git ls-files 'src-tauri/**/*.rs'`），负责文件系统、监听、对话框、密钥与打包；业务逻辑主体在 TypeScript。
 
 == 目录结构
 
