@@ -14,6 +14,30 @@ pub fn strip_verbatim(s: &str) -> &str {
     s.trim_start_matches(r"\\?\")
 }
 
+/// Stable, path-free category for an I/O error. The renderer still gets to
+/// tell "missing" from "denied" from "already exists", without the local
+/// absolute path that the OS `io::Error` embeds in its display text.
+pub fn io_error_category(e: &std::io::Error) -> &'static str {
+    match e.kind() {
+        std::io::ErrorKind::NotFound => "not found",
+        std::io::ErrorKind::PermissionDenied => "permission denied",
+        std::io::ErrorKind::AlreadyExists => "already exists",
+        std::io::ErrorKind::InvalidInput | std::io::ErrorKind::InvalidData => "invalid input",
+        std::io::ErrorKind::IsADirectory => "is a directory",
+        std::io::ErrorKind::NotADirectory => "not a directory",
+        _ => "io error",
+    }
+}
+
+/// Build the IPC-safe error for a filesystem operation on a caller-supplied
+/// relative `context`. The full OS error (with any absolute path) is written
+/// to the local log only; the wire message keeps the relative context plus the
+/// category, so usernames and directory structure do not leave the machine.
+pub fn io_error_message(context: &str, e: &std::io::Error) -> String {
+    eprintln!("[fs] {context}: {e}");
+    format!("{context}: {}", io_error_category(e))
+}
+
 /// Platform-independent absolute-path check.
 ///
 /// `Path::is_absolute()` reflects only the HOST platform: on the Linux CI
@@ -31,6 +55,29 @@ fn is_absolute_any_platform(rel: &str) -> bool {
     b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':'
 }
 
+/// Windows treats `CON`, `PRN`, `AUX`, `NUL` and `COM1`–`COM9` / `LPT1`–`LPT9`
+/// as device names even with an appended extension (`NUL.md`), so a note that
+/// lands on one can collide with the device and misbehave. On non-Windows hosts
+/// the check is a no-op.
+#[cfg(windows)]
+fn is_reserved_device_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
+    if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
+        return true;
+    }
+    let serial = stem.get(3..).and_then(|s| s.parse::<u8>().ok());
+    match stem.get(..3) {
+        Some("COM") => serial.is_some_and(|n| (1..=9).contains(&n)),
+        Some("LPT") => serial.is_some_and(|n| (1..=9).contains(&n)),
+        _ => false,
+    }
+}
+
+#[cfg(not(windows))]
+fn is_reserved_device_name(_name: &str) -> bool {
+    false
+}
+
 /// Lexical part of the vault gate: reject absolute paths, prefixes, root
 /// components and `..`. Returns a relative path with only Normal/CurDir parts.
 pub fn lexical_rel(rel: &str) -> Result<PathBuf, String> {
@@ -40,7 +87,12 @@ pub fn lexical_rel(rel: &str) -> Result<PathBuf, String> {
     }
     for comp in path.components() {
         match comp {
-            Component::Normal(_) | Component::CurDir => {}
+            Component::Normal(name) => {
+                if is_reserved_device_name(name.to_string_lossy().as_ref()) {
+                    return Err(format!("reserved Windows device name: '{rel}'"));
+                }
+            }
+            Component::CurDir => {}
             _ => return Err(format!("illegal path component in '{rel}'")),
         }
     }
@@ -179,7 +231,7 @@ pub enum UrlPolicy {
 /// Parse and validate a URL against the policy, including DNS results.
 /// Every redirect hop calls this again; a hostname that flips to a private
 /// address between hops is rejected here and again in the pinned resolver.
-pub fn validate_url(url: &str, policy: UrlPolicy) -> Result<(String, String), String> {
+pub fn validate_url(url: &str, policy: UrlPolicy) -> Result<(String, String, u16), String> {
     let parsed = url::Url::parse(url).map_err(|e| format!("invalid URL: {e}"))?;
     let scheme = parsed.scheme().to_ascii_lowercase();
     if scheme != "https" && !(scheme == "http" && policy == UrlPolicy::LlmApproved) {
@@ -197,7 +249,10 @@ pub fn validate_url(url: &str, policy: UrlPolicy) -> Result<(String, String), St
     if policy == UrlPolicy::Public {
         validate_host(&host)?;
     }
-    Ok((scheme, host))
+    let port = parsed
+        .port()
+        .unwrap_or(if scheme == "https" { 443 } else { 80 });
+    Ok((scheme, host, port))
 }
 
 /// Validate a host literal / DNS result set for the public policy.
@@ -235,11 +290,49 @@ mod tests {
     use super::*;
 
     #[test]
+    fn io_errors_are_categorized_without_paths() {
+        use std::io::ErrorKind;
+        assert_eq!(
+            io_error_category(&std::io::Error::new(ErrorKind::NotFound, "x")),
+            "not found"
+        );
+        assert_eq!(
+            io_error_category(&std::io::Error::new(ErrorKind::PermissionDenied, "x")),
+            "permission denied"
+        );
+        assert_eq!(
+            io_error_category(&std::io::Error::new(ErrorKind::AlreadyExists, "x")),
+            "already exists"
+        );
+        let msg = io_error_message(
+            "read notes/a.md",
+            &std::io::Error::new(
+                ErrorKind::NotFound,
+                "C:\\Users\\Janlhin\\secret.md: not found",
+            ),
+        );
+        assert_eq!(msg, "read notes/a.md: not found");
+        assert!(!msg.contains("Janlhin"));
+    }
+
+    #[test]
     fn lexical_rel_rejects_absolute_and_traversal() {
         assert!(lexical_rel("../secret.txt").is_err());
         assert!(lexical_rel("").is_err());
         assert!(lexical_rel(".").is_err());
         assert!(lexical_rel("C:/Windows").is_err());
+        // Reserved Windows device names are refused, with or without extension.
+        #[cfg(windows)]
+        {
+            assert!(lexical_rel("NUL.md").is_err());
+            assert!(lexical_rel("con").is_err());
+            assert!(lexical_rel("COM1").is_err());
+            assert!(lexical_rel("LPT9.txt").is_err());
+            assert!(lexical_rel("AUX.doc").is_err());
+            // COM10 / LPT10 are not reserved.
+            assert!(lexical_rel("com10.md").is_ok());
+        }
+        assert!(lexical_rel("notes/a.md").is_ok());
         assert!(lexical_rel("C:////Windows////win.ini").is_err());
         assert!(lexical_rel(r"\\server\share\secret.txt").is_err());
         assert!(lexical_rel("/etc/passwd").is_err());

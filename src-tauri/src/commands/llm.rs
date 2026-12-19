@@ -19,11 +19,15 @@ pub(crate) fn llm_stream(
     state: tauri::State<'_, LlmCancels>,
     req: LlmStreamRequest,
 ) -> CmdResult<()> {
-    let (scheme, host) =
+    let (scheme, host, port) =
         validate_url(&req.url, UrlPolicy::LlmApproved).map_err(|e| format!("llm_stream: {e}"))?;
     if scheme != "http" && scheme != "https" {
         return Err(format!("llm_stream: unsupported scheme '{scheme}'"));
     }
+    // The approval key is host *and* port: approving `host:8080` must not
+    // silently grant a different port on the same host. A persisted bare host
+    // (granted before this change) still matches every port, for compatibility.
+    let approval_key = format!("{host}:{port}");
     // A private/local LLM endpoint is fine only after the user approves this
     // exact host in a native dialog (#42). The approval is persisted in app
     // data, never in localStorage where renderer script could forge it.
@@ -34,24 +38,30 @@ pub(crate) fn llm_stream(
     let approved = load_security_state(&app)?
         .llm_hosts
         .iter()
-        .any(|h| h == &host);
+        .any(|h| h == &approval_key || h == &host);
     let blocked = security::host_has_blocked_address(&host)?;
     // A public host is still pinned to public DNS answers at connect time:
     // without this, a rebinding to 127.0.0.1 would bypass the approval gate.
     let policy = if blocked {
         if !approved {
             let message = format!(
-                "ADKM wants to send an AI request to {scheme}://{host}, which is on localhost or a private network. Allow this endpoint?"
+                "ADKM wants to send an AI request to {scheme}://{host}:{port}, which is on localhost or a private network. Allow this endpoint?"
             );
             if !native_confirm(&app, "Approve LLM endpoint", &message) {
-                return Err(format!("llm_stream: endpoint '{host}' was not approved"));
+                return Err(format!(
+                    "llm_stream: endpoint '{approval_key}' was not approved"
+                ));
             }
             // Re-read and merge: another command may have written meanwhile, and
             // that grant must survive this one.
-            let approved_host = host.clone();
+            let approved_key = approval_key.clone();
             update_security_state(&app, |saved| {
-                if !saved.llm_hosts.iter().any(|h| h == &approved_host) {
-                    saved.llm_hosts.push(approved_host.clone());
+                if !saved
+                    .llm_hosts
+                    .iter()
+                    .any(|h| h == &approved_key || h == &host)
+                {
+                    saved.llm_hosts.push(approved_key.clone());
                 }
                 Ok(())
             })?;
