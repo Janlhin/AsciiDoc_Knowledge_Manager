@@ -13,6 +13,21 @@ export default defineConfig({
     },
   },
   clearScreen: false,
+  test: {
+    coverage: {
+      provider: "v8",
+      include: ["src/**/*.{ts,tsx}"],
+      exclude: ["src/**/*.d.ts", "src/**/*.scss"],
+      reporters: ["text", "html", "json-summary"],
+      reportOnFailure: true,
+      thresholds: {
+        lines: 25,
+        statements: 25,
+        functions: 20,
+        branches: 22,
+      },
+    },
+  },
   // SAB needs a cross-origin isolated context: COOP + COEP on dev and preview.
   // The app bundles all assets same-origin (no CDN / cross-origin embeds), so
   // `require-corp` does not break any existing resource.
