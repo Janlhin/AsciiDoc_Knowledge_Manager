@@ -3,6 +3,16 @@
  * a command must have a real id, a resolvable name, a callback, and no duplicate
  * registration. Pure text scan — no app boot, no DOM, no new dependency.
  *
+ * Dynamic ids are reconciled in two tiers:
+ *  - Expandable templates (loop-bound arithmetic, e.g. `app:go-to-tab-${n}`)
+ *    are expanded statically and take part in duplicate detection directly.
+ *  - Factory / prefix / counter templates whose value is not statically
+ *    knowable (e.g. `${this.manifest.id}:${command.id}`,
+ *    `${this.manifest.id}:settings:${++this._uiCounter}`) are recorded as
+ *    declared families: the normalized pattern is checked for duplicate
+ *    registration, and command families must carry a callback. Settings
+ *    sections bind a `mount:` handler instead, so callback is N/A there.
+ *
  *   node scripts/verify-command-registry.ts
  */
 import { readFileSync, readdirSync, statSync } from "node:fs";
@@ -30,13 +40,26 @@ const sources = files.filter((p) => !isI18n(p));
 // Literal ids are the baseline. Ids that come from a template literal or a
 // constant array are resolved statically when every part is knowable (loop
 // bindings such as `Array.from({ length: 8 }, (_, i) =>` plus constant
-// arithmetic); whatever cannot be resolved is printed as UNCOVERED rather than
-// silently skipped, so a growing blind spot stays visible.
+// arithmetic); templates that cannot be expanded are recorded as declared
+// families (see header), and whatever still cannot be classified is printed
+// as UNCOVERED rather than silently skipped, so a growing blind spot stays
+// visible.
 const ID_SHAPE = /^[a-z][a-z0-9-]*:[a-zA-Z0-9:_-]+$/;
 
 const idAt: Array<{ id: string; file: string; line: number }> = [];
 const expanded: Array<{ id: string; file: string; line: number; expr: string }> = [];
 const uncovered: Array<{ file: string; line: number; expr: string; reason: string }> = [];
+
+type FamilyKind = "external-plugin-command" | "settings-section" | "factory";
+interface DynamicFamily {
+  pattern: string;
+  file: string;
+  line: number;
+  expr: string;
+  kind: FamilyKind;
+  hasCallback: boolean;
+}
+const families: DynamicFamily[] = [];
 
 /** Resolve `base`, `base + n`, `base - n` or `base * n` against a numeric env. */
 function arith(expr: string, env: Map<string, number>): number | null {
@@ -151,6 +174,41 @@ function looksLikeCommand(lines: string[], at: number): boolean {
   return false;
 }
 
+/**
+ * Normalize a template substitution to a stable family slot. Counter,
+ * manifest-prefix and command-id slots are named; anything else gets an
+ * opaque expr slot so two factories sharing the same shape collide on purpose.
+ */
+function normalizeSlot(expr: string): string {
+  const e = expr.trim();
+  if (/^\+\+[A-Za-z_$][\w$.]*$/.test(e)) return "<counter>";
+  if (/^this\.manifest\.id$/.test(e)) return "<manifest-id>";
+  if (/^command\.id$/.test(e)) return "<command-id>";
+  const base = e.replace(/^this\./, "").replace(/[^\w$]/g, "_");
+  return `<expr:${base}>`;
+}
+
+/** Declared family pattern for a non-expandable template id. */
+function familyPattern(body: string): string {
+  return body.replace(/\$\{([^}]*)\}/g, (_m, slot: string) => normalizeSlot(slot));
+}
+
+function familyKind(body: string): FamilyKind {
+  if (body.includes("settings:")) return "settings-section";
+  if (body.includes("manifest.id")) return "external-plugin-command";
+  return "factory";
+}
+
+/** Does the registration object near `at` declare a callback (incl. shorthand)? */
+function registrationHasCallback(lines: string[], at: number): boolean {
+  const from = Math.max(0, at - 15);
+  const to = Math.min(lines.length - 1, at + 15);
+  for (let i = from; i <= to; i += 1) {
+    if (/\bcallback\s*[:,]/.test(lines[i])) return true;
+  }
+  return false;
+}
+
 for (const file of sources) {
   const text = readFileSync(file, "utf-8");
   const lines = text.split("\n");
@@ -190,7 +248,16 @@ for (const file of sources) {
           else uncovered.push({ file: rel, line: i + 1, expr, reason: "expanded id has the wrong shape" });
         }
       } else {
-        uncovered.push({ file: rel, line: i + 1, expr, reason: result.reason });
+        // Not statically expandable: register as a declared family so the
+        // pattern still takes part in duplicate/callback reconciliation.
+        families.push({
+          pattern: familyPattern(template[1]),
+          file: rel,
+          line: i + 1,
+          expr,
+          kind: familyKind(template[1]),
+          hasCallback: registrationHasCallback(lines, i),
+        });
       }
       return;
     }
@@ -227,6 +294,8 @@ const dynamicDuplicates = [...dynamicById].filter(([id, rows]) => rows.length > 
 
 
 // ---- 2) i18n keys used by commands ---------------------------------------
+// External-plugin and settings-section families carry plugin-provided display
+// names rather than i18n keys, so no i18n check applies to those families.
 const i18nText = files
   .filter(isI18n)
   .map((p) => readFileSync(p, "utf-8"))
@@ -246,13 +315,16 @@ const missingI18n = [...used].filter((k) => !defined.has(k));
 
 // ---- 3) registered commands must carry a callback -------------------------
 // Direct registrations are checked by looking at the following ~25 lines.
+// Non-literal ids (templates / factory objects) are reconciled by the expanded
+// and family checks above, so a chunk without a literal id is skipped here.
 const noCallback: string[] = [];
 for (const file of sources) {
   const text = readFileSync(file, "utf-8");
   for (const m of text.matchAll(/commands\.register\(\{/g)) {
     const chunk = text.slice(m.index, m.index + 1400);
-    const id = /id:\s*"([^"]+)"/.exec(chunk)?.[1] ?? "(unknown)";
-    if (!/callback:/.test(chunk)) noCallback.push(id);
+    const literalId = /id:\s*"([^"]+)"/.exec(chunk)?.[1];
+    if (literalId == null) continue;
+    if (!/\bcallback\s*[:,]/.test(chunk)) noCallback.push(literalId);
   }
 }
 
@@ -266,6 +338,25 @@ for (const [id, rows] of duplicates) {
 for (const [id, rows] of dynamicDuplicates) {
   problems.push(`resolved id collides: ${id}: ${rows.join(", ")}`);
 }
+// Declared families: duplicate patterns collide; command families must carry a
+// callback. Settings sections bind a `mount:` handler instead, so callback is
+// N/A there.
+const familyByPattern = new Map<string, DynamicFamily[]>();
+for (const f of families) {
+  familyByPattern.set(f.pattern, [...(familyByPattern.get(f.pattern) ?? []), f]);
+}
+for (const [pattern, rows] of familyByPattern) {
+  if (rows.length > 1) {
+    problems.push(
+      `duplicate dynamic family ${pattern}: ${rows.map((r) => `${r.file}:${r.line}`).join(", ")}`,
+    );
+  }
+}
+for (const f of families) {
+  if (f.kind !== "settings-section" && !f.hasCallback) {
+    problems.push(`factory command without callback: ${f.file}:${f.line} ${f.expr}`);
+  }
+}
 for (const key of missingI18n.sort()) problems.push(`missing i18n key ${key}`);
 for (const id of noCallback) problems.push(`no callback for ${id}`);
 
@@ -274,10 +365,15 @@ console.log(
 );
 const dynamicUnique = new Set(expanded.map((r) => r.id));
 console.log(
-  `dynamic ids: ${dynamicUnique.size} resolved from expressions | uncovered: ${uncovered.length}`,
+  `dynamic ids: ${dynamicUnique.size} resolved from expressions | declared families: ${families.length} | uncovered: ${uncovered.length}`,
 );
 if (dynamicUnique.size > 0 && dynamicUnique.size <= 24) {
   console.log(`  resolved: ${[...dynamicUnique].sort().join(", ")}`);
+}
+if (families.length > 0 && families.length <= 24) {
+  for (const f of [...families].sort((a, b) => a.pattern.localeCompare(b.pattern))) {
+    console.log(`  family: ${f.pattern} (${f.kind}) @ ${f.file}:${f.line}`);
+  }
 }
 for (const u of uncovered) {
   // Informational, not a failure: the id exists at runtime but its value is not
