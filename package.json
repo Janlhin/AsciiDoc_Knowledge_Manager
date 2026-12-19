@@ -34,6 +34,7 @@
     "build": "tsc --noEmit && vp build && node scripts/check-worker-assets.mjs",
     "preview": "vp preview",
     "tauri": "tauri",
+    "prepare": "husky || true",
     "typecheck": "tsc --noEmit",
     "typecheck:scripts": "tsc -p scripts/tsconfig.json",
     "test": "vitest run",
@@ -54,6 +55,12 @@
     "verify:doc-links": "node scripts/verify-doc-links.ts",
     "verify:format-libs": "node scripts/verify-format-libs.ts",
     "security:audit": "npm audit --omit=dev --audit-level=high --registry=https://registry.npmjs.org"
+  },
+  "lint-staged": {
+    "src/**/*.{ts,tsx}": "oxlint",
+    "scripts/**/*.{ts,tsx}": "oxlint",
+    "tests/**/*.{ts,tsx}": "oxlint",
+    "src/**/*.scss": "stylelint"
   },
   "dependencies": {
     "@asciidoctor/core": "^4.3.0",
@@ -76,6 +83,7 @@
     "dompurify": "^3.5.1",
     "epubjs": "^0.3.93",
     "js-yaml": "^5.5.0",
+    "jspreadsheet-ce": "^5.0.4",
     "jszip": "^3.10.2",
     "katex": "^0.19.1",
     "mammoth": "^1.13.1",
@@ -84,15 +92,12 @@
     "moment": "^2.31.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
-    "jspreadsheet-ce": "^5.0.4"
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
     "@tauri-apps/cli": "^2.13.0",
-    "@vitest/coverage-v8": "5.1.2",
-    "oxlint": "1.98.0",
-    "stylelint": "18.2.0",
-    "stylelint-config-standard-scss": "18.0.0",
     "@types/d3-force": "^3.0.10",
     "@types/katex": "^0.16.8",
     "@types/markdown-it": "^14.1.2",
@@ -100,8 +105,14 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^4.3.4",
+    "@vitest/coverage-v8": "5.1.2",
+    "husky": "^9.1.7",
     "jsdom": "31.0.1",
+    "lint-staged": "^17.7.0",
+    "oxlint": "1.98.0",
     "sass": "^1.108.2",
+    "stylelint": "18.2.0",
+    "stylelint-config-standard-scss": "18.0.0",
     "typescript": "^7.0.2",
     "vite": "npm:@voidzero-dev/vite-plus-core@8.4.0",
     "vite-plus": "1.9.0",
