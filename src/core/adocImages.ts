@@ -123,6 +123,30 @@ function isLocalVaultSrc(src: string): boolean {
   return true;
 }
 
+/** Percent-decoded form of `src`, or null when it has no escapes / is malformed. */
+function decodedSrc(src: string): string | null {
+  if (!src.includes("%")) return null;
+  try {
+    const decoded = decodeURIComponent(src);
+    return decoded === src ? null : decoded;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resolve an emitted `<img src>` to a vault attachment. Asciidoctor
+ * percent-encodes spaces in image targets (`my image.png` -> `my%20image.png`)
+ * while the vault index holds the real name, so the decoded form is tried
+ * after the raw one (raw first: a file literally named `a%20b.png` still wins).
+ */
+function resolveImageSrc(raw: string, ctx: AdocImageContext): string | null {
+  const direct = ctx.resolveAttachment(raw, ctx.fromPath);
+  if (direct !== null) return direct;
+  const decoded = decodedSrc(raw);
+  return decoded === null ? null : ctx.resolveAttachment(decoded, ctx.fromPath);
+}
+
 /**
  * Localize every local `<img src>` under `root` to a readable attachment URL.
  * A missing attachment / failed read marks the image `.geode-embed-failed`;
@@ -134,7 +158,7 @@ export async function localizeAdocImages(root: HTMLElement, ctx: AdocImageContex
     imgs.map(async (img) => {
       const raw = img.getAttribute("src") ?? "";
       if (!isLocalVaultSrc(raw)) return;
-      const vaultPath = ctx.resolveAttachment(raw, ctx.fromPath);
+      const vaultPath = resolveImageSrc(raw, ctx);
       if (vaultPath === null) {
         img.classList.add("geode-embed-failed");
         return;
