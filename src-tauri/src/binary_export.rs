@@ -46,7 +46,12 @@ pub(crate) fn publish_new(from: &std::path::Path, to: &std::path::Path) -> std::
 pub(crate) fn publish_new(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
     // Same-directory hard link is atomic and fails if the destination exists.
     // Filesystems without hard-link support fail safely; never fall back to clobbering rename.
-    fs::hard_link(from, to)
+    fs::hard_link(from, to)?;
+    // Finish the move: the destination now owns the bytes, so drop the staging
+    // name (Windows' MoveFileExW leaves none). Best effort: the publish already
+    // happened, so a failed unlink must not turn it into a reported failure.
+    let _ = fs::remove_file(from);
+    Ok(())
 }
 
 #[derive(Default)]
