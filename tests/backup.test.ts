@@ -14,7 +14,6 @@ import {
   checkBackupDir,
   isBackedUpPath,
   isBackupFileName,
-  joinPath,
   planBackup,
   planPrune,
   runBackup,
@@ -65,13 +64,13 @@ function makeIO(existing: string[] = []) {
   const written = new Map<string, Uint8Array>();
   const deleted: string[] = [];
   const io: BackupIO = {
-    writeBinary: vi.fn(async (path: string, bytes: Uint8Array) => {
-      written.set(path, bytes);
+    writeBinary: vi.fn(async (_token: string, name: string, bytes: Uint8Array) => {
+      written.set(name, bytes);
     }),
-    listBackups: vi.fn(async () => [...existing, ...[...written.keys()].map((p) => p.split("/").pop()!)]),
-    deleteBackup: vi.fn(async (path: string) => {
-      deleted.push(path);
-      written.delete(path);
+    listBackups: vi.fn(async () => [...existing, ...[...written.keys()]]),
+    deleteBackup: vi.fn(async (_token: string, name: string) => {
+      deleted.push(name);
+      written.delete(name);
     }),
   };
   return { io, written, deleted };
@@ -151,13 +150,6 @@ describe("planBackup", () => {
   });
 });
 
-describe("joinPath", () => {
-  it("does not double a trailing separator", () => {
-    expect(joinPath("D:\\bk\\", "a.zip")).toBe("D:\\bk/a.zip");
-    expect(joinPath("D:/bk", "a.zip")).toBe("D:/bk/a.zip");
-  });
-});
-
 describe("runBackup", () => {
   const docs = { "notes/a.adoc": "= A\n", "img/x.png": "png-bytes", ".trash/gone.md": "old" };
   const config = { "bookmarks.json": "[]", "workspaces/one.json": "{}" };
@@ -167,7 +159,7 @@ describe("runBackup", () => {
     const { io, written } = makeIO();
     const now = new Date(2026, 10, 16, 12, 19, 30).getTime();
 
-    const result = await runBackup(vault, io, { dir: "D:\\bk", keep: 10, now });
+    const result = await runBackup(vault, io, { dir: "D:\\bk", dirToken: "bk-token", keep: 10, now });
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -175,23 +167,35 @@ describe("runBackup", () => {
     expect(result.documents).toBe(2);
     expect(result.configFiles).toBe(2);
 
-    const bytes = written.get(`D:\\bk/${result.name}`);
+    const bytes = written.get(result.name);
     expect(bytes).toBeInstanceOf(Uint8Array);
     const zip = await JSZip.loadAsync(bytes!);
     const entries = Object.keys(zip.files).filter((k) => !zip.files[k]!.dir).sort();
+    // Member set must match the pre-existing full ZIP: no manifest member is added.
     expect(entries).toEqual([
       ".obsidian/bookmarks.json",
       ".obsidian/workspaces/one.json",
       "img/x.png",
       "notes/a.adoc",
     ]);
+    expect(zip.files["adkm-manifest.json"]).toBeUndefined();
     expect(await zip.file("notes/a.adoc")!.async("string")).toBe("= A\n");
+
+    // The baseline manifest lives in a sidecar next to the archive, not inside it.
+    const sidecarEntry = [...written.entries()].find(([p]) => p.endsWith(".manifest.json"));
+    expect(sidecarEntry).toBeDefined();
+    const [sidecarPath, sidecarBytes] = sidecarEntry!;
+    expect(sidecarPath.split("/").pop()).toBe(`${result.name.replace(/\.zip$/, "")}.manifest.json`);
+    const sidecarManifest = JSON.parse(new TextDecoder().decode(sidecarBytes)) as {
+      files: Record<string, unknown>;
+    };
+    expect(Object.keys(sidecarManifest.files).sort()).toEqual(["img/x.png", "notes/a.adoc"]);
   });
 
   it("refuses a target inside the vault without touching the disk", async () => {
     const vault = makeVault(docs);
     const { io, written } = makeIO();
-    const result = await runBackup(vault, io, { dir: `${VAULT}\\bk`, keep: 10, now: 1 });
+    const result = await runBackup(vault, io, { dir: `${VAULT}\\bk`, dirToken: "bk-token", keep: 10, now: 1 });
     expect(result).toEqual({ ok: false, reason: "inside-vault" });
     expect(written.size).toBe(0);
     expect(io.writeBinary).not.toHaveBeenCalled();
@@ -200,7 +204,7 @@ describe("runBackup", () => {
   it("reports a missing target instead of guessing one", async () => {
     const vault = makeVault(docs);
     const { io } = makeIO();
-    expect(await runBackup(vault, io, { dir: null, keep: 10, now: 1 })).toEqual({ ok: false, reason: "no-dir" });
+    expect(await runBackup(vault, io, { dir: null, dirToken: null, keep: 10, now: 1 })).toEqual({ ok: false, reason: "no-dir" });
   });
 
   it("prunes the oldest archives down to `keep`", async () => {
@@ -211,17 +215,18 @@ describe("runBackup", () => {
     ]);
     const result = await runBackup(vault, io, {
       dir: "D:\\bk",
+      dirToken: "bk-token",
       keep: 2,
       now: new Date(2026, 10, 16, 12, 19, 30).getTime(),
     });
     expect(result.ok).toBe(true);
-    expect(deleted.map((p) => p.split("/").pop())).toEqual(["adkm-backup-20261114-000000.zip"]);
+    expect(deleted).toEqual(["adkm-backup-20261114-000000.zip"]);
   });
 });
 
 
 describe("backup concurrency and failures", () => {
-  const opts = { dir: "D:/bk", keep: 1, now: new Date(2026, 10, 17, 12).getTime() };
+  const opts = { dir: "D:/bk", dirToken: "bk-token", keep: 1, now: new Date(2026, 10, 17, 12).getTime() };
   it("rejects overlap before a second read and releases the guard afterwards", async () => {
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
@@ -249,7 +254,9 @@ describe("backup concurrency and failures", () => {
     expect(io.listBackups).not.toHaveBeenCalled();
     expect(deleted).toEqual([]);
     expect((await runBackup(vault, io, opts)).ok).toBe(true);
-    expect(written.size).toBe(1);
+    const archives = [...written.keys()].filter((p) => /\.zip$/.test(p));
+    expect(archives).toHaveLength(1);
+    expect([...written.keys()].filter((p) => p.endsWith(".manifest.json"))).toHaveLength(1);
   });
 
   it("keeps sequential same-second snapshots distinct and readable", async () => {
@@ -259,9 +266,9 @@ describe("backup concurrency and failures", () => {
     expect(a.ok && b.ok).toBe(true);
     if (!a.ok || !b.ok) return;
     expect(a.name).not.toBe(b.name);
-    expect(written.size).toBe(2);
+    expect([...written.keys()].filter((p) => /\.zip$/.test(p))).toHaveLength(2);
     for (const [result, text] of [[a, "first"], [b, "second"]] as const) {
-      const zip = await JSZip.loadAsync(written.get(`D:/bk/${result.name}`)!, { checkCRC32: true });
+      const zip = await JSZip.loadAsync(written.get(result.name)!, { checkCRC32: true });
       expect(await zip.file("a.md")!.async("string")).toBe(text);
     }
   });

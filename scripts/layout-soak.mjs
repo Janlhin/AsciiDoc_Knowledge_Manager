@@ -55,7 +55,8 @@ import {
   openGpuView,
 } from "./bench-cdp.mjs";
 
-const TOOLS_DIR = process.env.ADKM_TOOLS_DIR || "D:\\Projects\\ADKM-1127-wt\\t063-tools";
+const TOOLS_DIR =
+  process.env.ADKM_TOOLS_DIR || path.join(REPO_ROOT, "t063-tools");
 const OUT_DIR = path.join(TOOLS_DIR, "p063-bench");
 
 const log = (...args) => console.log("[layout-soak]", ...args);

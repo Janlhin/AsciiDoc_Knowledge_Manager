@@ -51,9 +51,9 @@ To navigate: `app.workspace.openFile(path)`. To create-from-unresolved-link: `aw
 
 == Styling rules
 
-* Use the CSS variables in `src/styles/app.css` (`--bg-panel`, `--text-muted`, `--accent`, `--border`, ...). Never hard-code colors.
+* Use the CSS variables in `src/styles/app.scss` (`--bg-panel`, `--text-muted`, `--accent`, `--border`, ...). Never hard-code colors.
 * Shared classes available: `.modal-overlay` + `.modal-panel` (modals), `.panel-header` (+`.panel-actions`) for sidebar panels.
-* Each feature adds its own CSS file inside its folder and imports it from its component (`import "./explorer.css"`).
+* Each feature adds its own stylesheet inside its folder and imports it from its component (`import "./explorer.scss"`).
 * Look & feel target: Obsidian — dense, quiet, keyboard-first. 13–14px UI font, subtle hovers.
 * Add `data-testid` attributes on key interactive elements (used by E2E).
 

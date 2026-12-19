@@ -9,12 +9,19 @@
  *
  * The packed order also lets the renderer submit one instanced draw per visible
  * block via `drawElementsInstancedBaseInstance`, so offscreen nodes are never
- * sent to the GPU. Edges keep their own two passes for now (line segments are
- * cheap; see docs/t063-graph-motion.adoc).
+ * sent to the GPU.
+ *
+ * Edges use the same grid. Each segment is assigned to the cell that contains
+ * its midpoint and its axis-aligned bounding box widens that cell's bounds, so
+ * a long segment can only ever make its block *more* likely to be drawn — never
+ * less. The per-frame pass therefore drops only edges whose block intersects
+ * nothing on screen, and the visible picture for a given graph stays identical.
+ * Edge neighbours inside a block are reordered once at build time, which is what
+ * turns a per-block visibility result into a contiguous `drawElements` range.
  *
  * Pure: no DOM, no WebGL, no React imports.
  */
-import type { CameraState, GpuGraph } from "./types";
+import type { CameraState, GpuEdge, GpuGraph } from "./types";
 import { nodeRadius } from "./geometry";
 
 /** One coarse cell: a contiguous packed range + its world bounding box. */
@@ -29,6 +36,39 @@ export interface CullBlock {
   maxY: number;
 }
 
+/** One coarse cell of edges: a contiguous range in the reordered index buffer. */
+export interface EdgeBlock {
+  /** first edge ordinal in the reordered bucket (not a node index). */
+  base: number;
+  /** edge count in this block; the GL element count is `2 × count`. */
+  count: number;
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+/** Edge blocks per draw bucket (normal / broken keep their own colour pass). */
+export interface EdgeBuckets {
+  normal: EdgeBlock[];
+  broken: EdgeBlock[];
+}
+
+/** `graph.edges` ordinals in block order, per bucket. */
+export interface EdgeOrder {
+  normal: Int32Array;
+  broken: Int32Array;
+}
+
+/** The coarse grid shared by node and edge blocks. */
+export interface BlockGrid {
+  minX: number;
+  minY: number;
+  cellSize: number;
+  cols: number;
+  rows: number;
+}
+
 /** Packing produced at graph build; renderer + pick mapping both read it. */
 export interface BlockLayout {
   /** original node index → packed instance index. */
@@ -36,6 +76,14 @@ export interface BlockLayout {
   /** packed instance index → original node index. */
   invPerm: Int32Array;
   blocks: CullBlock[];
+  /** grid the blocks were cut from; edge blocks reuse it. */
+  grid: BlockGrid;
+  /** the edge arrays the block order refers to. */
+  edges: readonly GpuEdge[];
+  /** edge ordinals in block order (what `packNodeInstances` must upload). */
+  edgeOrder: EdgeOrder;
+  /** edge blocks per bucket, aligned with {@link EdgeOrder}. */
+  edgeBlocks: EdgeBuckets;
 }
 
 const MIN_CELL = 1;
@@ -66,7 +114,17 @@ export function buildBlockLayout(
   const invPerm = new Int32Array(n);
   const blocks: CullBlock[] = [];
 
-  if (n === 0) return { perm, invPerm, blocks };
+  if (n === 0) {
+    return {
+      perm,
+      invPerm,
+      blocks,
+      grid: { minX: 0, minY: 0, cellSize: MIN_CELL, cols: 1, rows: 1 },
+      edges: graph.edges,
+      edgeOrder: { normal: new Int32Array(0), broken: new Int32Array(0) },
+      edgeBlocks: { normal: [], broken: [] },
+    };
+  }
 
   let minX = Infinity;
   let minY = Infinity;
@@ -91,11 +149,8 @@ export function buildBlockLayout(
 
   const head = new Int32Array(cols * rows).fill(-1);
   const next = new Int32Array(n).fill(-1);
-  const cellOf = (xi: number, yi: number): number => {
-    const cx = Math.min(cols - 1, Math.max(0, Math.floor((xi - minX) / cellSize)));
-    const cy = Math.min(rows - 1, Math.max(0, Math.floor((yi - minY) / cellSize)));
-    return cx + cy * cols;
-  };
+  const grid: BlockGrid = { minX, minY, cellSize, cols, rows };
+  const cellOf = (xi: number, yi: number): number => cellIndex(grid, xi, yi);
   for (let i = 0; i < n; i++) {
     const cell = cellOf(x[i] ?? 0, y[i] ?? 0);
     next[i] = head[cell];
@@ -134,7 +189,103 @@ export function buildBlockLayout(
       });
     }
   }
-  return { perm, invPerm, blocks };
+  const { edgeOrder, edgeBlocks } = buildEdgeOrder(graph, x, y, grid);
+  return { perm, invPerm, blocks, grid, edges: graph.edges, edgeOrder, edgeBlocks };
+}
+
+/** Row-major cell index of a world point inside `grid`, clamped to its extent. */
+function cellIndex(grid: BlockGrid, px: number, py: number): number {
+  const size = Math.max(MIN_CELL, grid.cellSize);
+  const cx = Math.min(grid.cols - 1, Math.max(0, Math.floor((px - grid.minX) / size)));
+  const cy = Math.min(grid.rows - 1, Math.max(0, Math.floor((py - grid.minY) / size)));
+  return cx + cy * grid.cols;
+}
+
+/** Accumulator for one bucket while the order is being built. */
+interface EdgeCell {
+  cell: number;
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  ordinals: number[];
+}
+
+/**
+ * Assign every segment to the grid cell holding its midpoint and emit both the
+ * block table and the matching edge order. Segments whose ends fall outside the
+ * node array are dropped, exactly like `packNodeInstances` drops them, so the
+ * order and the uploaded index buffer stay in lockstep.
+ */
+export function buildEdgeOrder(
+  graph: GpuGraph,
+  x: Float32Array,
+  y: Float32Array,
+  grid: BlockGrid,
+): { edgeOrder: EdgeOrder; edgeBlocks: EdgeBuckets } {
+  const n = graph.nodes.length;
+  const cells = { normal: new Map<number, EdgeCell>(), broken: new Map<number, EdgeCell>() };
+
+  for (let e = 0; e < graph.edges.length; e++) {
+    const edge = graph.edges[e];
+    const s = edge.source;
+    const t = edge.target;
+    if (!(s >= 0 && s < n && t >= 0 && t < n)) continue;
+    const sx = x[s] ?? 0;
+    const sy = y[s] ?? 0;
+    const tx = x[t] ?? 0;
+    const ty = y[t] ?? 0;
+    const cell = cellIndex(grid, (sx + tx) / 2, (sy + ty) / 2);
+    const bucket = edge.broken ? cells.broken : cells.normal;
+    let acc = bucket.get(cell);
+    if (!acc) {
+      acc = {
+        cell,
+        minX: Infinity,
+        minY: Infinity,
+        maxX: -Infinity,
+        maxY: -Infinity,
+        ordinals: [],
+      };
+      bucket.set(cell, acc);
+    }
+    acc.ordinals.push(e);
+    if (sx < acc.minX) acc.minX = sx;
+    if (sx > acc.maxX) acc.maxX = sx;
+    if (sy < acc.minY) acc.minY = sy;
+    if (sy > acc.maxY) acc.maxY = sy;
+    if (tx < acc.minX) acc.minX = tx;
+    if (tx > acc.maxX) acc.maxX = tx;
+    if (ty < acc.minY) acc.minY = ty;
+    if (ty > acc.maxY) acc.maxY = ty;
+  }
+
+  const emit = (bucket: Map<number, EdgeCell>): { order: Int32Array; blocks: EdgeBlock[] } => {
+    const sorted = [...bucket.values()].sort((a, b) => a.cell - b.cell);
+    const order = new Int32Array(sorted.reduce((sum, c) => sum + c.ordinals.length, 0));
+    const blocks: EdgeBlock[] = [];
+    let cursor = 0;
+    for (const c of sorted) {
+      order.set(c.ordinals, cursor);
+      blocks.push({
+        base: cursor,
+        count: c.ordinals.length,
+        minX: c.minX,
+        minY: c.minY,
+        maxX: c.maxX,
+        maxY: c.maxY,
+      });
+      cursor += c.ordinals.length;
+    }
+    return { order, blocks };
+  };
+
+  const normal = emit(cells.normal);
+  const broken = emit(cells.broken);
+  return {
+    edgeOrder: { normal: normal.order, broken: broken.order },
+    edgeBlocks: { normal: normal.blocks, broken: broken.blocks },
+  };
 }
 
 /**
@@ -201,4 +352,87 @@ export function visibleNodeCount(blocks: readonly CullBlock[]): number {
   let total = 0;
   for (const block of blocks) total += block.count;
   return total;
+}
+
+/**
+ * Edge blocks whose bounding box intersects the camera's world rectangle.
+ *
+ * The block box is the union of its segments' boxes, so this is a conservative
+ * test: a segment is never dropped while any part of it is on screen. O(blocks).
+ */
+export function visibleEdgeBlocks(
+  blocks: readonly EdgeBlock[],
+  cam: CameraState,
+  viewport: { width: number; height: number },
+  pad = 0,
+): EdgeBlock[] {
+  if (blocks.length === 0) return [];
+  const halfW = viewport.width / 2 / Math.max(cam.k, 1e-6);
+  const halfH = viewport.height / 2 / Math.max(cam.k, 1e-6);
+  const loX = cam.x - halfW - pad;
+  const hiX = cam.x + halfW + pad;
+  const loY = cam.y - halfH - pad;
+  const hiY = cam.y + halfH + pad;
+
+  const out: EdgeBlock[] = [];
+  for (const block of blocks) {
+    if (block.maxX < loX || block.minX > hiX || block.maxY < loY || block.minY > hiY) {
+      continue;
+    }
+    out.push(block);
+  }
+  return out;
+}
+
+/** Edges inside the visible block set (HUD / bench hit rate). */
+export function visibleEdgeCount(blocks: readonly EdgeBlock[]): number {
+  let total = 0;
+  for (const block of blocks) total += block.count;
+  return total;
+}
+
+/**
+ * Refresh edge block boxes from the current display positions, mirroring
+ * {@link refreshBlockBounds}: the order stays fixed, only the bounds move. O(m),
+ * settle/drag-end only — an unrefreshed box would cull edges that have drifted
+ * off their build-time box.
+ */
+export function refreshEdgeBounds(
+  layout: BlockLayout,
+  x: Float32Array,
+  y: Float32Array,
+): void {
+  const { edgeBlocks, edgeOrder, edges } = layout;
+  const buckets: Array<[EdgeBlock[], Int32Array]> = [
+    [edgeBlocks.normal, edgeOrder.normal],
+    [edgeBlocks.broken, edgeOrder.broken],
+  ];
+  for (const [blocks, order] of buckets) {
+    for (const block of blocks) {
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (let p = block.base; p < block.base + block.count; p++) {
+        const edge = edges[order[p] ?? 0];
+        if (!edge) continue;
+        const sx = x[edge.source] ?? 0;
+        const sy = y[edge.source] ?? 0;
+        const tx = x[edge.target] ?? 0;
+        const ty = y[edge.target] ?? 0;
+        if (sx < minX) minX = sx;
+        if (sx > maxX) maxX = sx;
+        if (sy < minY) minY = sy;
+        if (sy > maxY) maxY = sy;
+        if (tx < minX) minX = tx;
+        if (tx > maxX) maxX = tx;
+        if (ty < minY) minY = ty;
+        if (ty > maxY) maxY = ty;
+      }
+      block.minX = minX;
+      block.minY = minY;
+      block.maxX = maxX;
+      block.maxY = maxY;
+    }
+  }
 }

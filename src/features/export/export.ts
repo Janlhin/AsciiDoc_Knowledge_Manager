@@ -13,6 +13,8 @@ import { saveTextFile } from "@core/export";
 import { t } from "@core/i18n";
 import { mimeForPath, renderMarkdownToHtml } from "@core/markdown";
 import { strictLineBreaks } from "@core/appearance";
+import { isAsciiDocPath, renderAsciiDocForExport } from "@core/asciidoctorPreview";
+import { joinVaultPath } from "@core/docsAsCode";
 import exportCss from "./export.scss?raw";
 import "./notice.scss";
 
@@ -81,10 +83,77 @@ async function inlineEmbeds(app: GeodeApp, notePath: string, bodyHtml: string): 
   return container.innerHTML;
 }
 
-/** "folder/Note.md" → "Note" — display title / suggested file basename. */
-function noteTitle(path: string): string {
+/** "folder/Note.md" → "Note" — display title / suggested file basename.
+ *  Strips both the Markdown and the AsciiDoc document extension. */
+export function noteTitle(path: string): string {
   const name = path.split("/").pop() ?? path;
-  return name.replace(/\.md$/i, "");
+  return name.replace(/\.(md|adoc)$/i, "");
+}
+
+/** External / inert image schemes that must never be resolved against the vault. */
+const EXTERNAL_IMG_SRC = /^(data:|https?:|mailto:|blob:|ftp:|#)/i;
+
+/** Flag an image whose local bytes could not be read: keep its alt text visible
+ *  (never silently drop the figure) and mark it with the shared failed-embed
+ *  class so the export stylesheet renders a visible placeholder. */
+function markImageFailed(img: HTMLImageElement): void {
+  img.classList.add("geode-embed-failed");
+  if (!img.getAttribute("alt")) img.setAttribute("alt", "image");
+}
+
+/**
+ * A1: inline local `image::` references emitted by Asciidoctor as plain
+ * `<img src="...">`. Unlike the Markdown embed pipeline this does NOT consume
+ * the `geode-embed` placeholder contract — it walks the sanitized DOM directly.
+ * Remote / data: / anchor sources are left untouched; a missing or unreadable
+ * local image keeps its alt text and gets a failed-placeholder class instead of
+ * vanishing. Runs on a detached container.
+ */
+export async function inlineAdocImages(app: GeodeApp, notePath: string, bodyHtml: string): Promise<string> {
+  const container = document.createElement("div");
+  container.innerHTML = bodyHtml;
+  const baseDir = notePath.includes("/") ? notePath.slice(0, notePath.lastIndexOf("/")) : "";
+  for (const img of Array.from(container.querySelectorAll<HTMLImageElement>("img[src]"))) {
+    const src = (img.getAttribute("src") ?? "").trim();
+    if (src === "" || EXTERNAL_IMG_SRC.test(src)) continue;
+    const rel = src.replace(/^\//, "");
+    const joined = joinVaultPath(baseDir, rel);
+    const resolved =
+      app.metadata.resolveAttachment(rel, notePath) ??
+      (app.vault.fileExists(joined) ? joined : null);
+    if (resolved === null) {
+      markImageFailed(img);
+      continue;
+    }
+    try {
+      const bytes = await app.vault.readBinary(resolved);
+      img.setAttribute("src", `data:${mimeForPath(resolved)};base64,${bytesToBase64(bytes)}`);
+    } catch (err) {
+      console.warn("[export] adoc image read failed", resolved, err);
+      markImageFailed(img);
+    }
+  }
+  return container.innerHTML;
+}
+
+/**
+ * A1: the exported/printed document is read-only. The preview keeps
+ * `a.internal-link[data-target]` clickable for in-app navigation; here those
+ * anchors are neutralized — the in-app target is stripped, the href pinned to an
+ * inert fragment, and pointer events disabled so the export never shows a link
+ * that looks clickable but does nothing. Intra-page `#anchor` links and external
+ * URLs (left as plain anchors by the sanitizer) are untouched.
+ */
+export function stripAppLinks(bodyHtml: string): string {
+  const container = document.createElement("div");
+  container.innerHTML = bodyHtml;
+  for (const anchor of Array.from(container.querySelectorAll<HTMLAnchorElement>("a.internal-link"))) {
+    anchor.removeAttribute("data-target");
+    anchor.removeAttribute("data-subpath");
+    anchor.setAttribute("href", "#");
+    anchor.classList.add("geode-export-inert");
+  }
+  return container.innerHTML;
 }
 
 export interface StandaloneHtmlOptions {
@@ -127,19 +196,28 @@ async function renderActiveNote(
   // and the 600ms save debounce means an export right after typing would
   // silently miss the latest edits
   const content = app.documents.get(path)?.getText() ?? (await app.vault.read(path));
-  // image embeds render as src-less <img class="geode-embed"> placeholders and
-  // ![[note]] as empty spans (noteEmbeds) — both filled by inlineEmbeds below,
-  // BEFORE the document is assembled/printed
-  const rendered = renderMarkdownToHtml(
-    content,
-    (target) => app.metadata.resolveLink(target, path),
-    {
-      resolveEmbed: (target) => app.metadata.resolveAttachment(target, path),
-      noteEmbeds: true,
-      strictLineBreaks: strictLineBreaks.get(),
-    },
-  );
-  const bodyHtml = await inlineEmbeds(app, path, rendered);
+  let bodyHtml: string;
+  if (isAsciiDocPath(path)) {
+    // A1: `.adoc` renders through the AsciiDoc pipeline (shared with the preview,
+    // bypassing its cache), then local images are inlined and in-app links are
+    // neutralized for the read-only exported document.
+    const adocHtml = await renderAsciiDocForExport(content);
+    bodyHtml = stripAppLinks(await inlineAdocImages(app, path, adocHtml));
+  } else {
+    // image embeds render as src-less <img class="geode-embed"> placeholders and
+    // ![[note]] as empty spans (noteEmbeds) — both filled by inlineEmbeds below,
+    // BEFORE the document is assembled/printed
+    const rendered = renderMarkdownToHtml(
+      content,
+      (target) => app.metadata.resolveLink(target, path),
+      {
+        resolveEmbed: (target) => app.metadata.resolveAttachment(target, path),
+        noteEmbeds: true,
+        strictLineBreaks: strictLineBreaks.get(),
+      },
+    );
+    bodyHtml = await inlineEmbeds(app, path, rendered);
+  }
   return { title: noteTitle(path), bodyHtml };
 }
 

@@ -76,9 +76,9 @@
 |===
 |字段 |内容
 |名称 |`@lingo-reader/mobi-parser`
-|来源 URL |https://registry.npmjs.org/@lingo-reader/mobi-parser/-/mobi-parser-0.4.6.tgz （上游 https://github.com/hhk-png/lingo-reader）
-|版本 |`0.4.6`，`--save-exact` 钉选；`package.json` + `package-lock.json` 锁定
-|校验值 |`sha512-/TDhO4IuKI04Ci5Bg8294GBhg5tnYzRM+RDlZQFE4HW2hvQHYb03dObZsOIE5gg7huwRovxpso/sWTWoZVHD7A==`（npm dist.integrity，可对照 lockfile 复核）
+|来源 URL |https://registry.npmjs.org/@lingo-reader/mobi-parser/-/mobi-parser-0.4.7.tgz （上游 https://github.com/hhk-png/lingo-reader）
+|版本 |`0.4.7`，`--save-exact` 钉选；`package.json` + `package-lock.json` 锁定
+|校验值 |`sha512-WZ+v89SDqszLixycJStzVG2tu4jXvNdYzfaJ2IYhLKNX7U/Ii3eqS7Frx9S8DsE99VO9yW5N/s2oGsqkmZXBAQ==`（npm dist.integrity，可对照 lockfile 复核）
 |用途 |`.mobi/.azw/.prc`（`initMobiFile`）与 `.azw3/.kf8`（`initKf8File`）只读解析；浏览器入口 `dist/index.browser.mjs`，动态 import 独立 chunk
 |评估数据 |MIT；unpacked 196,214 B；依赖 `fflate` + `@lingo-reader/shared`（均 MIT）；周下载 2,661（2026-11-08～11-14）；创建 2025-02-01、最后修改 2026-04-06；单维护者
 |许可结论 |*允许闭源衍生*（MIT）。义务：保留随包 `LICENSE` 的版权与许可声明（npm 已随附，分发产物时须一并保留）；无 copyleft、无 NOTICE 要求。版本 <1.0 属已知风险，钉选 + 组件测试 + Node 侧导入回归一起约束
@@ -93,7 +93,7 @@
 |`rebook` |npm `rebook@0.1.2` |见包内声明 |2026 年新包（0.1.2），TypeScript 且覆盖 MOBI/AZW3/FB2/CBZ，但版本成熟度不足，需独立评估片
 |`epubier` |npm `epubier@0.4.1` |见包内声明 |drop-in 阅读器 UI，需 `pdfjs-dist` / `@lingo-reader/mobi-parser` / `libarchive.js` 等多个 peer 与 worker 打包，与本项目的组件化只读预览路径重复
 |`@mdgate/mobi` |npm `@mdgate/mobi@0.6.25` |MIT |纯 TS 解析 MOBI/AZW3，但只输出 Markdown：*不提取图片/字体/音频、部分 AZW3 丢结构、不支持 NCX 与 DRM*，作为「只读电子书预览」会静默丢内容
-|`@lingo-reader/mobi-parser` |npm `0.4.6` |MIT |*已放行并引入*（见上表）；表中其余 `@lingo-reader/*` 子包（epub / fb2 / shared 独立引入）仍未采用，避免与既有 epub.js / 自有 FB2 解析重复
+|`@lingo-reader/mobi-parser` |npm `0.4.7` |MIT |*已放行并引入*（见上表）；表中其余 `@lingo-reader/*` 子包（epub / fb2 / shared 独立引入）仍未采用，避免与既有 epub.js / 自有 FB2 解析重复
 |`libarchive.js` |npm（MIT；libarchive BSD-2-Clause） |MIT / BSD-2-Clause |可解 CBR/CB7（RAR/7z），但需 wasm worker 与打包配置；本片已有 jszip 路径，先不叠加
 |`libheif-js` |npm `libheif-js@1.23.5` |*LGPL-3.0* |可解 HEIC/HEIF，但 9 MB wasm 且弱著佐权许可，需专门做动态链接/替换义务评估；WebView2 原生不解码 HEIC，不能靠注册扩展名解决
 |DJVU / TIFF / JXL / PSD / RAW |检索未见成熟且许可清晰的 npm 浏览器包（DJVU 方案多为站点自行编译 `djvu-rs` wasm） |— |无可靠可复用实现，按级别 6 自研成本过高，暂不排期

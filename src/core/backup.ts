@@ -12,14 +12,27 @@
  * A ZIP per run is atomic (temp + rename), trivially pruned by name, and can be
  * copied further by any tool afterwards.
  *
- * Data-safety: the target may never be the vault or anything inside it (that
- * would recurse and grow the vault with its own backups); only files matching
- * the app's own `adkm-backup-*.zip` contract are ever listed or deleted, and that
- * guard is enforced in Rust as well.
+ * Path safety (R-01): the renderer never passes an absolute write/delete/restore
+ * target to the backend. Folders are chosen through backend-native dialogs and
+ * handed back as opaque tokens; list/delete/export/restore only resolve those
+ * tokens inside the approved directory. The target may never be the vault or
+ * anything inside it (that would recurse and grow the vault with its own
+ * backups); only files matching the app's own `adkm-backup-*.zip` contract are
+ * ever listed or deleted, and that guard is enforced in Rust as well.
  */
 import JSZip from "jszip";
 import { isEditableTextPath } from "./attachments";
 import { Store } from "./store";
+import { normalizeSchedule } from "./backupSchedule";
+import type { BackupSchedule } from "./backupSchedule";
+import { decryptArchive, encryptArchive, isEncryptedArchive } from "./backupCrypto";
+import {
+  buildManifest,
+  parseManifest,
+  serializeManifest,
+  type BackupDiff,
+  type BackupManifest,
+} from "./backupManifest";
 import type { Vault } from "./vault";
 
 const STORAGE_KEY = "adkm.backup";
@@ -27,11 +40,17 @@ export const BACKUP_PREFIX = "adkm-backup-";
 export const BACKUP_SUFFIX = ".zip";
 const DEFAULT_KEEP = 10;
 
+export type BackupFrequency = "daily" | "weekly";
+
 export interface BackupSettings {
+  /** Display path of the last approved backup folder (for the UI only). */
   dir: string | null;
+  /** Backend-issued grant token for that folder; session-scoped. */
+  dirToken: string | null;
   keep: number;
   lastAt: number | null;
   lastName: string | null;
+  schedule: BackupSchedule;
 }
 
 function readInitial(): BackupSettings {
@@ -41,15 +60,24 @@ function readInitial(): BackupSettings {
       const p = JSON.parse(raw) as Partial<BackupSettings>;
       return {
         dir: typeof p.dir === "string" && p.dir !== "" ? p.dir : null,
+        dirToken: typeof p.dirToken === "string" && p.dirToken !== "" ? p.dirToken : null,
         keep: typeof p.keep === "number" && p.keep > 0 ? Math.min(p.keep, 100) : DEFAULT_KEEP,
         lastAt: typeof p.lastAt === "number" ? p.lastAt : null,
         lastName: typeof p.lastName === "string" ? p.lastName : null,
+        schedule: normalizeSchedule(p.schedule),
       };
     }
   } catch {
     /* corrupt settings → defaults; never block startup */
   }
-  return { dir: null, keep: DEFAULT_KEEP, lastAt: null, lastName: null };
+  return {
+    dir: null,
+    dirToken: null,
+    keep: DEFAULT_KEEP,
+    lastAt: null,
+    lastName: null,
+    schedule: normalizeSchedule(null),
+  };
 }
 
 export const backupSettings = new Store<BackupSettings>(readInitial());
@@ -61,6 +89,34 @@ export function saveBackupSettings(next: BackupSettings): void {
   } catch {
     /* storage full / blocked — the in-memory value still drives this session */
   }
+}
+
+const BASELINE_KEY = "adkm.backup.baseline";
+
+/** Last successful backup's baseline manifest; null on a fresh or corrupt store. */
+function loadBaseline(): BackupManifest | null {
+  try {
+    const raw = localStorage.getItem(BASELINE_KEY);
+    return raw === null ? null : parseManifest(raw);
+  } catch {
+    return null;
+  }
+}
+
+function saveBaseline(manifest: BackupManifest): void {
+  try {
+    localStorage.setItem(BASELINE_KEY, serializeManifest(manifest));
+  } catch {
+    /* storage full / blocked — this session still uses the in-memory value */
+  }
+}
+
+/** Snapshots for the change-detection baseline: path → mtime + size. */
+function currentSnapshots(vault: Vault): { path: string; mtime: number; size: number }[] {
+  return vault
+    .getFiles()
+    .filter((f) => isBackedUpPath(f.path))
+    .map((f) => ({ path: f.path, mtime: f.mtime ?? 0, size: f.size ?? 0 }));
 }
 
 /* ------------------------------- pure rules ------------------------------ */
@@ -75,6 +131,28 @@ export function backupFileName(ts: number): string {
 
 export function isBackupFileName(name: string): boolean {
   return name.startsWith(BACKUP_PREFIX) && name.endsWith(BACKUP_SUFFIX);
+}
+
+const SIDECAR_SUFFIX = ".manifest.json";
+
+/**
+ * Manifest sidecar sitting next to the archive: strip the archive suffix (`.zip`
+ * or `.adkmenc`) and append `.manifest.json`. The archive itself gains no member,
+ * so the existing on-disk ZIP format is untouched.
+ */
+export function manifestSidecarName(archiveName: string): string {
+  const base = archiveName.replace(/\.(zip|adkmenc)$/, "");
+  return `${base}${SIDECAR_SUFFIX}`;
+}
+
+async function writeManifestSidecar(
+  io: BackupIO,
+  dirToken: string,
+  archiveName: string,
+  manifest: BackupManifest,
+): Promise<void> {
+  const body = new TextEncoder().encode(serializeManifest(manifest));
+  await io.writeBinary(dirToken, manifestSidecarName(archiveName), body);
 }
 
 /** Accept `C:\x`, `C:/x`, `\\server\share`, `/home/x`; reject plain relative names. */
@@ -161,15 +239,19 @@ export function planBackup(paths: string[]): BackupPlan {
 /* ------------------------------ orchestration ---------------------------- */
 
 /** Everything outside the vault that backup needs, injected so unit tests can
- *  exercise the whole flow without Tauri. */
+ *  exercise the whole flow without Tauri. Targets are backend-issued tokens +
+ *  archive names, never absolute paths. */
 export interface BackupIO {
-  writeBinary: (absolutePath: string, bytes: Uint8Array) => Promise<void>;
-  listBackups: (dir: string) => Promise<string[]>;
-  deleteBackup: (absolutePath: string) => Promise<void>;
+  writeBinary: (dirToken: string, name: string, bytes: Uint8Array) => Promise<void>;
+  listBackups: (dirToken: string) => Promise<string[]>;
+  deleteBackup: (dirToken: string, name: string) => Promise<void>;
 }
 
-export function joinPath(dir: string, name: string): string {
-  return `${dir.trim().replace(/[\\/]+$/, "")}/${name}`;
+/** An opaque backend grant for an approved folder: token for later calls,
+ *  display path for the settings UI. */
+export interface BackupDirGrant {
+  token: string;
+  dir: string;
 }
 
 /** Every file under `<vault>/.obsidian/`, recursively, as `relPath → text`. */
@@ -197,7 +279,7 @@ async function collectConfig(vault: Vault): Promise<Record<string, string>> {
 }
 
 export type BackupResult =
-  | { ok: true; name: string; documents: number; configFiles: number; pruned: string[] }
+  | { ok: true; name: string; documents: number; configFiles: number; pruned: string[]; diff: BackupDiff }
   | { ok: false; reason: "no-dir" | "empty" | "relative" | "inside-vault" | "io"; message?: string };
 
 /**
@@ -209,7 +291,7 @@ let backupRunning = false;
 export async function runBackup(
   vault: Vault,
   io: BackupIO,
-  opts: { dir: string | null; keep: number; now: number },
+  opts: { dir: string | null; dirToken: string | null; keep: number; now: number },
 ): Promise<BackupResult> {
   if (backupRunning) return { ok: false, reason: "io", message: "A backup is already running" };
   backupRunning = true;
@@ -217,55 +299,225 @@ export async function runBackup(
   finally { backupRunning = false; }
 }
 
+async function buildBackup(vault: Vault): Promise<{
+  zip: JSZip;
+  plan: BackupPlan;
+  config: Record<string, string>;
+}> {
+  const plan = planBackup(vault.getFiles().map((f) => f.path));
+  const zip = new JSZip();
+  for (const path of plan.text) {
+    zip.file(path, await vault.read(path));
+  }
+  for (const path of plan.binary) {
+    zip.file(path, await vault.readBinary(path));
+  }
+  const config = await collectConfig(vault);
+  for (const [rel, text] of Object.entries(config)) {
+    zip.file(`.obsidian/${rel}`, text);
+  }
+  return { zip, plan, config };
+}
+
 async function runBackupOnce(
   vault: Vault,
   io: BackupIO,
-  opts: { dir: string | null; keep: number; now: number },
+  opts: { dir: string | null; dirToken: string | null; keep: number; now: number },
 ): Promise<BackupResult> {
-  const { dir } = opts;
-  if (dir === null) return { ok: false, reason: "no-dir" };
+  const { dir, dirToken } = opts;
+  if (dir === null || dirToken === null) return { ok: false, reason: "no-dir" };
   const check = checkBackupDir(dir, vault.getVaultPath());
   if (!check.ok) return { ok: false, reason: check.reason ?? "io" };
 
   try {
-    const plan = planBackup(vault.getFiles().map((f) => f.path));
-    const zip = new JSZip();
-    for (const path of plan.text) {
-      zip.file(path, await vault.read(path));
-    }
-    for (const path of plan.binary) {
-      zip.file(path, await vault.readBinary(path));
-    }
-    const config = await collectConfig(vault);
-    for (const [rel, text] of Object.entries(config)) {
-      zip.file(`.obsidian/${rel}`, text);
-    }
-
+    const { zip, plan, config } = await buildBackup(vault);
+    const { manifest, diff } = buildManifest(
+      currentSnapshots(vault),
+      loadBaseline(),
+      opts.now,
+      backupSettings.get().lastName,
+    );
     const bytes = await zip.generateAsync({ type: "uint8array" });
     const name = backupFileName(opts.now).replace(/\.zip$/, `-${crypto.randomUUID()}.zip`);
-    await io.writeBinary(joinPath(dir, name), bytes);
+    await io.writeBinary(dirToken, name, bytes);
+    await writeManifestSidecar(io, dirToken, name, manifest);
 
     // The listing already contains the archive we just wrote; only add the name
     // when a cached/mocked lister has not caught up, never twice (a duplicate
     // would make `keep` delete one archive too many).
-    const listed = await io.listBackups(dir);
+    const listed = await io.listBackups(dirToken);
     const names = listed.includes(name) ? listed : [...listed, name];
     const pruned = planPrune(names, opts.keep);
     for (const old of pruned) {
-      await io.deleteBackup(joinPath(dir, old));
+      await io.deleteBackup(dirToken, old);
     }
 
-    saveBackupSettings({ ...backupSettings.get(), dir, keep: opts.keep, lastAt: opts.now, lastName: name });
+    saveBackupSettings({ ...backupSettings.get(), dir, dirToken, keep: opts.keep, lastAt: opts.now, lastName: name });
+    saveBaseline(manifest);
     return {
       ok: true,
       name,
       documents: plan.text.length + plan.binary.length,
       configFiles: Object.keys(config).length,
       pruned,
+      diff,
     };
   } catch (err) {
     return { ok: false, reason: "io", message: err instanceof Error ? err.message : String(err) };
   }
+}
+
+/** Encrypted archive suffix; these envelopes are not matched by the plain `.zip` prune guard. */
+export const ENCRYPTED_SUFFIX = ".adkmenc";
+
+export interface EncryptCredential {
+  password: string;
+  recoveryCode: string;
+}
+
+/**
+ * Build the same archive, encrypt it with AES-GCM, and write the envelope.
+ * The password and recovery code live only for this call; neither is persisted.
+ */
+export async function runEncryptedBackup(
+  vault: Vault,
+  io: BackupIO,
+  opts: { dir: string | null; dirToken: string | null; keep: number; now: number },
+  credential: EncryptCredential,
+): Promise<BackupResult> {
+  if (backupRunning) return { ok: false, reason: "io", message: "A backup is already running" };
+  backupRunning = true;
+  try {
+    const { dir, dirToken } = opts;
+    if (dir === null || dirToken === null) return { ok: false, reason: "no-dir" };
+    const check = checkBackupDir(dir, vault.getVaultPath());
+    if (!check.ok) return { ok: false, reason: check.reason ?? "io" };
+
+    const { zip, plan, config } = await buildBackup(vault);
+    const { manifest, diff } = buildManifest(
+      currentSnapshots(vault),
+      loadBaseline(),
+      opts.now,
+      backupSettings.get().lastName,
+    );
+    const plain = await zip.generateAsync({ type: "uint8array" });
+    const envelope = await encryptArchive(plain, credential.password, credential.recoveryCode);
+    const name = backupFileName(opts.now).replace(/\.zip$/, `-${crypto.randomUUID()}${ENCRYPTED_SUFFIX}`);
+    await io.writeBinary(dirToken, name, envelope);
+    await writeManifestSidecar(io, dirToken, name, manifest);
+
+    saveBackupSettings({ ...backupSettings.get(), dir, dirToken, keep: opts.keep, lastAt: opts.now, lastName: name });
+    saveBaseline(manifest);
+    return {
+      ok: true,
+      name,
+      documents: plan.text.length + plan.binary.length,
+      configFiles: Object.keys(config).length,
+      pruned: [],
+      diff,
+    };
+  } catch (err) {
+    return { ok: false, reason: "io", message: err instanceof Error ? err.message : String(err) };
+  } finally {
+    backupRunning = false;
+  }
+}
+
+/* --------------------------------- restore ------------------------------- */
+
+/** One extracted archive entry ready to write back. */
+export interface RestoreEntry {
+  relPath: string;
+  bytes: Uint8Array;
+}
+
+/** Pre-write conflict probe result (mirrors the Rust `RestoreProbe` shape). */
+export interface RestoreProbe {
+  conflicts: string[];
+  conflictCount: number;
+  newCount: number;
+}
+
+/** End-of-restore tally. */
+export interface RestoreSummary {
+  written: number;
+  skipped: number;
+}
+
+/** Per-file write back-end for restore; injected so the flow is testable without Tauri. */
+export interface RestoreIO {
+  probe: (session: string, relPaths: string[]) => Promise<RestoreProbe>;
+  confirm: (session: string, total: number) => Promise<boolean>;
+  writeRestoredFile: (session: string, relPath: string, bytes: Uint8Array) => Promise<"written" | "skipped">;
+  finish: (session: string) => Promise<RestoreSummary>;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let bin = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, Math.min(i + chunk, bytes.length)));
+  }
+  return btoa(bin);
+}
+
+/**
+ * Decrypt (when encrypted) and extract an archive into entries. A plain,
+ * unencrypted archive passes straight through, so older backups still restore
+ * through the same path.
+ */
+export async function extractRestoreEntries(
+  envelope: Uint8Array,
+  credential: { password?: string; recoveryCode?: string },
+): Promise<RestoreEntry[]> {
+  const plain = isEncryptedArchive(envelope) ? await decryptArchive(envelope, credential) : envelope;
+  const zip = await JSZip.loadAsync(plain);
+  const entries = Object.values(zip.files).filter((f) => !f.dir);
+  return Promise.all(
+    entries.map(async (entry) => ({ relPath: entry.name, bytes: await entry.async("uint8array") })),
+  );
+}
+
+/**
+ * Write the extracted entries into a confirmed restore session and return the
+ * tally. Conflict probe and the native confirmation gate run before this call.
+ */
+export async function restoreEntries(
+  session: string,
+  entries: RestoreEntry[],
+  io: RestoreIO,
+): Promise<RestoreSummary> {
+  for (const entry of entries) {
+    await io.writeRestoredFile(session, entry.relPath, entry.bytes);
+  }
+  return io.finish(session);
+}
+
+/** Desktop restore back-end. Each entry is confined under the session target. */
+export function tauriRestoreIO(): RestoreIO {
+  const invoke = async <T>(cmd: string, args: Record<string, unknown>): Promise<T> => {
+    const { invoke: call } = await import("@tauri-apps/api/core");
+    return call<T>(cmd, args);
+  };
+  return {
+    async probe(session, relPaths) {
+      return invoke<RestoreProbe>("restore_probe", { session, relPaths });
+    },
+    async confirm(session, total) {
+      return invoke<boolean>("restore_confirm", { session, total });
+    },
+    async writeRestoredFile(session, relPath, bytes) {
+      const res = await invoke<{ status: string }>("restore_write_file", {
+        session,
+        relPath,
+        data: bytesToBase64(bytes),
+      });
+      return res.status === "skipped" ? "skipped" : "written";
+    },
+    async finish(session) {
+      return invoke<RestoreSummary>("restore_finish", { session });
+    },
+  };
 }
 
 /* --------------------------------- Tauri --------------------------------- */
@@ -277,11 +529,15 @@ export function tauriBackupIO(): BackupIO {
     return call<T>(cmd, args);
   };
   return {
-    writeBinary: async (absolutePath, bytes) => {
+    writeBinary: async (dirToken, name, bytes) => {
       // A whole-vault archive can be hundreds of MB. A single base64 argument of
       // that size silently produced a 0-byte file in the real app (measured with
       // a 440 MB fixture), so stream it in bounded chunks and append in Rust.
-      const session = await invoke<string>("export_begin_binary", { path: absolutePath, expectedBytes: bytes.length });
+      const session = await invoke<string>("export_begin_binary", {
+        dirToken,
+        suggestedName: name,
+        expectedBytes: bytes.length,
+      });
       try {
         const CHUNK = 4 * 1024 * 1024;
         for (let offset = 0; offset < bytes.length; offset += CHUNK) {
@@ -301,22 +557,46 @@ export function tauriBackupIO(): BackupIO {
         throw err;
       }
     },
-    listBackups: (dir) => invoke<string[]>("export_list_backups", { dir }),
-    deleteBackup: (absolutePath) => invoke<void>("export_delete_backup", { path: absolutePath }),
+    listBackups: (dirToken) => invoke<string[]>("export_list_backups", { dirToken }),
+    deleteBackup: (dirToken, name) => invoke<void>("export_delete_backup", { dirToken, name }),
   };
 }
 
-/** Native "pick a folder" dialog. Returns null when cancelled / not on desktop. */
-export async function pickBackupDir(current: string | null): Promise<string | null> {
+/** Native "pick a backup folder" dialog. Returns null when cancelled / not on
+ *  desktop; the backend records the picked folder and returns an opaque token. */
+export async function pickBackupDir(current: string | null): Promise<BackupDirGrant | null> {
   try {
-    const { open } = await import("@tauri-apps/plugin-dialog");
-    const picked = await open({
-      directory: true,
-      multiple: false,
-      title: "Choose a backup folder",
-      defaultPath: current ?? undefined,
+    const { invoke } = await import("@tauri-apps/api/core");
+    const grant = await invoke<BackupDirGrant | null>("export_pick_backup_dir", {
+      current: current ?? undefined,
     });
-    return typeof picked === "string" ? picked : null;
+    return grant === null ? null : grant;
+  } catch {
+    return null;
+  }
+}
+
+/** Re-issue a grant for a folder approved in an earlier session. Returns null
+ *  when the stored folder was never approved through a native dialog (the UI
+ *  must ask the user to pick again). */
+export async function resolveBackupDir(dir: string): Promise<BackupDirGrant | null> {
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const grant = await invoke<BackupDirGrant | null>("export_resolve_backup_dir", { dir });
+    return grant === null ? null : grant;
+  } catch {
+    return null;
+  }
+}
+
+/** Native "pick restore target folder" dialog. Returns null when cancelled. */
+export async function restorePickDir(current: string | null): Promise<BackupDirGrant | null> {
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const grant = await invoke<BackupDirGrant | null>("restore_pick_dir", {
+      current: current ?? undefined,
+    });
+    return grant === null ? null : grant;
   } catch {
     return null;
   }

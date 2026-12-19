@@ -20,6 +20,15 @@
 * **版本号改为 0.0.1**：`package.json`、`package-lock.json`、`tauri.conf.json`、`Cargo.toml`、`Cargo.lock` 五处同步，不再沿用底座的 `0.269.0`。关于页显示的版本取自 `package.json`，因此随之变为 `0.0.1`。
 * **施工日志归档到 `docs/internal/`**：`docs/internal/ARCHITECTURE.adoc`（1.4 MB）、`docs/internal/HANDOFF.adoc`（670 KB）、`docs/internal/OBSIDIAN-COMPAT.adoc`（585 KB）、`docs/internal/ROADMAP.adoc`（376 KB）移入子目录，全仓引用路径同步改写，公开文档面只留规范与基线；同时删掉 README 里指向已删除逆向文档的断链。
 * **`identifier` 变更的数据目录处理**：旧 `%APPDATA%\com.geode.knowledgebase`（63.4 MB 索引）已一次性复制到 `%APPDATA%\com.adkm.knowledgebase`，旧目录保留未删。因公开前从未分发，未写自动迁移代码（无法用现有测试覆盖，且不存在第二个安装）；公开之后再改 identifier 时才必须实现「启动检测 → 递归复制 → 完成标记」。
+* **Rust 后端域拆分与写入原子性重构**：命令面按域拆分（`features/` 下索引、备份、密钥、LLM 等模块，不再堆进 `main.rs`）；路径规则收敛到单一位置，受信库走单一写入器，多次写操作收敛为一次分阶段发布；`stores` / 线上传输类型移出 `main.rs`。配套 IPC 契约测试钉住 57 条命令的入参出参形状（`2acb2a4`、`2f9f277`）。
+* **restore 改走共享 create-only 写入路径（#146 / `0569c89`）**：还原到目录不再自写临时文件，复用既有只创建不覆盖的共享写入通道；相对路径保持原状，发布前先剥离已存在的目标目录，失败时清理半成品；隔离临时目录测试覆盖。桌面 IPC / 运行时行为未在本轮 E2E 覆盖。
+* **XLSX 表格库替换为 jspreadsheet-ce（`1307650`）**：`x-data-spreadsheet` 每个单元格走 `innerHTML` 且无 npm 侧修复（GHSA-x5cw-843f-r366），替换为 `jspreadsheet-ce` 5.0.4——普通单元格默认 `textContent`，`innerHTML` 仅在显式 `parseHTML` 开关后启用（本轮关闭）；同时禁用公式解析，不可信的 `=` 单元格不进入其 eval 型依赖解析器。Worker 改发网格无关的 `{name, data}` 载荷，保存读原始数据模型（不转义 DOM 文本），`<` 可回环；回归测试证明 HTML / 公式单元格保持惰性。生产依赖漏洞包 13 → 6、critical 3 → 0。
+* **补丁级依赖升级（#156 / #157 / #159 / #160 / #161 / #163）**：`tauri-build` 2.8.1、`rusqlite` 0.44.0、`tauri` 2.13.1、`@types/node` 26.6.12、`@replit/codemirror-vim` 6.4.0、`@codemirror/commands` 6.11.2；均为补丁级，无 API 行为变更。
+
+=== 修复
+
+* **百分号编码的图片 src 不再破图（#148 / `283bc7e`）**：路径被百分号编码后，图片链接的 src 解析不到目标导致破图；现在先解码 src 再定位文件，锚点与 scheme 保持原样，失效链接仍给可见提示而不静默建图；转义规则与回归测试补齐。
+* **图谱设置面板约束在图谱视图内（#149 / `573a8d0`）**：设置面板此前可溢出图谱视图边界；现限制在图谱视口内并处理溢出。桌面端 E2E 行为待新通道复测。
 
 === 新增
 
@@ -76,6 +85,15 @@
 * **Antora 组件/版本资源 ID（T-045 第二片）**：体检运行器读取库内全部 `antora.yml`（复用既有 `js-yaml`，零新增依赖），按 `modules/<module>/<family>/` 建立组件版本索引；`[version@]component[:module][:family$]path` 形式的 xref / include 改为按组件与版本精确解析。省略版本时只采用**当前文件所属的版本**，多版本且无法判定时报「匹配到 N 个组件版本，无法确定」warning，不猜版本；无描述符的库保持首片行为。19 条新单测 + 2 处负向自检，真机 E2E 9/9（新增 `antora-components`）。详见 `docs/docs-as-code-baseline.adoc`。
 * **只读电子书格式扩展与图片阅读器（T-054 / D-022）**：新增 FictionBook 2（`.fb2` / `.fb2.zip` / `.fbz`）与漫画 ZIP（`.cbz`）只读预览；单张图片与漫画页共用 `ImageReader`（数值排序翻页 + 缩放），FB2 以 React 文本节点渲染避免注入。所有新组件经 `useFormatResource` 统一「可取消加载 + 资源释放」，并已合并 PR #27 的 EPUB 生命周期修复。**零新增运行期依赖**。按用户决定**冻结编辑能力**：仅保留 Excel 的显式保存，撤销 D-013 的 DOCX 真编辑 phase-2。MOBI/AZW3/DJVU/CBR/HEIC 等候选已完成「先搜寻后自研」评估但未引入，见 `MANIFEST.adoc` 与 Q-005。真机 E2E 10/10。详见 `docs/format-preview-baseline.adoc`。
 * **Antora 组件/版本切换（T-045 第三片 / D-023）**：文档体检面板新增「组件版本」选择器。选中某一版本后，**省略版本的资源 ID 按所选版本解析**（不再按当前文件所属版本），显式 `version@…` 仍优先，纯路径目标语义不变；报告附带库内检测到的组件/版本清单。会话级 Store 使命令面板与「重新体检」沿用同一 pin，零新增依赖。10 条新单测 + 2 处负向自检，真机 E2E **11/11**（新增 `antora-version-switch`）。**边界**：pin 只改引用解析，体检仍扫描全库，未做按组件筛选/发布前检查/按组件导出。详见 `docs/docs-as-code-baseline.adoc`。
+
+* **三端 Git 备份（#122 / `711f387`）**：GitHub / GitLab / Hugging Face 三条独立通道，每端一张设置卡片；仓库地址解析覆盖 bare / https / scp 式 ssh（GitLab 子组、HF dataset-only）；鉴权头拼成 `Authorization` 值，token 不进入远端 URL；私有库判定（仅允许私有，GitLab internal 拒绝），永不 force push；`parse → check → commit → push` 编排中的 git 进程与 HTTP 均可注入，离线可单测。每端在应用数据目录 `repos/<id>/.git` 下持有独立裸库。
+* **定时备份（`a0904f7`）**：应用打开期间可按每日 / 每周定时备份；备份设置分区记录上次运行、下次运行与间隔；默认关闭，未选目标目录时跳过；首启引导提示，零新增依赖。
+* **AES-GCM 加密归档与还原到目录（`0292faf`）**：归档可用口令做 AES-GCM 加密；支持解密还原到目录；口令仅存于会话，不落地；失败时擦除半成品；完整性先校验再还原，文件名与目录结构保持不变。零新增依赖；桌面 IPC / 运行时行为未在本轮覆盖。
+* **备份基线清单与逐次差异（`6bb1c0c`）**：为备份建立基线快照（路径 / mtime / 哈希），每次备份报告新增、删除、变更条目；差异只列出、不自动还原；未变更文件仍打包进同一份全量归档；基线对比为设置内可选。
+* **云盘占位目录警告（`dfc5238`）**：扫描目录上的占位属性并在备份目标选择器中给出警告横幅；命中占位目录时置位标记，不做静默回退；设置面板以禁用态提示。
+* **首帧就绪后再显示窗口（`cfdd365`）**：渲染进程报告首帧就绪后由 `MainWindow.show()` 显示窗口；带 500 ms 超时兜底，关闭时清理回调；不再启动即裸窗。新通道 E2E 待补。
+* **命令行插件化批次 3（`c18b769`，#70 / #89）**：命令面板、快速切换、模板命令、幻灯片命令四条命令行收编为贡献命令的内置插件。
+* **Tier 1 语义模型 v2（`3a2d50b`）**：正则层记录显式 `[[id]]` / `[#id]` / `anchor:id[]` 锚点（带行号、`exact:false`）；扫描 `ifdef/ifndef/ifeval/endif` 进入条件栈（active / inactive / unknown），表达式不做静态求值，不可判留 unknown；记录正文属性行、`:attr!: unset` 痕迹与未定义 `{attr}` 使用；`include::` 宏属性（tag / tags / lines / leveloffset）保留在边上。`PARSE_RULES_VERSION` 2 → 3，迁移时丢弃派生表、下次同步整体重解析；消费方以 `?? []` 兜底读取新字段；Worker 响应预留可选 anchors 通道，AST 目录尚未运行。
 
 == 2.0.0 — 2026-11-12
 

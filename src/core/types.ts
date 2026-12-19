@@ -31,13 +31,17 @@ export interface FolderNode {
 
 export type VaultNode = FileNode | FolderNode;
 
-/** T-070: charter §5.1 three-state reference verdict.
- *  - `resolved`   — resolved to a file that exists in the index;
- *  - `broken`     — path resolved but the target file is missing from the index;
- *  - `unresolved` — grammar-level undecidable (undefined attribute, dynamic/non-path
- *                   target, rejected/out-of-jail include path, conditional-block eval failure).
- *  Anchor (subpath) existence is NOT judged this round (D-20 B). */
-export type LinkRefStatus = "resolved" | "broken" | "unresolved";
+/** T-070 reference verdict.
+ *  - `resolved`       — resolved to a file that exists in the index;
+ *  - `broken`         — path resolved but the target file is missing from the index;
+ *  - `anchor-missing` — the target file exists, but its referenced anchor/heading
+ *                        is not found on a complete, exact model (A5 gate; the
+ *                        graph edge still follows the resolved file path);
+ *  - `unresolved`     — grammar-level undecidable (undefined attribute, dynamic/non-path
+ *                       target, rejected/out-of-jail include path, conditional-block eval
+ *                       failure), or the target model is incomplete so the anchor cannot
+ *                       be judged (`incomplete-target`). */
+export type LinkRefStatus = "resolved" | "broken" | "anchor-missing" | "unresolved";
 
 /** A wikilink or markdown link found inside a note. */
 export interface LinkRef {
@@ -55,12 +59,18 @@ export interface LinkRef {
   /** R70: `[[wikilink]]` vs `[text](markdown.md)` — drives the rewrite engine's
    *  per-kind splice/reconstruction branch. */
   kind: "wikilink" | "markdown";
+  /** Raw anchor/subpath text after the `#` (before any `|` alias), when the link
+   *  carries one. Additive; resolution still strips it from `target`. */
+  subpath?: string;
   /** ADKM: the AsciiDoc macro that produced this link, when the source is
    *  AsciiDoc. Deliberately NOT folded into `kind` — that field is compared
    *  with `===` in `linkRewrite.ts`, `linkAtCursor.ts` and the Obsidian compat
    *  layer, so adding members would silently send those branches to `else`
    *  (renaming a file would stop rewriting adoc xrefs). Additive only. */
   syntax?: "xref" | "xref-short" | "link-macro" | "include";
+  /** A4: preserved macro attributes for an `include::` (tag/tags/lines/
+   *  leveloffset/...). Additive and optional; other syntaxes leave it unset. */
+  macroAttrs?: Record<string, string>;
   /** T-070: three-state verdict against the index (charter §5.1). Filled by the
    *  resolution/report pass; parsers never guess it. Optional for backward
    *  compatibility with hydrated metadata written before T-070. */
@@ -90,6 +100,61 @@ export interface BlockRef {
   /** span of the whole block (paragraph approximation) INCLUDING the marker */
   from: number;
   to: number;
+}
+
+/**
+ * An explicit anchor recorded by the AsciiDoc Tier 1 regex scan (A4).
+ *  - `explicit` — a `[[id]]` standalone anchor;
+ *  - `block`    — a block id on an attribute line (`[#id, ...]`) or an
+ *    inline `anchor:id[]` macro;
+ *  - `section`  — reserved for a Tier 2 AST heading-id backfill; the Tier 1
+ *    scan does NOT generate Asciidoctor-style heading ids.
+ * `exact` is false on the Tier 1 layer: section ids are approximated, and
+ * anything sitting inside an `unknown`/inactive conditional block must not be
+ * treated as a confirmed-existing anchor by the reference check (A5 gate).
+ */
+export interface AnchorRef {
+  id: string;
+  /** character offset of the anchor in the file */
+  from: number;
+  /** 1-based source line, recorded at parse time */
+  line: number;
+  kind: "explicit" | "section" | "block";
+  exact: boolean;
+  /** A4: true when the anchor sits inside an `ifdef`/`ifndef`/`ifeval` block
+   *  whose scope Tier 1 could not confirm active. Such anchors are recorded for
+   *  the "possible anchors" view but must not be treated as confirmed-present
+   *  by the reference check. */
+  conditional?: boolean;
+}
+
+/** One `ifdef`/`ifndef`/`ifeval` directive seen during the Tier 1 scan (A4). */
+export interface ConditionState {
+  kind: "ifdef" | "ifndef" | "ifeval";
+  /** raw expression after `::` (the attribute name, or the ifeval expression) */
+  expression: string;
+  /**
+   * `active` — the directive's content is in scope;
+   * `inactive` — the condition matched but its content is out of scope;
+   * `unknown` — the attribute is undefined or the expression cannot be
+   *   statically evaluated (ifeval expressions are never evaluated by Tier 1).
+   */
+  state: "active" | "inactive" | "unknown";
+  /** character offset of the directive line start */
+  from: number;
+  /** 1-based source line */
+  line: number;
+}
+
+/** One `{attribute}` reference found in the AsciiDoc body (A4). */
+export interface AttributeUse {
+  name: string;
+  /** undefined when the referenced attribute was not declared (leave verbatim) */
+  value?: string;
+  /** character offset of the `{` */
+  from: number;
+  /** 1-based source line */
+  line: number;
 }
 
 /** A `[^id]: content` footnote definition found in a note (R65, ㉘). */
@@ -133,6 +198,20 @@ export interface NoteMetadata {
   aliases: string[];
   /** plain-text-ish content used for search previews */
   contentLength: number;
+  /** A4: explicit anchors recorded by the AsciiDoc Tier 1 scan. Optional and
+   *  defaulted to `[]` on read - hydrated metadata written before A4 omits it. */
+  anchors?: AnchorRef[];
+  /** A4: ifdef/ifndef/ifeval directives with their scan-time state. */
+  conditions?: ConditionState[];
+  /** A4: declared `:name: value` attributes (header + body), lower-cased keys.
+   *  An unset `:name!:` drops the key here; see `unsetAttributes` for the trace. */
+  adocAttributes?: Record<string, string>;
+  /** A4: `{attribute}` references seen in the body; undefined `value` marks an
+   *  unresolved placeholder. */
+  attributeUses?: AttributeUse[];
+  /** A4: attribute names unset via `:name!:` (trace only; tier 1 does not
+   *  evaluate cross-file attribute inheritance). */
+  unsetAttributes?: string[];
 }
 
 export interface BacklinkEntry {

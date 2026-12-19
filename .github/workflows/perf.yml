@@ -42,7 +42,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # 配对基线要读 HEAD^（PR 合并提交的第一父 = base 分支）
           fetch-depth: 2
@@ -92,7 +92,7 @@ jobs:
 
       - name: 上传内核基准证据（同夹具改前/改后 JSON）
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: kernel-bench-${{ github.run_id }}
           path: perf-evidence/
@@ -107,7 +107,7 @@ jobs:
     timeout-minutes: 5
     if: github.event_name == 'workflow_dispatch'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: GPU 基准复跑说明与 SKIPPED 证据
         run: |
@@ -136,7 +136,7 @@ jobs:
 
       - name: 上传 GPU SKIPPED 证据
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: gpu-manual-skipped-${{ github.run_id }}
           path: perf-evidence/gpu-manual-SKIPPED.json

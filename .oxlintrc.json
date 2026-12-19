@@ -1,0 +1,26 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": [
+    "typescript",
+    "unicorn",
+    "oxc"
+  ],
+  "categories": {
+    "correctness": "error"
+  },
+  "rules": {
+    "no-unused-vars": "warn",
+    "no-unused-private-class-members": "warn",
+    "no-control-regex": "warn",
+    "no-irregular-whitespace": "warn",
+    "no-unsafe-finally": "warn",
+    "no-thenable": "off",
+    "no-useless-escape": "off",
+    "unicorn/no-useless-spread": "off",
+    "unicorn/no-useless-fallback-in-spread": "off",
+    "unicorn/no-new-array": "off",
+    "unicorn/prefer-string-starts-ends-with": "off",
+    "typescript/no-this-alias": "off",
+    "typescript/no-useless-empty-export": "off"
+  }
+}

@@ -128,6 +128,9 @@ export const en = {
   "settings.spellcheck": "Spellcheck",
   "settings.strictLineBreaks": "Strict line breaks",
   "settings.strictLineBreaksDesc": "When off, a single line break in your note shows as a line break in reading view. When on, you need two spaces or a blank line.",
+  "settings.restrictAdocPassthrough": "Restricted AsciiDoc preview",
+  "settings.restrictAdocPassthroughDesc":
+    "Neutralize raw-HTML passthrough (++++ blocks, pass:[] macros, inline ++++) before conversion, and tighten the sanitizer allowlist. Leave off for your own trusted vault.",
   "settings.showLineNumbers": "Show line numbers",
   "settings.hideReferenceMarks": "Hide reference marks",
   "settings.hideReferenceMarksDesc": "In Live Preview, show Markdown syntax marks only at the cursor. Turn off to always show them.",
@@ -243,6 +246,15 @@ export const en = {
   "settings.uriLinksEnabledDesc":
     "Allow obsidian:// URIs to be handled in-app when clicked in the reading view.",
 
+  // ---- settings: document audit ----
+  "settings.section.docAudit": "Document audit",
+  "settings.auditRulesDesc":
+    "These rules and thresholds are shared by the document audit panel and AI proofreading.",
+  "settings.auditMaxJump": "Max heading level jump",
+  "settings.auditSingleH1": "Require a single level-1 heading",
+  "settings.auditPunctuation": "Check mixed Chinese punctuation",
+  "settings.auditRequiredFields": "Required frontmatter fields (comma-separated)",
+
   // ---- settings: templates (R23) ----
   "settings.templates": "Templates",
   "settings.templateFolder": "Template folder location",
@@ -298,6 +310,13 @@ export const en = {
   "settings.pluginWarnMuted": "Mute plugin warnings",
   "settings.pluginWarnMutedDesc":
     "When on, disabling official plugins skips the confirmation. Failure detection and the recovery banner stay active.",
+  "settings.pluginSafeMode": "Safe mode (disable community plugins)",
+  "settings.pluginSafeModeDesc":
+    "When on, no external or Obsidian community plugins are loaded. Built-in plugins are unaffected; reload or restart to apply.",
+  "settings.pluginConsentTitle": "Load community plugin?",
+  "settings.pluginConsentBody":
+    "Allow “{name}” from {source} to load? Declared permissions: {permissions}. Community plugins run with full access to this vault.",
+  "settings.pluginNoDeclaredPermissions": "none declared",
   "settings.resetCorePlugins": "Reset official plugins to defaults",
   "settings.pluginResetConfirmTitle": "Reset official plugins",
   "settings.pluginResetConfirm":
@@ -396,6 +415,29 @@ export const en = {
   "editor.adocRendering": "Rendering AsciiDoc…",
   "editor.adocRenderFailed": "AsciiDoc rendering failed: {error}",
   "editor.xrefUnresolved": "Cannot find xref target: {target}",
+  // ---- A3: save-conflict resolution dialog ----
+  "conflict.title": "File modified on disk",
+  "conflict.pathLabel": "Path: {path}",
+  "conflict.diskSummary": "On disk: modified {mtime}, {size} bytes",
+  "conflict.summaryUnavailable": "On-disk stat is unavailable",
+  "conflict.keepMine": "Keep my version",
+  "conflict.keepMineHint": "Force-overwrite disk with the current buffer",
+  "conflict.acceptDisk": "Use disk version",
+  "conflict.acceptDiskHint": "Replace the buffer with the on-disk file",
+  "conflict.saveCopy": "Save a copy",
+  "conflict.saveCopyHint": "Write the buffer to an untouched conflict copy",
+  "conflict.cancel": "Cancel",
+  "conflict.resolveFailed": "Failed to resolve conflict: {error}",
+  // ---- A6: include expansion warning bar ----
+  "preview.includeWarnings": "{n} includes not expanded or truncated",
+  "preview.includeWarningLine": "line {line}",
+  "preview.warnRemote": "Remote URL",
+  "preview.warnEscape": "Out of vault",
+  "preview.warnCycle": "Cycle",
+  "preview.warnLimit": "Over limit",
+  "preview.warnMissing": "Unresolved",
+  "preview.warnReadFailed": "Read failed",
+  "preview.warnOther": "Other",
   "settings.update.installing": "Installing update…",
   "settings.update.checkFailed": "Update check failed: {error}",
   "settings.update.installFailed": "Update failed: {error}",
@@ -403,6 +445,8 @@ export const en = {
   // ---- graph view ----
   "graph.global": "Global",
   "graph.local": "Local",
+  "graph.folder": "Folders",
+  "graph.folderInternal": "Same-folder links",
   "graph.depthLevel": "Depth {n}",
   "graph.localLinks": "Local links",
   "graph.localOutgoing": "Outgoing links",
@@ -449,6 +493,7 @@ export const en = {
   "attachment.saved": "Saved",
   "attachment.xlsxHint": "Editable — click Save to write changes back to the file",
   "attachment.xlsxNoData": "Nothing to save — the grid returned no worksheet data",
+  "attachment.xlsxTooLarge": "This workbook is too large to preview — it exceeds the preview size limit",
   "attachment.prevPage": "Previous page",
   "attachment.nextPage": "Next page",
   "attachment.imageOf": "{page} / {total}",
@@ -660,6 +705,9 @@ export const zh: Record<keyof typeof en, string> = {
   "settings.spellcheck": "拼写检查",
   "settings.strictLineBreaks": "严格换行",
   "settings.strictLineBreaksDesc": "关闭时，笔记中的单次换行在阅读视图中显示为换行；开启时，需两个空格或一个空行才换行。",
+  "settings.restrictAdocPassthrough": "受限 AsciiDoc 预览",
+  "settings.restrictAdocPassthroughDesc":
+    "转换前中和原始 HTML 透传（++++ 块、pass:[] 宏、行内 ++++），并收紧净化白名单。可信的自有库建议保持关闭。",
   "settings.showLineNumbers": "显示行号",
   "settings.hideReferenceMarks": "隐藏参考标记",
   "settings.hideReferenceMarksDesc": "实时预览中仅在光标处显示 Markdown 语法标记；关闭则始终显示。",
@@ -769,6 +817,14 @@ export const zh: Record<keyof typeof en, string> = {
   "settings.uriLinksEnabledDesc":
     "允许在阅读视图中点击 obsidian:// URI 时在应用内处理。",
 
+  // ---- settings: document audit ----
+  "settings.section.docAudit": "文档体检",
+  "settings.auditRulesDesc": "下列规则与阈值由文档体检面板和 AI 校对共用同一份配置。",
+  "settings.auditMaxJump": "标题最大允许跳级",
+  "settings.auditSingleH1": "要求仅有一个一级标题",
+  "settings.auditPunctuation": "检查中文标点混用",
+  "settings.auditRequiredFields": "必填元数据字段（逗号分隔）",
+
   // ---- settings: templates (R23) ----
   "settings.templates": "模板",
   "settings.templateFolder": "模板文件夹位置",
@@ -819,6 +875,12 @@ export const zh: Record<keyof typeof en, string> = {
   "settings.corePluginAdd": "添加命令",
   "settings.pluginWarnMuted": "关闭插件警告提醒",
   "settings.pluginWarnMutedDesc": "开启后停用官方插件不再弹确认；失效检测与异常提示条仍然保留。",
+  "settings.pluginSafeMode": "安全模式（禁用社区插件）",
+  "settings.pluginSafeModeDesc": "开启后不加载任何外部或 Obsidian 社区插件；内置插件不受影响。重新加载或重启后生效。",
+  "settings.pluginConsentTitle": "是否加载该社区插件？",
+  "settings.pluginConsentBody":
+    "允许来自 {source} 的「{name}」加载？声明的权限：{permissions}。社区插件可完整访问当前仓库。",
+  "settings.pluginNoDeclaredPermissions": "未声明",
   "settings.resetCorePlugins": "重置官方插件为默认",
   "settings.pluginResetConfirmTitle": "重置官方插件",
   "settings.pluginResetConfirm": "将所有官方插件恢复到默认启用状态？不会删除笔记、外部插件或 Obsidian 兼容插件。",
@@ -910,6 +972,29 @@ export const zh: Record<keyof typeof en, string> = {
   "editor.adocRendering": "正在渲染 AsciiDoc…",
   "editor.adocRenderFailed": "AsciiDoc 渲染失败：{error}",
   "editor.xrefUnresolved": "找不到 xref 目标：{target}",
+  // ---- A3: 保存冲突三选一对话框 ----
+  "conflict.title": "文件已在磁盘上被修改",
+  "conflict.pathLabel": "路径：{path}",
+  "conflict.diskSummary": "磁盘版本：修改时间 {mtime}，大小 {size} 字节",
+  "conflict.summaryUnavailable": "磁盘统计信息不可用",
+  "conflict.keepMine": "保留我的",
+  "conflict.keepMineHint": "用当前缓冲内容强制覆盖磁盘",
+  "conflict.acceptDisk": "使用磁盘版本",
+  "conflict.acceptDiskHint": "用磁盘上的文件替换当前缓冲",
+  "conflict.saveCopy": "另存副本",
+  "conflict.saveCopyHint": "把缓冲内容写到一份未占用的冲突副本",
+  "conflict.cancel": "取消",
+  "conflict.resolveFailed": "解决冲突失败：{error}",
+  // ---- A6: include 展开警告条 ----
+  "preview.includeWarnings": "{n} 个 include 未展开或被截断",
+  "preview.includeWarningLine": "第 {line} 行",
+  "preview.warnRemote": "远程地址",
+  "preview.warnEscape": "越出仓库",
+  "preview.warnCycle": "循环引用",
+  "preview.warnLimit": "超过上限",
+  "preview.warnMissing": "无法解析",
+  "preview.warnReadFailed": "读取失败",
+  "preview.warnOther": "其他",
   "settings.update.installing": "正在安装更新…",
   "settings.update.checkFailed": "检查更新失败：{error}",
   "settings.update.installFailed": "更新失败：{error}",
@@ -917,6 +1002,8 @@ export const zh: Record<keyof typeof en, string> = {
   // ---- graph view ----
   "graph.global": "全局",
   "graph.local": "局部",
+  "graph.folder": "文件夹",
+  "graph.folderInternal": "同目录连线",
   "graph.depthLevel": "深度 {n}",
   "graph.localLinks": "局部链接",
   "graph.localOutgoing": "出链",
@@ -963,6 +1050,7 @@ export const zh: Record<keyof typeof en, string> = {
   "attachment.saved": "已保存",
   "attachment.xlsxHint": "可编辑 — 点击「保存」将改动写回文件",
   "attachment.xlsxNoData": "没有可保存的内容 — 表格未返回任何工作表",
+  "attachment.xlsxTooLarge": "工作簿过大，超出预览上限，无法预览",
   "attachment.prevPage": "上一页",
   "attachment.nextPage": "下一页",
   "attachment.imageOf": "{page} / {total}",

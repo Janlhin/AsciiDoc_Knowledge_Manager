@@ -10,6 +10,7 @@ import {
   type AuditEnv, type AuditNoteInput, type AuditCategory,
 } from "@core/docAudit";
 import { parseDocument, parseNote } from "@core/metadata";
+import { getAuditConfig, setAuditRuleEnabled, updateAuditConfig } from "@core/auditSettings";
 
 /** Build an AuditNoteInput from raw markdown, with a controlled link resolver. */
 function note(content: string, resolve = (_t: string, _p: string) => "some/path.md"): { input: AuditNoteInput; env: AuditEnv } {
@@ -241,5 +242,46 @@ describe("T-045 xref / include — two more categories", () => {
     expect(cycles).toHaveLength(1);
     expect(cycles[0].message).toContain("a.adoc → b.adoc → a.adoc");
     expect(cycles[0].severity).toBe("error");
+  });
+});
+
+describe("configurable audit rules", () => {
+  const punctNote = "# T\n\n中文,后面还有内容。\n";
+  const skipNote = "# T\n\n## A\n\n#### C\n";
+
+  it("drops a category's findings when that rule is disabled", () => {
+    const n = note(punctNote);
+    const enabled = auditNote(n.input, n.env).filter((i) => i.category === "punctuation");
+    expect(enabled.length).toBeGreaterThan(0);
+
+    const disabled = auditNote(n.input, {
+      ...n.env,
+      config: { rules: { punctuation: false } },
+    });
+    expect(disabled.filter((i) => i.category === "punctuation")).toEqual([]);
+  });
+
+  it("changes results when the heading-jump threshold changes", () => {
+    const n = note(skipNote);
+    const strict = auditNote(n.input, { ...n.env, config: { maxHeadingLevelJump: 1 } });
+    expect(strict.some((i) => i.category === "heading-skip")).toBe(true);
+    // A jump of two levels (H2 -> H4) is allowed once the threshold is two.
+    const lenient = auditNote(n.input, { ...n.env, config: { maxHeadingLevelJump: 2 } });
+    expect(lenient.some((i) => i.category === "heading-skip")).toBe(false);
+  });
+
+  it("fills missing category switches with the defaults", () => {
+    const n = note(punctNote);
+    const issues = auditNote(n.input, { ...n.env, config: { rules: {} } });
+    expect(issues.some((i) => i.category === "punctuation")).toBe(true);
+  });
+
+  it("keeps the shared store's rule toggle and threshold in one place", () => {
+    setAuditRuleEnabled("punctuation", false);
+    expect(getAuditConfig().rules.punctuation).toBe(false);
+    updateAuditConfig({ maxHeadingLevelJump: 2 });
+    expect(getAuditConfig().maxHeadingLevelJump).toBe(2);
+    // Restore defaults so the toggle cannot leak into other files.
+    updateAuditConfig({ maxHeadingLevelJump: 1, rules: { ...getAuditConfig().rules, punctuation: true } });
   });
 });

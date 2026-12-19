@@ -52,6 +52,7 @@ import { t } from "@core/i18n";
 import { IMAGE_EXTS, fileEmbedKind, parseEmbedSize } from "@core/markdown";
 import { loadKatex } from "@core/math";
 import { parseFrontmatter } from "@core/metadata";
+import { normalizeSafeUrl } from "@core/urlSafety";
 import { getEmbedUrl } from "./embeds";
 import { liveMath } from "./liveMath";
 import { liveMermaid } from "./liveMermaid";
@@ -801,7 +802,11 @@ function computeDecorations(
               const href = url.startsWith("<") && url.endsWith(">") ? url.slice(1, -1) : url;
               const mdResolved = app.metadata.resolveMarkdownLink(href, getPath());
               const internal = mdResolved !== null && /\.md$/i.test(mdResolved);
-              const attrs: Record<string, string> = { "data-url": href, title: href };
+              // F-01: a blocked scheme (javascript:/data:/vbscript:/file:…) must
+              // never survive on the mark. Downgrade to an inert fragment here;
+              // the click handler re-checks the allowlist as defense in depth.
+              const safeHref = normalizeSafeUrl(href) ?? "#";
+              const attrs: Record<string, string> = { "data-url": safeHref, title: safeHref };
               if (internal) {
                 attrs["data-link-target"] = mdResolved;
                 const hashAt = href.indexOf("#");
@@ -1315,6 +1320,17 @@ function livePreviewPlugin(app: GeodeApp, getPath: () => string, hideMarks: bool
 }
 
 /**
+ * F-01: decide whether a collapsed live-preview markdown link may be opened
+ * externally. Returns the URL to open, or `null` when the scheme is blocked
+ * (or the target was already downgraded to an inert fragment).
+ */
+export function previewExternalUrl(url: string | null): string | null {
+  if (!url) return null;
+  const safe = normalizeSafeUrl(url);
+  return safe === null || safe === "#" ? null : safe;
+}
+
+/**
  * Plain click on a *collapsed* wikilink navigates (the cm-live-wikilink class
  * only exists while the link is collapsed; when the cursor is inside, the raw
  * text shows and Ctrl+Click — handled in cmExtensions — still navigates).
@@ -1340,12 +1356,13 @@ function liveClickHandler(app: GeodeApp, getPath: () => string): Extension {
           return true;
         }
         // external / attachment / unresolved (no data-link-target) → Ctrl/Cmd
-        // opens the URL externally
-        const url = md.getAttribute("data-url");
-        if (url && (event.ctrlKey || event.metaKey)) {
+        // opens the URL externally. F-01: the scheme allowlist is re-checked
+        // here; blocked schemes are never passed to window.open.
+        const external = previewExternalUrl(md.getAttribute("data-url"));
+        if (external && (event.ctrlKey || event.metaKey)) {
           event.preventDefault();
           // in Tauri the opener routes this to the OS browser
-          window.open(url, "_blank", "noopener");
+          window.open(external, "_blank", "noopener");
           return true;
         }
       }

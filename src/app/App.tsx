@@ -18,6 +18,7 @@ import { resolveAttachmentDeletion } from "@core/attachmentDeletion";
 import { MIN_PANE_FRACTION, allTabs, findTabLeaf, isFilelessSingletonView } from "@core/workspace";
 import { getCommandName } from "@core/commands";
 import { startSearchIndex } from "@core/indexer";
+import { reportWindowReady } from "@core/windowReady";
 import { workerPool } from "@core/workers/workerPool";
 import type { PaneLeaf, PaneNode, PaneSplit, TabState } from "@core/types";
 import type { SidebarPanelContribution } from "@core/plugins";
@@ -52,6 +53,8 @@ import { SettingsModal, requestUpdateAutoCheck, APP_VERSION } from "@features/se
 import { buildDebugInfo } from "@core/debugInfo";
 import { WorkspacesModal } from "@features/workspaces";
 import { RecoveryModal } from "@features/recovery";
+import { ConflictHost } from "@features/conflict";
+import { CloudGuardBanner } from "@features/cloud-guard/CloudGuardBanner";
 import { SlidesOverlay } from "@features/slides";
 import { HoverPreview } from "@features/hover/HoverPreview";
 import { exportActiveNoteHtml, printActiveNote } from "@features/export/export";
@@ -71,7 +74,7 @@ import { loadRecentVaults, pushRecentVault, removeRecentVault } from "@core/rece
 import { buildClearProperties, parseProperties } from "@core/properties";
 import { buildOpenUri } from "@core/obsidianUri";
 import { confirmAction } from "@core/confirm";
-import { expandTemplate, templatePickerMode } from "@core/templates";
+import { expandTemplate } from "@core/templates";
 import { updateSupported } from "@core/update";
 import { mergeTargetMode } from "@core/noteMerge";
 import { bookmarks } from "@core/bookmarks";
@@ -79,12 +82,17 @@ import {
   backupSettings,
   checkBackupDir,
   pickBackupDir,
+  resolveBackupDir,
   runBackup,
   saveBackupSettings,
   tauriBackupIO,
 } from "@core/backup";
+import { gitBackupSettings, REMOTE_KINDS } from "@core/gitBackup";
+import { requestBackupRunAll, requestSettingsSection } from "@core/settingsNav";
+import { evaluateSchedule } from "@core/backupSchedule";
 import { t, useI18n, locale } from "@core/i18n";
 import { PRODUCT } from "@core/product";
+import { pluginSafeMode } from "@core/pluginSafeMode";
 import { loadObsidianPlugins } from "@compat/obsidian/loader";
 
 const LAST_VAULT_KEY = "geode.lastVaultPath";
@@ -199,27 +207,55 @@ export function App() {
     }
   }, [draggingTabId, ws.root]);
 
+  /* first frame mounted: tell the backend it may reveal the hidden window */
+  useEffect(() => {
+    void reportWindowReady();
+  }, []);
+
   /* ---- keep the derived search index in step with the vault (T-039) ---- */
   useEffect(() => {
     startSearchIndex(app);
   }, [app]);
 
+  /* ---- scheduled backup: poll while the app is open (no OS service / cron) ---- */
+  useEffect(() => {
+    const SCHEDULE_POLL_MS = 30_000;
+    let missedReported = false;
+    const poll = () => {
+      const settings = backupSettings.get();
+      const decision = evaluateSchedule(settings.schedule, Date.now(), settings.lastAt);
+      if (decision.state === "due" && settings.dir !== null && app.vault.isOpen) {
+        missedReported = false;
+        void (async () => {
+          const grant = await resolveBackupDir(settings.dir!);
+          if (grant === null) return;
+          saveBackupSettings({ ...settings, dir: grant.dir, dirToken: grant.token });
+          const result = await runBackup(app.vault, tauriBackupIO(), {
+            dir: grant.dir,
+            dirToken: grant.token,
+            keep: settings.keep,
+            now: Date.now(),
+          });
+          if (!result.ok) {
+            showCommandNotice(t("backup.failed", { reason: result.reason }));
+            if (result.message) console.error("[backup] scheduled run failed", result.message);
+          }
+        })();
+      } else if (decision.missed && !missedReported) {
+        missedReported = true;
+        const time = settings.lastAt !== null ? new Date(settings.lastAt).toLocaleString() : "";
+        showCommandNotice(t("backup.missed", { time }));
+      }
+    };
+    poll();
+    const timer = window.setInterval(poll, SCHEDULE_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [app, t]);
+
   /* ---- register core commands once ---- */
   useEffect(() => {
     const { workspace, vault, commands } = app;
     const disposers = [
-      commands.register({
-        id: "app:command-palette",
-        name: () => t("cmd.commandPalette"),
-        hotkey: "Mod+P",
-        callback: () => workspace.openModal("palette"),
-      }),
-      commands.register({
-        id: "app:quick-switcher",
-        name: () => t("cmd.quickSwitcher"),
-        hotkey: "Mod+O",
-        callback: () => workspace.openModal("switcher"),
-      }),
       commands.register({
         id: "app:new-note",
         name: () => t("cmd.newNote"),
@@ -306,12 +342,6 @@ export function App() {
         callback: () => workspace.toggleStacked(workspace.getActivePane().id),
       }),
       commands.register({
-        id: "slides:start",
-        name: () => t("cmd.startPresentation"),
-        available: () => workspace.getActiveFile() !== null,
-        callback: () => workspace.openModal("slides"),
-      }),
-      commands.register({
         // R180 (G4-b): Obsidian "Reveal active file in navigation"
         id: "file-explorer:reveal-active-file",
         name: () => t("cmd.revealActiveFile"),
@@ -326,7 +356,9 @@ export function App() {
         name: () => t("cmd.reloadPlugins"),
         callback: () =>
           void (async () => {
-            // sequential: external first, then the Obsidian compat layer
+            // sequential: external first, then the Obsidian compat layer.
+            // A10 safe mode blocks both community sources; builtins are untouched.
+            if (pluginSafeMode.get()) return;
             await app.plugins.loadExternal(vault);
             await loadObsidianPlugins(app, vault);
           })(),
@@ -967,29 +999,6 @@ export function App() {
         },
       }),
       commands.register({
-        id: "editor:insert-template",
-        name: () => t("cmd.insertTemplate"),
-        available: () => workspace.getActiveTab()?.filePath != null,
-        callback: () => {
-          const tab = workspace.getActiveTab();
-          if (!tab || !tab.filePath) return;
-          // reading view has no cursor — flip to an editable mode first
-          // (add-property precedent, contract)
-          if (tab.mode === "preview") workspace.setTabMode(tab.id, "live");
-          // one-shot mode handoff: set BEFORE opening, the modal reads on mount
-          templatePickerMode.set("insert");
-          workspace.openModal("templates");
-        },
-      }),
-      commands.register({
-        id: "app:new-note-from-template",
-        name: () => t("cmd.newNoteFromTemplate"),
-        callback: () => {
-          templatePickerMode.set("create");
-          workspace.openModal("templates");
-        },
-      }),
-      commands.register({
         id: "editor:insert-date",
         name: () => t("cmd.insertDate"),
         available: () => getActiveFileEditorView(app) !== null,
@@ -1263,13 +1272,13 @@ export function App() {
           void (async () => {
             const picked = await pickBackupDir(backupSettings.get().dir);
             if (picked === null) return;
-            const check = checkBackupDir(picked, app.vault.getVaultPath());
+            const check = checkBackupDir(picked.dir, app.vault.getVaultPath());
             if (!check.ok) {
               showCommandNotice(t("backup.badDir"));
               return;
             }
-            saveBackupSettings({ ...backupSettings.get(), dir: picked });
-            showCommandNotice(t("backup.dirSet", { dir: picked }));
+            saveBackupSettings({ ...backupSettings.get(), dir: picked.dir, dirToken: picked.token });
+            showCommandNotice(t("backup.dirSet", { dir: picked.dir }));
           })();
         },
       }),
@@ -1282,19 +1291,51 @@ export function App() {
             showCommandNotice(t("backup.noDir"));
             return;
           }
-          showCommandNotice(t("backup.running"));
-          void runBackup(app.vault, tauriBackupIO(), {
-            dir: settings.dir,
-            keep: settings.keep,
-            now: Date.now(),
-          }).then((result) => {
+          void (async () => {
+            // Tokens are session-scoped: re-grant the persisted folder through
+            // the backend allowlist. A folder never approved by a native dialog
+            // must be picked again before it can be written to.
+            const grant = await resolveBackupDir(settings.dir!);
+            if (grant === null) {
+              showCommandNotice(t("backup.dirReapprove"));
+              return;
+            }
+            saveBackupSettings({ ...settings, dir: grant.dir, dirToken: grant.token });
+            showCommandNotice(t("backup.running"));
+            const result = await runBackup(app.vault, tauriBackupIO(), {
+              dir: grant.dir,
+              dirToken: grant.token,
+              keep: settings.keep,
+              now: Date.now(),
+            });
             if (!result.ok) {
               showCommandNotice(t("backup.failed", { reason: result.reason }));
               if (result.message) console.error("[backup] failed", result.message);
               return;
             }
             showCommandNotice(t("backup.done", { name: result.name, n: result.documents }));
-          });
+          })();
+        },
+      }),
+      // T-064: the remote-repository channel never runs headless from the
+      // palette — a push needs the per-remote progress and failure reasons, so
+      // both commands land on Settings → Backup (and "all" asks for one run).
+      commands.register({
+        id: "backup:remote-settings",
+        name: () => t("cmd.backupRemoteSettings"),
+        callback: () => {
+          requestSettingsSection("backup");
+          workspace.openModal("settings");
+        },
+      }),
+      commands.register({
+        id: "backup:remote-all",
+        name: () => t("cmd.backupRemoteAll"),
+        available: () => REMOTE_KINDS.some((kind) => gitBackupSettings.get().remotes[kind].enabled),
+        callback: () => {
+          requestBackupRunAll();
+          requestSettingsSection("backup");
+          workspace.openModal("settings");
         },
       }),
       // R203: vault switcher — NOT isTauri-gated (the recents list + modal are pure frontend;
@@ -1428,6 +1469,7 @@ export function App() {
 
   return (
     <div className="app" data-testid="app-root">
+      <CloudGuardBanner />
       {/* R20: appended "workspace*" classes mirror Obsidian's DOM so community
           theme CSS can target them — resident, additive only (contract) */}
       <div className="app-body workspace">
@@ -1729,6 +1771,9 @@ export function App() {
 
       {/* hover preview card (R25) — mounts the document-level hover controller */}
       <HoverPreview />
+
+      {/* A3: blocked save-conflict resolution dialog (event-driven, one per path) */}
+      <ConflictHost />
     </div>
   );
 }
@@ -2635,15 +2680,18 @@ async function switchToVault(app: ReturnType<typeof useApp>, picked: string) {
   // tabs persisted from the previous vault point at files the new vault does
   // not have — close them before plugins reload against the new vault
   app.workspace.closeMissingFileTabs((p) => app.vault.fileExists(p));
-  try {
-    await app.plugins.loadExternal(app.vault);
-  } catch (err) {
-    console.error("[vault] external plugin load failed", err);
-  }
-  try {
-    await loadObsidianPlugins(app, app.vault);
-  } catch (err) {
-    console.error("[vault] obsidian plugin load failed", err);
+  // A10 safe mode: skip both community sources at vault open; builtins still load.
+  if (!pluginSafeMode.get()) {
+    try {
+      await app.plugins.loadExternal(app.vault);
+    } catch (err) {
+      console.error("[vault] external plugin load failed", err);
+    }
+    try {
+      await loadObsidianPlugins(app, app.vault);
+    } catch (err) {
+      console.error("[vault] obsidian plugin load failed", err);
+    }
   }
 }
 

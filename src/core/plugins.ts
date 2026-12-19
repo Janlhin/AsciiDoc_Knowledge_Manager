@@ -6,6 +6,8 @@ import { MetadataIndex } from "./metadata";
 import { Store } from "./store";
 import { isTauri, Vault } from "./vault";
 import { Workspace } from "./workspace";
+import type { PluginPermission } from "./pluginPermissions";
+import { pluginSafeMode } from "./pluginSafeMode";
 
 /**
  * Geode plugin API — the extensibility surface, modelled on Obsidian's.
@@ -42,6 +44,12 @@ export interface GeodePlugin {
    *  use `getPluginDescription(p)` to read it. */
   description?: string | (() => string);
   version?: string;
+  /**
+   * A10: capabilities the plugin declares it needs. Advisory only in this
+   * slice — recorded and surfaced, NOT enforced. Parsed from the manifest /
+   * registered object via `parsePluginPermissions`.
+   */
+  permissions?: PluginPermission[];
   onload(app: AppHandle): void | Promise<void>;
   onunload?(): void;
   /** called only when the user explicitly enables the plugin (settings toggle), after onload */
@@ -147,6 +155,12 @@ interface PluginRecord {
    *  report (otherwise the real reason only reaches the console). Cleared on a
    *  successful enable so a retry doesn't show a stale error. */
   lastError?: string;
+  /** Lifecycle latch: the in-flight `onload` attempt. A second `enable()` while
+   *  a load is pending joins this promise instead of running onload again. */
+  loading?: Promise<void>;
+  /** `disable()` arrived while `onload` was still pending. The load's tail then
+   *  finishes the teardown instead of publishing the plugin as enabled. */
+  cancelRequested?: boolean;
 }
 
 /** Structural validation for plugin objects coming from user scripts. */
@@ -189,7 +203,8 @@ export interface PendingExternalPlugin {
   trusted: boolean;
 }
 
-function pluginHash(content: string): string {
+/** FNV-1a 32-bit short hash, used to pin trust/consent records to script content. */
+export function hashPluginContent(content: string): string {
   let h = 0x811c9dc5;
   for (let i = 0; i < content.length; i++) {
     h ^= content.charCodeAt(i);
@@ -197,6 +212,8 @@ function pluginHash(content: string): string {
   }
   return (h >>> 0).toString(16).padStart(8, "0");
 }
+
+const pluginHash = hashPluginContent;
 
 function readTrustMap(): Record<string, string[]> {
   try {
@@ -316,32 +333,91 @@ export class PluginManager {
   async enable(id: string, opts?: { userAction?: boolean }): Promise<void> {
     const record = this.records.get(id);
     if (!record || record.enabled) return;
+    // Lifecycle latch: `enabled` only flips after `onload` resolves, so a second
+    // enable() during the load would otherwise run onload (and re-register every
+    // command) a second time. Join the attempt in flight instead.
+    // A disable() that arrived earlier in the same load is superseded by this
+    // later enable(); clear its pending cancel so the load publishes instead of
+    // tearing down (enable -> disable -> enable while onload is still pending).
+    if (record.loading) {
+      record.cancelRequested = false;
+      return record.loading;
+    }
     record.lastError = undefined; // R258: clear any stale failure before this attempt
+    record.cancelRequested = false;
+    const load = this.runLoad(record, opts);
+    record.loading = load;
+    try {
+      await load;
+    } finally {
+      if (record.loading === load) record.loading = undefined;
+    }
+  }
+
+  /** Body of one `onload` attempt; `enable()` owns the latch around it. */
+  private async runLoad(record: PluginRecord, opts?: { userAction?: boolean }): Promise<void> {
+    const id = record.plugin.id;
     try {
       await record.plugin.onload(this.makeHandle(record));
-      record.enabled = true;
-      this.persistRecord(record);
-      this.revision.update((n) => n + 1);
-      if (opts?.userAction) {
-        try {
-          record.plugin.onUserEnable?.();
-        } catch (err) {
-          console.error(`[plugins] ${id} onUserEnable threw`, err);
-        }
-      }
     } catch (err) {
       console.error(`[plugins] ${id} failed to load`, err);
       // R258: capture the real reason so the compat loader's report carries it
       // (not just a generic "see error above"). Native plugins are unaffected.
       record.lastError = err instanceof Error ? err.message : String(err);
-      record.disposers.forEach((d) => d());
-      record.disposers = [];
+      this.teardown(record);
+      return;
+    }
+
+    if (this.records.get(id) !== record) {
+      // Unregistered while loading (external reload / uninstall): the record is
+      // gone, so leave the user's persisted toggle alone and just clean up.
+      this.teardown(record);
+      return;
+    }
+
+    if (record.cancelRequested) {
+      // disable() raced the load. Honouring it means never publishing the plugin
+      // as enabled: tear the freshly registered commands down and persist the
+      // disabled state the user asked for.
+      record.cancelRequested = false;
+      this.teardown(record);
+      record.enabled = false;
+      this.persistRecord(record);
+      this.revision.update((n) => n + 1);
+      return;
+    }
+
+    record.enabled = true;
+    this.persistRecord(record);
+    this.revision.update((n) => n + 1);
+    if (opts?.userAction) {
+      try {
+        record.plugin.onUserEnable?.();
+      } catch (err) {
+        console.error(`[plugins] ${id} onUserEnable threw`, err);
+      }
     }
   }
 
   disable(id: string): void {
     const record = this.records.get(id);
-    if (!record || !record.enabled) return;
+    if (!record) return;
+    if (record.loading) {
+      // onload is still pending and nothing is enabled yet: record the intent
+      // and let the load's tail undo what it registered.
+      record.cancelRequested = true;
+      return;
+    }
+    if (!record.enabled) return;
+    this.teardown(record);
+    record.enabled = false;
+    this.persistRecord(record);
+    this.revision.update((n) => n + 1);
+  }
+
+  /** Run `onunload` and release everything the plugin registered. */
+  private teardown(record: PluginRecord): void {
+    const id = record.plugin.id;
     try {
       record.plugin.onunload?.();
     } catch (err) {
@@ -349,9 +425,6 @@ export class PluginManager {
     }
     record.disposers.forEach((d) => d());
     record.disposers = [];
-    record.enabled = false;
-    this.persistRecord(record);
-    this.revision.update((n) => n + 1);
   }
 
   /**
@@ -476,13 +549,7 @@ export class PluginManager {
     const record = this.records.get(id);
     if (!record) return;
     if (record.enabled) {
-      try {
-        record.plugin.onunload?.();
-      } catch (err) {
-        console.error(`[plugins] ${id} onunload threw`, err);
-      }
-      record.disposers.forEach((d) => d());
-      record.disposers = [];
+      this.teardown(record);
       record.enabled = false;
     }
     this.records.delete(id);
@@ -498,6 +565,12 @@ export class PluginManager {
   async loadExternal(vault: Vault): Promise<void> {
     for (const id of [...this.externalIds]) this.removeRecord(id);
     this.externalIds.clear();
+
+    // A10 safe mode: community scripts stay unloaded; builtins are untouched.
+    if (pluginSafeMode.get()) {
+      this.pendingExternal.set([]);
+      return;
+    }
 
     let files: Array<{ name: string; content: string }>;
     try {
@@ -544,19 +617,41 @@ export class PluginManager {
     );
   }
 
-  private isTrusted(root: string, name: string, hash: string): boolean {
-    return (readTrustMap()[root] ?? []).includes(`${name}@${hash}`);
+  private hasTrustRecord(root: string, key: string): boolean {
+    return (readTrustMap()[root] ?? []).includes(key);
   }
 
-  private recordTrust(root: string, name: string, hash: string): void {
+  private isTrusted(root: string, name: string, hash: string): boolean {
+    return this.hasTrustRecord(root, `${name}@${hash}`);
+  }
+
+  private rememberTrust(root: string, key: string): void {
     try {
       const map = readTrustMap();
-      const key = `${name}@${hash}`;
       map[root] = [...new Set([...(map[root] ?? []), key])];
       localStorage.setItem(TRUST_KEY, JSON.stringify(map));
     } catch {
       /* localStorage unavailable — trust lasts for this session only */
     }
+  }
+
+  private recordTrust(root: string, name: string, hash: string): void {
+    this.rememberTrust(root, `${name}@${hash}`);
+  }
+
+  /**
+   * A10: whether a consent record was remembered for this vault. Reuses the
+   * existing external-plugin trust table (`geode.plugins.trusted.v1`) — no second
+   * consent store. `record` is a caller-formed identity string (e.g.
+   * `obsidian:<dir>:<id>@<content-hash>`).
+   */
+  hasConsent(root: string, record: string): boolean {
+    return this.hasTrustRecord(root, record);
+  }
+
+  /** A10: persist a remembered consent decision (see `hasConsent`). */
+  recordConsent(root: string, record: string): void {
+    this.rememberTrust(root, record);
   }
 
   /** ONLY called for previously trusted files, or after an explicit prompt. */
