@@ -48,6 +48,12 @@ const SAMPLE_WINDOW = 64;
 /** alpha floor; below it the layout is settled. */
 const ALPHA_MIN = 1e-3;
 const DAMPING = 0.9;
+/**
+ * Per-tick speed ceiling, as a multiple of the preferred edge length; mirrors
+ * the single-thread kernel so a force spike cannot fling a node across the graph
+ * (#145).
+ */
+const MAX_STEP_FACTOR = 1;
 
 /** Worker constructor seam for unit tests; defaults to the real `Worker`. */
 export type WorkerFactory = (url: URL) => Worker;
@@ -660,15 +666,34 @@ export class PoolLayoutHandle implements AsyncLayoutHandle {
     if (this.alphaVal <= ALPHA_MIN) this.settledFlag = true;
 
     const active = this.lastWakeSet;
+    const maxStep = options.linkDistance * MAX_STEP_FACTOR;
     const integrateNode = (i: number): void => {
-      this.ax[i] -= options.gravity * this.x[i];
-      this.ay[i] -= options.gravity * this.y[i];
-      const nvx = this.vx[i] * DAMPING + this.ax[i] * this.alphaVal;
-      const nvy = this.vy[i] * DAMPING + this.ay[i] * this.alphaVal;
+      let fx = this.ax[i];
+      let fy = this.ay[i];
+      if (!Number.isFinite(fx) || !Number.isFinite(fy)) {
+        fx = 0;
+        fy = 0;
+      }
+      fx -= options.gravity * this.x[i];
+      fy -= options.gravity * this.y[i];
+      let nvx = this.vx[i] * DAMPING + fx * this.alphaVal;
+      let nvy = this.vy[i] * DAMPING + fy * this.alphaVal;
+      const speed = Math.hypot(nvx, nvy);
+      if (speed > maxStep) {
+        const k = maxStep / speed;
+        nvx *= k;
+        nvy *= k;
+      }
       this.vx[i] = nvx;
       this.vy[i] = nvy;
-      this.x[i] += nvx;
-      this.y[i] += nvy;
+      const nx = this.x[i] + nvx;
+      const ny = this.y[i] + nvy;
+      this.x[i] = Number.isFinite(nx) ? nx : 0;
+      this.y[i] = Number.isFinite(ny) ? ny : 0;
+      if (!Number.isFinite(nx) || !Number.isFinite(ny)) {
+        this.vx[i] = 0;
+        this.vy[i] = 0;
+      }
     };
 
     const tIntegrate = performance.now();
