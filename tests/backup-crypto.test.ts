@@ -8,6 +8,7 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  MAGIC,
   decryptArchive,
   encryptArchive,
   generateRecoveryCode,
@@ -75,6 +76,37 @@ describe("encryptArchive / decryptArchive", () => {
     const text = new TextDecoder().decode(envelope);
     expect(text).not.toContain(password);
     expect(text).not.toContain(code);
+  });
+});
+
+describe("envelope header bounds", () => {
+  it("rejects a truncated envelope with a clear corruption error", async () => {
+    const envelope = await encryptArchive(PLAIN, "pw", generateRecoveryCode());
+    const truncated = envelope.slice(0, Math.floor(envelope.length / 2));
+    await expect(decryptArchive(truncated, { password: "pw" })).rejects.toThrow(
+      /corrupted|out of bounds/,
+    );
+  });
+
+  it("rejects a malicious oversized header length without crashing", async () => {
+    const envelope = await encryptArchive(PLAIN, "pw", generateRecoveryCode());
+    const forged = envelope.slice();
+    new DataView(forged.buffer, forged.byteOffset).setUint32(
+      MAGIC.length,
+      0xffffffff,
+      false,
+    );
+    await expect(decryptArchive(forged, { password: "pw" })).rejects.toThrow(
+      /out of bounds/,
+    );
+  });
+
+  it("rejects a zero header length", async () => {
+    const envelope = new Uint8Array(MAGIC.length + 4);
+    envelope.set(MAGIC, 0);
+    await expect(decryptArchive(envelope, { password: "pw" })).rejects.toThrow(
+      /corrupted|out of bounds/,
+    );
   });
 });
 
