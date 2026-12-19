@@ -56,6 +56,13 @@ function nextUniform(rng: Rng): number {
 const ALPHA_MIN = 1e-3;
 /** velocity retained each tick (the rest dissipates). */
 const DAMPING = 0.9;
+/**
+ * Per-tick speed ceiling, as a multiple of the preferred edge length. A force
+ * spike — e.g. a high-degree hub pulled by many springs — must not integrate
+ * into a multi-thousand-unit velocity that flings the node across the graph
+ * and drags a long straight edge behind it (#145).
+ */
+const MAX_STEP_FACTOR = 1;
 /** spring stiffness along an edge. */
 const SPRING_K = 0.1;
 /** squared softening distance so coincident nodes do not explode. */
@@ -284,15 +291,34 @@ class LayoutImpl implements LayoutState {
     const g = o.gravity;
     const damp = DAMPING;
     const alpha = this.alphaVal;
+    const maxStep = o.linkDistance * MAX_STEP_FACTOR;
     for (let i = 0; i < n; i++) {
-      this.ax[i] -= g * this.x[i];
-      this.ay[i] -= g * this.y[i];
-      const vx = this.vx[i] * damp + this.ax[i] * alpha;
-      const vy = this.vy[i] * damp + this.ay[i] * alpha;
+      let fx = this.ax[i];
+      let fy = this.ay[i];
+      if (!Number.isFinite(fx) || !Number.isFinite(fy)) {
+        fx = 0;
+        fy = 0;
+      }
+      fx -= g * this.x[i];
+      fy -= g * this.y[i];
+      let vx = this.vx[i] * damp + fx * alpha;
+      let vy = this.vy[i] * damp + fy * alpha;
+      const speed = Math.hypot(vx, vy);
+      if (speed > maxStep) {
+        const k = maxStep / speed;
+        vx *= k;
+        vy *= k;
+      }
       this.vx[i] = vx;
       this.vy[i] = vy;
-      this.x[i] += vx;
-      this.y[i] += vy;
+      const nx = this.x[i] + vx;
+      const ny = this.y[i] + vy;
+      this.x[i] = Number.isFinite(nx) ? nx : 0;
+      this.y[i] = Number.isFinite(ny) ? ny : 0;
+      if (!Number.isFinite(nx) || !Number.isFinite(ny)) {
+        this.vx[i] = 0;
+        this.vy[i] = 0;
+      }
     }
     const tIntegrate = nowMs();
 

@@ -75,8 +75,12 @@ export interface LayoutOptions {
 export const LAYOUT_DEFAULTS: LayoutOptions = Object.freeze({
   seed: 0x9e3779b9,
   linkDistance: 40,
-  charge: 12,
-  gravity: 0.02,
+  // Repulsion vs. centering pull: at ~600 nodes the old 12 / 0.02 balance let
+  // gravity win and collapse the graph into a tight ~215-unit bbox (#145).
+  // 24 / 0.01 keeps edge lengths near `linkDistance` while spreading the graph
+  // to a sane ~330-unit bbox; measured on 601/1000/2000/10000-node fixtures.
+  charge: 24,
+  gravity: 0.01,
   gridTarget: 96,
   theta: 1.15,
   maxTicks: 300,
