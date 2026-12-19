@@ -105,7 +105,7 @@ npm run dev          # 浏览器里跑前端（vite-plus dev server）
 npx tauri dev        # 桌面窗口开发模式
 npm run typecheck    # tsc --noEmit
 npm test             # vitest
-npm run verify       # typecheck + 脚本 typecheck + 命令注册 + 文档链接 + 单测 + 生产构建
+npm run verify       # lint + 样式 lint + typecheck + 脚本 typecheck + 命令注册 + 文档链接 + 格式库 + 单测 + 覆盖率 + 生产构建
 ----
 
 样式改动提交前请先 `npm run build`，并确认编译后的 CSS 规则集合没有意外变化。两个文件的正文永远保持纯 CSS 写法（不使用 Sass 专有语法）：`src/compat/obsidian/theme-bridge.scss`、`src/features/export/export.scss`（它们通过 `?raw` 原文注入，绕过编译）。调色板（`:root` 与 `html[data-theme]`）保持 CSS 自定义属性，Obsidian 主题会在运行时覆盖。
@@ -144,6 +144,17 @@ demo-vault/         示例库，可直接打开
 docs/               项目文档与规范
 assets/             图标等二进制素材
 ----
+
+根目录获准保留的配置与门禁文件（白名单之外的根条目须先获批准，见 `AGENTS.md` 禁止事项）：
+
+* `.nvmrc` — Node 版本钉选（`.nvmrc` `22.23.2`）
+* `.oxlintrc.json` — oxlint 规则配置（前端/脚本 JS/TS lint）
+* `.stylelintrc.json` — stylelint 规则配置（SCSS 样式 lint）
+* `src-tauri/rust-toolchain.toml` — Rust 工具链钉选 `stable`（rustfmt + clippy）
+* `.husky/pre-commit`、`.husky/commit-msg`、`commitlint.config.mjs` — Husky + lint-staged + commitlint 提交门禁（随并行 PR 接入；提交信息走 Conventional Commits）
+* `README.md` — GitHub 首页 Markdown 入口指针（正文在本页 `README.adoc`）
+* `run-adkm.ps1` — PowerShell 启动脚本（Shell 7.4+）
+* `tsconfig.json`、`vite.config.ts`、`package.json`、`NOTICE`、`LICENSE`、`index.html`、`.gitignore` — 构建/许可/入口/忽略配置
 
 == 文档
 
