@@ -30,7 +30,7 @@ function fromCodePointSafe(code: number): string {
 }
 
 /** Defense-in-depth entity decoding (the DOM parser decodes once on its own). */
-function decodeCharacterReferences(value: string): string {
+export function decodeCharacterReferences(value: string): string {
   return value
     .replace(/&#x([0-9a-fA-F]+);?/g, (_full, hex: string) =>
       fromCodePointSafe(Number.parseInt(hex, 16)),

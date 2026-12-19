@@ -14,6 +14,7 @@
  */
 import MarkdownIt from "markdown-it";
 import { unescapeAll } from "markdown-it/lib/common/utils.mjs";
+import { sanitizeHtml } from "./htmlSanitize";
 
 /** Extract the link target from the inside of a [[...]] span (drops alias + heading). */
 export function wikilinkTarget(inner: string): string {
@@ -1304,5 +1305,14 @@ export function renderMarkdownToHtml(
   // there is no cross-call interleaving). Default (no opt) = breaks:true = a
   // single newline → <br>, matching Obsidian's default reading view.
   md.options.breaks = !opts?.strictLineBreaks;
-  return md.render(pre, env);
+  const raw = md.render(pre, env);
+  // F-02: second gate through the shared DOMPurify policy. markdown-it's
+  // html:false + validateLink is the first gate; this strips any raw tag,
+  // event handler or dangerous URL scheme that ever slips through (a new
+  // markdown rule, or a markdown-it regression). Task-list checkboxes are
+  // legitimate markdown output, so <input> stays allowed; data-* hydration
+  // attributes for embeds/mermaid/math/tags are preserved. The XML breakout
+  // regex is relaxed because mermaid/query source legitimately contains
+  // arrow tokens such as `-->` (see SanitizeHtmlOptions.relaxXmlBreakout).
+  return sanitizeHtml(raw, { allowInput: true, relaxXmlBreakout: true });
 }
