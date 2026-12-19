@@ -95,7 +95,7 @@ describe("A6 localizeAdocImages (post-render DOM)", () => {
     resolve?: (target: string, fromPath: string) => string | null;
     imageSrc?: (path: string) => Promise<string>;
   }) {
-    const resolve = vi.fn(overrides.resolve ?? (() => "assets/x.png"));
+    const resolve = vi.fn(overrides.resolve ?? ((target: string) => target));
     const imageSrc = vi.fn(overrides.imageSrc ?? (async () => "blob:fake-url"));
     return { resolve, imageSrc };
   }
@@ -112,8 +112,10 @@ describe("A6 localizeAdocImages (post-render DOM)", () => {
     });
 
     expect(resolve).toHaveBeenCalledWith("images/logo.png", "root.adoc");
-    expect(imageSrc).toHaveBeenCalledWith("assets/x.png");
-    expect(root.querySelector("img")?.src).toBe("blob:fake-url");
+    expect(imageSrc).toHaveBeenCalledWith("images/logo.png");
+    const img = root.querySelector("img");
+    expect(img?.src).toBe("blob:fake-url");
+    expect(img?.classList.contains("geode-embed-failed")).toBe(false);
   });
 
   it("marks the image failed when the attachment cannot be resolved", async () => {
