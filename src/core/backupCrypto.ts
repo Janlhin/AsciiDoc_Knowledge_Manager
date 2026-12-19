@@ -14,7 +14,7 @@
  * nonce and the ciphertext, each base64-encoded.
  */
 
-const MAGIC = new TextEncoder().encode("ADKMENC1");
+export const MAGIC = new TextEncoder().encode("ADKMENC1");
 const KDF_ITERATIONS = 200_000;
 const KEY_BITS = 256;
 const NONCE_BYTES = 12;
@@ -179,6 +179,13 @@ export async function decryptArchive(
   const view = new DataView(envelope.buffer, envelope.byteOffset, envelope.byteLength);
   const headerLen = view.getUint32(MAGIC.length, false);
   const headerStart = MAGIC.length + 4;
+  // Explicit bounds check before slicing: a truncated, tampered or malicious
+  // length must surface as a clear "corrupted archive" error instead of an
+  // opaque JSON.parse failure. `subarray` clamps to the end, so this guards
+  // the contract, not a memory-safety violation.
+  if (headerLen === 0 || headerStart + headerLen > envelope.length) {
+    throw new Error("encrypted archive is corrupted: header length out of bounds");
+  }
   const header = JSON.parse(
     new TextDecoder().decode(envelope.subarray(headerStart, headerStart + headerLen)),
   ) as {

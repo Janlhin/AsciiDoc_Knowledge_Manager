@@ -1,4 +1,4 @@
-import { isTauri } from "@core/vault";
+import { isTauri } from "./vault";
 
 /**
  * R140: the confirmation-dialog idiom (native dialog in Tauri — `window.confirm`

@@ -39,6 +39,15 @@ describe("sanitizeMobiHtml", () => {
     ]);
   });
 
+  it("rejects SVG data URIs, matching the DOCX sanitizer", () => {
+    const blocks = sanitizeMobiHtml(
+      '<img src="data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="><img src="data:image/gif;base64,R0lGODlh">',
+    );
+    expect(blocks.filter((b) => b.kind === "image").map((b) => b.src)).toEqual([
+      "data:image/gif;base64,R0lGODlh",
+    ]);
+  });
+
   it("drops script/style subtrees, including from the plain-text fallback", () => {
     const blocks = sanitizeMobiHtml(
       "<script>alert(1)</script><style>body{color:red}</style><p>Visible.</p>",

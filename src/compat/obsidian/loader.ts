@@ -69,14 +69,18 @@ const obsidianForPlugins = {
   FileView: es5Callable(obsidianModule.FileView),
 };
 
-// R264: newer @codemirror/language dropped the legacy `tokenClassNodeProp` export, but plugins
-// still read it — Dataview's inline-query ViewPlugin does `node.type.prop(language.tokenClassNodeProp)`
-// to detect inline-code; an undefined arg crashes `NodeType.prop` ("reading 'id'"). Re-expose a real
-// (but unset) NodeProp so the call returns undefined gracefully (Geode's markdown nodes don't carry it
-// → inline queries still render in READING view, just not via this editor token-class path).
+// R264: newer @codemirror/language (6.13) dropped the legacy `tokenClassNodeProp`
+// export, but plugins still read it — Dataview's inline-query ViewPlugin does
+// `node.type.prop(language.tokenClassNodeProp)` to detect inline-code; an
+// undefined arg crashes `NodeType.prop` ("reading 'id'"). Re-expose a real
+// (but unset) NodeProp so the call returns undefined gracefully (Geode's
+// markdown nodes don't carry it → inline queries still render in READING view,
+// just not via this editor token-class path). The upstream export is gone, so
+// there is no remaining lookup to guard; the fallback NodeProp is the direct
+// substitute.
 const cmLanguageForPlugins = {
   ...cmLanguage,
-  tokenClassNodeProp: (cmLanguage as { tokenClassNodeProp?: unknown }).tokenClassNodeProp ?? new NodeProp(),
+  tokenClassNodeProp: new NodeProp(),
 };
 
 const HOST_MODULES: Record<string, unknown> = {
