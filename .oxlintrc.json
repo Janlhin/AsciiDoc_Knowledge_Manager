@@ -11,9 +11,9 @@
   "rules": {
     "no-unused-vars": "warn",
     "no-unused-private-class-members": "warn",
-    "no-control-regex": "warn",
     "no-irregular-whitespace": "warn",
     "no-unsafe-finally": "warn",
+    "no-control-regex": "off",
     "no-thenable": "off",
     "no-useless-escape": "off",
     "unicorn/no-useless-spread": "off",

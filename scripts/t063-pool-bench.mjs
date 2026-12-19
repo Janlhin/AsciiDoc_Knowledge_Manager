@@ -358,7 +358,7 @@ async function main() {
   try {
     devHandle = await ensureDevServer(notes);
 
-    const edge = spawn(EDGE_PATH, [
+    spawn(EDGE_PATH, [
       `--remote-debugging-port=${CDP_PORT}`,
       `--user-data-dir=${PROFILE_DIR}`,
       "--no-first-run",

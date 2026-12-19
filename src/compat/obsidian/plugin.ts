@@ -978,7 +978,7 @@ export abstract class Plugin extends Component {
    * sugar over a post-processor that removes the rendered `<pre><code>` and hands the handler a fresh
    * `<div>` to fill. R134 routes through the core dual-registration point: it registers ONE handler
    * into both the reading-view post-processor list AND the lang→handler map the live-preview CM widget
-   * reads — so `​```dataview`/`​```tasks` render in BOTH reading view and live preview. The disposer
+   * reads — so `dataview`/`tasks` render in BOTH reading view and live preview. The disposer
    * tears down both. built-in mermaid/query fences render as `.geode-*` divs, never matching this lang.
    */
   registerMarkdownCodeBlockProcessor(

@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 import {
   auditNote, auditVault, maskForScan,
-  DEFAULT_AUDIT_CONFIG, AUDIT_CATEGORIES,
+  AUDIT_CATEGORIES,
   type AuditEnv, type AuditNoteInput, type AuditCategory,
 } from "@core/docAudit";
 import { parseDocument, parseNote } from "@core/metadata";

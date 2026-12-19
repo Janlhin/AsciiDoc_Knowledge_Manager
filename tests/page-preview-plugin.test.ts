@@ -15,7 +15,6 @@ import {
   HOVER_SHOW_DELAY,
   hoverStore,
   pagePreviewEnabled,
-  pagePreviewRequireModifier,
   setPagePreviewEnabled,
   setPagePreviewRequireModifier,
 } from "@core/hover";

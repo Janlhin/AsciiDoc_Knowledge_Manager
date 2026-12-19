@@ -90,7 +90,7 @@ import {
 import { gitBackupSettings, REMOTE_KINDS } from "@core/gitBackup";
 import { requestBackupRunAll, requestSettingsSection } from "@core/settingsNav";
 import { evaluateSchedule } from "@core/backupSchedule";
-import { t, useI18n, locale } from "@core/i18n";
+import { useI18n, locale } from "@core/i18n";
 import { PRODUCT } from "@core/product";
 import { pluginSafeMode } from "@core/pluginSafeMode";
 import { loadObsidianPlugins } from "@compat/obsidian/loader";

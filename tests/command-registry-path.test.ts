@@ -17,6 +17,10 @@ interface FixtureFile {
  */
 function runRegistryCheck(files: FixtureFile[]) {
   const fixture = mkdtempSync(join(tmpdir(), "adkm command path "));
+  // Safety guard: refuse to clean anything outside the OS temp dir. Kept
+  // outside `finally` so a guard throw never masks an in-flight test failure
+  // (no-control-regex-style unsafe-finally rule).
+  if (dirname(resolve(fixture)) !== resolve(tmpdir())) throw new Error("Unexpected fixture cleanup path");
   try {
     mkdirSync(join(fixture, "scripts"));
     mkdirSync(join(fixture, "src", "core", "i18n"), { recursive: true });
@@ -32,7 +36,6 @@ function runRegistryCheck(files: FixtureFile[]) {
       timeout: 10000,
     });
   } finally {
-    if (dirname(resolve(fixture)) !== resolve(tmpdir())) throw new Error("Unexpected fixture cleanup path");
     rmSync(fixture, { recursive: true, force: true });
   }
 }

@@ -10,7 +10,7 @@
  * order, so multi-worker output is *not* bit-identical to single-worker output;
  * these tests assert finiteness, contract shape and neighbourhood scoping only.
  */
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { createAsyncLayout } from "../src/features/graph/gpu/layout-client";
 import { PoolLayoutHandle } from "../src/features/graph/gpu/layout/pool-client";
 import { decideTier, probeEnvironment, type ProbeInput } from "../src/features/graph/gpu/layout/tier";

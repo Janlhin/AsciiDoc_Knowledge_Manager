@@ -329,7 +329,7 @@ export class PoolLayoutHandle implements AsyncLayoutHandle {
       () => this.settledFlag,
     );
 
-    this.spawnWorkers(options);
+    this.spawnWorkers();
   }
 
   /* ---------------------------------------------------------- lifecycle -- */
@@ -478,7 +478,7 @@ export class PoolLayoutHandle implements AsyncLayoutHandle {
 
   /* --------------------------------------------------------- internals -- */
 
-  private spawnWorkers(options: LayoutOptions): void {
+  private spawnWorkers(): void {
     // Only the injected test factory needs a URL value; the real worker entry
     // must stay a `new Worker(new URL(...))` literal so Vite emits a chunk.
     const factoryUrl = new URL(POOL_WORKER_SPEC, import.meta.url);

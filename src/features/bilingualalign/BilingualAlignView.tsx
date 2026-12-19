@@ -58,7 +58,7 @@ function SideHeading(props: {
   );
 }
 
-function VersionBadge({ report, t }: { report: PairReport; t: ReturnType<typeof useI18n> }) {
+function VersionBadge({ report }: { report: PairReport }) {
   const v = report.version;
   if (v.status === "match") {
     return <span className="biling-badge ok" data-testid="biling-version-ok">{v.base}</span>;
@@ -87,7 +87,7 @@ function PairCard({ report, onJump, t }: {
           {report.auxiliary && <span className="biling-tag">{t("bilingualalign.auxiliary")}</span>}
         </div>
         <div className="biling-pair-meta">
-          <VersionBadge report={report} t={t} />
+          <VersionBadge report={report} />
           <span className="biling-badge muted" data-testid="biling-lines">
             {t("bilingualalign.lines")}: {report.lines.base} / {report.lines.translation}
             {report.lines.status === "deviation" && ` (${report.lines.diff > 0 ? "+" : ""}${report.lines.diff})`}

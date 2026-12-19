@@ -181,17 +181,15 @@ export function suffixLanguage(stem: string): { baseStem: string; langTag: strin
 /** Read an AsciiDoc preamble attribute value (`:name: value`) before the body. */
 function adocAttribute(content: string, name: string): string | null {
   const lines = content.split("\n");
-  let bodyStarted = false;
   for (const rawLine of lines) {
     const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
-    if (ADOC_HEADING_RE.test(line)) { bodyStarted = true; continue; }
+    if (ADOC_HEADING_RE.test(line)) continue;
     const m = ADOC_ATTR_RE.exec(line.trim());
     if (m) {
       if (m[1].toLowerCase() === name) return m[2].trim();
       continue;
     }
     if (line.trim() === "" || line.trimStart().startsWith("//")) continue;
-    bodyStarted = true;
     break;
   }
   return null;
@@ -489,7 +487,6 @@ function formatDistribution(dist: Record<number, number>): string {
  */
 export function buildBilingualReport(docs: readonly DocInput[]): BilingualReport {
   const digests = docs.map(digestDocument);
-  const byPath = new Map(digests.map((d) => [d.path, d]));
   const used = new Set<string>();
   const pairs: PairReport[] = [];
 

@@ -25,8 +25,6 @@ export const WORKSPACES_CONFIG = "workspaces.json";
 /** name → opaque layout. Preserves Obsidian's original entries verbatim. */
 export const workspacesStore = new Store<Record<string, unknown>>({});
 
-let wsVault: Vault | null = null;
-
 /** Every mutation (init + each persist RMW) is serialized on one module
  *  promise chain (bookmarks.ts precedent) so writes never interleave and a
  *  re-init can never race a running write. */
@@ -61,7 +59,6 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
  *  empty in memory but never writes anything. */
 export function initWorkspaces(vault: Vault): Promise<void> {
   return enqueue(async () => {
-    wsVault = vault;
     if (!vault.isOpen) {
       workspacesStore.set({});
       return;

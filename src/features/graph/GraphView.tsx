@@ -43,7 +43,6 @@ import {
   buildFolderGraph,
   selectVisible,
   splitVisibleLinks,
-  PSEUDO_FOLDER_ID,
   type FolderGraph,
   type FolderStatus,
   type FolderVisibility,

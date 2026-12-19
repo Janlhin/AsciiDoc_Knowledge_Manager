@@ -632,7 +632,6 @@ async function runBenchEdgeCases() {
   mkdirSync(path.join(TOOLS_DIR, "p063-bench"), { recursive: true });
   const benchResults = [];
   const notes = [];
-  let devHandle = null;
   let edge = null;
   let profileDir = "";
   let code = 0;
@@ -651,7 +650,7 @@ async function runBenchEdgeCases() {
   };
 
   try {
-    devHandle = await ensureDevServer(notes, DEV_PORT, REPO_ROOT);
+    await ensureDevServer(notes, DEV_PORT, REPO_ROOT);
     profileDir = path.join(TOOLS_DIR, `edge-profile-e2e-${Date.now()}`);
     edge = spawnEdge({
       cdpPort: CDP_PORT,

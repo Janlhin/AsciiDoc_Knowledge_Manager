@@ -33,8 +33,6 @@ const FAMILY_DIRS: Readonly<Record<string, string>> = {
   attachments: "attachment",
 };
 
-const APPENDABLE = [".adoc", ".md"] as const;
-
 export interface AntoraComponent {
   /** Vault-relative path of `antora.yml`. */
   readonly descriptorPath: string;
