@@ -7,169 +7,6 @@
 '''
 
 == 待办
-
-=== T-072 章程 §9.2 稳定性补齐 + 1.0 发版准备（D-046 / D-047）
-
-* *提出*：2026-11-27
-* *背景*：章程 §9.2 四条稳定性要求——单文档解析失败单独记录且可见、索引损坏可从原文重建、watcher 重复事件与临时文件替换不乱序不重复索引、长任务可取消。同时做 1.0 发版准备：打包配置核查、unsigned 可复现构建、发版清单文档。不碰签名私钥，不开 PR、不 push。
-* *方法*：
-.. 取证 `src/core/metadata.ts` / `src/core/indexer.ts` / `src/core/vault.ts` / `src-tauri/src/main.rs` 现状，已有能力补测试证据，缺项按最小方案补齐（不新造错误中心、不加依赖）。
-.. 解析失败：`MetadataIndex` 加内存注册表（`getParseErrors` / `getParseError`），Explorer 行标记 + tooltip；索引回退：坏行跳过、索引缺失回退读盘，以可注入假 host 测试证明；watcher：TS `dedupePaths` 折叠同批重复路径，Rust `to_vault_relative` 补单测；取消：`cancelSearchIndex` / `resetSearchIndexCancel` 协作标志，切库先取消再重开。
-.. 发版：核查 `tauri.conf.json`；`--no-bundle` 出 exe；缺私钥时用 `--config` 内联覆盖 `createUpdaterArtifacts=false` 出 unsigned NSIS，记录路径 / 体积 / SHA256 / 退出码；新增 `docs/release-checklist.adoc`，AGENTS 文档表加一行。
-* *完成判据*：
-.. `npm run typecheck` 退出码 0；`npm run typecheck:scripts` 退出码 0；
-.. `npx vitest run tests/stability-92.test.ts` 退出码 0；
-.. `npm test -- --run` 退出码 0，通过数只增不减（基线 266 passed + 1 expected fail + 1 skipped）；`npm run verify` 退出码 0；
-.. `cargo check`（`src-tauri/`）退出码 0；`cargo test watcher_tests` 退出码 0；
-.. `npx tauri build --no-bundle` 退出码 0，产物 `src-tauri/target/release/adkm.exe`，记录字节数与 SHA256；
-.. unsigned 安装包命令退出码 0，产物 `src-tauri/target/release/bundle/nsis/ADKM_0.0.1_x64-setup.exe`，记录字节数与 SHA256；签名失败路径有原始报错留痕；
-.. `docs/release-checklist.adoc` 存在；`AGENTS.md` 文档表含该行；`DECISIONS.adoc` 含 D-046 / D-047；`CHANGELOG.adoc` 未发布节新增一条。
-* *解决*：*完成（2026-11-27）*。`npm run typecheck` 退出 0；`npm run typecheck:scripts` 退出 0；`npx vitest run tests/stability-92.test.ts` 退出 0（7 用例）；`npm test -- --run` 退出 0（25 文件通过 / 1 跳过，273 passed + 1 expected fail + 1 skipped，基线 266 passed，净增 7）；`npm run verify` 退出 0；`cargo check` 退出 0，`cargo test` 26 passed / 0 failed。构建：`npx tauri build --no-bundle` 退出 0，`adkm.exe` 10,285,056 字节（9.81 MiB），当次 SHA256 `557AF558886026D91A3920B003E2CB2A181D794C2F8A5124F51E2073E05183E7`（后被打包构建重编，现哈希 `E4A9E9E890B93172F4BE786CB053CC4C5A48AE5320B08AB69113C4A0D5A287E7`）；unsigned `npx tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'` 退出 0，`ADKM_0.0.1_x64-setup.exe` 6,391,233 字节（6.10 MiB），SHA256 `494720715B460A4147D33C4033790B3EB8A7ED23B8CCA8A09578227FEC9D633E`；裸 `npx tauri build` 退出 1，报缺 `TAURI_SIGNING_PRIVATE_KEY`（预期 blocked）。决策见 D-046 / D-047，清单见 `docs/release-checklist.adoc`。
-* *仍缺*：GUI 真机冒烟（`adkm.exe demo-vault`）、安装 / 卸载 / 升级链路、Authenticode 签名、公开发布与 `latest.json` 均 blocked；版本号仍 `0.0.1`，1.0.0 范围另立任务；README 旧体积表述留待发布前随版本号更新。
-
-=== T-071 AsciiDoc 折叠 + 大纲（0.6 收口，D-045）
-
-* *提出*：2026-11-27
-* *背景*：T-067 落地了 adoc 源码语言模式与 xref 跳转，但章节折叠只认 Markdown Lezer 树节点——adoc 是 StreamLanguage，树上没有标题节点，标题行拿不到折叠点；大纲侧标签跟随条件对 adoc 本就成立（adoc 标签 viewType 同为 `markdown`），`parseAsciiDoc` 也已产出 headings，缺的只是折叠分支与行构造的测试证据。本任务补 adoc 标题折叠，并把大纲行构造抽成纯函数补测；Markdown 折叠 / 大纲语义零改动。
-* *方法*：
-.. `src/features/editor/folding.ts` 新增纯函数 `collectAdocHeadings` / `foldAdocSection`（输入源文本 + 行号 → `{ from, to } | null`），复用 batch-1 `scanAsciiDocLine` 的块状态：`----`/`....`/`++++`/`$$$$` 逐字块、`////` 块注释、`[source,…]` 块、`//` 行注释内的 `=` 行不算标题；`adocFoldRange` / `adocFoldService` 为 CodeMirror 适配器；foldService compartment 按 `isAdoc` 选 adoc / markdown 服务，`foldHeading` 开关对两者同样生效。
-.. 大纲：`buildRows` 从 `OutlinePanel.tsx` 抽到 `src/features/outline/outlineRows.ts` 纯模块（行为不变）；adoc headings 经既有 `parseAsciiDoc` → metadata → rows 链路出层级、折叠键 `index`、`hasChildren`，点击按 `from` 偏移跳源码行。
-.. 新增 `tests/adoc-fold-outline.test.ts`：相邻同级、层级跳跃到 `======`、末节、单行 / 空节、未闭合代码块、块注释、行注释、`[source]` 内 `=`；空文档、全代码块、500 行深层级不崩溃；服务装配轻量断言。
-* *完成判据*：
-.. `npm run typecheck` 退出码 0；
-.. `npx vitest run tests/adoc-fold-outline.test.ts` 退出码 0；
-.. `npm test -- --run` 退出码 0，通过数只增不减（基线 266 passed + 1 expected fail + 1 skipped）；
-.. `npm run verify` 退出码 0；
-.. `git diff 7507b58 -- package.json package-lock.json` 为空（零新生产 / 开发依赖）。
-* *解决*：*完成（2026-11-27）*。验证：`npm run typecheck` 0；`npx vitest run tests/adoc-fold-outline.test.ts` 0（21 用例）；`npm test -- --run` 287 passed + 1 expected fail + 1 skipped（基线 266，新增 21）；决策记录见 `DECISIONS.adoc` D-045。
-* *仍缺*：下划线式标题（文本行 + `===`/`---` 下划线）未识别；示例块 `====`、侧栏 `****`、引用 `____`、开放块 `--` 内部的 `=` 仍按标题处理（batch-1 词法未屏蔽这四类非逐字块）；真机 WebView 折叠展开与大纲点击未目检（E2E 范畴）。
-
-=== T-070 三态引用校验报告 + 图谱断链边（章程 §5.1 / §5.4，D-043 / D-044）
-
-* *提出*：2026-11-27
-* *背景*：现状索引只产出二值（`resolveByKind` 返回 `string | null`），`null` 同时表示「目标文件不存在」和「无法确定目标」，校验与图谱都只能把两者混在一起。章程 §5.1 要求有效 / 断链 / 未解析三态，§5.4 要求断链边可见。决策表档位：D-14 A / D-15 A / D-16 D / D-19 B / D-20 B。
-* *范围*：
-.. `LinkRef` 只新增 `status`（resolved / broken / unresolved）与 `sourceLine`（1-based，解析阶段记录）；其余章程字段不加。
-.. 纯函数 `classifyReferenceStatus`（`src/core/referenceStatus.ts`）承担二值→三态判定；纯报告引擎 `buildReferenceReport`（`src/core/referenceReport.ts`）按源码位置去重，产出全库三态条目。
-.. 独立 fileless 单例视图「引用校验」：列全库非有效条目，按 status / 格式筛选，点击跳转定位源码行；不做任何导出。
-.. `GraphEdge` 只加 `kind?: "broken"`；断链边虚线 + 独立配色，图例新增「断链」条；其余边类型不动。
-.. 锚点（subpath）存在性本轮不判：文件存在即有效（D-20 B）。
-* *方法*：解析阶段记录行号（md wikilink / markdown 链接；adoc `\xref:` / `\<<>>` / `\link:` / `include::`）；adoc 目标经既有 `resolveXref` / `resolveInclude` 的 `DocResolution` 三态直接映射，md 目标按 `resolvedPath` 判；属性占位符残留、include 越界判未解析。面板 runner 复用既有 Antora 描述符加载规则，不与文档体检的 category 语义混用。
-* *完成判据*：
-.. `npm run typecheck` 退出码 0；
-.. `npx vitest run tests/reference-check.test.ts` 退出码 0；
-.. `npm test -- --run` 退出码 0，通过数只增不减；
-.. `npm run verify` 退出码 0；
-.. `node scripts/adoc-1000-bench.ts --count=1000 --cold=5 --hot=7` 退出码 0，`audit-hot` p95 ≤5000ms。
-* *解决*：*完成（2026-11-27）*。三态模型、校验面板、图谱断链边与 18 个新单测落地；千篇基准 audit-hot median 347.92 ms / p95 359.4 ms（≤5000ms 目标内）。决策记录见 `DECISIONS.adoc` D-043 / D-044；边界与已知缺口见 `docs/technical-decisions/ADR-0005-reference-status-boundary.adoc`。
-* *仍缺*：锚点级断链不判（文件存在即有效，锚点存在性留待复审）；txt 正文不扫引用；条件块外求值失败、Antora 多候选歧义的细分场景仅部分覆盖；不做 CSV / JSON / AsciiDoc 导出；未在真机 WebView 目检面板与图谱配色。
-
-=== T-069 千篇 adoc 性能基准（章程 §9.1，D-042）
-
-* *提出*：2026-11-27
-* *背景*：章程 §9.1 给出首次索引 1000 篇（平均 5KB）≤30s、校验 ≤5s、内存 ≤500MB 的目标；此前只有单库画像与图谱规模脚本，缺一套可复现、可留痕的千篇基准。本任务只做测量与报告，不改生产索引 / 校验代码。
-* *方法*：
-.. 新增 `scripts/adoc-1000-bench.ts`：确定性 LCG（种子 42）生成 1000 篇 ≥5KB 的 adoc + 20 个 include 片段，经 Vite SSR 加载应用真实 `Vault` / `MetadataIndex` / `auditVault`（不另写解析）。
-.. 测量三层：冷 / 热索引构建（`rebuildAll`，TS 侧解析 + 元数据路径）、全量引用校验（`auditVault`）、进程内存（`heapUsed` / `rss`）；冷 5 轮、热 7 轮，输出中位数、p95、均值、最小 / 最大，支持 `--json` 导出逐轮样本。
-.. 报告写入 `docs/perf-1000-adoc.adoc`：机器规格、完整命令、三轮原始数值、与章程目标逐条对照、已知局限；`AGENTS.md` 项目文档表补指向该行。
-* *完成判据*：
-.. `npm run typecheck` 退出码 0；
-.. `npm run typecheck:scripts` 退出码 0；
-.. `node scripts/adoc-1000-bench.ts --count=1000 --cold=5 --hot=7` 退出码 0；
-.. 报告文件 `docs/perf-1000-adoc.adoc` 存在且含机器规格、命令、数值与对照结论；
-.. `npm test -- --run` 退出码 0，通过数只增不减；`npm run verify` 退出码 0。
-* *解决*：*完成（2026-11-27）*。本机（9800X3D / 32GB / Win11 26320 / Node v22.23.2）实测：索引冷构建聚合中位 130.44 ms、引用校验 416.06 ms、结束时 heapUsed 78.03 MB / RSS 179.41 MB，三项均达章程目标；引用类问题 0（`broken-xref` / `broken-include` / `broken-link`）。口径与局限见报告；决策记录见 `DECISIONS.adoc` D-042。
-* *仍缺*：未测 Rust FTS5 持久化写入、Tauri/WebView 桌面路径；夹具为合成语料，真实长文档与深层 include 待复测；JIT 预热状态与桌面冷启动不同。
-
-=== T-068 `.txt` 入索引（章程 §4.1，D-041）
-
-* *提出*：2026-11-27
-* *背景*：章程 §4.1 要求 `.txt` 与 `.md` / `.adoc` 同索引——可搜索、可预览、可被引用解析。现状可索引集合只有 `md` / `adoc`：txt 不进元数据索引、不进 Rust 检索索引，`\xref:foo.txt[]` / `\link:foo.txt[]` 无法按路径解析。
-* *方法*：
-.. `parsers/indexable.ts` 可索引扩展名集合加入 `txt`；链接解析扩展名探针与 `docsAsCode` 的可追加扩展名末尾追加 `.txt`（md / adoc 优先顺序不变）。
-.. 新增 `parsers/plaintext.ts` 的 `parsePlainText`：txt 按*无结构纯文本*处理，链接 / 标签 / 标题 / 块 / 脚注 / 别名一律为空，不跑 Markdown / AsciiDoc 扫描；正文长度照常记录，索引标题仍取 basename，不猜首行、不伪造层级。
-.. `indexer.ts` 过滤复用共享的 `isIndexable()`，不再维护本地扩展名集合。
-.. 预览 / 编辑路由复用既有 `isEditableTextPath()`（txt 本就在可编辑文本白名单），不改附件路由边界。
-* *完成判据*：
-.. `npm run typecheck` 退出码 0；
-.. `npm run typecheck:scripts` 退出码 0；
-.. `npx vitest run tests/txt-index.test.ts` 退出码 0（12 用例）；
-.. `npm test -- --run` 退出码 0，通过数只增不减（基线 203 passed + 1 expected fail + 1 skipped）；
-.. `npm run verify` 退出码 0。
-* *解决*：*完成（2026-11-27）*。txt 进入元数据索引与检索索引载荷；`\xref:` / `\link:` 显式 `.txt` 目标按路径解析（不做锚点）；结构断言见 `tests/txt-index.test.ts`（标题 / 链接 / 标签 / 块 / 脚注均为空）。决策记录见 `DECISIONS.adoc` D-041。
-* *仍缺*：txt 正文内的双链 / 标签识别明确不做（无结构边界）；txt 内锚点引用不解析；未在真机 WebView 目检 txt 编辑 / 阅读视图。
-
-=== T-067 章程 L3：AsciiDoc 编辑器源码模式语言模式 + 语法高亮 + xref 可点击（已完成 2026-11-27）
-
-* *提出*：2026-11-27
-* *背景*：按 D-17 结论先做 C 档（`\xref:` 可点击），A 档高亮以零新增依赖方式补做。此前编辑器对 `.adoc` 一律套用 Markdown 语言模式，源码模式下 `\xref:` / `\<<…>>` 不可点，标题/属性/注释等 token 也按 Markdown 规则着色。
-* *方法*：`src/features/editor/asciidocLanguage.ts` 提供纯函数行扫描（`scanAsciiDocLine` / `findXrefAt` / `findAnchorOffset`），经 `@codemirror/language` 已有的 `StreamLanguage` 自作词法；新增 language compartment 做文件类型路由——`.adoc` 挂 AsciiDoc 语言，`.md` 保持 `lang-markdown` 不变。`src/features/editor/adocXref.ts` 复用 `resolveMarkdownLink` / `resolveLink` 解析与 `openFile` / `requestReveal` 跳转；锚点回退纯文本正则定位；坏链弹可见提示 pill，不建笔记、不抛异常。高亮复用现有 `HighlightStyle` 调色板，不新增主题/CSS 变量、不新增依赖。
-* *完成判据*：① `npm run typecheck` 退出码 0；② `npx vitest run tests/asciidoc-language.test.ts` 退出码 0；③ `npm test -- --run` 无新失败（基线 203 passed + 1 expected fail + 1 skipped，新增用例只增不减）；④ `npm run verify` 退出码 0；⑤ `git diff 7f3addb -- package.json package-lock.json` 为空（零新生产/开发依赖）。
-* *解决*：*完成（2026-11-27）*。验证：`npm run typecheck` 0；`npx vitest run tests/asciidoc-language.test.ts` 0（27 用例）；`npm test -- --run` 230 passed + 1 expected fail + 1 skipped，无新失败；`npm run verify` 0；`git diff 7f3addb -- package.json package-lock.json` 为空。详见 `DECISIONS.adoc` D-040。
-* *仍缺*：折叠/大纲仍依赖 Markdown 树；锚点定位为正则行号级；L4（完整语法树、宏参数模型、章节折叠适配）未做。
-
-=== T-066 多版本一致性校验：双语配对与对齐视图（已完成 2026-11-27，D-039）
-
-* *提出*：2026-11-27
-* *范围*：章程 §5.2「多版本一致性校验」。识别 `foo.adoc` ↔ `foo-en.adoc` 双语配对（文档头 `:lang:` / frontmatter `lang:` 仅作辅助判定）；对一对文档比较四类内容：① 版本号（AsciiDoc `:revnumber:`；Markdown frontmatter `revnumber` / `version`）；② 标题总数与各级层级分布；③ 章节结构（按层级序列保序对齐，标题文本相似度仅作辅助，不要求完全一致），定位缺失 / 多余章节；④ 总行数偏差。主区单例视图并列呈现两边章节，缺失章节高亮，点击节点跳到对应文件对应行；命令面板命令打开该视图。
-* *方法*：`src/core/bilingualAlign.ts` 纯函数引擎（无 DOM / IPC / 单例依赖）；`src/core/bilingualAlignRunner.ts` 负责唯一不纯的一步——读盘后交引擎计算，报告存 `workspace.bilingualAlignReport`；`src/features/bilingualalign/` 视图只消费报告，跳转复用既有 `openFile` + `revealTarget` 一次性请求机制，不另造导航路径。
-* *完成判据*：① `npx vitest run tests/bilingual-align.test.ts` 退出码 0；② `npm run typecheck` 退出码 0；③ `npm test -- --run` 无新增失败（基线 203 passed + 1 expected fail + 1 skipped，新增用例后只增不减）；④ `npm run verify` 退出码 0。
-* *解决*：*完成（2026-11-27）*。验证：`npx vitest run tests/bilingual-align.test.ts` 退出 0（24 用例）；`npm run verify` 退出 0；合并后全量 `npm test -- --run` 为 24 文件通过 / 1 跳过、266 passed + 1 expected fail + 1 skipped（基线 203，新增 63 条：24 双语 + 27 编辑器 + 12 txt）。详见 `DECISIONS.adoc` D-039。
-* *仍缺*：跨目录配对、语言标记词表覆盖面、行数偏差阈值可配置、父子章节嵌套对齐、真机 E2E 点击断言（详见 D-039「诚实缺口」）。
-
-=== T-065 全仓 Markdown 转 AsciiDoc（已完成 2026-11-27，D-048，仅限本项目）
-
-* *提出*：2026-11-19
-* *范围*：*只做 ADKM 本仓库*，其他项目不适用。
-* *盘点*：受版本控制的 `.md` 原为 *40* 个——根目录 6（`AGENTS.md`、`CLAUDE.md`、`DECISIONS.adoc`、`MANIFEST.adoc`、`README.md`、`TASKS.adoc`）、`docs/` 18、`demo-vault/` 7、`.claude/` 6、`.calibration/`、`archive/`、`compat-fixtures/` 各 1。
-* *目标*：白名单之外全部迁为 `.adoc`，正文、`\xref:`/相对链接与所有引用方同步更新，最终仓库文档只有一个源格式。
-* *白名单（19 个，理由见 D-048）*：`AGENTS.md`、`CLAUDE.md`（智能体约定的固定文件名）；`.claude/` 6 个（工具链按路径装配）；`demo-vault/` 7 个与 `compat-fixtures/README.md`（测试载荷）；`docs/CONTRIBUTING.md`、`docs/SECURITY.md`（GitHub 社区文件）；`.github/pull_request_template.md`（GitHub 只认这个固定路径与文件名，改名后 PR 模板不生效）。根 `README.md` 例外：正文迁 `README.adoc`，`.md` 只留入口指针（GitHub 支持渲染 AsciiDoc；保留 `.md` 是首页入口策略，不是平台限制）。`docs/README.md`（#5 文档索引）已同口径转为 `docs/README.adoc`，见 D-048 补充条。
-* *做法*：按批推进、每批一个原子提交——① `docs/` 顶层 11 篇；② `docs/internal/` 4 篇 + `docs/internal/README` + `archive/adkm-web/README` + `.calibration/README`；③ 根台账 4 篇（含 README 拆分）；④ 全仓引用收口与台账回写。转换链路与有损写手的弃用理由见 D-048。
-* *完成判据*：① `git ls-files '*.md'` 只剩白名单，且与白名单清单逐项一致（`README.md` 指针另计并写明理由）；② 已迁移路径的旧 `.md` 引用在 `git grep` 中为 0（白名单除外）；③ `npm run verify` 退出码 0，`npm test -- --run` 不低于基线（312 passed + 1 expected fail + 1 skipped）；④ 抽 3 篇（`README.adoc`、`docs/DEVELOPMENT.adoc`、`docs/internal/README.adoc`）用应用同款 Asciidoctor 渲染，断言标题 / 表格 / 代码块 / 链接节点存在；⑤ doc audit 或等价脚本确认无新增断链；⑥ #5 造成的两处 `.md` 收口：`docs/README.md` 已转为 `docs/README.adoc`（37 条链接全部指向现存文件），`.github/pull_request_template.md` 已加入白名单（D-048 补充条）。
-* *解决*：*完成（2026-11-27）*。`git ls-files '*.md'` 由 40 降到 *19*，与白名单 18 项 + `README.md` 指针逐项一致；21 篇迁为 `.adoc`，`README.adoc` 承载正文，合计 22 个新 `.adoc`。内容对等校验逐篇通过（散文 missing ≤0.2%、代码块行级 0/0、结构计数相等）。`npm run verify` 退出 0；`npm test -- --run` 为 27 文件通过 / 1 跳过、*312 passed + 1 expected fail + 1 skipped*，与基线一致。三篇抽样渲染断言与断链检查见 PR #8 说明。决策与白名单理由见 `DECISIONS.adoc` D-048。
-* *仍缺*：① GitHub 已支持渲染 AsciiDoc，`README.md` 指针是首页入口策略，不是平台限制；② 3 处行内代码跨度里的孤立 `#` 仍会被 Asciidoctor 配对成 `<mark>`（已从 121 对降到 3 对，剩余为散文边界噪声）；③ 未做真机 WebView 目检——渲染断言走的是 `@asciidoctor/core` 同款配置，不是 Tauri 窗口实测。
-
-=== T-063 大规模图谱 GPU 视图（已完成，含未达标项；生产 GraphView 未替换）
-
-* *提出*：2026-11-17
-* *背景*：Q-011 的两轮实测已经把边界分清——真实库 419 节点用 Canvas2D 足够（draw 0.4ms）；d3-force 到 10 万节点约 925ms/tick，不能交互；WebGL2 原型在 10 万节点/20 万边做到 *164.1fps / 6.09ms 帧*，但只是独立页面，没有标签、拾取、拖拽、过滤与真实数据接线。
-* *目标*：做一个*独立的大规模图谱视图*（不是把现有 `GraphView` 简单换 canvas），面向 10 万节点级的浏览与分析。
-* *待办拆解*：
-.. 先决定入口与定位：独立“GPU 图谱/分析视图”，还是只在 `totalNodes > 3000` 时自动切换；不改普通图谱的交互语义。
-.. 接入真实 `GraphData`：节点/边、解析态、标签、过滤、局部图、当前选中/锚点。
-.. 布局：把随机采样升级为空间网格/近邻查询（或 GPU 端 Barnes-Hut）；保留可重复基准，不以“看起来能动”作为验收。
-.. 交互：GPU 拾取、hover、点击打开、拖拽、pan/zoom、框选；标签只在缩放/hover 时出现（LOD）。
-.. 回退与能力检测：WebGL2 不可用、上下文丢失、显存不足时明确降级，不得白屏。
-.. 测试：10 万合成图 60fps 基线 + 真实库 419 节点不回归；`npm run verify` 0；E2E 覆盖入口、渲染、点击、回退。
-* *完成判据*：① 10 万节点/20 万边在目标机器 ≥60fps，p95 帧 ≤20ms；② 419 节点真实库与原 GraphView 功能/视觉无回归；③ 交互五件套（hover/点击/拖拽/缩放/过滤）可验收；④ WebGL 失败有可见降级；⑤ `npm run verify` 与 E2E 通过。
-* *当前状态*：*已完成（A 方案：独立 GPU 图谱/分析视图）*，实现与验收记录见 `docs/gpu-graph-view.adoc`，边界决策见 D-049。普通 `GraphView` 仍是 Canvas2D + d3-force、`RENDER_CAP` 仍 3000，只多了一个「GPU 视图」入口按钮。
-* *落地（2026-11-28）*：
-** 独立单例视图 `graphgpu`，入口 = 命令 `app:open-gpu-graph` / ribbon / 普通图谱工具条按钮；不做阈值自动切换。
-** 数据管线与 Canvas2D 版逐段对齐（排除 → tag/attachment → 过滤 → 局部图 → 索引化），`kind:"broken"` 单独着色。
-** 布局改确定性：seed 初始化 + 每 tick 均匀网格近邻 + 四叉树 Barnes–Hut 远场；`fingerprint()` 同 seed 逐元素相同（单测断言）。
-** 布局进 Worker（transferable 回传），主线程只回填 + 渲染；Worker 不可用降级主线程 8ms 预算。
-** WebGL2：instanced quads + `drawElements(LINES)` 静态索引 + 每 tick 只传位置（100k ≈ 800KB）+ RGBA8 颜色 ID 拾取 + 2D 标签 LOD 覆盖层。
-** 降级可见：no-webgl2 / program-link / memory / context-lost → 横幅 + 同 tab 回退普通图谱 + 重试按钮。
-** 零新增依赖；`GraphView` 仅加一个按钮（9 行），`App.tsx` +13 行、`workspace.ts` +6/-2、`types.ts` 1 行。
-* *实测与缺口（详见 `docs/gpu-graph-view.adoc`「实测」与「已知缺口」）*：
-** 渲染帧：见文档实测表（有头 Edge + RTX 5080，`bench-100k.json` 含原始逐帧样本）。
-** 布局单 tick：100k / 200k 纯 JS 中位 ~175ms、p95 ~198ms（theta 1.15 调参后），**未达 8ms 目标**；本轮靠 Worker 移出主线程，后续路径 = WASM 重写 BH / 多 Worker 空间分片 / 增量预算。
-** 未做视口剔除、节点大小滑块、多行标签避让；context lost 恢复需手动重试。
-* *第二轮（2026-11-28，多核 / 动效 / 全应用线程池，对应 #19 / #20 / #21）*：
-** 布局句柄契约冻结（`src/features/graph/gpu/layout-api.ts`）：`targets` / `stats()` / `freeze-thaw-wake`，引擎与视图两线共用同一边界（D-050）。
-** 多 Worker 分片池 + SAB/transferable + CPU 四档 + 冻结/局部重排：100k tick median 1W 62.59 → 8W 22.65ms（三轮 21.86），**未达 8ms（2.73 倍）**；200k 8W 49.79ms（6.15 倍）。见 `docs/t063-layout-pool.adoc`。
-** 表现层：GPU from/to 插值（收敛 120–200ms）、显示位置拾取、分块剔除、reduced-motion、HUD 帧时间四件套；100k 6.30 / 7.00 / 7.50 / 7.70ms、159fps。见 `docs/t063-graph-motion.adoc`（D-051）。
-** 全应用 WorkerPool：DOCX/XLSX/AsciiDoc 三个预览 Worker 收编，优先级 / 去重 / 取消 / 30s 回收 / 四档；EPUB 解压、备份 ZIP、元数据索引、反链登记例外。见 `docs/t063-worker-pool.adoc`（D-052）。
-** 基准与门禁：Worker×SAB 矩阵、30 分钟 soak、质量对比、warn-only CI 内核门禁。见 `docs/t063-bench.adoc`（D-053）。
-** 未达标项：100k/200k 的 S 档绝对性能；WASM 内核未落地（S 档不可达）；SAB off 路径秒级 tick P95 尖峰；200k 渲染 P95 18.74ms 超 60fps 预算；浏览器内三预览 rAF、51MB EPUB 首章、650MB 备份未实测；按块 GPU 提交待后端支持；布局质量对比未收敛。
-* *替代收口（原计划，未采用）*：若不做 GPU 生产视图，则 Q-011 按“当前规模不换 WebGL”结案，并把默认 cap 从 3000 收到 800–1000，保留“显示全部”。
-
-=== T-064 PR #2 合并收口（待评审）
-
-* *提出*：2026-11-17
-* *内容*：PR #2 目前包含 Worker 解析、Q-007 重内容加载设置、备份分块修复与 Q-011 基准；CI 通过后仍需 1 个批准评审，未使用管理员绕过。
-* *完成判据*：PR #2 合并到 `main`；合并后在 `main` 跑 `npm run verify` 0、`npx tauri build --no-bundle` 成功、E2E 24/24（或记录环境差异）；删除/保留临时基准脚本的决定记录在案。
-
 === T-062 主线程成本审计与搬迁（提案，待实施）
 
 * *提出*：2026-11-16
@@ -180,112 +17,6 @@
 * *状态*：*P0-1（D-031）、P1-1/P1-2（D-033）、P1-3（D-032）已实施*；*P1-4 不做*（T-026 实测：索引重建非热点，Worker 会序列化大字符串）；P0-2 因新增 `zip` crate 撞硬边界 #5、待用户放行；P0-3 未实施。Q-011 已完成基准与 GPU 原型（D-036/D-037），生产 T-063 待决。见 `docs/main-thread-audit.adoc`。
 * *2026-11-28 复核*：DOCX / XLSX / AsciiDoc 三个预览 Worker 已收编进统一 WorkerPool；EPUB 解压、备份 ZIP、元数据索引、反链按「先量后搬」登记例外（理由与数字见 `docs/t063-worker-pool.adoc`，D-052）。
 
-=== T-061 EPUB 阅读器补全：目录 + 翻页 + 阅读位置（D-030）
-
-* *提出*：2026-11-16
-* *问题*：用户反馈「EPUB 预览也有问题（目录/进度不对）」。实读代码发现组件只有 83 行、只调 `rendition.display()`：*无目录、无 relocated 监听、无位置读写*，永远从第一页打开。根因是 *EPUB 在 E2E 中零覆盖*（ebook 用例只测 FB2/CBZ/图片）。
-* *方法*：`core/epubNav.ts` 提供纯逻辑（拍平 TOC、忽略锚点的文档比较、位置存取、spine 百分比）；`EpubPreview` 重写为工具栏 + 侧栏目录 + 翻页 + 去抖保存，恢复失败回退第一页。百分比用 spine 索引（O(1)），*不用* `locations.generate()`（50MB 书要数秒主线程）。
-* *完成判据*：① `npx vitest run tests/epubNav.test.ts` 退出码 0（9 用例）；② 全量 `npm test` 通过（193 passed）；③ `npm run verify` 0；④ 真机 E2E *20/20*（第 17 条 `epub-toc-progress`：目录 3 行 → 跳末章 100% → 重载后回到同一位置；第 18 条 `pdf-restore-no-stall`：启动阻塞 0 ms；第 19/20 条覆盖翻页与无目录的书），`--self-check` 通过；⑤ D-030 / CHANGELOG 同步。
-* *解决*：*完成（2026-11-16）*。详见 `DECISIONS.adoc` D-030。
-* *仍缺*：位置不跨设备；换文件后只能回第一页；目录不折叠；无字号/主题偏好；无全书搜索（需 Rust 解压或索引，见 D-029 方向）。
-
-=== T-060 启动路径上的 PDF：延后读取 + 大文件点击加载（D-029）
-
-* *提出*：2026-11-16
-* *现象*：用户确认「启动那瞬间卡顿」由 PDF 标签引起。
-* *取证*：rAF 帧间隔探针（WebView2 的 longtask API 不触发，已用 220ms 对照验证探针有效）。恢复 3 个 EPUB（含 6MB）→ 无卡顿；8 个笔记标签 + 800 条笔记 → 无卡顿；*1 个 60MB PDF → 首绘后 72ms + 151ms 两次阻塞*。
-* *方法*：`AttachmentView` 的 PDF 分支双闸门——所有 PDF 延后两帧（跨过启动首绘）才 `readBinary`；>32MB 不自动读，显示「加载 PDF」按钮。体积取自文件树 `size`（Rust `vault_list` 用 FS metadata 填充），拿不到时只延后不拦截。
-* *完成判据*：① `npm run typecheck` 0；② `npm run verify` 0；③ 真机 `npm run test:e2e` *16/16*（新增 `pdf-startup-gate`：小 PDF 延后仍能自动挂载；40MB PDF 显示按钮且*不产生 `<embed>`*，点击后才挂载），`--self-check` 通过；④ *复测同一会话（4.4MB + 60MB PDF）：启动窗口内零帧间隔卡顿*（此前 72+151ms）；⑤ D-029 / CHANGELOG 同步。
-* *解决*：*完成（2026-11-16）*。详见 `DECISIONS.adoc` D-029。
-* *仍缺*：32MB 是经验阈值；超大图片/视频未加同类闸门；点击加载后仍有与体积成正比的卡顿（需 pdf.js 分页渲染才能进一步改善）。
-
-=== T-059 首帧主题引导：消除启动时的颜色闪变（D-028）
-
-* *提出*：2026-11-16
-* *现象*：用户反馈「启动那瞬间卡顿」。
-* *取证（先量后改）*：CDP 装 `PerformanceObserver`，重载 800 条笔记的库——`first-contentful-paint` *176 ms*、`domContentLoaded` 71 ms、*无 >50 ms 长任务*、`metadataIndexMs` 0.9 ms；13 条笔记的库 FCP 120 ms。结论：不是 JS 计算量。根因是*颜色闪变*：`:root` 默认深色，`data-theme` 要等 bundle 才写，浅色用户每次启动先看到一帧 `#1e1e1e`。
-* *方法*：`index.html` 内联脚本在 bundle 前读 `localStorage["adkm.theme"]`（工作区快照的镜像键，`setTheme` / `applyDocumentEffects` 写入），缺失时按 `prefers-color-scheme` 解析；两行关键 CSS 给 `html` 上底色。全部 try/catch，存储被禁则退化为旧行为。
-* *完成判据*：① `npm run typecheck` 0；② `npm run verify` 0；③ 真机 `npm run test:e2e` *15/15*，`startup-mode` 新增断言：`__themeBootstrapAt ≤ __appScriptAt`、`data-theme` 已解析、计算背景色与主题一致；`--self-check` 通过；④ D-028 / CHANGELOG 同步。
-* *解决*：*完成（2026-11-16）*。详见 `DECISIONS.adoc` D-028。
-* *仍缺*：WebView2 初始化与窗口创建段未优化（页面内无法测量）；`--editor-font-size` 仍由 JS 应用（一次重排，无颜色闪变）；「窗口就绪后再 show」作为后续可选优化保留。
-
-=== T-058 启动行为设置：恢复上次会话 / 全新窗口（D-027）
-
-* *提出*：2026-11-16
-* *问题*：`Workspace` 一直无条件重放上次的面板树与标签，用户无法选择「每次全新打开」；浏览器对同一问题都给的是显式设置。
-* *方法*：新增设置分区「启动」，两态单选，默认 `restore`（既有行为）。语义非对称——`fresh` 既不重放*也不覆盖*快照，切回 `restore` 仍能拿回上次会话；三处闸门集中在 `core/startup.ts`，`Workspace` 的 `restore` / `persist` / `adoptVaultStorage` 各问一次。切换即时生效、下次启动起作用。
-* *完成判据*：① `npx vitest run tests/startup.test.ts` 退出码 0（4 用例：容错解析、默认值、持久化、两道闸门）；② `npm run typecheck` 0；③ `npm run verify` 0；④ 真机 `npm run test:e2e` *15/15*（新增 `startup-mode`：改设置 → `Page.reload` → 0 标签；切回 restore → 重载后标签回来），`--self-check` 通过；⑤ `DECISIONS.adoc` D-027 / CHANGELOG 同步。
-* *解决*：*完成（2026-11-16）*。详见 `DECISIONS.adoc` D-027。
-* *仍缺*：「打开指定工作区 / 固定标签组」选项；「最近关闭的标签」跨启动保留；fresh 模式下不记忆标签（有意）。
-
-=== T-057 可选分盘/异地备份（D-026，Q-006 结案）
-
-* *提出*：2026-11-16
-* *问题*：用户决定「云端服务，用不用是用户的事情」「学 Obsidian，但可选分盘备份」。此前应用内只有同盘撤销级恢复，跨盘冗余被判为「交给系统」（Q-006）。
-* *方法*：不写同步引擎，只做*一个动作*——把库打成带时间戳的 ZIP，写到*用户亲手选的目录*（另一块盘 / 网络盘 / 网盘同步目录）；用网盘同步目录即等于「上云」。新增 3 个窄 Rust 命令（`export_write_binary` / `export_list_backups` / `export_delete_backup`），*删除只允许 `adkm-backup-*.zip`，Rust 二次校验*；目标不得在库内（否则自我递归）；保留默认 10 份（上限 100），`.trash` 与点目录排除，`.obsidian` 精确采集。
-* *完成判据*：① `npx vitest run tests/backup.test.ts` 退出码 0（15 用例：路径安全、命名契约、条目筛选、保留策略、ZIP 内容、拒绝库内目标）；② `npm run typecheck` 0；③ `npm run verify` 0；④ 真机 `npm run test:e2e` *14/14*（新增 `offdisk-backup`：真实写出 ZIP、断言含原稿与 `.obsidian/`、拒绝库内目标、`keep=1` 只剩一份），`--self-check` 通过；⑤ 章程修订注、D-026、`docs/backup-guide.adoc`、README、CHANGELOG 同步。
-* *解决*：*首片完成（2026-11-16）*。详见 `DECISIONS.adoc` D-026 与 `docs/backup-guide.adoc`。
-* *仍缺（下一片）*：设置界面里没有「备份」分区（当前只能靠命令面板两条命令）；无定时、无增量、无加密；不解决多机并发覆盖。
-* *回归修复（2026-11-17，D-035）*：440MB 库曾静默产出 0 字节归档；改为 begin/append/finish 分块写入，实测 461,536,071 字节且可读。
-
-=== T-056 编辑恢复覆盖全部可编辑文本 + 冗余边界（D-025）
-
-* *提出*：2026-11-16
-* *问题*：`isSnapshotable()` 只认 `.md`，AsciiDoc 这个「双一等公民」反而*没有任何编辑历史*；用户要求把 `.adoc`、`.txt` 等文本也纳入草稿抽屉，并追问本地多盘冗余是否存在。
-* *方法*：覆盖判定下沉为 `isEditableTextPath()`（与附件路由同一真源，`isAttachmentPath` 改为其否定式），二进制/未知扩展名永不快照；自动捕获加 *512 KB 上限*（超限按路径记忆 + 告警一次），*强制捕获（还原前备份）不受限*以免「没备份就覆盖」；库切换清空节流表与超限表。冗余边界写死为「应用内只做撤销级，跨盘交给系统」，落地路线记入 Q-006。
-* *完成判据*：① `npx vitest run tests/snapshots.test.ts` 退出码 0（16 用例：覆盖规则、去重、节流、25 份裁剪、超限、malformed 拒绝覆盖、还原前备份）；② `npm run typecheck` 0 错误；③ `npm run verify` 退出码 0；④ 真机 `npm run test:e2e` *13/13*（新增 `snapshot-text-formats`：真实保存 `.adoc` 后快照数增加，`sample.png` 始终为 0），`--self-check` 退出码 0；⑤ `DECISIONS.adoc` D-025 / `README.md` 边界行 / `CHANGELOG.adoc` 同步。
-* *解决*：*完成（2026-11-16）*。详见 `DECISIONS.adoc` D-025。
-* *仍缺*：跨盘冗余（Q-006）；单文件 >512 KB 无自动历史；`.trash` 与快照仍在库内同一磁盘（不防介质故障）；快照份数与节流不可按格式配置。
-
-=== T-055 Q-005 结案：Kindle 只读预览（D-024）
-
-* *提出*：2026-11-15
-* *问题*：Q-005 两问——B 档格式是否放行新增运行期依赖；是否要求「连 Excel 保存也移除」的彻底只读。
-* *方法*：按「先搜寻，后自研」评估后*只放行 1 个 MIT 依赖* `@lingo-reader/mobi-parser@0.4.6`（逐项登记见 `MANIFEST.adoc`），实现 `.mobi/.azw/.prc/.azw3/.kf8` 只读预览：章节按需加载、不可信章节 HTML 降为 React 文本块、`destroy()` 释放解析器 blob URL。第二问沿用 D-022 已达成的*编辑能力冻结*：保留 Excel 显式保存，不做破坏性删除。
-* *完成判据*：① `npx vitest run tests/mobi.test.ts tests/mobi-preview.test.tsx` 退出码 0（6 + 5 用例）；② `node scripts/verify-format-libs.ts` 退出码 0 且含 mobi-parser 导出 2 项；③ 负向自检 2 处（去掉 script 子树剥离 / 破坏 KF8 扩展名路由）对应用例转红；④ `npm run verify` 退出码 0；⑤ 真机 `npm run test:e2e` 12/12（新增 `kindle-formats`），`--self-check` 退出码 0。
-* *解决*：*完成（2026-11-15）*。详见 `docs/format-preview-baseline.adoc` 与 `DECISIONS.adoc` D-024。
-* *仍缺*：CBR/CB7、HEIC/HEIF、DJVU/TIFF/JXL/PSD/RAW 仍未引入；真实 MOBI/AZW3 书籍样本的真机解析未覆盖（仓库不打包第三方电子书二进制，E2E 用合成无效文件验证路由与错误反馈）。
-
-=== T-054 只读电子书格式扩展 + 共享图片阅读器（D-022）
-
-* *提出*：2026-11-15
-* *问题*：用户要求「更多支持电子书格式并不再追求修改」「图片也预览」；原注册表只有 EPUB，单张图片是裸 `<img>`，无翻页/缩放。
-* *方法*：零新增运行期依赖——`DOMParser` 解 FB2 XML、`jszip` 解 `.fb2.zip`/`.fbz`/`.cbz`；复合后缀由完整路径判定；新增 `useFormatResource` 统一可取消加载与资源释放；`ImageReader` 同时服务单图与漫画页；FB2 渲染为 React 文本节点。编辑能力冻结在 Excel，撤销 D-013 的 DOCX 真编辑 phase-2。B 档候选格式按「先搜寻后自研」检索评估后记入 `MANIFEST.adoc`，本片不引入。
-* *完成判据*：① `npx vitest run tests/ebook-formats.test.ts` 退出码 0；② `node scripts/verify-format-libs.ts` 退出码 0 且含 CBZ/FBZ 四项；③ 负向自检（破坏 FB2 作者拼接或数值排序）对应用例转红；④ `npm run verify` 退出码 0；⑤ 真机 `npm run test:e2e` 全绿，新增 `ebook-formats` 用例断言 FB2 / FB2.ZIP / CBZ 3 页数值排序 / 单图解码与缩放，`--self-check` 仍通过。
-* *解决*：*完成（2026-11-15）*。详见 `docs/format-preview-baseline.adoc` 与 `DECISIONS.adoc` D-022。
-* *仍缺*：B 档中 Kindle 家族已由 T-055（Q-005 放行）落地；CBR/CB7、HEIC/HEIF、DJVU/TIFF/JXL 与「按格式配置阅读偏好」仍未做，见待裁决 Q-005（已决，其余格式需再次放行）。
-
-=== T-053 Portable command-path regression fixture
-
-* Proposed: 2026-11-15, nqble, following local commit review.
-* Problem: the original regression depended on a checkout path containing spaces; CI naming could hide a recurrence.
-* Method: copy the actual checker into a uniquely named temporary directory containing spaces, provide one valid command/i18n fixture, and assert that command was scanned. Bound child execution and remove only that created directory afterward.
-* Acceptance: the fixture fails with the previous URL conversion and passes with fileURLToPath; full verify exits 0.
-* Result: completed locally, 2026-11-15. The original checker fails on the deliberately spaced fixture with ENOENT and percent-encoded spaces; the corrected checker scans the expected one command and passes. Full verify exits 0 (75 passed, one expected failure, one skipped), additional test typecheck passes, and whitespace checks pass. Application source is unchanged, so the previous native smoke evidence remains applicable without a repeat desktop build.
-
-=== T-052 EPUB opening-failure feedback
-
-* Proposed: 2026-11-15, nqble. Desktop smoke testing found that a malformed EPUB never reached the existing display-error handler within seven seconds.
-* Method: handle epub.js's `openFailed` event, detach the listener during disposal, and retain cancellation guards. Add component coverage for event-only failure with a pending display promise and for late events after unmount.
-* Acceptance: new regression fails before the correction, passes afterward; full verify exits 0; repeat the real malformed-file desktop check. No new dependency.
-* Result: completed locally on 2026-11-15. Both new cases fail against the preceding component and pass with this change (11 component cases total). Full verify exits 0: 75 passed, one expected failure, one skipped. Additional typing of both new test files passes. Actual isolated Windows/WebView2 retest passes valid reading, 12 rapid open/close cycles, malformed-file error feedback and valid reading afterward. No observed unhandled promise rejection during the instrumented portion; memory/performance remain unmeasured.
-
-=== T-051 EPUB preview lifecycle regression
-
-* *提出*：2026-11-15，nqble。
-* *问题*：异步读取/模块加载完成前切换或卸载，旧任务仍可创建阅读器；错误视图保留资源。
-* *方法*：真实 ReactDOM 挂载测试、可控的读取/加载/显示 Promise；只模拟 I/O 与 epub.js。用户已批准 jsdom 作为开发依赖，不进入生产包。
-* *Result (2026-11-15)*: completed locally. Nine ReactDOM component cases pass, with file reads and epub.js mocked; stale work stops after reading/importing, and cleanup follows Book ownership. Full `npm run verify`: 73 passed, one expected failure, one skipped; exit 0. Additional typecheck includes both new test files. Real EPUB/WebView2 behavior and memory/performance remain untested.
-* *完成判据*：组件回归测试修复前失败、修复后通过，`npm run verify` 退出 0；真实 EPUB/WebView2 手工验证另记，不能用模拟测试代替。
-* Follow-up: T-052 records the subsequent real Windows desktop smoke test and the corrected opening-failure gap; its validation supersedes this entry's earlier untested-desktop limit.
-
-=== T-050 Command-check paths containing spaces
-
-* *提出*：2026-11-15，nqble。
-* *问题*：未改动的 `npm run verify` 在含空格的 Windows 路径下失败；脚本将 URL pathname 中的 `%20` 当作真实目录名。
-* *方法*：使用 Node 的 `fileURLToPath` 转换模块 URL；增加直接执行命令检查脚本的回归测试。
-* *解决*：完成：回归测试在修复前失败、修复后通过；`npm run verify` 退出 0。作为 EPUB 生命周期修复前的独立工具链改动。
-* *完成判据*：路径含空格时脚本与回归测试退出 0；保留原有命令注册校验。
 
 === T-001 接入 ESLint + Prettier（`--max-warnings=0`）
 
@@ -295,6 +26,7 @@
 * *解决*：—
 * *完成判据*：`npx eslint . --max-warnings=0` 退出码 0，且 `npx prettier --check .` 退出码 0。
 
+
 === T-002 接入 Stylelint（SCSS 通道）
 
 * *提出*：2026-11-13
@@ -302,6 +34,7 @@
 * *方法*：安装 `stylelint`、`stylelint-config-standard-scss`；规则需放行 `src/compat/` 注入的外部主题样式；新增 `npm run lint:style`。
 * *解决*：—
 * *完成判据*：`npx stylelint "src/**/*.scss"` 退出码 0。
+
 
 === T-003 接入 Vitest 与覆盖率阈值
 
@@ -314,6 +47,7 @@
 * *解决*：*部分完成（2026-11-15）*。步骤 1/2 已落地；`npm test` 实测 30 passed + 1 预期失败 + 1 跳过，退出码 0；`npm install --package-lock-only --dry-run` 报 `up to date`，lock 与 package.json 一致。步骤 3 未做。
 * *完成判据（更新）*：① `npm test` 作为 `npm run verify` 的一环且退出码 0（已达成）；② `npx vitest run --coverage` 退出码 0，且覆盖率不低于 `vitest.config.ts` 声明阈值（未达成，依赖 `@vitest/coverage-v8`）。
 
+
 === T-004 接入 Playwright
 
 * *提出*：2026-11-13
@@ -321,6 +55,7 @@
 * *方法*：原计划安装 `@playwright/test`；2026-11-15 改道为 *WebView2 CDP 通道*（零新增依赖，复用已验证的性能取数链路）。
 * *解决*：*改道、部分完成（2026-11-15）*。`tests/e2e/{cdp.mjs,run.mjs}` 提供连接 / 真实按键 / 真实鼠标 / 等待与六条用例；`npm run test:e2e` 6/6 通过、`--self-check` 反转期望后对应用例转红。`@playwright/test` 与 tauri-driver *未引入*。详见 `docs/e2e-cdp-baseline.adoc`。
 * *完成判据（更新）*：① `npm run test:e2e` 六条全绿、退出码 0（已达成）；② 负向自检证明用例在守（已达成）；③ 若将来引入 Playwright，则 `npx playwright test` 退出码 0（未达成，当前无此计划）。
+
 
 === T-005 接入 Husky + lint-staged + commitlint
 
@@ -330,6 +65,7 @@
 * *解决*：—
 * *完成判据*：`git commit` 触发钩子；故意提交不符合 Conventional Commits 的信息时退出码非 0。
 
+
 === T-006 适配 GitHub Actions 流水线
 
 * *提出*：2026-11-13
@@ -337,6 +73,7 @@
 * *方法*：改为 `verify` + lint + stylelint + vitest 四步；Node 版本由 `.nvmrc` 提供。
 * *解决*：—
 * *完成判据*：推送后 workflow 结论为 success。
+
 
 === T-007 引入运行期边界校验（Zod / Valibot）
 
@@ -346,6 +83,7 @@
 * *解决*：—
 * *完成判据*：`npx vitest run` 中存在针对非法输入的用例且通过。
 
+
 === T-008 处置 `.claude/` 与 `.calibration/`
 
 * *提出*：2026-11-13
@@ -354,13 +92,7 @@
 * *解决*：—
 * *完成判据*：`grep -rl "继续开发" .claude 2>/dev/null` 无输出，且 `npm run build` 仍退出码 0。
 
-=== T-009 ADR 迁入 `docs/decisions/`
-
-* *提出*：2026-11-13
-* *问题*：ADR-0001 至 ADR-0004 及立项书存放在仓库外（桌面项目目录），不随仓库分发，`DECISIONS.adoc` 中的引用无法解析。
-* *方法*：复制到 `docs/decisions/`，在 `README.adoc` 目录结构与文档表登记。
-* *解决*：—
-* *完成判据*：`ls docs/decisions/*.adoc` 至少 4 个文件；`README.adoc` 中存在指向该目录的链接。
+* *复核（2026-12-19）*：`.claude/`（9 个受跟踪文件）与 `.calibration/` 仍在仓库内；处置决策待定，未发现指向已删除路径的死链。
 
 === T-010 清除根目录 `nul`
 
@@ -370,13 +102,6 @@
 * *解决*：—
 * *完成判据*：`ls nul` 返回「不存在」，且 `git fsck --full` 零输出。
 
-=== T-011 接入 `.nvmrc` 版本登记
-
-* *提出*：2026-11-13
-* *问题*：规范要求运行时版本写入版本文件，CI 与本地同源。当前 Node 版本仅存在于开发者机器。
-* *方法*：新建 `.nvmrc`，写入 `22.23.2`，并在 `README.adoc` 技术栈表中引用。
-* *解决*：—
-* *完成判据*：`.nvmrc` 存在且内容为有效版本号；`README.adoc` 中出现该文件名。
 
 === T-025 用 REA 拆解 Obsidian，仅学习优先软件逻辑与代码逻辑以完善 ADKM
 
@@ -385,7 +110,7 @@
 * *方法*：用 REA 逆向拆解 Obsidian 本体的主体代码包，分三阶段推进。
 ** *阶段一 · 连接与就绪*：REA 服务已在本机注册，但当时会话未加载其工具 → 需重启客户端使注册生效；*不依赖 MCP 的兜底路径*是 REA 的 CLI 分析子命令（直接返回 Evidence 记录）。分析对象为 Obsidian 安装目录 `resources/` 下的主程序资源包，非其启动壳。本机路径、版本号与字节数已于 2026-11-16 公开前移出。
 ** *阶段二 · 静态地图*：以 `detail: "summary"` 起步取得 Evidence 与模块图，再凭 `parent_evidence_id` 分页取模块视图；沿「入口 → 数据与状态变更 → 结果」路径推进，只在 summary 留下具体缺口时才下钻，避免重复分析。
-** *阶段三 · 结论落地*：写 `docs/technical-decisions/ADR-0005-*.adoc`，并在 geode 侧登记 T-026+ 实现待办。
+** *阶段三 · 结论落地*：结论 ADR 曾存放于 `docs/technical-decisions/`；该 REA 结论文档已按公开仓库清理移出（见 CHANGELOG「移除」节），现存 ADR-0005 为三态引用边界，与 REA 结论无关。
 * *学习范围（严格限定，只学优先项）*：
 ** _软件逻辑_：① 文件/元数据缓存与增量更新策略；② 插件 API 契约与生命周期；③ 解析上下文与跨格式引用解析分层；④ 编辑视图与阅读视图分离；⑤ 大库下的性能调度（虚拟化、惰性加载）。
 ** _代码逻辑_：⑥ 模块边界与依赖方向；⑦ 事件总线/订阅模型；⑧ 状态单一真源与持久化时机；⑨ 缓存失效与重算边界。
@@ -394,8 +119,9 @@
 * *解决*：2026-11-15 阶段二/三完成，九项逐项结论与方法学边界已成文（该结论文档已于 2026-11-16 公开前移出），派生 T-036 / T-037 / T-038。关键负面结论：主体代码为压缩单包，静态语义分析必然超时，⑥⑦ 两项在制品层面不可得。
 * *完成判据*：
 .. REA 分析子命令退出码 0，且输出含 Evidence 记录与模块图；
-.. ADKM 仓库存在 `docs/technical-decisions/ADR-0005-*.adoc`，其中「优先学习」9 项逐项有结论或明确的「不适用 + 理由」，每项挂 Evidence ID；
-.. geode/TASKS.md 新增 T-026 及之后的实现待办，每条注明其来源 ADR-0005 的条目号。
+.. 现存 `docs/technical-decisions/ADR-0005-*.adoc` 为三态引用边界记录；REA 九项结论文档已移出公开仓库（见上），本仓库内不再保留该证据链；
+.. 上游 geode 台账不属于本仓库；REA 派生的实现待办在 ADKM 内以 T-026 等条目登记。
+
 
 === T-028 BacklinksPanel 的未链接提及扫描改为懒加载，消除启动期 87ms 长任务
 
@@ -405,6 +131,7 @@
 * *解决*：—
 * *完成判据*：启动期不再出现由本扫描导致的主线程长任务（用 Long Task 探针确认）；且*实机验证*两件事——①首次打开面板仍能正确列出结果；②改动某篇笔记后重新打开面板，结果随之更新（验证 revision 失效生效，不能只看构建通过）。
 
+
 === T-031 默认打开模式改为代码编辑（source），且在手动切换前不被改写
 
 * *提出*：2026-11-15
@@ -412,6 +139,7 @@
 * *方法*：核对 `core/appearance.ts`、`workspace.openFile`（`src/core/workspace.ts:456`）与设置页三者的单一真源；首装默认改 `"source"`；明确「新 tab 用默认值 / 已开 tab 不被改写」的边界；任何导航动作不写 `mode`（导航侧由 T-029 修复）。
 * *解决*：—
 * *完成判据*：① 清空 localStorage 后新开笔记，`tab.mode === "source"`；② 手动切到 live 后再开新笔记，新笔记仍为 source（默认值不继承上一 tab）；③ 设置页修改默认值后，新开 tab 立即生效；④ `npm run verify` 通过。
+
 
 === T-032 功能区快捷键提示改为从命令注册表派生（消除手写不一致）
 
@@ -435,16 +163,6 @@
 ③ 在设置里把 `app:command-palette` 改为 `Mod+Shift+P` 后，hover 提示同步变为 `Ctrl+Shift+P`；
 ④ `formatHotkey` 单测覆盖 `Mod+P` → Windows `Ctrl+P` / macOS `⌘P`。
 
-=== T-036 把「契约优先」的取证顺序写回逆向路线文档
-
-* *提出*：2026-11-15
-* *问题*：`docs/obsidian-reverse-engineering.adoc` 的九项学习清单里，⑥（模块边界）⑦（事件总线）经 ADR-0005 证实*在制品层面不可得*（`app.js` 3.22 MB 压缩单包，模块边界已被打包器抹平），而清单仍把它们列为「阶段二下钻」目标，会持续消耗预算。
-* *方法*：
-.. 在该文档「学习范围」把 ⑥⑦ 标为*不适用 + 理由*（引 ADR-0005「方法学结论」）；
-.. 把取证顺序改写为*数据契约 → 运行时行为 → 静态语义*，并注明反编译只对未压缩/可分包目标有效；
-.. ②（插件 API 契约）改为以官方 `obsidian.d.ts` 为真源，不再走 REA。
-* *解决*：—
-* *完成判据*：文档中 ⑥⑦ 带「不适用」标识与证据编号；取证顺序段落与 ADR-0005 一致；`docs/` 下无第二份互相矛盾的取证顺序描述。
 
 === T-037 运行时取证一轮：启动耗时、IndexedDB 键、大库虚拟化
 
@@ -455,79 +173,8 @@
 .. 查 Obsidian 的 IndexedDB 数据库与键空间，判断索引落在哪一层；
 .. 造 ≥1 万文件库，观察大纲/反链/搜索在滚动时的 DOM 节点数是否随视口有界（虚拟化判据）。
 * *解决*：—
-* *完成判据*：三项各有一张可复现的测量记录（命令 + 数值 + 结论），写入 ADR-0005 增补节；结论区分观察与推断。
+* *完成判据*：三项各有一张可复现的测量记录（命令 + 数值 + 结论），写入对应决策记录增补节（REA 结论 ADR 已移出公开仓库，见 T-025 备注）；结论区分观察与推断。
 
-=== T-039 持久化检索索引（SQLite FTS5）并让派生数据按解析规则版本失效
-
-* *提出*：2026-11-15
-* *问题*：两条同源。① `MetadataIndex` 只在内存，进程重启即 `rebuildAll()` 全量重算，是「进入软件卡一下」的结构性来源；同类项目（otterly / kb / lokus / mdit）都把检索索引持久化，且把结构变更（改名/移动/删除）做成一等命令而不是整体重建。② 一旦索引持久化，`metadata.ts` 的解析规则（`TAG_RE`、frontmatter、标题提取）改动后*没有任何机制让旧结果失效*，表现会是「升级后旧笔记的标签/反链静默错误」。
-* *参照实现*（代码级，见 `docs/clone-code-survey.adoc`）：
-** `otterly/src-tauri/src/features/search/db.rs`：`notes` + `notes_fts`(fts5) + `outlinks`(索引 `target_path`) + `note_tags`(索引 `tag_key`)；`PRAGMA journal_mode=WAL; synchronous=NORMAL`；BM25 按列加权（标题 10 / 文件名 12 / 路径 5 / 正文 1）+ `snippet()` 高亮；
-** 同一文件用 `PRAGMA user_version` 存*解析器规则版本*，版本不符则清空 manifest 让下次同步整体重解析——这正是 ② 的解法。
-* *方法*：
-.. Rust 侧新增 `features/index/`（不得堆进 `main.rs`，见 T-039 备注里 opensidian 的反面教材）：`open(db_path)`、`upsert_note`、`remove_note`、`remove_by_prefix`、`rename_note`、`rename_folder`、`search`、`rebuild`、`cancel`；
-.. 索引库落*应用数据目录、按 vault 分目录*，不写进 vault（保持「纯文件库」性质）；
-.. `user_version` 存解析规则版本常量，与 TS 侧共享同一常量来源；
-.. TS 侧 `MetadataIndex` 改为「内存为热缓存 + 持久层为真源」，启动时先读库再后台校验。
-* *解决*：*2026-11-15 五条判据全部达成*（一期持久化、二期暖启动水合、三期启动时序修复；实测数值见下）。
-* *完成判据*：
-① `cargo test` 覆盖 schema 初始化、规则版本变更触发整体重解析、重命名后 `outlinks` 同步（对照 otterly 的 `tests/search_db_behavior.rs` 写法）；
-② 同一 416 文件测试库冷启动 `metadataIndexMs` 相比改动前显著下降（给出前后数值）；
-③ 改动 `TAG_RE` 后启动，旧笔记标签被重算而不是保留旧值；
-④ vault 内不出现任何 `.db`/`-wal`/`-shm` 文件；
-⑤ `npm run verify` 通过。
-* *前置*：*违反硬边界 #5*——`rusqlite`（bundled）会把 SQLite C 源码编进二进制，显著增加体积与构建时间。*需用户显式放行*后方可动手。
-* *进展（2026-11-15，一期已实现）*：
-** Rust `src-tauri/src/features/index/{mod,schema}.rs`：10 个命令、WAL、`PRAGMA user_version` 存*解析规则版本*；`cargo test` 13 条全过（含规则版本变更丢弃派生数据）。
-** TS `core/searchIndex.ts`（软失败封装）+ `core/indexer.ts`（首帧后回填、每 8 文件让出、mtime/size 跳过、事件维护）；App 挂载启动。
-** *二期已实现（暖启动水合）*：`notes.meta_json` 存整份 `NoteMetadata`（`PARSE_RULES_VERSION` 升至 2，旧库整体丢弃）；`MetadataIndex.setHydrator()` 让 `rebuildAll` 对 mtime/size 命中的文件直接反序列化，跳过读盘与解析；任何缺失/不匹配/损坏行都回退到原路径。新增 perf mark `metadataHydrated`。
-** *三期已实现（启动时序修复，2026-11-15）*：实机 CDP 取数发现*水合从未生效*——`main.tsx` 的 `await vault.load()` 早于 `ReactDOM.createRoot().render()`，而 `MetadataIndex` 在构造期就订阅 `vault:changed(load)` 并立即 `rebuildAll()`；hydrator 却装在 App 的 `useEffect` 里，永远赶不上。修法：`primeIndexHydration(app)` 在 `adapter.setVaultPath()` 后、`vault.load()` 前预热并按 vaultPath 缓存水合行；hydrator 命中缓存即纯内存返回；`vault:changed(load)` 在同库时不再 `indexClose()`，避免与 hydrator 的 `indexKnown()` 竞争。
-** *实测（2026-11-15，release 版 / 真实库 408 文件，经 WebView2 CDP 读 `window.__geodePerf`）*：
-| 场景 | `metadataIndexMs` | `metadataHydrated` |
-| --- | --- | --- |
-| 冷启动（规则版本 1→2 清库重建） | 2346.5 ms | 0 |
-| 修复前暖启动（第二次启动，库已有 404 行 meta_json） | 1859.7 ms | 0 |
-| *修复后暖启动（同一库）* | *6.8 ms* | *404* |
-+
-暖启动较修复前快约 *273 倍*；408 个文件中 404 个直接反序列化，仅 4 个回退读盘。判据 ② 闭合，判据 ①③④⑤ 均已达成（④ 已核对 vault 内无 `.db`/`-wal`/`-shm`）。
-** *搜索接入*：按 T-041 方案 2 已实现（两套语义并存）。
-* *实测基线（2026-11-15，真实库 415 文件 / 28.9 MB，脚本 `tests/parse-bench.test.ts`）*：
-** 读盘 *198 ms*、解析 *90 ms*、串行合计 *287 ms*（0.69 ms/文件）。
-** *结论：瓶颈在读盘（69%），不在解析。* 二期收益必须靠「少读文件」兑现——把 `NoteMetadata` 整体序列化进索引，启动时按 mtime/size 命中即反序列化，而不是只存 title/body/tags/links。
-* *搜索接入被语义问题挡住*：`evaluateSearch` 是*子串*匹配，FTS5 的 `unicode61` 只匹配*词首前缀*（查 `nership` 命中不了 `ownership`）。当预筛会静默丢结果，不能直接替换。两条出路见 T-041。
-
-=== T-040 建立测试基线：前端零测试 → 关键路径可回归
-
-* *提出*：2026-11-15
-* *问题*：`docs/clone-code-survey.adoc` 实测，七个可直接比较的同类项目里，geode 是*唯一前端零测试*（JS 测试文件 0，Rust 测试 1）。后果是可验证的：2026-11-15 一天内修掉的 4 个缺陷（T-029 大纲切模式、T-033 锚点不跳、D-013 标题栏主题、T-034 右键菜单漏 WebView2）*全部由人工截图发现*，其中 2 个属于「类型检查通过、构建通过、行为错误」。
-* *方法*：
-.. 只覆盖高频路径，不做覆盖率军备竞赛（参照 otterly 的 151 条，但只取前 10%）；
-.. 优先 Playwright 六条：开笔记 → 切模式 → 点大纲 → 点锚点 → 阅读视图右键 → 多库切换后布局保留（T-035）；
-.. 纯函数继续用现有 `scripts/verify-*.ts` 模式，不引入测试框架；
-.. CI 侧只跑 `npm run verify` + 上述脚本。
-* *解决*：*首片完成（2026-11-15）*。六条 E2E 走 CDP 通道（开笔记 / 切模式 / 点大纲不切模式 / wikilink 导航 / 阅读视图右键 / 搜索双模式），`npm run test:e2e` 6/6 通过；`--self-check` 把大纲用例的期望反转后该用例转红，证明不是空断言。E2E 未并入 `npm run verify`，构建门禁未被拖慢。详见 `docs/e2e-cdp-baseline.adoc`。
-* *完成判据（更新）*：
-① `npm run test:e2e` 六条全绿、退出码 0、总时长 < 60s（已达成）；
-② 负向自检：反转 `outline-keeps-mode` 期望后必须转红（已达成，等价于回退 T-029 的检测）；
-③ `npm run verify` 仍为唯一构建门禁，不被测试拖慢（已达成）。
-* *仍缺*：T-033 的同文档锚点用例（Markdown 标题无 id、临时库 adoc 预览为空，见 T-049）；覆盖率阈值（T-003 步骤 3）。
-
-=== T-041 索引检索的接入方式：trigram 分词器 vs 独立检索模式
-
-* *提出*：2026-11-15
-* *问题*：`evaluateSearch` 是*子串*语义，FTS5 默认 `unicode61` 分词只匹配词首前缀。直接接到搜索面板会静默丢结果，比慢更糟。
-* *两个选项*：
-.. *换 `trigram` 分词器*（FTS5 为子串/LIKE 场景提供）：可安全当预筛；代价是索引体积约 3 倍，且 <3 字符的查询需回退全量扫描。
-.. *独立「全文检索」模式*：保留现有子串搜索不动，另给按 bm25 排序、带 snippet 高亮的入口；代价是两套语义并存。
-* *方法*：先补 `evaluateSearch` 与预筛谓词的单测（`nership`/`ownership`、大小写、全词边界），再按选定方案接入。
-* *解决*：*方案 2 已定*（2026-11-15 用户选择「两套语义并存」）。保留现有子串搜索不动；索引检索作为独立模式（bm25 排序 + snippet 高亮），由搜索面板显式切换。理由：子串语义是既有行为契约，FTS 的分词语义无法在不丢结果的前提下替代它；两套并存让用户按场景选择，代价是 UI 需要标明当前模式。
-* *完成判据*：① 单一真源写进 ADR（记录两套语义的边界与切换位置）；② 单测覆盖子串边界（`nership`/`ownership`、大小写、全词）；③ 索引模式下结果*明确标注*为全文检索结果，不与子串结果混排；④ 索引模式的查询耗时给出数值。
-* *实现（2026-11-15）*：
-** 搜索面板新增「子串 / 全文」模式切换（`geode.searchMode` 持久化）；*原子串路径只加了一行 early-return，行为零改动*。
-** 全文模式走 `searchIndexed()`（bm25 排序 + `snippet()` 高亮），独立渲染分支，结果明确标注为索引命中，不与子串结果混排；索引不可用时给出可读提示，*不静默回退*以偷换语义。
-** `snippet` 的 `<mark>` 由 `parseSnippetParts()` 拆成纯文本片段、用 React 文本节点渲染；笔记正文里的 HTML 字串保持字面量，不构成注入。
-** 语义边界双向钉死：Rust `index_tokenization_is_prefix_only` 证明 `nership` 命中不了 `ownership`；`tests/search-semantics.test.ts` 证明子串路径能命中。防止将来有人把两条路径合并而静默丢结果。
-** *判据 ④ 实测（2026-11-15，release 版经 CDP 驱动 UI）*：查询「规范」首次 `searchIndexMs=151.5 ms`、重复 `87 ms`，返回 *59 条*「索引命中」；查询「研磨」`4.2 ms` 但 *0 条*——FTS5 `unicode61` 把连续中文整串当一个 token，这正是「两套语义并存」不能合并的又一实证（子串模式能命中「标准研磨日志」）。判据 ④ 闭合。
 
 === T-049 复核一次性 vault 中 AsciiDoc 阅读视图为空
 
@@ -537,20 +184,6 @@
 * *方法*：在真实库与一次性库分别复现；检查 `adocResult` 状态、`@asciidoctor/core` 动态 import 是否失败、`DocumentHandle` 是否为 null、扩展名注册路径。
 * *解决*：—
 * *完成判据*：给出可复现结论并写入 ADR；若确为缺陷，修复后在 E2E 补回「点 `:toc:` 目录锚点滚动」用例，把 T-033 纳入自动回归。
-
-=== T-045 Docs-as-Code 引用校验（xref / include）
-
-* *提出*：2026-11-15
-* *来源*：ADKM 的定位是「专业文档工程 + AsciiDoc 一等公民」，而 Obsidian 结构上不会做这条线。
-* *内容*：Antora 组件/版本切换、`xref` 全库校验、`include::` 链解析与缺失告警、发布前检查、按组件导出。
-* *参考实现*：`archive/adkm-web/shared/types.ts` 已把链接分为 `wikilink / markdown-link / xref / xref-short / link-macro / include` 六类并定义 `resolved / broken / unresolved` 三态；`archive/adkm-web/server/parsers/asciidoc.ts` 展示 xref/include 的解析边界。收录于 2026-11-15，见该目录 README。
-* *判断*：这是*唯一可能「超越」而非「对齐」*的方向。分片交付，先做引用完整性，再做 Antora 集成。
-* *体量*：中到大。
-* *解决*：*首片至第三片完成（2026-11-15）*。第三片详见「完成判据（第三片）」与 `docs/docs-as-code-baseline.adoc`。首片：纯函数 `src/core/docsAsCode.ts`（`parseXref` / `resolveXref` / `resolveInclude` / `includeEdges` / `findIncludeCycles`）；文档体检新增 `broken-xref` / `broken-include` 两类（`AuditEnv.files` 注入路径表，单篇审计缺省时诚实跳过）；`auditVault` 追加全库 include 环检测（闭环只报一次）；AI 校对提示词随 `AUDIT_RULE_DOCS` 自动变为八条。语义契约：xref 先文件相对、再库根相对（兼容产品点击），显式 `./` 不回退；Antora 资源 ID 唯一同名才解析，多个时按 `unresolved` 报 warning。顺带修正 `.adoc` 元数据兜底误用 Markdown 解析器。21 新单测 + 6 条体检用例、负向自检两处转红、真机 E2E 8/8（新增 `docs-as-code-refs`）。详见 `docs/docs-as-code-baseline.adoc`。
-* *完成判据（首片）*：① `npx vitest run tests/docs-as-code.test.ts tests/doc-audit.test.ts` 退出码 0（已达成：21 + 23）；② 负向自检证明用例在守（已达成：把 xref 改为仅库根解析 → 3 条转红；关闭环检测 → 3 条转红）；③ 真机 `npm run test:e2e` 8/8，`docs-as-code-refs` 断言恰好 1 条失效 xref + 1 条失效 include + 1 条环并点击跳转（已达成）；④ `npm run verify` 退出码 0、零新增依赖（已达成：90 单测通过）。
-* *完成判据（第二片）*：① `npx vitest run tests/antora.test.ts` 退出码 0（已达成：19/19）；② 负向自检两处（允许猜版本 / 破坏 `partials` 家族映射）对应用例转红（已达成）；③ 真机 `npm run test:e2e` 9/9，新增 `antora-components` 断言恰好 1 条版本歧义 + 1 条未知版本 + 0 误报，`--self-check` 退出码 0（已达成）；④ `npm run verify` 退出码 0、零新增依赖（已达成：109 单测通过 + 1 预期失败 + 1 跳过）。
-* *完成判据（第三片）*：① `npx vitest run tests/antora-version.test.ts` 退出码 0（已达成：10/10）；② 负向自检两处（删除 active 优先分支 / 破坏组件文件计数）对应用例转红（已达成，并据第一次自检补了「无组件段、仅 family 前缀」用例）；③ 真机 `npm run test:e2e` 11/11，新增 `antora-version-switch` 断言下拉提供 2 个版本、pin 后版本歧义消失而显式 `version@` 仍被校验、切回自动后歧义恢复，`--self-check` 退出码 0（已达成）；④ `npm run verify` 退出码 0、零新增依赖（已达成）。
-* *仍缺（下一片）*：「发布前检查 / 按组件导出」与*按所选组件筛选扫描范围*（当前 pin 只改引用解析、仍扫全库）；`#anchor` 存在性校验（`\[[id]]` 未进索引）；include 深度阈值；条件包含 `ifdef`；xref 自动修复；Antora `latest` 版本别名、大小写敏感语义与 `start_page` / `nav` 属性。
 
 == 待命（候选功能，未排期）
 
@@ -602,7 +235,7 @@ ____
 
 * *提出*：2026-11-15
 * *内容*：*同步服务、移动端、多窗口 pop-out、像素级 UI 复刻*——不进入排期。
-* *依据*：ADR-0005 把前三者定性为「商业体量问题而非技术问题」；D-002 已否决像素级复刻。
+* *依据*：前三者（同步服务、移动端、多窗口 pop-out）定性为「商业体量问题而非技术问题」；对应 REA 结论文档已移出公开仓库（见 T-025 备注）；D-002 已否决像素级复刻。
 * *用途*：以后再有人提，直接指向本条，不再重复论证。
 
 == 待裁决
@@ -695,6 +328,34 @@ ____
 |T-039 |2026-11-15 |持久化检索索引全部判据达成：Rust FTS5 + 规则版本失效 + 整份 `NoteMetadata` 落库 + 启动期预热水合。修复 `vault.load()` 早于 React 挂载导致 hydrator 永远未安装的时序缺陷后，暖启动 `metadataIndexMs` *1859.7 → 6.8 ms*（404/408 行走水合），冷启动 2346.5 ms；全文模式「规范」59 条 / 87 ms
 |T-042 |2026-11-15 |命令补齐复核：*原判断不成立并已纠正*。实测 ADKM 175 条（非 101，旧正则漏了批量注册）、Obsidian 制品静态可提取 169 条（热键页 280 含动态/插件命令）、ID 字面差集 114 条（非 179）——其中约 70 条是*命名不同但功能已有*、约 40 条是*能力缺失*（Canvas/Bases/同步/发布/多窗口，由 T-043/T-044/T-048 覆盖或排除）。本轮落地：`docs/command-gap-matrix.adoc`（可复现取证 + 功能域矩阵）、补 4 条真命令（`app:set-reading-view/set-live-preview/set-source-mode/toggle-default-new-pane-mode`，均有 `available` + 真实 callback + en/zh 文案）、`scripts/verify-command-registry.ts` 并入 `npm run verify`（查重复 ID / i18n 缺失 / 无 callback，防审计 §11 的「假完成」）。*未凑数注册空命令，未改已有 ID 以免破坏用户热键绑定*
 |Q-005 |2026-11-15 |*已决（D-024）*：① 放行新增运行期依赖，但按「先搜寻，后自研」评估后只引入 `@lingo-reader/mobi-parser@0.4.6`（MIT、196 KB、浏览器独立入口），落地 Kindle 家族只读预览（T-055）；CBR/HEIC/DJVU/TIFF 等仍不引入，需再次单独放行。② 维持 D-022 的*编辑能力冻结*：保留 Excel 显式保存，不执行「连保存也移除」的彻底只读。决策依据与依赖登记见 `DECISIONS.adoc` D-024、`MANIFEST.adoc`
+|T-009 |2026-11-13（复核 2026-12-19） |ADR 迁入仓库：ADR-0001~0005 现存于 `docs/technical-decisions/`（5 篇），README 文档表已链接该目录；原 `docs/decisions/` 为旧称。
+|T-011 |2026-11-13（复核 2026-12-19） |`.nvmrc` 版本登记：文件存在且内容 `22.23.2`，README 环境要求已引用 `.nvmrc`，CI 以该文件为准。
+|T-036 |不适用（复核 2026-12-19） |「契约优先取证顺序写回逆向路线文档」：目标文档 `docs/obsidian-reverse-engineering.adoc` 及 REA 结论 ADR 已按公开仓库清理移出（见 CHANGELOG「移除」节），本条改写目标已不存在，关闭不适用；⑥⑦ 在制品层面不可得的结论未保留在现存 ADR 中。
+|T-040 |2026-11-15 |前端测试基线首片：六条 E2E 走 CDP 通道（开笔记 / 切模式 / 大纲不切模式 / wikilink 导航 / 阅读视图右键 / 搜索双模式），`npm run test:e2e` 6/6；负向自检反转大纲期望转红；E2E 未并入 verify。仍缺：T-033 同文档锚点用例（受临时库 adoc 预览空限制）；覆盖率阈值（T-003 步骤 3）。
+|T-041 |2026-11-15 |索引检索接入方式（方案 2 落地）：保留子串搜索不动，FTS5 全文模式独立切换（bm25 + snippet 高亮），结果明确标注、不与子串混排；索引不可用不静默回退。语义边界双向钉死（Rust 前缀-only 证明 + TS 子串证明）；实测「规范」首次 151.5 ms / 重复 87 ms / 59 条。
+|T-045 |2026-11-15 |Docs-as-Code 引用校验首片至第三片：`docsAsCode.ts` 纯函数（parse/resolve xref/include、环检测）；体检新增 broken-xref / broken-include；Antora 资源 ID 与组件版本 pin（19 + 10 条单测）；E2E 8/8、9/9、11/11。仍缺：发布前检查 / 按组件导出、按所选组件筛选扫描范围、`#anchor` 存在性、include 深度阈值、ifdef 条件包含、xref 自动修复、Antora `latest` 别名与 `start_page` / `nav` 属性。
+|T-050 |2026-11-15 |命令校验路径含空格修复（nqble）：脚本用 `fileURLToPath` 转换模块 URL，回归测试在修复前失败、修复后通过；verify 0。
+|T-051 |2026-11-15 |EPUB 生命周期回归（nqble）：真实 ReactDOM 挂载 + 可控读取/加载/显示 Promise，模拟 I/O 与 epub.js；旧任务在读/导入后停止清理。9 个组件用例；verify 0（73 passed + 1 expected fail + 1 skipped）。真机 EPUB/WebView2 行为与内存/性能未测。
+|T-052 |2026-11-15 |EPUB 打开失败上报（nqble）：处理 epub.js `openFailed`，卸载时拆监听，保留取消守卫；补事件-only 失败与卸载后晚到事件覆盖。11 个组件用例；verify 0；本机隔离 WebView2 复测：正常阅读、12 次快速开合、坏文件报错后恢复阅读。
+|T-053 |2026-11-15 |Portable command-path 回归夹具（nqble）：把校验器复制到含空格的临时目录，断言命令被扫描；旧 URL 转换在夹具上 ENOENT / 百分号空格失败，修正后通过；verify 0。应用源码未改。
+|T-054 |2026-11-15 |只读电子书格式扩展 + 共享图片阅读器（D-022）：FB2 / FB2.ZIP / FBZ / CBZ 只读预览；单图与漫画页共用 `ImageReader`（翻页 + 缩放）；`useFormatResource` 统一加载/释放。零新增运行期依赖；编辑能力冻结，仅保留 Excel 显式保存。E2E 10/10。仍缺：其余 CBR/CB7、HEIC/HEIF、DJVU/TIFF/JXL；按格式阅读偏好配置。
+|T-055 |2026-11-15 |Kindle 家族只读预览（D-024，Q-005 结案）：`.mobi/.azw/.prc/.azw3/.kf8` 章节按需加载，不可信 HTML 降文本块、剥离 `<script>`/`<style>`，`destroy()` 释放 blob URL；唯一新运行期依赖 `@lingo-reader/mobi-parser`（现 lockfile 0.4.7，MIT）。11 条单测 + E2E 12/12。仍缺：CBR/CB7、HEIC/HEIF、DJVU/TIFF/JXL/PSD/RAW；真实电子书样本真机解析未覆盖。
+|T-056 |2026-11-16 |编辑恢复覆盖全部可编辑文本（D-025）：判定下沉 `isEditableTextPath()`，`.adoc`/`.txt` 等纳入草稿抽屉；自动捕获 512 KB 上限，强制捕获不受限。16 条单测 + E2E 13/13。仍缺：跨盘冗余（Q-006）；单文件 >512 KB 无自动历史；快照与 `.trash` 仍在库内同盘；份数/节流不可按格式配置。
+|T-057 |2026-11-16（后续补强 2026-11-17） |可选分盘/异地备份（D-026，Q-006 结案）：原稿 + `.obsidian/` 配置打成时间戳 ZIP 写到用户选定目录；删除仅限 `adkm-backup-*.zip` 且 Rust 二次校验；保留 10 份（上限 100）。15 条单测 + E2E 14/14。后续补强：定时备份（a0904f7）、AES-GCM 加密归档与还原到目录（0292faf）、基线清单与逐次差异（6bb1c0c）。仍缺：增量快照（当前每份仍是全量自包含）、多机并发覆盖。
+|T-058 |2026-11-16 |启动行为可选（D-027）：设置「启动」分区，`restore`（默认）/`fresh`；fresh 不重放也不覆盖快照，切回 restore 仍可恢复。4 条单测 + E2E 20/20。仍缺：固定标签组 / 最近关闭标签跨启动保留；fresh 不记忆标签（有意）。
+|T-059 |2026-11-16 |首帧主题引导（D-028）：`index.html` 内联脚本在 bundle 前读主题镜像键并写 `data-theme`，配关键 CSS 保首帧底色；存储被禁退化旧行为。仍缺：WebView2 初始化与窗口创建段未优化；`--editor-font-size` 仍由 JS 应用；窗口就绪后再 show 为后续可选优化。
+|T-060 |2026-11-16 |启动路径 PDF 延后读取（D-029）：PDF 延后两帧跨过首绘才读；>32 MB 不自动读，显示按钮点击后加载。复测同会话启动窗口零卡顿。仍缺：32 MB 为经验阈值；超大图片/视频无同类闸门；点击加载后仍有体积相关卡顿。
+|T-061 |2026-11-16 |EPUB 阅读器补全（D-030）：目录侧栏、翻页、阅读位置按 `{cfi,index,percent}` 去抖保存，CFI 失效回退第一页；百分比用 spine 索引 O(1)，不用 `locations.generate()`。9 条单测。仍缺：位置不跨设备、换文件回第一页、目录不折叠、字号/主题偏好、全书搜索。
+|T-063 |2026-11-28 |大规模图谱 GPU 视图（D-049~D-053）：独立单例 `graphgpu` 视图，确定性种子布局 + Worker 推进 + WebGL2 渲染；多 Worker 分片池/SAB、动效插值与拾取、全应用 WorkerPool、基准与 CI 门禁。未达标项：100k/200k 布局 tick 仍百毫秒级（未达 8 ms）、WASM 内核未落地、SAB off 有尖峰、200k 渲染 P95 超预算；视口剔除/标签避让/context-lost 手动重试未做。普通 `GraphView` 未替换。
+|T-064 |2026-11-19 |PR #2 合并收口：PR #2（head `perf/adoc-worker`，Worker 解析、重内容点击加载、备份分块修复、GPU spike）已合并入 main；PR 记录 verify 0、`tauri build --no-bundle` OK、E2E 24/24。旧分支 `patch-r2-backup-session` 已随分支清理不存在；备份会话后续经 #137 集成。
+|T-065 |2026-11-27 |全仓 Markdown 转 AsciiDoc（D-048，仅本仓库）：`.md` 从 40 收敛到 19（18 白名单 + `README.md` 入口指针），21 篇迁 `.adoc`；引用同步改写，对等校验逐篇通过；`npm run verify` 0、`npm test` 312 passed + 1 expected fail + 1 skipped，零新增依赖。仍缺：3 处行内代码孤立 `#` 噪声；真机 WebView 目检未做。
+|T-066 |2026-11-27 |双语一致性校验（D-039）：`foo.adoc` ↔ `foo-en.adoc` 配对，比对版本号、标题层级分布、章节结构（层级序列保序对齐）与行数偏差；并列树点击跳转。24 条单测。仍缺：跨目录配对、语言标记词表、阈值可配置、父子章节嵌套对齐、真机 E2E 点击断言。
+|T-067 |2026-11-27 |AsciiDoc 编辑器源码模式（D-040）：`.adoc` 用自写 CodeMirror `StreamLanguage` 词法，`xref:`/`<<…>>`/`link:`/`include::` 等着色，xref 可 Ctrl/Cmd+Click 跳转、坏链给可见提示；零新增依赖；27 条单测。仍缺：折叠/大纲仍走 Markdown 树；锚点定位为正则行号级；L4 完整语法树未做。
+|T-068 |2026-11-27 |`.txt` 入索引（D-041）：txt 进元数据索引与检索载荷、可被 `xref:`/`link:` 按路径解析；解析层刻意产出空结构（无标题/章节/链接/标签/脚注），标题取 basename。12 条单测。仍缺：txt 正文双链/标签识别、锚点引用解析；真机 WebView 未目检。
+|T-069 |2026-11-27 |千篇 adoc 性能基准（D-042）：`scripts/adoc-1000-bench.ts` 可复现基准 + 报告 `docs/perf-1000-adoc.adoc`。本机实测索引冷构建中位 130.44 ms、引用校验 416.06 ms、heapUsed 78.03 MB / RSS 179.41 MB，达章程 §9.1 目标；口径仅限 TS 侧计算路径。仍缺：Rust FTS5 持久化写入、Tauri/WebView 桌面路径、真实长文档与深层 include 复测。
+|T-070 |2026-11-27 |三态引用校验 + 图谱断链边（D-043/D-044，ADR-0005）：引用拆有效/断链/未解析；独立「引用校验」面板按状态与格式筛选、点击跳转源码行；图谱仅加 `kind:"broken"` 边。锚点存在性本轮不判；18 条新单测；千篇基准 audit-hot median 347.92 ms / p95 359.4 ms。仍缺：锚点级断链、txt 正文引用扫描、条件块外求值与 Antora 歧义细分、CSV/JSON/AsciiDoc 导出。
+|T-071 |2026-11-27 |AsciiDoc 章节折叠 + 大纲（D-045）：adoc 标题层级折叠（逐字块/块注释/[source]/行注释内的 `=` 不误判），大纲展示 adoc 标题树并点击按偏移跳转；Markdown 折叠/大纲零改动，零新增依赖；21 条单测。仍缺：下划线式标题、示例/侧栏/引用/开放块内部结构识别；真机 WebView 折叠与大纲点击未目检。
+|T-072 |2026-11-27 |§9.2 稳定性四条 + 1.0 发版准备（D-046/D-047）：解析失败进内存注册表并在文件树标记；索引坏行跳过、缺失回退全量读盘重建；watcher 同批路径 TS 侧去重、Rust 侧补单测；backfill 协作式取消。本机 unsigned 构建：`adkm.exe` 10,289,152 B、NSIS 6,393,048 B，退出 0、无 `.sig`。仍缺：GUI 真机冒烟、干净 VM 安装/升级/卸载、minisign 与 Authenticode 签名、公开发布渠道（#150–#155 blocked）；版本号仍 0.0.1。
 |===
 
 == PR #2 backup-session follow-up (2026-11-17, local)
