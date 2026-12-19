@@ -333,6 +333,7 @@ export const en = {
   "backup.noArchive": "Pick a backup archive first",
   "backup.restoreDone": "Restored {n} files to {dir}",
   "backup.restoreFailed": "Restore failed: {reason}",
+  "backup.dirReapprove": "Backup folder must be picked again — it was not approved in this session",
   "backup.encryptDone": "Encrypted backup written: {name}",
   "backup.encryptFailed": "Encrypted backup failed: {reason}",
 
@@ -926,6 +927,7 @@ export const zh: Record<keyof typeof en, string> = {
   "backup.noArchive": "请先选择备份归档",
   "backup.restoreDone": "已恢复 {n} 个文件到 {dir}",
   "backup.restoreFailed": "恢复失败：{reason}",
+  "backup.dirReapprove": "备份文件夹需要重新选择——本会话尚未批准该目录",
   "backup.encryptDone": "加密备份已写入：{name}",
   "backup.encryptFailed": "加密备份失败：{reason}",
 

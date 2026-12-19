@@ -18,12 +18,12 @@ import {
   backupSettings,
   checkBackupDir,
   pickBackupDir,
-  restoreArchiveToDir,
+  resolveBackupDir,
   runBackup,
   runEncryptedBackup,
   saveBackupSettings,
   tauriBackupIO,
-  tauriRestoreIO,
+  type BackupDirGrant,
 } from "@core/backup";
 import { evaluateSchedule, type BackupSchedule } from "@core/backupSchedule";
 import { generateRecoveryCode } from "@core/backupCrypto";
@@ -643,12 +643,12 @@ function LocalZipBlock() {
   const choose = async () => {
     const picked = await pickBackupDir(stored.dir);
     if (picked === null) return;
-    const check = checkBackupDir(picked, app.vault.getVaultPath());
+    const check = checkBackupDir(picked.dir, app.vault.getVaultPath());
     if (!check.ok) {
       setNote({ tone: "err", text: t("backup.badDir") });
       return;
     }
-    saveBackupSettings({ ...backupSettings.get(), dir: picked });
+    saveBackupSettings({ ...backupSettings.get(), dir: picked.dir, dirToken: picked.token });
     setNote(null);
   };
 
@@ -661,8 +661,15 @@ function LocalZipBlock() {
     setBusy(true);
     setNote(null);
     try {
+      const grant = await resolveBackupDir(cfg.dir);
+      if (grant === null) {
+        setNote({ tone: "err", text: t("backup.dirReapprove") });
+        return;
+      }
+      saveBackupSettings({ ...backupSettings.get(), dir: grant.dir, dirToken: grant.token });
       const result = await runBackup(app.vault, tauriBackupIO(), {
-        dir: cfg.dir,
+        dir: grant.dir,
+        dirToken: grant.token,
         keep: cfg.keep,
         now: Date.now(),
       });
@@ -771,21 +778,21 @@ function ScheduledBackupBlock() {
   const [encryptPw, setEncryptPw] = useState("");
   const [encrypting, setEncrypting] = useState(false);
   const [shownCode, setShownCode] = useState<string | null>(null);
-  const [restorePw, setRestorePw] = useState("");
-  const [restoreCode, setRestoreCode] = useState("");
-  const [restoring, setRestoring] = useState(false);
 
-  const resolveDir = async (): Promise<string | null> => {
-    if (settings.dir) return settings.dir;
+  const resolveDir = async (): Promise<BackupDirGrant | null> => {
+    if (settings.dir) {
+      const grant = await resolveBackupDir(settings.dir);
+      if (grant) return grant;
+    }
     const picked = await pickBackupDir(null);
     if (picked === null) return null;
-    return checkBackupDir(picked, app.vault.getVaultPath()).ok ? picked : null;
+    return checkBackupDir(picked.dir, app.vault.getVaultPath()).ok ? picked : null;
   };
 
   const onEncrypt = async () => {
     if (encryptPw === "" || encrypting) return;
-    const dir = await resolveDir();
-    if (!dir) {
+    const grant = await resolveDir();
+    if (!grant) {
       setNotice(t("backup.noDir"));
       return;
     }
@@ -793,8 +800,10 @@ function ScheduledBackupBlock() {
     setNotice(null);
     const code = generateRecoveryCode();
     try {
+      saveBackupSettings({ ...backupSettings.get(), dir: grant.dir, dirToken: grant.token });
       const result = await runEncryptedBackup(app.vault, tauriBackupIO(), {
-        dir,
+        dir: grant.dir,
+        dirToken: grant.token,
         keep: settings.keep,
         now: Date.now(),
       }, { password: encryptPw, recoveryCode: code });
@@ -807,44 +816,6 @@ function ScheduledBackupBlock() {
       setNotice(t("backup.encryptDone", { name: result.name }));
     } finally {
       setEncrypting(false);
-    }
-  };
-
-  const onRestore = async () => {
-    if (restoring) return;
-    const input = document.createElement("input");
-    input.type = "file";
-    const file = await new Promise<File | null>((resolve) => {
-      input.addEventListener("change", () => resolve(input.files?.[0] ?? null));
-      input.addEventListener("cancel", () => resolve(null));
-      document.body.appendChild(input);
-      input.click();
-    });
-    input.remove();
-    if (!file) return;
-    const archive = new Uint8Array(await file.arrayBuffer());
-    const dir = await pickBackupDir(null);
-    if (!dir) return;
-    if (!checkBackupDir(dir, app.vault.getVaultPath()).ok) {
-      setNotice(t("backup.badDir"));
-      return;
-    }
-    setRestoring(true);
-    setNotice(null);
-    try {
-      const { count } = await restoreArchiveToDir(
-        archive,
-        dir,
-        { password: restorePw || undefined, recoveryCode: restoreCode || undefined },
-        tauriRestoreIO(),
-      );
-      setNotice(t("backup.restoreDone", { n: count, dir }));
-    } catch (err) {
-      setNotice(t("backup.restoreFailed", { reason: err instanceof Error ? err.message : String(err) }));
-    } finally {
-      setRestoring(false);
-      setRestorePw("");
-      setRestoreCode("");
     }
   };
 
@@ -977,40 +948,6 @@ function ScheduledBackupBlock() {
           <div className="settings-backup-code" style={{ fontFamily: "monospace" }}>{shownCode}</div>
         </div>
       )}
-
-      <div className="setting-item">
-        <div className="setting-info">
-          <div className="setting-name">{t("backup.restoreCredentialLabel")}</div>
-        </div>
-        <div className="ai-preset-row">
-          <input
-            type="password"
-            className="settings-text-input"
-            value={restorePw}
-            placeholder={t("backup.restorePasswordPlaceholder")}
-            aria-label={t("backup.restorePasswordPlaceholder")}
-            data-testid="settings-backup-restore-pw"
-            onChange={(e) => setRestorePw(e.target.value)}
-          />
-          <input
-            type="text"
-            className="settings-text-input"
-            value={restoreCode}
-            placeholder={t("backup.restoreCodePlaceholder")}
-            aria-label={t("backup.restoreCodePlaceholder")}
-            data-testid="settings-backup-restore-code"
-            onChange={(e) => setRestoreCode(e.target.value)}
-          />
-          <button
-            className="settings-action-btn"
-            disabled={restoring}
-            onClick={() => void onRestore()}
-            data-testid="settings-backup-restore-btn"
-          >
-            {t("backup.restoreAction")}
-          </button>
-        </div>
-      </div>
 
       {notice !== null && <div className="setting-desc" role="status">{notice}</div>}
     </div>

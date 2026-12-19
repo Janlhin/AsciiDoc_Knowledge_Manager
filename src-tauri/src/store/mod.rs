@@ -13,7 +13,7 @@ pub(crate) use write::{sweep_geode_tmp, write_atomic, write_new};
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use notify::RecommendedWatcher;
@@ -71,5 +71,44 @@ impl VaultState {
     pub(crate) fn resolve_config(&self, rel: &str) -> CmdResult<PathBuf> {
         let config_rel = format!(".obsidian/{}", rel.trim_start_matches(['/', '\\']));
         self.resolve(&config_rel)
+    }
+}
+
+/// Monotone issuer for opaque target tokens (backup dir grants).
+static TARGET_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Backend-approved off-disk backup directories: issued opaque token →
+/// canonical directory. The renderer never passes an absolute write/delete
+/// target; it only names the token it received from a backend-picked dialog.
+#[derive(Default)]
+pub(crate) struct BackupTargets(pub(crate) Mutex<HashMap<String, PathBuf>>);
+
+impl BackupTargets {
+    /// Record an approved directory and hand back an opaque token for it.
+    pub(crate) fn issue(&self, root: PathBuf) -> CmdResult<String> {
+        let seq = TARGET_SEQ.fetch_add(1, Ordering::Relaxed);
+        let token = format!(
+            "dir-{}-{}-{seq}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(|e| e.to_string())?
+                .as_nanos()
+        );
+        self.0
+            .lock()
+            .map_err(|_| "backup targets poisoned".to_string())?
+            .insert(token.clone(), root);
+        Ok(token)
+    }
+
+    /// Resolve an issued token to its canonical approved directory.
+    pub(crate) fn resolve(&self, token: &str) -> CmdResult<PathBuf> {
+        self.0
+            .lock()
+            .map_err(|_| "backup targets poisoned".to_string())?
+            .get(token)
+            .cloned()
+            .ok_or_else(|| "unknown or expired backup target".to_string())
     }
 }
