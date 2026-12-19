@@ -3,8 +3,11 @@
  * missed-run state machine are unit-testable without Tauri or a real clock.
  *
  * The scheduler only runs while the app is open: no system service, no OS plan
- * task, no background daemon. A slot the app was closed for is skipped and
- * reported as missed on the next start.
+ * task, no background daemon. A slot missed while the app was closed is caught
+ * up once on the next start: `evaluateSchedule` returns `state: "due"` and the
+ * App poll runs one backup. The `missed` flag only marks a gap that catch-up
+ * has not yet covered, and drives the "missed" notice when no catch-up run is
+ * pending.
  */
 /** A persisted backup schedule. `weekday` is 0=Sunday … 6=Saturday, weekly only. */
 export interface BackupSchedule {
