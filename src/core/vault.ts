@@ -25,7 +25,6 @@ export interface ObsidianPluginSource {
 export interface BaseVersion {
   mtimeMs?: number;
   size?: number;
-  hash?: string;
   /** Normalized text captured with the buffer; compared independently of coarse metadata. */
   content?: string;
 }

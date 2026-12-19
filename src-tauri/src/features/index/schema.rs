@@ -73,7 +73,11 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     }
     let mut conn = Connection::open(path)?;
     // WAL keeps readers (search) from blocking the writer (watch-driven upserts).
-    conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")?;
+    // busy_timeout: a second concurrent writer waits up to 5s for the lock
+    // instead of failing immediately with "database is locked".
+    conn.execute_batch(
+        "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;",
+    )?;
     migrate(&mut conn)?;
     Ok(conn)
 }
@@ -128,6 +132,23 @@ mod tests {
             PARSE_RULES_VERSION,
             "a new index must record which rules produced it"
         );
+    }
+
+    #[test]
+    fn opened_connection_has_busy_timeout() {
+        let tmp = std::env::temp_dir().join(format!("adkm-index-busy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).expect("tempdir");
+        let db = tmp.join("index.sqlite");
+        let conn = open(&db).expect("open");
+        let timeout: i64 = conn
+            .query_row("PRAGMA busy_timeout", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(
+            timeout, 5000,
+            "concurrent writers must wait instead of locking out"
+        );
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]

@@ -24,9 +24,10 @@ use crate::security::resolve_under;
 /// renderer matches on the prefix, so the type must not change here.
 pub(crate) type CmdResult<T> = Result<T, String>;
 
-/// Serialises vault mutations that check-then-act on the filesystem (currently
-/// rename's "does the target exist?" probe), so two commands from this app cannot
-/// interleave between the check and the move.
+/// Serialises vault mutations that check-then-act on the filesystem (create,
+/// mkdir, rename, delete, trash), so two commands from this app cannot
+/// interleave between the check and the change. Held only across the local
+/// filesystem probe + act — never across a dialog or network call.
 pub(crate) static VAULT_MUTATION_LOCK: Mutex<()> = Mutex::new(());
 
 /// Active vault filesystem watcher. Replacing the inner watcher drops the old

@@ -113,16 +113,14 @@ pub(crate) struct LlmErrorPayload {
 pub(crate) const LLM_STREAM_LIMIT: usize = 4 * 1024 * 1024;
 
 /// A3: baseline the renderer captured when it opened the document. A missing
-/// field means "do not compare that dimension". `hash` is reserved for a future
-/// sha256 check; this slice compares mtime (1s slack, matching the index's
-/// coarse-timestamp tolerance), size, and optional normalized buffer content.
+/// field means "do not compare that dimension". This slice compares mtime (1s
+/// slack, matching the index's coarse-timestamp tolerance), size, and optional
+/// normalized buffer content.
 #[derive(Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ExpectedBaseline {
     pub(crate) mtime_ms: Option<f64>,
     pub(crate) size: Option<u64>,
-    #[allow(dead_code)]
-    pub(crate) hash: Option<String>,
     pub(crate) content: Option<String>,
 }
 

@@ -41,12 +41,13 @@ pub(crate) fn export_save_text(
     else {
         return Ok(None);
     };
-    let abs = picked
-        .into_path()
-        .map_err(|e| format!("save dialog returned an invalid path: {e}"))?;
+    let abs = picked.into_path().map_err(|e| {
+        eprintln!("[export] save dialog invalid path: {e}");
+        "save dialog returned an invalid path".to_string()
+    })?;
     // Sibling temp file + rename: a mid-write failure (disk full, kill) must
     // never leave a user-chosen existing file truncated.
-    write_atomic(&abs, content.as_bytes()).map_err(|e| format!("export_save_text: {e}"))?;
+    write_atomic(&abs, content.as_bytes()).map_err(|e| io_error_message("export_save_text", &e))?;
     Ok(Some(()))
 }
 
@@ -63,17 +64,34 @@ pub(crate) const ENCRYPTED_SUFFIX: &str = ".adkmenc";
 /// Manifest sidecar suffix sitting next to an archive.
 pub(crate) const SIDECAR_SUFFIX: &str = ".manifest.json";
 
+/// Names this app may list, create, or delete in an approved folder: the plain
+/// `.zip` archive, the encrypted `.adkmenc` envelope, and its `.manifest.json`
+/// sidecar. Anything else is refused, so this can never become a general `rm`.
 pub(crate) fn is_backup_name(name: &str) -> bool {
-    name.starts_with(BACKUP_PREFIX) && name.ends_with(BACKUP_SUFFIX)
+    name.starts_with(BACKUP_PREFIX)
+        && (name.ends_with(BACKUP_SUFFIX)
+            || name.ends_with(ENCRYPTED_SUFFIX)
+            || name.ends_with(SIDECAR_SUFFIX))
 }
 
 /// Names this app may create in an approved folder: plain archive, encrypted
 /// envelope, or manifest sidecar. Anything else is refused by the begin command.
 pub(crate) fn is_backup_artifact(name: &str) -> bool {
-    name.starts_with(BACKUP_PREFIX)
-        && (name.ends_with(BACKUP_SUFFIX)
-            || name.ends_with(ENCRYPTED_SUFFIX)
-            || name.ends_with(SIDECAR_SUFFIX))
+    is_backup_name(name)
+}
+
+/// Reject a backup directory that sits inside the open vault: backing up the
+/// vault into itself recurses into its own archive. The frontend guards this
+/// too, but the backend must not trust the renderer for the boundary.
+fn reject_dir_inside_vault(dir: &Path, vault: &VaultState) -> CmdResult<()> {
+    let Ok(vault_root) = vault.root() else {
+        return Ok(()); // no vault open → nothing to nest into
+    };
+    let vault_root = fs::canonicalize(&vault_root).unwrap_or(vault_root);
+    if dir.starts_with(&vault_root) {
+        return Err("backup folder must not be inside the open vault".into());
+    }
+    Ok(())
 }
 
 /// Chunked backup sessions are owned by the backend, not a shared path.
@@ -84,8 +102,7 @@ pub(crate) fn binary_exports() -> &'static Mutex<binary_export::Exports> {
 
 /// Canonicalize a picked directory and verify it still exists as a directory.
 fn canonical_dir(raw: &Path) -> CmdResult<PathBuf> {
-    let abs = fs::canonicalize(raw)
-        .map_err(|e| format!("backup folder not found or not accessible: {e}"))?;
+    let abs = fs::canonicalize(raw).map_err(|e| io_error_message("backup folder", &e))?;
     if !abs.is_dir() {
         return Err("backup folder is not a directory".into());
     }
@@ -109,6 +126,7 @@ pub(crate) struct BackupDirGrant {
 pub(crate) fn export_pick_backup_dir(
     app: tauri::AppHandle,
     state: tauri::State<'_, BackupTargets>,
+    vault: tauri::State<'_, VaultState>,
     current: Option<String>,
 ) -> CmdResult<Option<BackupDirGrant>> {
     let mut builder = app.dialog().file().set_title("Choose a backup folder");
@@ -120,10 +138,12 @@ pub(crate) fn export_pick_backup_dir(
     let Some(picked) = builder.blocking_pick_folder() else {
         return Ok(None);
     };
-    let picked = picked
-        .into_path()
-        .map_err(|e| format!("folder dialog returned an invalid path: {e}"))?;
+    let picked = picked.into_path().map_err(|e| {
+        eprintln!("[export] folder dialog invalid path: {e}");
+        "folder dialog returned an invalid path".to_string()
+    })?;
     let root = canonical_dir(&picked)?;
+    reject_dir_inside_vault(&root, &vault)?;
     let root_value = root.to_string_lossy().into_owned();
     update_security_state(&app, |st| {
         if !st.backup_dirs.iter().any(|p| Path::new(p) == root) {
@@ -145,11 +165,15 @@ pub(crate) fn export_pick_backup_dir(
 pub(crate) fn export_resolve_backup_dir(
     app: tauri::AppHandle,
     state: tauri::State<'_, BackupTargets>,
+    vault: tauri::State<'_, VaultState>,
     dir: String,
 ) -> CmdResult<Option<BackupDirGrant>> {
     let Ok(root) = canonical_dir(Path::new(&dir)) else {
         return Ok(None);
     };
+    if reject_dir_inside_vault(&root, &vault).is_err() {
+        return Ok(None);
+    }
     let approved = load_security_state(&app)?
         .backup_dirs
         .iter()
@@ -226,7 +250,7 @@ pub(crate) fn export_list_backups(
     dir_token: String,
 ) -> CmdResult<Vec<String>> {
     let dir = state.resolve(&dir_token)?;
-    let rd = fs::read_dir(&dir).map_err(|e| format!("export_list_backups: {e}"))?;
+    let rd = fs::read_dir(&dir).map_err(|e| io_error_message("list backups", &e))?;
     let mut names: Vec<String> = Vec::new();
     for entry in rd.flatten() {
         if let Some(name) = entry.file_name().to_str() {
@@ -263,7 +287,7 @@ pub(crate) fn export_delete_backup(
     ) {
         return Err("export_delete_backup: cancelled by user".into());
     }
-    fs::remove_file(&target).map_err(|e| format!("export_delete_backup: {e}"))
+    fs::remove_file(&target).map_err(|e| io_error_message(&format!("delete backup {name}"), &e))
 }
 
 /// Dotted-name contracts used to decide what the app may delete.
@@ -273,12 +297,19 @@ mod policy_tests {
 
     #[test]
     fn backup_name_contract_accepts_only_own_archives() {
-        assert!(is_backup_name("adkm-backup-2026-01-01T00-00-00.zip"));
+        for good in [
+            "adkm-backup-2026-01-01T00-00-00.zip",
+            "adkm-backup-2026-01-01T00-00-00.adkmenc",
+            "adkm-backup-2026-01-01T00-00-00.manifest.json",
+        ] {
+            assert!(is_backup_name(good), "{good:?} should be deletable");
+        }
         for bad in [
             "x.zip",
             "adkm-backup-x",
             "adkm-backup-x.zip.exe",
             "adkm-backup-x.zip.part",
+            "adkm-backup-x.txt",
             "",
         ] {
             assert!(!is_backup_name(bad), "{bad:?} must not look deletable");

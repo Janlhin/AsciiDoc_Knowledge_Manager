@@ -24,6 +24,25 @@ pub(crate) fn system_time_ms(t: std::time::SystemTime) -> f64 {
         .unwrap_or(0.0)
 }
 
+/// Text read ceiling: a normal note is KB, a long-asciidoc reference stays well
+/// under this. 50 MB leaves headroom for large attachments opened as text while
+/// still bounding an accidental whole-vault dump through IPC.
+const TEXT_READ_LIMIT: u64 = 50 * 1024 * 1024;
+/// Binary preview ceiling: images and office/ebook previews are pulled through
+/// IPC for display; a 25 MB cap keeps a multi-hundred-MB archive from being
+/// dragged into the renderer just to preview a page.
+const BINARY_READ_LIMIT: u64 = 25 * 1024 * 1024;
+
+/// Read a file under `limit`, checking the metadata size first so an oversized
+/// file is rejected before its bytes are pulled through IPC.
+fn limited_read(abs: &Path, limit: u64, context: &str) -> CmdResult<Vec<u8>> {
+    let meta = fs::metadata(abs).map_err(|e| io_error_message(context, &e))?;
+    if meta.len() > limit {
+        return Err(format!("{context}: file exceeds the {limit} byte limit"));
+    }
+    fs::read(abs).map_err(|e| io_error_message(context, &e))
+}
+
 #[tauri::command(async)]
 pub(crate) fn vault_list(state: tauri::State<'_, VaultState>) -> CmdResult<Node> {
     let root = state.root()?;
@@ -37,15 +56,17 @@ pub(crate) fn vault_list(state: tauri::State<'_, VaultState>) -> CmdResult<Node>
 /// Recursive tree read that never follows symlinks/junctions out of the vault.
 pub(crate) fn read_dir_recursive(abs: &Path, root: &Path, rel: &str) -> CmdResult<Vec<Node>> {
     let mut children = Vec::new();
-    let entries = fs::read_dir(abs).map_err(|e| format!("read_dir {}: {e}", abs.display()))?;
+    let entries =
+        fs::read_dir(abs).map_err(|e| io_error_message(&format!("read_dir {rel}"), &e))?;
     for entry in entries {
-        let entry = entry.map_err(|e| e.to_string())?;
+        let entry = entry.map_err(|e| io_error_message(&format!("entry {rel}"), &e))?;
         let name = entry.file_name().to_string_lossy().into_owned();
         if is_noise_segment(&name) {
             continue;
         }
         let path = entry.path();
-        let meta = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+        let meta = fs::symlink_metadata(&path)
+            .map_err(|e| io_error_message(&format!("metadata {rel}/{name}"), &e))?;
         if meta.file_type().is_symlink() {
             continue; // never descend into a link out of the vault
         }
@@ -56,7 +77,7 @@ pub(crate) fn read_dir_recursive(abs: &Path, root: &Path, rel: &str) -> CmdResul
         };
         if meta.is_dir() {
             let canonical = fs::canonicalize(&path)
-                .map_err(|e| format!("canonicalize {}: {e}", path.display()))?;
+                .map_err(|e| io_error_message(&format!("canonicalize {child_rel}"), &e))?;
             let canonical = PathBuf::from(strip_verbatim(&canonical.to_string_lossy()));
             if !canonical.starts_with(root) {
                 continue;
@@ -95,7 +116,8 @@ pub(crate) fn read_dir_recursive(abs: &Path, root: &Path, rel: &str) -> CmdResul
 #[tauri::command(async)]
 pub(crate) fn vault_read(state: tauri::State<'_, VaultState>, path: String) -> CmdResult<String> {
     let abs = state.resolve(&path)?;
-    fs::read_to_string(&abs).map_err(|e| format!("read {path}: {e}"))
+    let bytes = limited_read(&abs, TEXT_READ_LIMIT, &format!("read {path}"))?;
+    String::from_utf8(bytes).map_err(|_| format!("read {path}: invalid UTF-8"))
 }
 
 // async — file IO must stay off the main thread (R6 lesson); images can be MBs.
@@ -105,7 +127,7 @@ pub(crate) fn vault_read_binary(
     path: String,
 ) -> CmdResult<tauri::ipc::Response> {
     let abs = state.resolve(&path)?;
-    let bytes = fs::read(&abs).map_err(|e| format!("read {path}: {e}"))?;
+    let bytes = limited_read(&abs, BINARY_READ_LIMIT, &format!("read {path}"))?;
     Ok(tauri::ipc::Response::new(bytes))
 }
 
@@ -136,10 +158,14 @@ pub(crate) fn raw_body<'a>(request: &'a tauri::ipc::Request<'a>) -> CmdResult<&'
 /// while putting the bytes down. The two prefixes are part of what the renderer
 /// shows, so the mapping stays even though one writer now serves both.
 pub(crate) fn create_or_write_error(path: &str, e: std::io::Error) -> String {
+    // Keep the create/write prefix the renderer matches; drop the embedded
+    // absolute OS path and keep only the error category.
+    eprintln!("[fs] write {path}: {e}");
+    let category = io_error_category(&e);
     if e.kind() == std::io::ErrorKind::AlreadyExists {
-        format!("create {path}: {e}")
+        format!("create {path}: {category}")
     } else {
-        format!("write {path}: {e}")
+        format!("write {path}: {category}")
     }
 }
 
@@ -153,7 +179,8 @@ pub(crate) fn vault_write_binary(
     let bytes = raw_body(&request)?;
     let abs = state.resolve(&path)?;
     if let Some(parent) = abs.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("mkdir parents for {path}: {e}"))?;
+        fs::create_dir_all(parent)
+            .map_err(|e| io_error_message(&format!("mkdir parents for {path}"), &e))?;
     }
     write_new(&abs, bytes).map_err(|e| create_or_write_error(&path, e))
 }
@@ -167,9 +194,10 @@ pub(crate) fn vault_modify_binary(
     let bytes = raw_body(&request)?;
     let abs = state.resolve(&path)?;
     if let Some(parent) = abs.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("mkdir parents for {path}: {e}"))?;
+        fs::create_dir_all(parent)
+            .map_err(|e| io_error_message(&format!("mkdir parents for {path}"), &e))?;
     }
-    write_atomic(&abs, bytes).map_err(|e| format!("write {path}: {e}"))
+    write_atomic(&abs, bytes).map_err(|e| io_error_message(&format!("write {path}"), &e))
 }
 
 #[tauri::command(async)]
@@ -179,7 +207,8 @@ pub(crate) fn vault_write(
     content: String,
 ) -> CmdResult<()> {
     let abs = state.resolve(&path)?;
-    write_atomic(&abs, content.as_bytes()).map_err(|e| format!("write {path}: {e}"))
+    write_atomic(&abs, content.as_bytes())
+        .map_err(|e| io_error_message(&format!("write {path}"), &e))
 }
 
 pub(crate) fn normalize_conflict_text(text: &str) -> String {
@@ -210,7 +239,6 @@ mod save_conflict_content_tests {
             ExpectedBaseline {
                 mtime_ms: Some(system_time_ms(meta.modified().unwrap())),
                 size: Some(4),
-                hash: None,
                 content: Some("old!".into()),
             },
         )
@@ -289,7 +317,12 @@ pub(crate) fn vault_write_checked_inner(
         match fs::read_to_string(&abs) {
             Ok(text) => normalize_conflict_text(&text) != *baseline,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
-            Err(error) => return Err(format!("read baseline for {path}: {error}")),
+            Err(error) => {
+                return Err(io_error_message(
+                    &format!("read baseline for {path}"),
+                    &error,
+                ))
+            }
         }
     } else {
         false
@@ -301,9 +334,11 @@ pub(crate) fn vault_write_checked_inner(
         });
     }
     if let Some(parent) = abs.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("mkdir parents for {path}: {e}"))?;
+        fs::create_dir_all(parent)
+            .map_err(|e| io_error_message(&format!("mkdir parents for {path}"), &e))?;
     }
-    write_atomic(&abs, content.as_bytes()).map_err(|e| format!("write {path}: {e}"))?;
+    write_atomic(&abs, content.as_bytes())
+        .map_err(|e| io_error_message(&format!("write {path}"), &e))?;
     // return the post-write stat so the renderer can seed its next baseline from
     // what actually landed on disk.
     let mut after: Option<CurrentStat> = None;
@@ -340,17 +375,24 @@ pub(crate) fn vault_create(
     path: String,
     content: String,
 ) -> CmdResult<()> {
+    let _guard = VAULT_MUTATION_LOCK
+        .lock()
+        .map_err(|_| "vault mutation lock poisoned".to_string())?;
     let abs = state.resolve(&path)?;
     if let Some(parent) = abs.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("mkdir parents for {path}: {e}"))?;
+        fs::create_dir_all(parent)
+            .map_err(|e| io_error_message(&format!("mkdir parents for {path}"), &e))?;
     }
     write_new(&abs, content.as_bytes()).map_err(|e| create_or_write_error(&path, e))
 }
 
 #[tauri::command(async)]
 pub(crate) fn vault_mkdir(state: tauri::State<'_, VaultState>, path: String) -> CmdResult<()> {
+    let _guard = VAULT_MUTATION_LOCK
+        .lock()
+        .map_err(|_| "vault mutation lock poisoned".to_string())?;
     let abs = state.resolve(&path)?;
-    fs::create_dir_all(&abs).map_err(|e| format!("mkdir {path}: {e}"))
+    fs::create_dir_all(&abs).map_err(|e| io_error_message(&format!("mkdir {path}"), &e))
 }
 
 #[tauri::command(async)]
@@ -359,29 +401,34 @@ pub(crate) fn vault_rename(
     old_path: String,
     new_path: String,
 ) -> CmdResult<()> {
-    let from = state.resolve(&old_path)?;
-    let to = state.resolve(&new_path)?;
     let _guard = VAULT_MUTATION_LOCK
         .lock()
         .map_err(|_| "vault mutation lock poisoned".to_string())?;
+    let from = state.resolve(&old_path)?;
+    let to = state.resolve(&new_path)?;
     if to.exists() {
         return Err(format!("target already exists: {new_path}"));
     }
     if let Some(parent) = to.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        fs::create_dir_all(parent)
+            .map_err(|e| io_error_message(&format!("rename parents for {new_path}"), &e))?;
     }
-    fs::rename(&from, &to).map_err(|e| format!("rename {old_path} -> {new_path}: {e}"))
+    fs::rename(&from, &to)
+        .map_err(|e| io_error_message(&format!("rename {old_path} -> {new_path}"), &e))
 }
 
 pub(crate) fn vault_delete_inner(state: &VaultState, path: &str) -> CmdResult<()> {
     if is_vault_root(path) {
         return Err("cannot delete the vault root".into());
     }
+    let _guard = VAULT_MUTATION_LOCK
+        .lock()
+        .map_err(|_| "vault mutation lock poisoned".to_string())?;
     let abs = state.resolve(path)?;
     if abs.is_dir() {
-        fs::remove_dir_all(&abs).map_err(|e| format!("delete folder {path}: {e}"))
+        fs::remove_dir_all(&abs).map_err(|e| io_error_message(&format!("delete folder {path}"), &e))
     } else {
-        fs::remove_file(&abs).map_err(|e| format!("delete {path}: {e}"))
+        fs::remove_file(&abs).map_err(|e| io_error_message(&format!("delete {path}"), &e))
     }
 }
 
@@ -399,16 +446,19 @@ pub(crate) fn vault_trash_inner(state: &VaultState, path: &str) -> CmdResult<Str
     if path.trim().is_empty() || is_vault_root(path) {
         return Err("cannot trash the vault root".into());
     }
+    let _guard = VAULT_MUTATION_LOCK
+        .lock()
+        .map_err(|_| "vault mutation lock poisoned".to_string())?;
     let abs = state.resolve(path)?;
     let trash_dir = state.resolve(".trash")?;
-    fs::create_dir_all(&trash_dir).map_err(|e| format!("mkdir .trash: {e}"))?;
+    fs::create_dir_all(&trash_dir).map_err(|e| io_error_message("mkdir .trash", &e))?;
     let base = abs
         .file_name()
         .ok_or_else(|| format!("no file name in '{path}'"))?
         .to_string_lossy()
         .to_string();
     let (name, dest) = trash_destination(&trash_dir, &base);
-    fs::rename(&abs, &dest).map_err(|e| format!("trash {path}: {e}"))?;
+    fs::rename(&abs, &dest).map_err(|e| io_error_message(&format!("trash {path}"), &e))?;
     Ok(format!(".trash/{name}"))
 }
 
@@ -481,7 +531,7 @@ pub(crate) fn vault_watch(
 ) -> CmdResult<()> {
     let root_path = vault_state.root()?;
     let canonical = fs::canonicalize(&root_path)
-        .map_err(|e| format!("canonicalize {}: {e}", root_path.display()))?;
+        .map_err(|e| io_error_message("canonicalize vault root", &e))?;
     let root = strip_verbatim(&canonical.to_string_lossy()).to_string();
 
     // R16: best-effort sweep of atomic-write temp residue (".{name}.geode-tmp"
@@ -499,10 +549,16 @@ pub(crate) fn vault_watch(
                 }
             }
         })
-        .map_err(|e| format!("create watcher: {e}"))?;
+        .map_err(|e| {
+            eprintln!("[fs] create watcher: {e}");
+            "failed to create the filesystem watcher".to_string()
+        })?;
     watcher
         .watch(&canonical, RecursiveMode::Recursive)
-        .map_err(|e| format!("watch {}: {e}", root_path.display()))?;
+        .map_err(|e| {
+            eprintln!("[fs] watch vault root: {e}");
+            "failed to watch the vault root".to_string()
+        })?;
 
     let emit_app = app.clone();
     std::thread::spawn(move || {
