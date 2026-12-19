@@ -240,9 +240,39 @@ function resolveImageSrc(raw: string, ctx: AdocImageContext): string | null {
 }
 
 /**
+ * Inline placeholder shown for an attachment that cannot be resolved or read
+ * (#142): a neutral dashed box with a generic image glyph and the alt text, so
+ * no native broken-image request fires and the full alt stays visible. Colors
+ * are neutral gray; the faded look is applied by the stylesheet.
+ */
+function failedPlaceholderSrc(alt: string): string {
+  const text = encodeURIComponent(alt.trim() || "image");
+  return (
+    "data:image/svg+xml;utf8," +
+    "<svg xmlns='http://www.w3.org/2000/svg' width='160' height='56' viewBox='0 0 160 56'>" +
+    "<rect x='1.5' y='1.5' width='157' height='53' rx='6' fill='none' stroke='%23888' stroke-width='1.5' stroke-dasharray='5 4'/>" +
+    "<circle cx='28' cy='20' r='5' fill='%23888'/>" +
+    "<path d='M14 42 L32 27 L45 37 L55 29 L70 42 Z' fill='%23888'/>" +
+    `<text x='82' y='32' font-size='11' fill='%23888' font-family='sans-serif'>${text}</text>` +
+    "</svg>"
+  );
+}
+
+/**
+ * Mark an image as failed: shared class + a `data-failed` hook, and swap the
+ * broken src for the inline placeholder so the WebView never draws a native
+ * broken-image glyph. The alt attribute is untouched.
+ */
+function markImageFailed(img: HTMLImageElement): void {
+  img.classList.add("geode-embed-failed");
+  img.setAttribute("data-failed", "");
+  img.setAttribute("src", failedPlaceholderSrc(img.getAttribute("alt") ?? ""));
+}
+
+/**
  * Localize every local `<img src>` under `root` to a readable attachment URL.
- * A missing attachment / failed read marks the image `.geode-embed-failed`;
- * never throws for one bad element.
+ * A missing attachment / failed read marks the image `.geode-embed-failed` and
+ * degrades it to the inline placeholder; never throws for one bad element.
  */
 export async function localizeAdocImages(root: HTMLElement, ctx: AdocImageContext): Promise<void> {
   const imgs = Array.from(root.querySelectorAll<HTMLImageElement>("img[src]"));
@@ -252,19 +282,15 @@ export async function localizeAdocImages(root: HTMLElement, ctx: AdocImageContex
       if (!isLocalVaultSrc(raw)) return;
       const vaultPath = resolveImageSrc(raw, ctx);
       if (vaultPath === null) {
-        img.classList.add("geode-embed-failed");
+        markImageFailed(img);
         return;
       }
       try {
         const url = await ctx.imageSrc(vaultPath);
-        img.addEventListener(
-          "error",
-          () => img.classList.add("geode-embed-failed"),
-          { once: true },
-        );
+        img.addEventListener("error", () => markImageFailed(img), { once: true });
         img.src = url;
       } catch {
-        img.classList.add("geode-embed-failed");
+        markImageFailed(img);
       }
     }),
   );

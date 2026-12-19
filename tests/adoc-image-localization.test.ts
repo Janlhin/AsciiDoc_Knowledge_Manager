@@ -116,11 +116,12 @@ describe("A6 localizeAdocImages (post-render DOM)", () => {
     const img = root.querySelector("img");
     expect(img?.src).toBe("blob:fake-url");
     expect(img?.classList.contains("geode-embed-failed")).toBe(false);
+    expect(img?.getAttribute("data-failed")).toBeNull();
   });
 
   it("marks the image failed when the attachment cannot be resolved", async () => {
     const root = document.createElement("div");
-    root.innerHTML = '<img src="missing.png">';
+    root.innerHTML = '<img src="missing.png" alt="债务图">';
     const { imageSrc } = makeCtx({ resolve: () => null });
 
     await localizeAdocImages(root, {
@@ -131,6 +132,9 @@ describe("A6 localizeAdocImages (post-render DOM)", () => {
 
     const img = root.querySelector("img");
     expect(img?.classList.contains("geode-embed-failed")).toBe(true);
+    expect(img?.getAttribute("data-failed")).toBe("");
+    expect(img?.getAttribute("src")?.startsWith("data:image/svg+xml")).toBe(true);
+    expect(img?.getAttribute("alt")).toBe("债务图");
     expect(imageSrc).not.toHaveBeenCalled();
   });
 
