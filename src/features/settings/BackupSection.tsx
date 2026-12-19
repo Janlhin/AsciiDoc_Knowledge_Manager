@@ -17,13 +17,17 @@ import { Icon } from "@app/icons";
 import {
   backupSettings,
   checkBackupDir,
+  extractRestoreEntries,
   pickBackupDir,
-  restoreArchiveToDir,
+  resolveBackupDir,
+  restoreEntries,
+  restorePickDir,
   runBackup,
   runEncryptedBackup,
   saveBackupSettings,
   tauriBackupIO,
   tauriRestoreIO,
+  type BackupDirGrant,
 } from "@core/backup";
 import { evaluateSchedule, type BackupSchedule } from "@core/backupSchedule";
 import { generateRecoveryCode } from "@core/backupCrypto";
@@ -643,12 +647,12 @@ function LocalZipBlock() {
   const choose = async () => {
     const picked = await pickBackupDir(stored.dir);
     if (picked === null) return;
-    const check = checkBackupDir(picked, app.vault.getVaultPath());
+    const check = checkBackupDir(picked.dir, app.vault.getVaultPath());
     if (!check.ok) {
       setNote({ tone: "err", text: t("backup.badDir") });
       return;
     }
-    saveBackupSettings({ ...backupSettings.get(), dir: picked });
+    saveBackupSettings({ ...backupSettings.get(), dir: picked.dir, dirToken: picked.token });
     setNote(null);
   };
 
@@ -661,8 +665,15 @@ function LocalZipBlock() {
     setBusy(true);
     setNote(null);
     try {
+      const grant = await resolveBackupDir(cfg.dir);
+      if (grant === null) {
+        setNote({ tone: "err", text: t("backup.dirReapprove") });
+        return;
+      }
+      saveBackupSettings({ ...backupSettings.get(), dir: grant.dir, dirToken: grant.token });
       const result = await runBackup(app.vault, tauriBackupIO(), {
-        dir: cfg.dir,
+        dir: grant.dir,
+        dirToken: grant.token,
         keep: cfg.keep,
         now: Date.now(),
       });
@@ -775,17 +786,20 @@ function ScheduledBackupBlock() {
   const [restoreCode, setRestoreCode] = useState("");
   const [restoring, setRestoring] = useState(false);
 
-  const resolveDir = async (): Promise<string | null> => {
-    if (settings.dir) return settings.dir;
+  const resolveDir = async (): Promise<BackupDirGrant | null> => {
+    if (settings.dir) {
+      const grant = await resolveBackupDir(settings.dir);
+      if (grant) return grant;
+    }
     const picked = await pickBackupDir(null);
     if (picked === null) return null;
-    return checkBackupDir(picked, app.vault.getVaultPath()).ok ? picked : null;
+    return checkBackupDir(picked.dir, app.vault.getVaultPath()).ok ? picked : null;
   };
 
   const onEncrypt = async () => {
     if (encryptPw === "" || encrypting) return;
-    const dir = await resolveDir();
-    if (!dir) {
+    const grant = await resolveDir();
+    if (!grant) {
       setNotice(t("backup.noDir"));
       return;
     }
@@ -793,8 +807,10 @@ function ScheduledBackupBlock() {
     setNotice(null);
     const code = generateRecoveryCode();
     try {
+      saveBackupSettings({ ...backupSettings.get(), dir: grant.dir, dirToken: grant.token });
       const result = await runEncryptedBackup(app.vault, tauriBackupIO(), {
-        dir,
+        dir: grant.dir,
+        dirToken: grant.token,
         keep: settings.keep,
         now: Date.now(),
       }, { password: encryptPw, recoveryCode: code });
@@ -823,22 +839,54 @@ function ScheduledBackupBlock() {
     input.remove();
     if (!file) return;
     const archive = new Uint8Array(await file.arrayBuffer());
-    const dir = await pickBackupDir(null);
-    if (!dir) return;
-    if (!checkBackupDir(dir, app.vault.getVaultPath()).ok) {
+
+    const grant = await restorePickDir(null);
+    if (!grant) return;
+    if (!checkBackupDir(grant.dir, app.vault.getVaultPath()).ok) {
       setNotice(t("backup.badDir"));
       return;
     }
+
     setRestoring(true);
     setNotice(null);
     try {
-      const { count } = await restoreArchiveToDir(
-        archive,
-        dir,
-        { password: restorePw || undefined, recoveryCode: restoreCode || undefined },
-        tauriRestoreIO(),
+      const io = tauriRestoreIO();
+      const entries = await extractRestoreEntries(archive, {
+        password: restorePw || undefined,
+        recoveryCode: restoreCode || undefined,
+      });
+      const relPaths = entries.map((e) => e.relPath);
+      // F-05: probe conflicts before anything is written. Existing files are
+      // never overwritten; skipped entries are reported in the final tally.
+      const probe = await io.probe(grant.token, relPaths);
+      const confirmMsg = probe.conflictCount > 0
+        ? t("backup.restoreConfirmConflict", {
+            existing: probe.conflictCount,
+            fresh: probe.newCount,
+            dir: grant.dir,
+          })
+        : t("backup.restoreConfirm", { count: relPaths.length, dir: grant.dir });
+      const approved = await confirmAction(confirmMsg, t("backup.restoreAction"));
+      if (!approved) {
+        setNotice(t("backup.restoreCancelled"));
+        return;
+      }
+      // Mandatory native gate in the backend: renderer script cannot approve.
+      const gate = await io.confirm(grant.token, relPaths.length);
+      if (!gate) {
+        setNotice(t("backup.restoreCancelled"));
+        return;
+      }
+      const summary = await restoreEntries(grant.token, entries, io);
+      setNotice(
+        summary.skipped > 0
+          ? t("backup.restoreDoneSkipped", {
+              written: summary.written,
+              skipped: summary.skipped,
+              dir: grant.dir,
+            })
+          : t("backup.restoreDone", { n: summary.written, dir: grant.dir }),
       );
-      setNotice(t("backup.restoreDone", { n: count, dir }));
     } catch (err) {
       setNotice(t("backup.restoreFailed", { reason: err instanceof Error ? err.message : String(err) }));
     } finally {

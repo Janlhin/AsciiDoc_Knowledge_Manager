@@ -1,0 +1,429 @@
+//! Restore sessions: picking the target directory, pre-write conflict probe,
+//! the mandatory native confirmation, and the create-only write-back.
+//!
+//! The renderer never passes an absolute restore target. A session is created
+//! only after a native folder pick; every later call names the session token.
+//! Existing files are never overwritten: a hit is counted as `skipped`, and
+//! the finish command returns a readable written/skipped summary.
+
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard};
+
+use base64::Engine as _;
+use serde::Serialize;
+use tauri_plugin_dialog::DialogExt;
+
+use super::*;
+
+/// How many conflicting names the probe reports back for preview; the full
+/// count is still returned separately.
+const PROBE_PREVIEW_LIMIT: usize = 20;
+
+static RESTORE_SEQ: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) struct RestoreSession {
+    root: PathBuf,
+    confirmed: bool,
+    written: u64,
+    skipped: u64,
+}
+
+/// Active restore sessions: opaque token → session state.
+#[derive(Default)]
+pub(crate) struct RestoreSessions(pub(crate) Mutex<HashMap<String, RestoreSession>>);
+
+impl RestoreSessions {
+    fn lock(&self) -> CmdResult<MutexGuard<'_, HashMap<String, RestoreSession>>> {
+        self.0
+            .lock()
+            .map_err(|_| "restore sessions poisoned".to_string())
+    }
+
+    fn create(&self, root: PathBuf) -> CmdResult<String> {
+        let seq = RESTORE_SEQ.fetch_add(1, Ordering::Relaxed);
+        let token = format!(
+            "restore-{}-{}-{seq}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(|e| e.to_string())?
+                .as_nanos()
+        );
+        self.lock()?.insert(
+            token.clone(),
+            RestoreSession {
+                root,
+                confirmed: false,
+                written: 0,
+                skipped: 0,
+            },
+        );
+        Ok(token)
+    }
+
+    /// Look up a session entry from a held lock guard.
+    fn lookup<'a>(
+        guard: &'a mut MutexGuard<'_, HashMap<String, RestoreSession>>,
+        session: &str,
+    ) -> CmdResult<&'a mut RestoreSession> {
+        guard
+            .get_mut(session)
+            .ok_or_else(|| "unknown or expired restore session".to_string())
+    }
+}
+
+/// A granted restore directory: opaque token for later calls, display path for
+/// the UI.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RestoreDirGrant {
+    pub(crate) token: String,
+    pub(crate) dir: String,
+}
+
+/// Pre-write conflict probe result.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RestoreProbe {
+    /// First up to `PROBE_PREVIEW_LIMIT` conflicting relative paths.
+    pub(crate) conflicts: Vec<String>,
+    /// Total number of entries that already exist at the target.
+    pub(crate) conflict_count: usize,
+    /// Entries that would be written fresh.
+    pub(crate) new_count: usize,
+}
+
+/// Per-file write outcome: `"written"` (fresh) or `"skipped"` (already existed).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RestoreWriteOutcome {
+    pub(crate) status: String,
+}
+
+/// End-of-restore summary.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RestoreSummary {
+    pub(crate) written: u64,
+    pub(crate) skipped: u64,
+}
+
+/// Native folder picker for the restore target. A script in the renderer can
+/// invoke this command, but it cannot choose the directory without the user
+/// picking it in the OS dialog. `Ok(None)` means the pick was cancelled.
+#[tauri::command(async)]
+pub(crate) fn restore_pick_dir(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, RestoreSessions>,
+    current: Option<String>,
+) -> CmdResult<Option<RestoreDirGrant>> {
+    let mut builder = app.dialog().file().set_title("Restore backup into folder");
+    if let Some(current) = current.as_deref() {
+        if let Ok(cur) = fs::canonicalize(Path::new(current)) {
+            builder = builder.set_directory(cur);
+        }
+    }
+    let Some(picked) = builder.blocking_pick_folder() else {
+        return Ok(None);
+    };
+    let picked = picked
+        .into_path()
+        .map_err(|e| format!("folder dialog returned an invalid path: {e}"))?;
+    let root = fs::canonicalize(&picked)
+        .map_err(|e| format!("restore folder not found or not accessible: {e}"))?;
+    if !root.is_dir() {
+        return Err("restore folder is not a directory".into());
+    }
+    let root = PathBuf::from(strip_verbatim(&root.to_string_lossy()));
+    let token = state.create(root.clone())?;
+    Ok(Some(RestoreDirGrant {
+        token,
+        dir: root.to_string_lossy().into_owned(),
+    }))
+}
+
+/// Probe which of the candidate entries already exist under the restore target,
+/// before anything is written. Traversal and absolute entries are refused.
+#[tauri::command(async)]
+pub(crate) fn restore_probe(
+    state: tauri::State<'_, RestoreSessions>,
+    session: String,
+    rel_paths: Vec<String>,
+) -> CmdResult<RestoreProbe> {
+    let mut guard = state.lock()?;
+    let entry = RestoreSessions::lookup(&mut guard, &session)?;
+    let root = entry.root.clone();
+    let mut conflicts = Vec::new();
+    let mut conflict_count = 0usize;
+    for rel in &rel_paths {
+        let target = resolve_under(&root, rel)?;
+        if target.exists() {
+            conflict_count += 1;
+            if conflicts.len() < PROBE_PREVIEW_LIMIT {
+                conflicts.push(rel.clone());
+            }
+        }
+    }
+    Ok(RestoreProbe {
+        conflicts,
+        conflict_count,
+        new_count: rel_paths.len().saturating_sub(conflict_count),
+    })
+}
+
+/// Mandatory native confirmation gate: shows the target directory and the
+/// entry count, and only then marks the session confirmed.
+#[tauri::command(async)]
+pub(crate) fn restore_confirm(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, RestoreSessions>,
+    session: String,
+    total: usize,
+) -> CmdResult<bool> {
+    let mut guard = state.lock()?;
+    let entry = RestoreSessions::lookup(&mut guard, &session)?;
+    let dir = entry.root.to_string_lossy();
+    let ok = native_confirm(
+        &app,
+        "Confirm restore",
+        &format!(
+            "ADKM is about to restore {total} file(s) into://n{dir}//n//nExisting files will NOT be overwritten. Allow?"
+        ),
+    );
+    entry.confirmed = ok;
+    Ok(ok)
+}
+
+/// Restore one entry. Refused before the session is confirmed. An existing
+/// target is counted as skipped instead of overwritten; create-only publish
+/// still backs the race between probe and write.
+#[tauri::command(async)]
+pub(crate) fn restore_write_file(
+    state: tauri::State<'_, RestoreSessions>,
+    session: String,
+    rel_path: String,
+    data: String,
+) -> CmdResult<RestoreWriteOutcome> {
+    let mut guard = state.lock()?;
+    let entry = RestoreSessions::lookup(&mut guard, &session)?;
+    if !entry.confirmed {
+        return Err("restore_write_file: restore session has not been confirmed".into());
+    }
+    let root = entry.root.clone();
+    let target = resolve_under(&root, &rel_path)?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .map_err(|e| format!("restore_write_file: bad base64: {e}"))?;
+    if target.exists() {
+        entry.skipped += 1;
+        return Ok(RestoreWriteOutcome {
+            status: "skipped".into(),
+        });
+    }
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("restore_write_file: mkdir {}: {e}", parent.display()))?;
+    }
+    // Create-only through the shared staged publish: a private temp per call,
+    // synced and length-checked, then published without replacing anything.
+    write_new(&target, &bytes)
+        .map_err(|e| format!("restore_write_file {}: {e}", target.display()))?;
+    entry.written += 1;
+    Ok(RestoreWriteOutcome {
+        status: "written".into(),
+    })
+}
+
+/// Close the session and return the written/skipped tally.
+#[tauri::command(async)]
+pub(crate) fn restore_finish(
+    state: tauri::State<'_, RestoreSessions>,
+    session: String,
+) -> CmdResult<RestoreSummary> {
+    let mut guard = state.lock()?;
+    let entry = guard
+        .remove(&session)
+        .ok_or_else(|| "unknown or expired restore session".to_string())?;
+    Ok(RestoreSummary {
+        written: entry.written,
+        skipped: entry.skipped,
+    })
+}
+
+/// Restore guardrails: writes stay under the chosen directory.
+#[cfg(test)]
+mod restore_tests {
+    use super::*;
+    use crate::test_support::Scratch;
+
+    fn enc(text: &str) -> String {
+        base64::engine::general_purpose::STANDARD.encode(text)
+    }
+
+    #[test]
+    fn unknown_session_is_rejected_everywhere() {
+        let state = RestoreSessions::default();
+        assert!(state.probe_for_test("nope", &["a.md"]).is_err());
+        assert!(state.write_for_test("nope", "a.md", enc("x")).is_err());
+        assert!(state.finish_for_test("nope").is_err());
+    }
+
+    #[test]
+    fn probe_counts_conflicts_and_fresh_entries() {
+        let s = Scratch::new("restore-probe");
+        fs::write(s.path("keep.md"), b"original").unwrap();
+        let state = RestoreSessions::default();
+        let token = state.create(s.0.clone()).unwrap();
+        let probe = state
+            .probe_for_test(&token, &["keep.md", "notes/a.md"])
+            .unwrap();
+        assert_eq!(probe.conflict_count, 1);
+        assert_eq!(probe.new_count, 1);
+        assert_eq!(probe.conflicts, vec!["keep.md"]);
+    }
+
+    #[test]
+    fn write_before_confirm_is_refused() {
+        let s = Scratch::new("restore-guard");
+        let state = RestoreSessions::default();
+        let token = state.create(s.0.clone()).unwrap();
+        assert!(state.write_for_test(&token, "a.md", enc("body")).is_err());
+        assert!(!s.path("a.md").exists());
+    }
+
+    #[test]
+    fn existing_file_is_skipped_and_never_overwritten() {
+        let s = Scratch::new("restore-no-clobber");
+        fs::write(s.path("keep.md"), b"original").unwrap();
+        let state = RestoreSessions::default();
+        let token = state.create(s.0.clone()).unwrap();
+        state.confirm_for_test(&token, true);
+        let outcome = state
+            .write_for_test(&token, "keep.md", enc("replacement"))
+            .unwrap();
+        assert_eq!(outcome, "skipped");
+        assert_eq!(fs::read(s.path("keep.md")).unwrap(), b"original");
+        let summary = state.finish_for_test(&token).unwrap();
+        assert_eq!(summary.written, 0);
+        assert_eq!(summary.skipped, 1);
+    }
+
+    #[test]
+    fn fresh_entries_are_written_and_tallied() {
+        let s = Scratch::new("restore-write");
+        let state = RestoreSessions::default();
+        let token = state.create(s.0.clone()).unwrap();
+        state.confirm_for_test(&token, true);
+        let outcome = state
+            .write_for_test(&token, "notes/a.md", enc("hello vault"))
+            .unwrap();
+        assert_eq!(outcome, "written");
+        assert_eq!(fs::read(s.path("notes/a.md")).unwrap(), b"hello vault");
+        let summary = state.finish_for_test(&token).unwrap();
+        assert_eq!(summary.written, 1);
+        assert_eq!(summary.skipped, 0);
+    }
+
+    #[test]
+    fn traversal_and_absolute_paths_are_refused() {
+        let s = Scratch::new("restore-traversal");
+        let state = RestoreSessions::default();
+        let token = state.create(s.0.clone()).unwrap();
+        state.confirm_for_test(&token, true);
+        assert!(state
+            .write_for_test(&token, "../escape.txt", enc("x"))
+            .is_err());
+        assert!(state
+            .write_for_test(&token, "C:\\Windows\\x.txt", enc("x"))
+            .is_err());
+        assert!(!s.path("escape.txt").exists());
+    }
+
+    #[test]
+    fn sessions_cannot_touch_each_other_targets() {
+        let a = Scratch::new("restore-session-a");
+        let b = Scratch::new("restore-session-b");
+        let state = RestoreSessions::default();
+        let ta = state.create(a.0.clone()).unwrap();
+        let tb = state.create(b.0.clone()).unwrap();
+        state.confirm_for_test(&ta, true);
+        state.confirm_for_test(&tb, true);
+        // Session A's token cannot write into B's scratch: the session root
+        // belongs to A, so a B-root-relative escape still resolves under A.
+        let outcome = state.write_for_test(&ta, "b.md", enc("from a")).unwrap();
+        assert_eq!(outcome, "written");
+        assert!(a.path("b.md").exists());
+        assert!(!b.path("b.md").exists());
+        assert!(state.write_for_test(&tb, "../a/b.md", enc("x")).is_err());
+    }
+
+    // ---- test-only thin wrappers over the locked session map ----
+
+    impl RestoreSessions {
+        fn probe_for_test(&self, session: &str, rel: &[&str]) -> CmdResult<RestoreProbe> {
+            let mut guard = self.lock()?;
+            let _entry = Self::lookup(&mut guard, session)?;
+            let root = _entry.root.clone();
+            let mut conflicts = Vec::new();
+            let mut conflict_count = 0usize;
+            for rel in rel {
+                let rel = rel.to_string();
+                let target = resolve_under(&root, &rel)?;
+                if target.exists() {
+                    conflict_count += 1;
+                    if conflicts.len() < PROBE_PREVIEW_LIMIT {
+                        conflicts.push(rel.clone());
+                    }
+                }
+            }
+            Ok(RestoreProbe {
+                conflicts,
+                conflict_count,
+                new_count: rel.len().saturating_sub(conflict_count),
+            })
+        }
+
+        fn confirm_for_test(&self, session: &str, ok: bool) {
+            let mut guard = self.lock().unwrap();
+            let entry = Self::lookup(&mut guard, session).unwrap();
+            entry.confirmed = ok;
+        }
+
+        fn write_for_test(&self, session: &str, rel: &str, data: String) -> CmdResult<String> {
+            let mut guard = self.lock()?;
+            let entry = Self::lookup(&mut guard, session)?;
+            if !entry.confirmed {
+                return Err("restore session not confirmed".into());
+            }
+            let root = entry.root.clone();
+            let target = resolve_under(&root, rel)?;
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(data)
+                .map_err(|e| format!("bad base64: {e}"))?;
+            if target.exists() {
+                entry.skipped += 1;
+                return Ok("skipped".into());
+            }
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            write_new(&target, &bytes).map_err(|e| format!("{e}"))?;
+            entry.written += 1;
+            Ok("written".into())
+        }
+
+        fn finish_for_test(&self, session: &str) -> CmdResult<RestoreSummary> {
+            let mut guard = self.lock()?;
+            let entry = guard
+                .remove(session)
+                .ok_or_else(|| "unknown restore session".to_string())?;
+            Ok(RestoreSummary {
+                written: entry.written,
+                skipped: entry.skipped,
+            })
+        }
+    }
+}

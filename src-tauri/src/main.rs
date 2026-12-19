@@ -27,6 +27,8 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .manage(WatcherState(Mutex::new(None)))
         .manage(VaultState::default())
+        .manage(BackupTargets::default())
+        .manage(RestoreSessions::default())
         .manage(LlmCancels::default())
         .manage(features::index::IndexState::default())
         .manage(startup::WindowReadyState::default())
@@ -66,8 +68,9 @@ fn main() {
             reveal_in_system,
             open_in_default_app,
             http_request,
-            export_write,
-            export_write_binary,
+            export_save_text,
+            export_pick_backup_dir,
+            export_resolve_backup_dir,
             export_begin_binary,
             export_append_binary,
             export_finish_binary,
@@ -78,7 +81,11 @@ fn main() {
             git_backup_prepare,
             git_backup_exec,
             git_backup_scan_large,
+            restore_pick_dir,
+            restore_probe,
+            restore_confirm,
             restore_write_file,
+            restore_finish,
             secret_set,
             secret_get,
             secret_is_unlocked,

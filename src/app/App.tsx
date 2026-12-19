@@ -82,6 +82,7 @@ import {
   backupSettings,
   checkBackupDir,
   pickBackupDir,
+  resolveBackupDir,
   runBackup,
   saveBackupSettings,
   tauriBackupIO,
@@ -225,16 +226,21 @@ export function App() {
       const decision = evaluateSchedule(settings.schedule, Date.now(), settings.lastAt);
       if (decision.state === "due" && settings.dir !== null && app.vault.isOpen) {
         missedReported = false;
-        void runBackup(app.vault, tauriBackupIO(), {
-          dir: settings.dir,
-          keep: settings.keep,
-          now: Date.now(),
-        }).then((result) => {
+        void (async () => {
+          const grant = await resolveBackupDir(settings.dir!);
+          if (grant === null) return;
+          saveBackupSettings({ ...settings, dir: grant.dir, dirToken: grant.token });
+          const result = await runBackup(app.vault, tauriBackupIO(), {
+            dir: grant.dir,
+            dirToken: grant.token,
+            keep: settings.keep,
+            now: Date.now(),
+          });
           if (!result.ok) {
             showCommandNotice(t("backup.failed", { reason: result.reason }));
             if (result.message) console.error("[backup] scheduled run failed", result.message);
           }
-        });
+        })();
       } else if (decision.missed && !missedReported) {
         missedReported = true;
         const time = settings.lastAt !== null ? new Date(settings.lastAt).toLocaleString() : "";
@@ -1266,13 +1272,13 @@ export function App() {
           void (async () => {
             const picked = await pickBackupDir(backupSettings.get().dir);
             if (picked === null) return;
-            const check = checkBackupDir(picked, app.vault.getVaultPath());
+            const check = checkBackupDir(picked.dir, app.vault.getVaultPath());
             if (!check.ok) {
               showCommandNotice(t("backup.badDir"));
               return;
             }
-            saveBackupSettings({ ...backupSettings.get(), dir: picked });
-            showCommandNotice(t("backup.dirSet", { dir: picked }));
+            saveBackupSettings({ ...backupSettings.get(), dir: picked.dir, dirToken: picked.token });
+            showCommandNotice(t("backup.dirSet", { dir: picked.dir }));
           })();
         },
       }),
@@ -1285,19 +1291,30 @@ export function App() {
             showCommandNotice(t("backup.noDir"));
             return;
           }
-          showCommandNotice(t("backup.running"));
-          void runBackup(app.vault, tauriBackupIO(), {
-            dir: settings.dir,
-            keep: settings.keep,
-            now: Date.now(),
-          }).then((result) => {
+          void (async () => {
+            // Tokens are session-scoped: re-grant the persisted folder through
+            // the backend allowlist. A folder never approved by a native dialog
+            // must be picked again before it can be written to.
+            const grant = await resolveBackupDir(settings.dir!);
+            if (grant === null) {
+              showCommandNotice(t("backup.dirReapprove"));
+              return;
+            }
+            saveBackupSettings({ ...settings, dir: grant.dir, dirToken: grant.token });
+            showCommandNotice(t("backup.running"));
+            const result = await runBackup(app.vault, tauriBackupIO(), {
+              dir: grant.dir,
+              dirToken: grant.token,
+              keep: settings.keep,
+              now: Date.now(),
+            });
             if (!result.ok) {
               showCommandNotice(t("backup.failed", { reason: result.reason }));
               if (result.message) console.error("[backup] failed", result.message);
               return;
             }
             showCommandNotice(t("backup.done", { name: result.name, n: result.documents }));
-          });
+          })();
         },
       }),
       // T-064: the remote-repository channel never runs headless from the

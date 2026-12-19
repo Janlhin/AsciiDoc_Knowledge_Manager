@@ -21,6 +21,10 @@ pub(crate) struct SecurityState {
     /// LLM hosts explicitly approved in a native dialog (#42).
     #[serde(default)]
     pub(crate) llm_hosts: Vec<String>,
+    /// Backup folders the user picked through a native folder dialog, so a
+    /// renderer-supplied old setting can be re-approved without another pick.
+    #[serde(default)]
+    pub(crate) backup_dirs: Vec<String>,
 }
 
 pub(crate) fn security_state_path(app: &tauri::AppHandle) -> CmdResult<PathBuf> {
@@ -101,6 +105,7 @@ mod tests {
             current: Some("C:/v".into()),
             allowlist: vec!["C:/v".into()],
             llm_hosts: vec!["127.0.0.1".into()],
+            backup_dirs: vec!["D:/bk".into()],
         };
         save_security_state_at(&path, &state).unwrap();
         let back = load_security_state_at(&path).unwrap();

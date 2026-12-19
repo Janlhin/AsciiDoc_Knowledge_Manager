@@ -73,7 +73,7 @@ import {
   listWorkspaceNames,
 } from "@core/workspaces";
 import { initSnapshots, recordSnapshot, listSnapshots, restoreSnapshot } from "@core/snapshots";
-import { backupSettings, runBackup, tauriBackupIO } from "@core/backup";
+import { backupSettings, pickBackupDir, resolveBackupDir, runBackup, tauriBackupIO } from "@core/backup";
 import { applyAppearanceSettings, setReadableLineLength, setSpellcheckEnabled, setAccentColor, sanitizeFontFamily, setInterfaceFont, setTextFont, setMonospaceFont, setDefaultNewTabMode, setTabIndentSize, setIndentUsingTabs, tabIndentSize, indentUsingTabs, setShowInlineTitle, setShowRibbon, showInlineTitle, showRibbon, setShowTabTitleBar, setShowStatusBar, showTabTitleBar, showStatusBar } from "@core/appearance";
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { copyLineDown, copyLineUp, indentLess, indentMore, insertBlankLine, moveLineDown, moveLineUp, selectLine, toggleComment } from "@codemirror/commands";
@@ -1551,8 +1551,17 @@ async function bootstrap() {
     };
   };
   backupHost.__geodeBackup = {
-    run: (dir, keep = 10, now) =>
-      runBackup(vault, tauriBackupIO(), { dir, keep, now: now ?? Date.now() }),
+    run: async (dir, keep = 10, now) => {
+      let grant = await resolveBackupDir(dir);
+      if (grant === null) grant = await pickBackupDir(dir);
+      if (grant === null) return { ok: false, reason: "no-dir" as const };
+      return runBackup(vault, tauriBackupIO(), {
+        dir: grant.dir,
+        dirToken: grant.token,
+        keep,
+        now: now ?? Date.now(),
+      });
+    },
     settings: () => backupSettings.get(),
     vaultPath: () => vault.getVaultPath(),
   };
