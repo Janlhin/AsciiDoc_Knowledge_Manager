@@ -8,6 +8,7 @@ import { isTauri, Vault } from "./vault";
 import { Workspace } from "./workspace";
 import type { PluginPermission } from "./pluginPermissions";
 import { pluginSafeMode } from "./pluginSafeMode";
+import { fnv1a32 } from "./hash";
 
 /**
  * Geode plugin API — the extensibility surface, modelled on Obsidian's.
@@ -205,12 +206,7 @@ export interface PendingExternalPlugin {
 
 /** FNV-1a 32-bit short hash, used to pin trust/consent records to script content. */
 export function hashPluginContent(content: string): string {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < content.length; i++) {
-    h ^= content.charCodeAt(i);
-    h = Math.imul(h, 0x01000193);
-  }
-  return (h >>> 0).toString(16).padStart(8, "0");
+  return fnv1a32(content).toString(16).padStart(8, "0");
 }
 
 const pluginHash = hashPluginContent;

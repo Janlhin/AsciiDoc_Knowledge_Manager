@@ -2,6 +2,7 @@ import type { FileNode, FolderNode, VaultNode } from "./types";
 import { EventBus } from "./events";
 import { Store } from "./store";
 import { isIndexable } from "./parsers/indexable";
+import { fnv1a32 } from "./hash";
 
 /**
  * VaultAdapter — the IO boundary. Two implementations:
@@ -233,16 +234,6 @@ const CONTENT_CACHE_BUDGET = 30_000_000;
 
 /** How long a self-write fingerprint stays valid for watcher echo suppression. */
 const SELF_WRITE_TTL_MS = 10_000;
-
-/** FNV-1a 32-bit hash over a string (self-write fingerprints, cheap + local). */
-function fnv1a32(s: string): number {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < s.length; i++) {
-    h ^= s.charCodeAt(i);
-    h = Math.imul(h, 0x01000193);
-  }
-  return h >>> 0;
-}
 
 /** Always-on watcher echo probe counters on window.__geodeWatchEcho (both ends). */
 const watchEchoCounters = (() => {
