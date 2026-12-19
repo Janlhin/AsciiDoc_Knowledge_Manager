@@ -305,7 +305,7 @@ beforeEach(async () => {
   pendingRaf.clear();
   rafCounter = 0;
 
-  globalThis.requestAnimationFrame = (cb: FrameRequestCallback) => {
+  globalThis.requestAnimationFrame = (_cb: FrameRequestCallback) => {
     const id = ++rafCounter;
     pendingRaf.add(id);
     return id;

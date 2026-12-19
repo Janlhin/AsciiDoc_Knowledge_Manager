@@ -552,7 +552,7 @@ export class Workspace extends Events {
     linktext: string,
     sourcePath: string,
     newLeaf?: PaneType | boolean,
-    openViewState?: OpenViewState,
+    _openViewState?: OpenViewState,
   ): Promise<void> {
     // parseLinktext keeps the leading "#"/"^" on subpath (faithful to Obsidian's
     // substr split); the path half drives resolution + open, the subpath half the

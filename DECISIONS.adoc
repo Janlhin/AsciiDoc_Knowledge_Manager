@@ -940,7 +940,7 @@
 * *日期*：2026-12-20
 * *状态*：*已实施*（lint / 样式 lint / 覆盖率随 #170 纳入 `npm run verify` 链；Husky + lint-staged + commitlint 钩子随并行 PR 接入）。
 * *决策*：
-** **JS/TS lint 用 oxlint 代替 ESLint**：项目当前 TypeScript 7.0.2（Go 版编译器），`typescript-eslint` 不支持 TS 7；oxlint 原生跟进 TS 7、启动快、规则集中在 `.oxlintrc.json`（plugins: typescript / unicorn / oxc；correctness 为 error，其余既有规则按现有放行名单调 warn/off）。
+** **JS/TS lint 用 oxlint 代替 ESLint**：项目当前 TypeScript 7.0.2（Go 版编译器），`typescript-eslint` 不支持 TS 7；oxlint 原生跟进 TS 7、启动快、规则集中在 `.oxlintrc.json`（plugins: typescript / unicorn / oxc；correctness 为 error，其余既有规则按现有放行名单调 warn/off）。`no-control-regex` 关闭：现有 6 处正则都是 URL / 属性消毒器，主动剔除控制字符本身就是安全控制点（浏览器会忽略 scheme 里的制表/换行，留着会藏起 `javascript:`），不是匹配 bug；若后续出现非消毒用途的控制字符正则，再重新启用该规则。
 ** **SCSS 样式 lint 用 stylelint**：`stylelint` + `stylelint-config-standard-scss`，规则见 `.stylelintrc.json`（兼容层外部主题相关规则按现有名单放行）。
 ** **覆盖率走 v8 provider**：`@vitest/coverage-v8`，纳入 `npm run test:coverage`；初始阈值 lines 25 / statements 25 / functions 20 / branches 22（`vite.config.ts` `test.coverage.thresholds`），排除 `*.d.ts` 与 `*.scss`。
 ** **Rust 工具链钉选 stable**：`src-tauri/rust-toolchain.toml` 固定 `channel = "stable"`，组件 `rustfmt` / `clippy`，避免不同机器拉到漂移的工具链。

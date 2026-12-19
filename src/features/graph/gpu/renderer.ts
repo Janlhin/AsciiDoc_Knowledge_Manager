@@ -541,7 +541,7 @@ export class GpuGraphRenderer {
         gl.useProgram(program.program);
         this.uploadCommonUniforms(program);
         gl.bindVertexArray(this.vaos.node);
-        drawCalls += this.drawNodeInstances(program);
+        drawCalls += this.drawNodeInstances();
       }
     }
 
@@ -556,7 +556,7 @@ export class GpuGraphRenderer {
    * exposes base-instance draws; otherwise a single full-graph instanced pass
    * (the block grid still drives CPU-side visibility counts / picking).
    */
-  private drawNodeInstances(program: CompiledProgram): number {
+  private drawNodeInstances(): number {
     const gl = this.gl;
     const pack = this.pack;
     if (!gl || !pack) return 0;
@@ -650,7 +650,7 @@ export class GpuGraphRenderer {
       gl.useProgram(program.program);
       this.uploadCommonUniforms(program);
       gl.bindVertexArray(this.vaos.pick);
-      this.drawNodeInstances(program);
+      this.drawNodeInstances();
 
       const px = Math.min(this.canvas.width - 1, Math.round(cssX * this.view.dpr));
       const py = Math.min(

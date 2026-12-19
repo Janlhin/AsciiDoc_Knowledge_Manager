@@ -1373,11 +1373,6 @@ export class TauriVaultAdapter implements VaultAdapter {
     return this.vaultPath;
   }
 
-  private get root(): string {
-    if (!this.vaultPath) throw new Error("No vault open");
-    return this.vaultPath;
-  }
-
   private async invoke<T>(cmd: string, args: Record<string, unknown>): Promise<T> {
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke<T>(cmd, args);

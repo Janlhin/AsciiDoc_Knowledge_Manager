@@ -15,7 +15,7 @@
  * command disposers and the persisted flag.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PluginManager, type AppHandle, type GeodePlugin } from "@core/plugins";
+import { PluginManager, type AppHandle } from "@core/plugins";
 
 const STORAGE_KEY = "geode.plugins.enabled.v1";
 

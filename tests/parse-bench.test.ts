@@ -10,7 +10,7 @@
  *
  *   GEODE_BENCH_VAULT="C:/Users/me/Desktop/Blueprint" npx vitest run tests/parse-bench.test.ts
  */
-import { readdir, readFile, stat } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseDocument } from "@core/metadata";

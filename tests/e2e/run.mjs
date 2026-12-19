@@ -15,7 +15,6 @@ import { mkdirSync, writeFileSync, readdirSync, readFileSync, rmSync } from "nod
 import path from "node:path";
 import os from "node:os";
 import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
 import { connectCdp, waitForCdp, sleep } from "./cdp.mjs";
 import { startMockLlm } from "./mock-llm.mjs";
 

@@ -47,8 +47,6 @@ export class MainLayoutHandle implements AsyncLayoutHandle {
   readonly mode = "main" as const;
   readonly layout: LayoutState;
   readonly targets: TargetsHolder;
-  private readonly graph: GpuGraph;
-  private readonly opts?: Partial<LayoutOptions>;
   private readonly nodeLimit: number;
   private readonly callbacks = new Set<() => void>();
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -68,8 +66,6 @@ export class MainLayoutHandle implements AsyncLayoutHandle {
     reason?: string,
     sharedTargets?: TargetsHolder,
   ) {
-    this.graph = graph;
-    this.opts = opts;
     this.nodeLimit = client?.mainTickNodeLimit ?? DEFAULT_MAIN_TICK_NODE_LIMIT;
     this.layout = createLayout(graph, opts);
     // 回退时复用外层 handle 的 targets：池路径的 layout 是轻量 positions holder，
