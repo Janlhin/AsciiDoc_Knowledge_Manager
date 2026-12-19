@@ -388,12 +388,20 @@ export class Vault {
       survivors.push(path);
     }
     if (survivors.length === 0) return; // pure echo batch: zero work
+    // Snapshot which files were already known BEFORE the refreshed tree lands,
+    // so a brand-new file is reported as `file:created` instead of being
+    // mistaken for an edited existing note (B-01).
+    const preExisting = new Set(this.filePaths);
     await this.refreshTree();
     for (const path of survivors) {
       if (this.contentCache.has(path)) this.cacheDelete(path);
     }
     for (const path of survivors) {
-      if (path.toLowerCase().endsWith(".md") && this.fileExists(path)) {
+      // Classification follows the indexable set (md/adoc/txt) rather than a
+      // hard-coded `.md` suffix: an existing `.adoc`/`.txt` edited outside the
+      // app must also reload its open buffer (B-01), instead of being
+      // mis-classified as a brand-new file.
+      if (isIndexable(path) && preExisting.has(path) && this.fileExists(path)) {
         this.events.emit("file:external-modified", { path });
         this.events.emit("file:modified", { path }); // reuse reindex pipeline
       } else if (this.fileExists(path)) {
