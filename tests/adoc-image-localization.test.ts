@@ -95,7 +95,7 @@ describe("A6 localizeAdocImages (post-render DOM)", () => {
     resolve?: (target: string, fromPath: string) => string | null;
     imageSrc?: (path: string) => Promise<string>;
   }) {
-    const resolve = vi.fn(overrides.resolve ?? (() => "assets/x.png"));
+    const resolve = vi.fn(overrides.resolve ?? ((target: string) => target));
     const imageSrc = vi.fn(overrides.imageSrc ?? (async () => "blob:fake-url"));
     return { resolve, imageSrc };
   }
@@ -112,13 +112,16 @@ describe("A6 localizeAdocImages (post-render DOM)", () => {
     });
 
     expect(resolve).toHaveBeenCalledWith("images/logo.png", "root.adoc");
-    expect(imageSrc).toHaveBeenCalledWith("assets/x.png");
-    expect(root.querySelector("img")?.src).toBe("blob:fake-url");
+    expect(imageSrc).toHaveBeenCalledWith("images/logo.png");
+    const img = root.querySelector("img");
+    expect(img?.src).toBe("blob:fake-url");
+    expect(img?.classList.contains("geode-embed-failed")).toBe(false);
+    expect(img?.getAttribute("data-failed")).toBeNull();
   });
 
   it("marks the image failed when the attachment cannot be resolved", async () => {
     const root = document.createElement("div");
-    root.innerHTML = '<img src="missing.png">';
+    root.innerHTML = '<img src="missing.png" alt="债务图">';
     const { imageSrc } = makeCtx({ resolve: () => null });
 
     await localizeAdocImages(root, {
@@ -129,6 +132,9 @@ describe("A6 localizeAdocImages (post-render DOM)", () => {
 
     const img = root.querySelector("img");
     expect(img?.classList.contains("geode-embed-failed")).toBe(true);
+    expect(img?.getAttribute("data-failed")).toBe("");
+    expect(img?.getAttribute("src")?.startsWith("data:image/svg+xml")).toBe(true);
+    expect(img?.getAttribute("alt")).toBe("债务图");
     expect(imageSrc).not.toHaveBeenCalled();
   });
 

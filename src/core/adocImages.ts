@@ -10,7 +10,9 @@
  * Two layers:
  *  - source rewrite (`rewriteAdocImageSources`): runs per file during include
  *    expansion, when the file's own vault path is known; relative targets are
- *    normalized to a vault-relative candidate;
+ *    normalized to a vault-relative candidate, honoring the file's own
+ *    `imagesdir` attribute (Asciidoctor joins imagesdir to a relative target
+ *    before resolving it against the document base dir);
  *  - DOM localization (`localizeAdocImages`): after the sanitized HTML lands,
  *    each local `<img src>` is mapped to a real attachment through the caller
  *    supplied resolver, then swapped to a readable URL through the injected
@@ -26,6 +28,8 @@ const SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
 const IMAGE_BLOCK_RE = /^image::([^\[]*)\[(.*)\]\s*$/;
 const IMAGE_INLINE_RE = /image:([^\[\s]*)\[(.*)\]/g;
 const RAW_IMG_RE = /(<img\b[^>]*\bsrc=)("|')([^"']*)\2/gi;
+/** AsciiDoc document attribute declaration: `:imagesdir: images` or `:imagesdir!:`. */
+const IMAGESDIR_ATTR_RE = /^\s*:imagesdir(!?):\s*(.*?)\s*$/i;
 
 /**
  * Normalize an image target against the directory of `fromPath`.
@@ -61,10 +65,77 @@ export function normalizeVaultImageTarget(target: string, fromPath: string): str
   return segs.join("/");
 }
 
-/** Rewrite one image macro target, when it normalizes to a vault-relative path. */
-function rewriteMacroTarget(rawTarget: string, fromPath: string): string {
-  const normalized = normalizeVaultImageTarget(rawTarget, fromPath);
-  return normalized ?? rawTarget;
+/**
+ * Read the document's `imagesdir` attribute from its source. The last
+ * declaration wins; an explicit unset (`:imagesdir!:`) or an empty value
+ * resets it to null. Placeholder / scheme values are left for the converter's
+ * attribute substitution rather than guessed here.
+ */
+function readImagesdir(source: string): string | null {
+  let current: string | null = null;
+  for (const line of source.split("\n")) {
+    const match = IMAGESDIR_ATTR_RE.exec(line);
+    if (!match) continue;
+    if (match[1] === "!" || match[2] === "") {
+      current = null;
+    } else {
+      current = match[2];
+    }
+  }
+  return current;
+}
+
+/**
+ * Join the document's `imagesdir` to a relative target, mirroring Asciidoctor
+ * (`imagesdir` + `/` + target). Returns the composed target, or null when the
+ * imagesdir must not be applied (root-absolute / external / placeholder
+ * target, or an external / placeholder imagesdir).
+ */
+function composeImagesdir(target: string, imagesdir: string | null): string | null {
+  if (!imagesdir || imagesdir === "") return null;
+  if (
+    target.startsWith("/") ||
+    SCHEME_RE.test(target) ||
+    target.startsWith("//") ||
+    target.includes("{")
+  ) {
+    return null;
+  }
+  const dir = imagesdir.replace(/\/+$/, "");
+  if (!dir || SCHEME_RE.test(dir) || dir.startsWith("//") || dir.includes("{")) return null;
+  return `${dir}/${target}`;
+}
+
+/**
+ * Resolve an image target against the directory of `fromPath`, honoring the
+ * document's `imagesdir`. Returns the vault-relative candidate (without a
+ * leading `/`), or null when the target must be left alone (external, anchor,
+ * unresolved placeholder).
+ */
+export function resolveAdocImageTarget(
+  rawTarget: string,
+  imagesdir: string | null,
+  fromPath: string,
+): string | null {
+  const target = rawTarget.trim();
+  if (target === "" || target.startsWith("#")) return null;
+  if (SCHEME_RE.test(target) || target.startsWith("//")) return null;
+  if (target.includes("{")) return null;
+  const composed = composeImagesdir(target, imagesdir);
+  return normalizeVaultImageTarget(composed ?? target, fromPath);
+}
+
+/**
+ * Rewrite one image target (macro or raw `<img src>`) to its vault form.
+ * When imagesdir joined the target, emit a vault-root-absolute path so the
+ * converter does not prepend imagesdir a second time (#147); without an
+ * imagesdir the existing vault-relative form is kept.
+ */
+function rewriteTarget(rawTarget: string, imagesdir: string | null, fromPath: string): string {
+  const target = rawTarget.trim();
+  const normalized = resolveAdocImageTarget(target, imagesdir, fromPath);
+  if (normalized === null) return target;
+  return composeImagesdir(target, imagesdir) !== null ? `/${normalized}` : normalized;
 }
 
 /**
@@ -73,6 +144,7 @@ function rewriteMacroTarget(rawTarget: string, fromPath: string): string {
  * covered; external URLs, anchors and attribute placeholders pass through.
  */
 export function rewriteAdocImageSources(source: string, fromPath: string): string {
+  const imagesdir = readImagesdir(source);
   const lines = source.split("\n");
   let fence: string | null = null;
   const out = lines.map((line) => {
@@ -92,14 +164,13 @@ export function rewriteAdocImageSources(source: string, fromPath: string): strin
     const block = IMAGE_BLOCK_RE.exec(line);
     if (block) {
       const [, target, attrs] = block;
-      return `image::${rewriteMacroTarget(target, fromPath)}[${attrs}]`;
+      return `image::${rewriteTarget(target, imagesdir, fromPath)}[${attrs}]`;
     }
     const inline = line.replace(IMAGE_INLINE_RE, (_m, target: string, attrs: string) => {
-      return `image:${rewriteMacroTarget(target, fromPath)}[${attrs}]`;
+      return `image:${rewriteTarget(target, imagesdir, fromPath)}[${attrs}]`;
     });
     const rawImg = inline.replace(RAW_IMG_RE, (_m, prefix: string, quote: string, src: string) => {
-      const normalized = normalizeVaultImageTarget(src, fromPath);
-      return `${prefix}${quote}${normalized ?? src}${quote}`;
+      return `${prefix}${quote}${rewriteTarget(src, imagesdir, fromPath)}${quote}`;
     });
     return rawImg;
   });
@@ -134,23 +205,74 @@ function decodedSrc(src: string): string | null {
   }
 }
 
+/** Drop the vault-root prefix from an emitted src (`/assets/x.png` -> `assets/x.png`). */
+function vaultRelative(src: string): string {
+  return src.startsWith("/") ? src.slice(1) : src;
+}
+
+/** Folder of a vault-relative path (`assets/x.png` -> `assets`; a bare name -> `""`). */
+function dirOf(path: string): string {
+  return path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+}
+
 /**
  * Resolve an emitted `<img src>` to a vault attachment. Asciidoctor
  * percent-encodes spaces in image targets (`my image.png` -> `my%20image.png`)
  * while the vault index holds the real name, so the decoded form is tried
  * after the raw one (raw first: a file literally named `a%20b.png` still wins).
+ *
+ * A positioned candidate (carrying a path segment) that only resolves into a
+ * different folder is a basename fuzz onto a same-named sibling: it is
+ * rejected rather than showing the wrong image (#147).
  */
 function resolveImageSrc(raw: string, ctx: AdocImageContext): string | null {
-  const direct = ctx.resolveAttachment(raw, ctx.fromPath);
-  if (direct !== null) return direct;
   const decoded = decodedSrc(raw);
-  return decoded === null ? null : ctx.resolveAttachment(decoded, ctx.fromPath);
+  const candidates = [vaultRelative(raw), ...(decoded === null ? [] : [vaultRelative(decoded)])];
+  for (const candidate of candidates) {
+    const resolved = ctx.resolveAttachment(candidate, ctx.fromPath);
+    if (resolved === null) continue;
+    if (candidate.includes("/") && dirOf(candidate).toLowerCase() !== dirOf(resolved).toLowerCase()) {
+      continue;
+    }
+    return resolved;
+  }
+  return null;
+}
+
+/**
+ * Inline placeholder shown for an attachment that cannot be resolved or read
+ * (#142): a neutral dashed box with a generic image glyph and the alt text, so
+ * no native broken-image request fires and the full alt stays visible. Colors
+ * are neutral gray; the faded look is applied by the stylesheet.
+ */
+function failedPlaceholderSrc(alt: string): string {
+  const text = encodeURIComponent(alt.trim() || "image");
+  return (
+    "data:image/svg+xml;utf8," +
+    "<svg xmlns='http://www.w3.org/2000/svg' width='160' height='56' viewBox='0 0 160 56'>" +
+    "<rect x='1.5' y='1.5' width='157' height='53' rx='6' fill='none' stroke='%23888' stroke-width='1.5' stroke-dasharray='5 4'/>" +
+    "<circle cx='28' cy='20' r='5' fill='%23888'/>" +
+    "<path d='M14 42 L32 27 L45 37 L55 29 L70 42 Z' fill='%23888'/>" +
+    `<text x='82' y='32' font-size='11' fill='%23888' font-family='sans-serif'>${text}</text>` +
+    "</svg>"
+  );
+}
+
+/**
+ * Mark an image as failed: shared class + a `data-failed` hook, and swap the
+ * broken src for the inline placeholder so the WebView never draws a native
+ * broken-image glyph. The alt attribute is untouched.
+ */
+function markImageFailed(img: HTMLImageElement): void {
+  img.classList.add("geode-embed-failed");
+  img.setAttribute("data-failed", "");
+  img.setAttribute("src", failedPlaceholderSrc(img.getAttribute("alt") ?? ""));
 }
 
 /**
  * Localize every local `<img src>` under `root` to a readable attachment URL.
- * A missing attachment / failed read marks the image `.geode-embed-failed`;
- * never throws for one bad element.
+ * A missing attachment / failed read marks the image `.geode-embed-failed` and
+ * degrades it to the inline placeholder; never throws for one bad element.
  */
 export async function localizeAdocImages(root: HTMLElement, ctx: AdocImageContext): Promise<void> {
   const imgs = Array.from(root.querySelectorAll<HTMLImageElement>("img[src]"));
@@ -160,19 +282,15 @@ export async function localizeAdocImages(root: HTMLElement, ctx: AdocImageContex
       if (!isLocalVaultSrc(raw)) return;
       const vaultPath = resolveImageSrc(raw, ctx);
       if (vaultPath === null) {
-        img.classList.add("geode-embed-failed");
+        markImageFailed(img);
         return;
       }
       try {
         const url = await ctx.imageSrc(vaultPath);
-        img.addEventListener(
-          "error",
-          () => img.classList.add("geode-embed-failed"),
-          { once: true },
-        );
+        img.addEventListener("error", () => markImageFailed(img), { once: true });
         img.src = url;
       } catch {
-        img.classList.add("geode-embed-failed");
+        markImageFailed(img);
       }
     }),
   );

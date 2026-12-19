@@ -745,9 +745,25 @@ iframe.geode-embed-pdf.cm-live-embed {
   border-radius: 6px;
 }
 
-/* binary read / image decode failed (class set by embeds.ts) */
+/* unresolved / unreadable local attachment (#142): the failed branch swaps the
+   broken src for an inline placeholder and sets data-failed, so the WebView
+   never draws a native broken-image glyph. The full alt stays visible. */
 .geode-embed-failed {
-  opacity: 0.45;
+  opacity: 0.55;
+}
+
+.preview-content img.geode-embed-failed {
+  display: inline-block;
+  max-width: 100%;
+  min-height: 2.4em;
+  padding: 0.4em 0.7em;
+  border: 1px dashed var(--border-strong);
+  border-radius: 6px;
+  background: var(--bg-panel-alt);
+  color: var(--text-muted);
+  font-size: 0.85em;
+  line-height: 1.4;
+  object-fit: contain;
 }
 
 /* ============ media/pdf embeds ![[a.mp3]]/![[v.mp4]]/![[doc.pdf]] (R26) ============ */
