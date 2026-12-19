@@ -172,9 +172,50 @@ npm run tauri build
 - 与单线构建的差异（10,285,056 → 10,289,152 字节）来自 T-070 / T-071 并入的代码与资源，
   量与哈希随代码变化而变，属正常；同代码复构建才要求逐字节一致。
 
+=== 真机 GUI 冒烟（issue #150，2026-12-20）
+
+机器：Windows 11 企业版 Insider Preview（NT 10.0.26320.0，AMD64）；Node v22.23.2，
+npm 10.9.8，rustc / cargo 1.99.1 stable（`src-tauri/rust-toolchain.toml` 固定 stable）。
+
+构建命令（与 CI `windows-build` 同一链路）：
+
+[source,powershell]
+----
+npm ci
+npm run build
+npm run tauri build -- --config '{"bundle":{"createUpdaterArtifacts":false}}'
+----
+
+产物：
+
+- `src-tauri/target/release/adkm.exe`：12,071,424 字节（11.51 MiB），
+  SHA256 `3F0C5AFA05A375437BFF819C0CDD6691E4E297DECF5116D2296A73ED6AFC9F56`。
+- unsigned NSIS：`src-tauri/target/release/bundle/nsis/ADKM_0.0.1_x64-setup.exe`，
+  7,341,279 字节（7.00 MiB），
+  SHA256 `C8027368D2AFEDEC687518AFC3094A0E1E0EADECC92620DA79FCD7BE11966C3B`
+  （仅作 #151 安装链路核对，未在干净环境安装）。
+
+启动命令：`adkm.exe <冒烟库路径>`；冒烟库为本机 `demo-vault` 的副本，外加一篇临时
+adoc 夹具，夹具未入库，仓库源码未改。
+
+| 步骤 | 结果 | 证据 / 观察 |
+| --- | --- | --- |
+| 1. release 构建启动 | PASS | 进程常驻；WebView2 上报 frontend ready signal，窗口句柄与标题 `ADKM` 正常 |
+| 2. 主窗口渲染、无白屏 | PASS | `docs/screenshots/r2-150-main-window.png`：文件树 + 空态引导，非白屏 |
+| 3. 文件树列出库内笔记 | PASS | 同上图：`Home.md`、`Ideas.md`、`On Knowledge.md`、`smoke-sample.adoc`、`Zettelkasten.md`，目录 `assets/`、`Daily Notes/`、`templates/` |
+| 4. 打开一篇 `.md` 与一篇 `.adoc`，正文可读 | PASS | `Home.md` 预览正文可读（标题、列表、出链、标签）；`smoke-sample.adoc` 阅读视图渲染标题、NOTE 提示块、项目列表、代码块与站内链接。截图 `r2-150-home-md.png`、`r2-150-sample-adoc.png` |
+| 5. 搜索返回命中 | PASS | 全文索引模式：`Zettelkasten` 命中 2 条（`Zettelkasten.md`、`On Knowledge.md`）；`pangolin` 命中 1 条（`smoke-sample.adoc`，adoc 已进索引）。截图 `r2-150-search.png` |
+
+备注：
+
+- `demo-vault/` 当前没有 `.adoc` 笔记；第 4 步的 adoc 为本机临时夹具，未提交仓库，仅用于本轮冒烟。
+- 本轮驱动走 WebView2 CDP 调试端口（`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`）：真机前台被全屏游戏占用，鼠标 / 键盘直连不可用，页面操作与截图经 CDP 通道完成。
+- 2026-11-27 记录里「一次性 vault 中 `.adoc` 阅读视图为空」的现象（T-049 待复核），本轮在该 adoc 夹具上未复现：预览正文、提示块、列表、代码块均渲染出来。
+- 五步全部 PASS，未发现需要另开 bug issue 的失败项。
+
 == 本轮未验证项 / 已知缺口
 
-- `adkm.exe demo-vault` GUI 启动冒烟未执行（未在本轮弹窗）；安装 / 卸载 / 升级链路未实测。
+- GUI 真机冒烟已于 2026-12-20 执行（见上「真机 GUI 冒烟」记录，五步 PASS）；安装 / 卸载 / 升级链路仍未实测。
 - unsigned 包未在干净 Windows 环境安装验证；WebView2 引导模式未显式配置（走 Tauri 默认）。
 - 跨机器可复现性（不同 cargo / rustc / Node 版本下的产物哈希）未比对。
 - 版本号仍为 `0.0.1`；1.0.0 的功能范围、版本号决策与公告文案另立任务。
