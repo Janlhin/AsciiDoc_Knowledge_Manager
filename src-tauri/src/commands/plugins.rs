@@ -40,13 +40,23 @@ pub(crate) fn vault_plugin_files(
     Ok(files)
 }
 
+/// Whether the pending untrusted list actually needs a human's consent.
+/// A non-empty list is exactly what the trust prompt is for; an empty list
+/// must not be treated as "approved" — otherwise a renderer call could pass
+/// `[]` and skip the native dialog entirely.
+fn trust_prompt_needs_consent(names: &[String]) -> bool {
+    !names.is_empty()
+}
+
 /// #40: explicit native confirmation before ANY `.geode/plugins/*.js` from a
 /// vault is evaluated. The renderer decides which files are untrusted, but a
 /// script in the renderer cannot answer the dialog on the user's behalf.
 #[tauri::command(async)]
 pub(crate) fn plugin_trust_prompt(app: tauri::AppHandle, names: Vec<String>) -> bool {
-    if names.is_empty() {
-        return true;
+    if !trust_prompt_needs_consent(&names) {
+        // Deny rather than approve: there is nothing to run, so the caller has
+        // no reason to treat this as a trust grant.
+        return false;
     }
     let list = names
         .iter()
@@ -179,4 +189,23 @@ pub(crate) fn vault_write_config(
         fs::create_dir_all(parent).map_err(|e| format!("mkdir parents for {path}: {e}"))?;
     }
     write_atomic(&abs, content.as_bytes()).map_err(|e| format!("write config {path}: {e}"))
+}
+
+#[cfg(test)]
+mod trust_prompt_tests {
+    use super::*;
+
+    #[test]
+    fn empty_pending_list_is_not_an_approval() {
+        // The command's guard returns false for an empty list: "nothing to run"
+        // must never be treated as a trust grant that bypasses the dialog.
+        let empty: Vec<String> = vec![];
+        assert!(!trust_prompt_needs_consent(&empty));
+    }
+
+    #[test]
+    fn non_empty_list_reaches_the_native_dialog() {
+        let names = vec!["evil.js".to_string()];
+        assert!(trust_prompt_needs_consent(&names));
+    }
 }
