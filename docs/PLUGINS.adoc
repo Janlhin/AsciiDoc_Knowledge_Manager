@@ -50,11 +50,21 @@ The plugin immediately appears under *Settings → Plugins* with an enable/disab
 
 Everything registered through the handle is tracked and torn down on disable — plugins cannot leak handlers.
 
-== Built-in plugins (source = examples)
+== Built-in plugins
 
-* `src/plugins/word-count.ts` — events + status bar
-* `src/plugins/daily-note.ts` — commands + vault writes
-* `src/plugins/random-note.ts` — navigation
+The following list is exhaustive, per `src/plugins/index.ts` (`BUILTIN_PLUGINS`):
+
+* `src/plugins/word-count.ts` — status-bar word count (selection-aware, locale-aware)
+* `src/plugins/backlink-count.ts` — status-bar backlink count for the active note
+* `src/plugins/daily-note.ts` — open / navigate daily notes
+* `src/plugins/random-note.ts` — jump to a random note in the vault
+* `src/plugins/unique-note.ts` — Zettelkasten timestamp unique-note creator
+* `src/plugins/page-preview.ts` — hover page preview
+* `src/plugins/note-composer.ts` — merge / extract-selection / move-heading commands
+* `src/plugins/command-palette.ts` — command palette command
+* `src/plugins/quick-switcher.ts` — quick switcher command
+* `src/plugins/templates.ts` — insert template / new-note-from-template commands
+* `src/plugins/slides.ts` — slides presentation command
 
 Built-ins are regular `ADKMPlugin` objects compiled in; they have no special powers.
 

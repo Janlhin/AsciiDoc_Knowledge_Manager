@@ -364,7 +364,7 @@
 ** 纯路径目标（无资源 ID 段）仍走 D-020 的「文件相对 → 库根相对」，不改变产品点击语义。
 ** 索引键统一小写比较（与既有 `DocIndex` 一致），不是大小写敏感的 Antora 全语义。
 * *背景*：首片按唯一 basename 近似解析资源 ID，多版本组件里同一页面名必然重复，合法引用被标成「无法确定」，而不存在的版本又可能被同名文件误判为有效。组件/版本是 Antora 的基本盘，必须读描述符才能判定。
-* *被采纳方案*：`src/core/antora.ts` 保持纯函数（解析、建索引、查资源 ID 全部无 I/O），`docAuditRunner.ts` 负责唯一的不纯步骤——枚举并读取 `antora.yml`——再把索引经 `AuditEnv.antora` 注入体检引擎。复用依赖树中已有的 `js-yaml@4`（兼容层已授权使用），*零新增依赖*。模块名集合在建索引时预聚合，避免每个 xref 遍历全库。
+* *被采纳方案*：`src/core/antora.ts` 保持纯函数（解析、建索引、查资源 ID 全部无 I/O），`docAuditRunner.ts` 负责唯一的不纯步骤——枚举并读取 `antora.yml`——再把索引经 `AuditEnv.antora` 注入体检引擎。复用依赖树中已有的 `js-yaml@4`（兼容层已授权使用），*零新增依赖*。模块名集合在建索引时预聚合，避免每个 xref 遍历全库。*后续修订*：`js-yaml` 已升级到 `5.5.0`（`package.json` `^5.5.0` / lockfile 锁定）；本条当时「复用既有 YAML 解析、零新增依赖」的选型结论不变。
 * *被否决的替代方案*：
 ** _省略版本时取最高/最新版本_：否决理由——这是猜测，且 Antora 的 `latest` 是部署期概念，桌面本地库没有权威答案。
 ** _多版本歧义报 broken_：否决理由——把「不确定」伪装成「确定错了」，与首片三态约定冲突。
@@ -934,3 +934,17 @@
 ** **矩阵**：4 / 8 / 16 逻辑核三档在本机（16 逻辑核 / 8 物理核）无法真实降核，改用 `benchWorkerCount` 1/2/4/8 **模拟**并在文档与 JSON 里如实标注；SMT 说明同页。
 * *实测*：30 分钟 soak（实际 1788s、59 采样）heap +0.17MiB/min（R² 0.08）、RSS −0.65MiB/min（R² 0.01）、线程 −0.9/min（R² 0.19），三条 R² 均低，判定 stable；布局质量对比（100k / seed 1，未充分收敛、两侧交叉数比较对均截断）8W 的边长 stddev 与近似交叉数高于 1W（交叉数 +12.9%），**尚不能判定多核牺牲质量**。
 * *遗留*：矩阵其余格仍单轮；质量对比需 300+ tick 收敛后按同口径复测；CI 升 fail 的条件未触发。详见 `docs/t063-bench.adoc`。
+
+== D-054 门禁工具链：oxlint 替代 ESLint + stylelint + v8 覆盖率阈值 + Rust stable 钉选 + Husky/commitlint 提交门禁
+
+* *日期*：2026-12-20
+* *状态*：*已实施*（lint / 样式 lint / 覆盖率随 #170 纳入 `npm run verify` 链；Husky + lint-staged + commitlint 钩子随并行 PR 接入）。
+* *决策*：
+** **JS/TS lint 用 oxlint 代替 ESLint**：项目当前 TypeScript 7.0.2（Go 版编译器），`typescript-eslint` 不支持 TS 7；oxlint 原生跟进 TS 7、启动快、规则集中在 `.oxlintrc.json`（plugins: typescript / unicorn / oxc；correctness 为 error，其余既有规则按现有放行名单调 warn/off）。
+** **SCSS 样式 lint 用 stylelint**：`stylelint` + `stylelint-config-standard-scss`，规则见 `.stylelintrc.json`（兼容层外部主题相关规则按现有名单放行）。
+** **覆盖率走 v8 provider**：`@vitest/coverage-v8`，纳入 `npm run test:coverage`；初始阈值 lines 25 / statements 25 / functions 20 / branches 22（`vite.config.ts` `test.coverage.thresholds`），排除 `*.d.ts` 与 `*.scss`。
+** **Rust 工具链钉选 stable**：`src-tauri/rust-toolchain.toml` 固定 `channel = "stable"`，组件 `rustfmt` / `clippy`，避免不同机器拉到漂移的工具链。
+** **提交门禁**：由 Husky 配置钩子，`pre-commit` 跑 lint-staged（按暂存文件跑 lint / 样式 lint），`commit-msg` 跑 commitlint（`@commitlint/config-conventional`，Conventional Commits）；钩子实体 `.husky/pre-commit`、`.husky/commit-msg`，配置 `commitlint.config.mjs`。
+* *背景*：#170 把 lint、样式 lint 与覆盖率补进 verify 链；此前 T-005 提交钩子未落地，校验只能在 CI 或人工跑。ESLint 路线在 TS 7 下受限于 typescript-eslint 兼容性，评估后改走 oxlint。
+* *验证方式*：`npm ci` → `npm run verify` 退出 0（含 oxlint、stylelint、typecheck、typecheck:scripts、verify:commands、verify:doc-links、verify:format-libs、test、test:coverage、build）；CI `rust` job 跑 `cargo fmt --check`、`cargo clippy -D warnings`、`cargo test`。
+* *诚实缺口与复审条件*：25/25/20/22 是初始宽松基线，随测试补充再收紧阈值；commitlint / lint-staged 依赖与钩子文件随并行 PR 落地，合并前本仓 package.json 尚未声明 husky 依赖。若 oxlint 规则跟不上 TS 7 新语法，或需要 ESLint 生态专属插件，重开本决策再评估。

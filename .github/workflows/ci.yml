@@ -4,8 +4,9 @@ name: CI
 # 三个 job 都是 PR 门禁，任一失败即红，不存在“只绿前端”的默认通过。
 #
 # 覆盖分层：
-#   quality      —— npm run verify（typecheck / typecheck:scripts / verify:commands /
-#                   verify:doc-links / test / build）+ 其余三个 verify:* 校验脚本。
+#   quality      —— npm run verify（lint / lint:styles / typecheck / typecheck:scripts /
+#                   verify:commands / verify:doc-links / verify:format-libs / test /
+#                   test:coverage / build）+ 其余独立 verify:* 校验脚本。
 #   rust         —— cargo fmt --check、cargo clippy -D warnings、cargo test
 #                   （含 src-tauri 与 features/index 的 Rust 单测）。
 #   windows-build—— windows-latest 上跑未签名 NSIS 构建并上传产物/日志，覆盖
@@ -49,8 +50,9 @@ jobs:
       - name: 全量 verify（类型 / command registry / 单测 / 构建）
         run: npm run verify
 
-      # verify:doc-links 已在 npm run verify 内；这里再单独跑一次，作为显式门禁项。
-      # 其余三个脚本尚未纳入 package.json 的 verify，逐一进门禁，避免漏网。
+      # verify:doc-links / verify:format-libs 已在 npm run verify 内；这里再单独跑
+      # doc-links 作为显式门禁项。其余独立脚本（llm-sse / readable-width /
+      # workspace-keys / block-scan）未纳入 verify，逐一进门禁，避免漏网。
       - name: verify:llm-sse
         run: npm run verify:llm-sse
 

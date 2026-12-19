@@ -108,11 +108,11 @@ ADR-0003 定的路线是「最小增量 fork」：保留 ADKM 约 25,000 行，�
 |===
 |规则 |原因
 
-|**R1** `theme-bridge.css` 与 `export.css` 永不转 SCSS
-|两者通过 Vite `?raw` 以原文注入 `<style>`。转成 SCSS 后 `?raw` 拿到的是未编译源码，样式会整体失效
+|**R1** `theme-bridge.scss` 与 `export.scss` 永不进 Sass 编译管道
+|两者通过 Vite `?raw` 以原文注入 `<style>`（现存实体即 `.scss`，旧名 `theme-bridge.css` / `export.css`）。若经 Sass 编译，`?raw` 拿到的是编译后产物而非源文件，样式会整体失效；正文保持纯 CSS 写法，不使用 Sass 专有语法
 
 |**R2** `:root` 与 `html[data-theme]` 里的调色板字面量保持 CSS 自定义属性，不转 SCSS 变量
-|两个原因：① Obsidian 主题在运行时通过 body 与 `.theme-dark` 作用域覆盖这些变量，编译期变量会切断覆盖链；② `theme-bridge.css` 头部有显式同步义务，要求调色板字面量与 app 中的逐字一致，改成 SCSS 变量会让这条约束无法用 grep 校验
+|两个原因：① Obsidian 主题在运行时通过 body 与 `.theme-dark` 作用域覆盖这些变量，编译期变量会切断覆盖链；② `theme-bridge.scss` 头部有显式同步义务，要求调色板字面量与 app 中的逐字一致，改成 SCSS 变量会让这条约束无法用 grep 校验
 
 |**R3** SCSS 只用于作者层：嵌套、mixin、`@use` 共享片段；`var(--x)` 一律保留
 |同上。变量化的边界是「编译期常量」，不是「运行时主题令牌」
@@ -170,7 +170,7 @@ ADR-0003 定的是固定 commit + 定期 rebase。深度改造后该条款失效
 
 |转为 SCSS
 |22
-|排除 `theme-bridge.css`、`export.css`（规则 R1）
+|排除 `theme-bridge.scss`、`export.scss`（规则 R1；旧名 `theme-bridge.css` / `export.css`）
 
 |新增依赖
 |sass
@@ -178,7 +178,7 @@ ADR-0003 定的是固定 commit + 定期 rebase。深度改造后该条款失效
 
 |import 改写
 |23 个文件
-|含一处多级路径 `./styles/app.css`，首轮漏改导致构建失败，已修正
+|含一处多级路径 `./styles/app.scss`（旧名 `app.css`），首轮漏改导致构建失败，已修正
 
 |构建结果
 |通过
@@ -296,4 +296,7 @@ L2 的具体动作只有三步，且都不需要改上游核心逻辑的大段�
 |1.0.1
 |2026-11-13
 |新增 D6：保留 Obsidian 插件兼容层，并约束其改动须独立提交。
+|1.0.2
+|2026-12-20
+|两个 `?raw` 实体已由 `.css` 更名为现存 `.scss`；R1 路径与「不进 Sass 编译管道」口径同步更新。背景表中的 24 文件 / 7,828 行 / 22 转换为决策时点历史快照，保留不改。
 |===
