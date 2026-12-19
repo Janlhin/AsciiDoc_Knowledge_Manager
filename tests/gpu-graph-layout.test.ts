@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { createLayout } from "@features/graph/gpu/layout";
 import { createAsyncLayout } from "@features/graph/gpu/layout-client";
-import type { GpuEdge, GpuGraph, GpuNode } from "@features/graph/gpu/types";
+import type { GpuEdge, GpuGraph, GpuNode, LayoutState } from "@features/graph/gpu/types";
 
 /** deterministic PRNG for fixtures only — the layout itself uses its own xorshift. */
 function makeRng(seed: number): () => number {
@@ -41,6 +41,53 @@ function makeGraph(n: number, edgeCount: number, seed: number): GpuGraph {
   }
   for (let i = 0; i < n; i++) nodes[i].degree = degree[i];
   return { nodes, edges };
+}
+
+/**
+ * Star fixture for #145: one high-degree hub tethered to many leaves, plus
+ * isolated nodes. This is the shape that used to eject the hub into a
+ * multi-thousand-unit velocity and NaN out the layout.
+ */
+function makeStarGraph(n: number, leaves: number): GpuGraph {
+  const degree = new Array<number>(n).fill(0);
+  const nodes: GpuNode[] = [];
+  for (let i = 0; i < n; i++) {
+    nodes.push({ id: `n${i}`, label: `n${i}`, resolved: true, degree: 0 });
+  }
+  const edges: GpuEdge[] = [];
+  for (let t = 1; t <= leaves; t++) {
+    edges.push({ source: 0, target: t, broken: false });
+    degree[0]++;
+    degree[t]++;
+  }
+  for (let i = 0; i < n; i++) nodes[i].degree = degree[i];
+  return { nodes, edges };
+}
+
+function radiusStats(layout: LayoutState): { side: number; stdR: number; maxR: number; maxV: number; nonFinite: number } {
+  const n = layout.count;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  const radii = new Array<number>(n);
+  let maxV = 0;
+  let nonFinite = 0;
+  for (let i = 0; i < n; i++) {
+    const x = layout.x[i];
+    const y = layout.y[i];
+    if (!Number.isFinite(x) || !Number.isFinite(y)) nonFinite++;
+    minX = Math.min(minX, x);
+    maxX = Math.max(maxX, x);
+    minY = Math.min(minY, y);
+    maxY = Math.max(maxY, y);
+    radii[i] = Math.hypot(x, y);
+    maxV = Math.max(maxV, Math.hypot(layout.vx[i], layout.vy[i]));
+  }
+  const side = Math.max(maxX - minX, maxY - minY);
+  const meanR = radii.reduce((s, v) => s + v, 0) / n;
+  const stdR = Math.sqrt(radii.reduce((s, v) => s + (v - meanR) ** 2, 0) / n);
+  return { side, stdR, maxR: Math.max(...radii), maxV, nonFinite };
 }
 
 describe("gpu graph layout — determinism", () => {
@@ -97,6 +144,48 @@ describe("gpu graph layout — determinism", () => {
     layout.stepUntil(layout.options.maxTicks);
     expect(layout.alpha()).toBeLessThan(first);
     expect(layout.settled()).toBe(true);
+  });
+});
+
+describe("gpu graph layout — #145 collapse and ejection guards", () => {
+  it("high-degree hub stays bounded instead of being flung across the graph", () => {
+    const graph = makeStarGraph(300, 150);
+    const layout = createLayout(graph, { seed: 1234 });
+    layout.stepUntil(300);
+    const s = radiusStats(layout);
+    const link = layout.options.linkDistance;
+    expect(s.nonFinite).toBe(0);
+    // measured 141 at link=40; the old integrator ejected the hub to Infinity/NaN
+    expect(s.maxR).toBeLessThan(6 * link);
+    // spread across the disk, not stacked at the origin
+    expect(s.stdR).toBeGreaterThan(0.5 * link);
+    expect(s.side).toBeGreaterThan(link);
+    // per-tick speed clamp holds even after settle
+    expect(s.maxV).toBeLessThanOrEqual(link);
+  });
+
+  it("clamp caps the first-tick speed on a force spike", () => {
+    const graph = makeStarGraph(300, 150);
+    const layout = createLayout(graph, { seed: 1234 });
+    layout.step();
+    const link = layout.options.linkDistance;
+    for (let i = 0; i < layout.count; i++) {
+      expect(Math.abs(layout.vx[i])).toBeLessThanOrEqual(link);
+      expect(Math.abs(layout.vy[i])).toBeLessThanOrEqual(link);
+    }
+  });
+
+  it("a ~600-node sparse graph settles spread out, not into a tight ring", () => {
+    const graph = makeGraph(601, 173, 1);
+    const layout = createLayout(graph, { seed: 1234 });
+    layout.stepUntil(300);
+    const s = radiusStats(layout);
+    const link = layout.options.linkDistance;
+    expect(s.nonFinite).toBe(0);
+    // old 12 / 0.02 balance collapsed this fixture to a ~217-unit bbox
+    expect(s.side).toBeGreaterThan(6 * link);
+    expect(s.side).toBeLessThan(20 * link);
+    expect(s.stdR).toBeGreaterThan(0.6 * link);
   });
 });
 
