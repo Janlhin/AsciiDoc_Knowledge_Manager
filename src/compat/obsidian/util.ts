@@ -340,15 +340,14 @@ export interface RequestUrlResponse {
   status: number;
   headers: Record<string, string>;
   arrayBuffer: ArrayBuffer;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  json: any;
+  /** Parsed JSON body; narrow at the consumer, matching the internal `unknown`. */
+  json: unknown;
   text: string;
 }
 
 export interface RequestUrlResponsePromise extends Promise<RequestUrlResponse> {
   arrayBuffer: Promise<ArrayBuffer>;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  json: Promise<any>;
+  json: Promise<unknown>;
   text: Promise<string>;
 }
 

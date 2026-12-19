@@ -270,7 +270,8 @@ var GeodeCompatFixture = class extends obsidian.Plugin {
       callback: async () => {
         try {
           var res = await obsidian.requestUrl('data:application/json,{"ok":true}');
-          requestEl.setText("requesturl: " + res.status + " ok=" + res.json.ok);
+          const body = res.json as { ok?: boolean };
+          requestEl.setText("requesturl: " + res.status + " ok=" + body.ok);
         } catch (e) {
           requestEl.setText("requesturl: error " + e.message);
         }
