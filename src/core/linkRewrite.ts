@@ -6,9 +6,18 @@
  * verification mismatch skips the file and reports it.
  */
 import type { DocumentManager } from "./documents";
-import { parseNote, type MetadataIndex } from "./metadata";
+import { parseDocument, type MetadataIndex } from "./metadata";
 import { Store } from "./store";
 import type { Vault } from "./vault";
+import type { LinkRef } from "./types";
+import {
+  buildDocIndex,
+  joinVaultPath,
+  parseXref,
+  resolveInclude,
+  resolveXref,
+  type DocIndex,
+} from "./docsAsCode";
 
 const STORAGE_KEY = "geode.autoUpdateLinks";
 
@@ -42,6 +51,8 @@ export interface LinkRewriteResult {
   filesChanged: number;
   /** individual link occurrences rewritten */
   linksRewritten: number;
+  /** `include::` occurrences rewritten (subset of linksRewritten) */
+  includesRewritten: number;
   /** referrers skipped because verification failed (never blind-written) */
   skipped: LinkRewriteSkip[];
 }
@@ -52,6 +63,11 @@ export interface LinkRewriteDeps {
   documents: DocumentManager;
 }
 
+/** R16: wikilink vs markdown; A2: the four AsciiDoc macros added on a
+ *  separate `syntax` field — `kind` stays frozen to its two values because it
+ *  is compared with `===` elsewhere (types.ts LinkRef contract). */
+type LinkSyntax = "wikilink" | "markdown" | "xref" | "xref-short" | "link-macro" | "include";
+
 /** What a captured target resolved to BEFORE the rename, and where it moved. */
 interface CaptureEntry {
   oldFile: string;
@@ -60,6 +76,9 @@ interface CaptureEntry {
   isMd: boolean;
   /** R70: `[[wikilink]]` vs `[text](md.md)` — drives the per-kind rewrite branch */
   kind: "wikilink" | "markdown";
+  /** A2: which AsciiDoc macro produced the link; `wikilink`/`markdown` for the
+   *  legacy branches. Selects the adoc splice/reconstruction branch. */
+  syntax: LinkSyntax;
 }
 
 /** A verified splice plus the file the rewritten link must resolve to. */
@@ -70,6 +89,8 @@ interface PlannedEdit {
   expect: string;
   /** R70: which resolver verifies `expect` in the post-rewrite re-parse */
   kind: "wikilink" | "markdown";
+  /** A2: syntax carried through to the verification pass */
+  syntax: LinkSyntax;
 }
 
 /** Serializes engine runs (R16 review fix): three entry points (Explorer,
@@ -131,7 +152,7 @@ async function doLinkUpdate(
   // rename degrades to a bare move when the user disabled auto-update.
   if (move && !autoUpdateLinks.get()) {
     await vault.rename(oldPath, newPath);
-    return { filesChanged: 0, linksRewritten: 0, skipped: [] };
+    return { filesChanged: 0, linksRewritten: 0, includesRewritten: 0, skipped: [] };
   }
 
   /* ---- step 1: capture (pre-rename) ---- */
@@ -145,22 +166,27 @@ async function doLinkUpdate(
   await documents.flushAll();
   await metadata.ensureFresh(documents.getOpenPaths(), (p) => documents.get(p)?.getText());
 
-  // affected files (old path → new path), markdown and attachments separately
-  const affectedMd = new Map<string, string>();
+  // affected files (old path → new path), documents (.md/.adoc) and attachments
+  // separately
+  const affectedDocs = new Map<string, string>();
   const affectedAtt = new Map<string, string>();
+  const isDocPath = (p: string): boolean => /\.(md|adoc)$/i.test(p);
   if (isFolder) {
     const prefix = oldPath + "/";
     for (const f of vault.getFiles()) {
       if (!f.path.startsWith(prefix)) continue;
       const dest = newPath + f.path.slice(oldPath.length);
-      if (f.extension === "md") affectedMd.set(f.path, dest);
+      if (isDocPath(f.path)) affectedDocs.set(f.path, dest);
       else affectedAtt.set(f.path, dest);
     }
-  } else if (oldPath.toLowerCase().endsWith(".md")) {
-    affectedMd.set(oldPath, newPath);
+  } else if (isDocPath(oldPath)) {
+    affectedDocs.set(oldPath, newPath);
   } else if (vault.fileExists(oldPath)) {
     affectedAtt.set(oldPath, newPath);
   }
+
+  // A2: docs-as-code index for resolving AsciiDoc xref/link/include targets.
+  const docIndex: DocIndex = buildDocIndex(vault.getFiles().map((f) => f.path));
 
   // Referrer discovery over the whole index — INCLUDING the renamed file
   // itself (a self link `[[A]]` inside A.md must update too; getBacklinks
@@ -170,35 +196,83 @@ async function doLinkUpdate(
   // claim the target. Capture keyed per referrer by lowercased target — the
   // resolution depends on fromPath, so maps are NOT shared across referrers.
   const captures = new Map<string, Map<string, CaptureEntry>>();
-  if (affectedMd.size > 0 || affectedAtt.size > 0) {
+  /** Resolve an AsciiDoc target against the docs-as-code index; Antora resource
+   *  ids / external schemes / pure anchors are NOT capture-able (skipped, never
+   *  rewritten). */
+  const resolveAdocTarget = (
+    target: string,
+    fromPath: string,
+    syntax: NonNullable<LinkRef["syntax"]>,
+  ): string | null => {
+    const px = parseXref(target);
+    if (
+      px.external ||
+      px.anchorOnly ||
+      px.component !== undefined ||
+      px.family !== undefined ||
+      px.version !== undefined
+    ) {
+      return null;
+    }
+    const res =
+      syntax === "include"
+        ? resolveInclude(target, fromPath, docIndex)
+        : resolveXref(target, fromPath, docIndex);
+    return res.status === "resolved" && res.path !== undefined ? res.path : null;
+  };
+  if (affectedDocs.size > 0 || affectedAtt.size > 0) {
     for (const meta of metadata.getAll()) {
       let map: Map<string, CaptureEntry> | undefined;
       for (const link of meta.links) {
-        // key includes kind: a wikilink and a markdown link in one file may
-        // share a lowercased target string but resolve / rewrite differently.
-        const key = link.kind + " " + link.target.toLowerCase();
+        const syntax: LinkSyntax = link.syntax ?? link.kind;
+        // key includes kind + syntax: a wikilink, a markdown link and an adoc
+        // xref in one file may share a lowercased target string but resolve /
+        // rewrite differently.
+        const key = link.kind + "|" + syntax + " " + link.target.toLowerCase();
         if (map?.has(key)) continue;
-        if (link.kind === "markdown") {
-          // markdown hrefs resolve via the dedicated decoder/normalizer; a md
-          // link may point at an md note OR an attachment (`[x](pic.png)`)
-          const resolved = metadata.resolveMarkdownLink(link.target, meta.path);
+
+        // ---- A2: AsciiDoc xref / short xref / link macro / include ----
+        if (
+          link.syntax === "xref" ||
+          link.syntax === "xref-short" ||
+          link.syntax === "link-macro" ||
+          link.syntax === "include"
+        ) {
+          const resolved = resolveAdocTarget(link.target, meta.path, link.syntax);
           if (resolved === null) continue;
-          const destMd = affectedMd.get(resolved);
-          if (destMd !== undefined) {
-            (map ??= new Map()).set(key, { oldFile: resolved, newFile: destMd, isMd: true, kind: "markdown" });
+          const destDoc = affectedDocs.get(resolved);
+          if (destDoc !== undefined) {
+            (map ??= new Map()).set(key, { oldFile: resolved, newFile: destDoc, isMd: false, kind: "markdown", syntax: link.syntax });
             continue;
           }
           const destAtt = affectedAtt.get(resolved);
           if (destAtt !== undefined) {
-            (map ??= new Map()).set(key, { oldFile: resolved, newFile: destAtt, isMd: false, kind: "markdown" });
+            (map ??= new Map()).set(key, { oldFile: resolved, newFile: destAtt, isMd: false, kind: "markdown", syntax: link.syntax });
+          }
+          continue;
+        }
+
+        if (link.kind === "markdown") {
+          // markdown hrefs resolve via the dedicated decoder/normalizer; a md
+          // link may point at a md note OR an attachment (`[x](pic.png)`)
+          const resolved = metadata.resolveMarkdownLink(link.target, meta.path);
+          if (resolved === null) continue;
+          const destMd = affectedDocs.get(resolved);
+          if (destMd !== undefined) {
+            (map ??= new Map()).set(key, { oldFile: resolved, newFile: destMd, isMd: true, kind: "markdown", syntax: "markdown" });
+            continue;
+          }
+          const destAtt = affectedAtt.get(resolved);
+          if (destAtt !== undefined) {
+            (map ??= new Map()).set(key, { oldFile: resolved, newFile: destAtt, isMd: false, kind: "markdown", syntax: "markdown" });
           }
           continue;
         }
         const md = metadata.resolveLink(link.target, meta.path);
         if (md !== null) {
-          const dest = affectedMd.get(md);
+          const dest = affectedDocs.get(md);
           if (dest !== undefined) {
-            (map ??= new Map()).set(key, { oldFile: md, newFile: dest, isMd: true, kind: "wikilink" });
+            (map ??= new Map()).set(key, { oldFile: md, newFile: dest, isMd: true, kind: "wikilink", syntax: "wikilink" });
           }
           continue;
         }
@@ -206,7 +280,7 @@ async function doLinkUpdate(
         if (att !== null) {
           const dest = affectedAtt.get(att);
           if (dest !== undefined) {
-            (map ??= new Map()).set(key, { oldFile: att, newFile: dest, isMd: false, kind: "wikilink" });
+            (map ??= new Map()).set(key, { oldFile: att, newFile: dest, isMd: false, kind: "wikilink", syntax: "wikilink" });
           }
         }
       }
@@ -219,12 +293,12 @@ async function doLinkUpdate(
 
   if (move) await vault.rename(oldPath, newPath);
 
-  const result: LinkRewriteResult = { filesChanged: 0, linksRewritten: 0, skipped: [] };
+  const result: LinkRewriteResult = { filesChanged: 0, linksRewritten: 0, includesRewritten: 0, skipped: [] };
 
   /* ---- step 3: fresh index — disambiguation below needs the NEW names ---- */
 
   try {
-    await metadata.ensureFresh([...affectedMd.values()]);
+    await metadata.ensureFresh([...affectedDocs.values()]);
   } catch (err) {
     // ensureFresh swallows per-file errors itself; this is pure belt-and-braces
     console.warn("[linkRewrite] ensureFresh after rename failed", err);
@@ -291,6 +365,91 @@ async function doLinkUpdate(
       .replace(/#/g, "%23")
       .replace(/\?/g, "%3F");
 
+  /* ---- A2: AsciiDoc target normalisation / reconstruction ---- */
+
+  /** Directory portion of a vault path ("a/b/c.adoc" → "a/b"). */
+  const dirOfPath = (p: string): string => {
+    const i = p.lastIndexOf("/");
+    return i >= 0 ? p.slice(0, i) : "";
+  };
+
+  /** POSIX relative path from `fromDir` to `toFile` (both vault-relative). */
+  const relativePath = (fromDir: string, toFile: string): string => {
+    const from = fromDir === "" ? [] : fromDir.split("/");
+    const to = toFile.split("/");
+    let i = 0;
+    while (i < from.length && i < to.length && from[i] === to[i]) i++;
+    const ups = from.length - i;
+    const rest = to.slice(i);
+    return [...Array<string>(ups).fill(".."), ...rest].join("/");
+  };
+
+  /** Normalise an AsciiDoc target to a vault-relative path (anchor stripped);
+   *  "" when the target is external / a pure anchor / an Antora id. */
+  const normalizeAdocTarget = (target: string, fromPath: string): string => {
+    const px = parseXref(target);
+    if (px.external || px.anchorOnly || px.component !== undefined || px.family !== undefined) return "";
+    if (px.path.startsWith("/")) return px.path.slice(1);
+    return joinVaultPath(dirOfPath(fromPath), px.path);
+  };
+
+  /** Alive check for the adoc branch: an exact path-form target survives only on
+   *  an exact match; a bare basename survives if the unified resolver still
+   *  reaches the new file. */
+  const adocStillResolves = (target: string, fromPath: string, cap: CaptureEntry): boolean => {
+    const norm = normalizeAdocTarget(target, fromPath);
+    if (norm !== "") return norm.toLowerCase() === cap.newFile.toLowerCase();
+    if (!target.includes("/")) return resolveUnified(target, fromPath) === cap.newFile;
+    return false;
+  };
+
+  /** Rewrite the path segment of an adoc span, keeping anchor / bracket text /
+   *  comma text verbatim. Returns the replacement span, or throws when the raw
+   *  span does not match the captured grammar (NEVER blind-write). */
+  const rebuildAdocSpan = (
+    syntax: NonNullable<LinkRef["syntax"]>,
+    raw: string,
+    linkTarget: string,
+    newFile: string,
+    fromPath: string,
+  ): { insert: string } => {
+    const px = parseXref(linkTarget);
+    const anchor = px.anchor ? "#" + px.anchor : "";
+    const rootRelative = px.path.startsWith("/");
+    let nextPath: string;
+    if (rootRelative) {
+      nextPath = "/" + newFile;
+    } else {
+      const rel = relativePath(dirOfPath(fromPath), newFile);
+      nextPath = px.path.startsWith("./") && !rel.startsWith("..") ? "./" + rel : rel;
+    }
+    const nextTarget = nextPath + anchor;
+
+    if (syntax === "xref" || syntax === "link-macro") {
+      const macro = syntax === "xref" ? "xref" : "link";
+      const m = new RegExp(`^${macro}:([^\\[\\s]+)\\[([^\\]]*)\\]$`).exec(raw);
+      if (m === null) throw new Error(`span ${raw} is not a ${macro} macro`);
+      if (m[1] !== linkTarget) throw new Error(`${macro} target mismatch: "${m[1]}" != "${linkTarget}"`);
+      return { insert: `${macro}:${nextTarget}[${m[2]}]` };
+    }
+    if (syntax === "xref-short") {
+      const m = /^<<([^<>\n]+)>>$/.exec(raw);
+      if (m === null) throw new Error(`span ${raw} is not a short xref`);
+      const inner = m[1];
+      const comma = inner.indexOf(",");
+      const head = comma >= 0 ? inner.slice(0, comma) : inner;
+      if (head.trim() !== linkTarget) throw new Error(`short xref target mismatch: "${head}" != "${linkTarget}"`);
+      const tail = comma >= 0 ? inner.slice(comma) : "";
+      return { insert: `<<${nextTarget}${tail}>>` };
+    }
+    // include::path[options]
+    const m = /^include::([^\[]+)\[([^\]]*)\]$/.exec(raw);
+    if (m === null) throw new Error(`span ${raw} is not an include::`);
+    if (m[1] !== linkTarget) throw new Error(`include target mismatch: "${m[1]}" != "${linkTarget}"`);
+    return { insert: `include::${nextTarget}[${m[2]}]` };
+  };
+
+
   /* ---- step 4: verified rewrite, one referrer at a time ---- */
 
   for (const [capturedPath, map] of captures) {
@@ -305,12 +464,34 @@ async function doLinkUpdate(
       const content = handle !== null ? handle.getText() : await vault.readFresh(rPath);
 
       // fresh parse: offsets are correct for the CURRENT content by
-      // construction (fences / inline code / frontmatter excluded by parseNote)
-      const parsed = parseNote(rPath, content);
+      // construction (fences / inline code / frontmatter excluded by parseNote).
+      // parseDocument dispatches md / adoc / txt so adoc macros are in scope too.
+      const parsed = parseDocument(rPath, content);
       const edits: PlannedEdit[] = [];
       for (const link of parsed.links) {
-        const cap = map.get(link.kind + " " + link.target.toLowerCase());
+        const cap = map.get(link.kind + "|" + (link.syntax ?? link.kind) + " " + link.target.toLowerCase());
         if (cap === undefined) continue;
+
+        // ---- A2: AsciiDoc xref / short xref / link macro / include ----
+        if (
+          link.syntax === "xref" ||
+          link.syntax === "xref-short" ||
+          link.syntax === "link-macro" ||
+          link.syntax === "include"
+        ) {
+          if (adocStillResolves(link.target, rPath, cap)) continue;
+          const raw = content.slice(link.from, link.to);
+          const { insert } = rebuildAdocSpan(link.syntax, raw, link.target, cap.newFile, rPath);
+          edits.push({
+            from: link.from,
+            to: link.to,
+            insert,
+            expect: cap.newFile,
+            kind: "markdown",
+            syntax: link.syntax,
+          });
+          continue;
+        }
 
         // ---- R70: markdown link `[text](href)` branch ----
         if (link.kind === "markdown") {
@@ -337,7 +518,7 @@ async function doLinkUpdate(
           // form; basename disambiguation / author style is ㉞-c). md keeps the
           // extension; syntax-sensitive chars re-encoded (see encodeMdHref).
           const insert = `[${text}](${encodeMdHref(cap.newFile)}${tail}${titlePart})`;
-          edits.push({ from: link.from, to: link.to, insert, expect: cap.newFile, kind: "markdown" });
+          edits.push({ from: link.from, to: link.to, insert, expect: cap.newFile, kind: "markdown", syntax: "markdown" });
           continue;
         }
 
@@ -386,6 +567,7 @@ async function doLinkUpdate(
           insert: `[[${next}${subPart}${aliasPart}]]`,
           expect: cap.newFile,
           kind: "wikilink",
+          syntax: "wikilink",
         });
       }
       if (edits.length === 0) continue;
@@ -403,21 +585,32 @@ async function doLinkUpdate(
         pos = e.to;
       }
       rewritten += content.slice(pos);
-      const reparsed = parseNote(rPath, rewritten);
+      const reparsed = parseDocument(rPath, rewritten);
       let delta = 0;
       for (const e of edits) {
         const at = e.from + delta;
         delta += e.insert.length - (e.to - e.from);
         const now = reparsed.links.find((l) => l.from === at);
         // markdown hrefs resolve through the decoder (resolveUnified can't decode
-        // %20 / relative forms); wikilinks through the unified md/attachment rule.
-        const got =
-          now === undefined
-            ? null
-            : e.kind === "markdown"
-              ? metadata.resolveMarkdownLink(now.target, rPath)
-              : resolveUnified(now.target, rPath);
-        if (got !== e.expect) {
+        // %20 / relative forms); wikilinks through the unified md/attachment rule;
+        // adoc macros through the path-normalised exact match (A2).
+        let matched: boolean;
+        if (now === undefined) {
+          matched = false;
+        } else if (
+          e.syntax === "xref" ||
+          e.syntax === "xref-short" ||
+          e.syntax === "link-macro" ||
+          e.syntax === "include"
+        ) {
+          const norm = normalizeAdocTarget(now.target, rPath);
+          matched = norm !== "" && norm.toLowerCase() === e.expect.toLowerCase();
+        } else if (e.kind === "markdown") {
+          matched = metadata.resolveMarkdownLink(now.target, rPath) === e.expect;
+        } else {
+          matched = resolveUnified(now.target, rPath) === e.expect;
+        }
+        if (!matched) {
           throw new Error(`post-rewrite verification failed at offset ${at} (expected ${e.expect})`);
         }
       }
@@ -432,6 +625,7 @@ async function doLinkUpdate(
       }
       result.filesChanged++;
       result.linksRewritten += edits.length;
+      result.includesRewritten += edits.filter((e) => e.syntax === "include").length;
     } catch (err) {
       // per-file granularity: one bad referrer never stops the rest
       const reason = err instanceof Error ? err.message : String(err);

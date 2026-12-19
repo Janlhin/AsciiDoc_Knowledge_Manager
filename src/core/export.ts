@@ -1,6 +1,7 @@
 /**
  * Text-file export (R7) — backs the export feature's "save as…" flow.
- * Desktop: native save dialog (@tauri-apps/plugin-dialog) + Rust `export_write`.
+ * Desktop: the backend opens the native save dialog and writes the file
+ * (`export_save_text`); the renderer only passes a suggested name and content.
  * Browser: Blob + anchor download (no dialog — always resolves "saved").
  *
  * Mirrors core/net.ts's dual-end pattern: Tauri modules are loaded via dynamic
@@ -31,15 +32,14 @@ export async function saveTextFile(
   opts: SaveTextFileOptions,
 ): Promise<"saved" | "cancelled"> {
   if (isTauri()) {
-    const { save } = await import("@tauri-apps/plugin-dialog");
-    const path = await save({
-      defaultPath: opts.suggestedName,
-      filters: [{ name: opts.filterName, extensions: opts.extensions }],
-    });
-    if (path === null) return "cancelled";
     const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("export_write", { path, content });
-    return "saved";
+    const saved = await invoke<null | undefined>("export_save_text", {
+      suggestedName: opts.suggestedName,
+      filterName: opts.filterName,
+      extensions: opts.extensions,
+      content,
+    });
+    return saved === null ? "cancelled" : "saved";
   }
 
   const blob = new Blob([content], { type: "text/plain;charset=utf-8" });

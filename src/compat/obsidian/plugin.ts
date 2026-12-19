@@ -18,6 +18,7 @@ import {
 import { encodeMdHref, formatLink, linkUseMarkdown } from "@core/linkFormat";
 import { renameWithLinkUpdate } from "@core/linkRewrite";
 import type { AppHandle, PluginManager } from "@core/plugins";
+import type { PluginPermission } from "@core/pluginPermissions";
 import {
   buildRemoveProperty,
   buildSetProperty,
@@ -83,6 +84,12 @@ export interface PluginManifest {
   description: string;
   authorUrl?: string;
   isDesktopOnly?: boolean;
+  /**
+   * A10: declared capabilities (advisory only in this slice — recorded and
+   * surfaced, not enforced). Parsed from the raw manifest by
+   * `parsePluginPermissions`; unknown entries are dropped with an issue.
+   */
+  permissions?: PluginPermission[];
 }
 
 /** @internal everything a shim instance needs from the host app */

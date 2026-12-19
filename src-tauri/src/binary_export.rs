@@ -25,7 +25,7 @@ impl Drop for Session {
 
 // Publish without replacing a destination created by another process.
 #[cfg(windows)]
-fn publish_new(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+pub(crate) fn publish_new(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     #[link(name = "kernel32")]
     extern "system" {
@@ -43,10 +43,15 @@ fn publish_new(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<
 }
 
 #[cfg(not(windows))]
-fn publish_new(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+pub(crate) fn publish_new(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
     // Same-directory hard link is atomic and fails if the destination exists.
     // Filesystems without hard-link support fail safely; never fall back to clobbering rename.
-    fs::hard_link(from, to)
+    fs::hard_link(from, to)?;
+    // Finish the move: the destination now owns the bytes, so drop the staging
+    // name (Windows' MoveFileExW leaves none). Best effort: the publish already
+    // happened, so a failed unlink must not turn it into a reported failure.
+    let _ = fs::remove_file(from);
+    Ok(())
 }
 
 #[derive(Default)]

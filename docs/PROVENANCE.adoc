@@ -28,7 +28,7 @@
 |两者 tree 均为 `09a6f647b1fad36d17942bed7fa74602ca405ba1`
 
 |基线版本
-|`0.269.0`（见 `package.json`）
+|`0.269.0`（上游 geode 基线号；本项目自有版本见 `package.json`）
 
 |本仓库标记
 |`base-geode-7a8ce22`（指向 `6e80e93`）
@@ -84,14 +84,14 @@ git remote remove upstream
 
 |保留 CSS 文件
 |2
-|`src/compat/obsidian/theme-bridge.css`、`src/features/export/export.css`
+|`src/compat/obsidian/theme-bridge.scss`、`src/features/export/export.scss`（迁移时保留的这两个文件不带 Sass 语法，仅后缀为 `.scss`）
 
 |改写导入的文件
 |23 个 TS/TSX
 |仅调整样式导入路径，无逻辑改动
 |===
 
-两个保留 CSS 的文件均通过 Vite `?raw` 以原文注入 `<style>`，编译后内容必须与源文件一致，因此不得转为 SCSS。
+两个保留文件的正文均保持纯 CSS 写法（不使用 Sass 专有语法），通过 Vite `?raw` 以原文注入 `<style>`，编译后内容必须与源文件一致，因此正文不得引入需要编译的语法。
 
 === 依赖与配置
 
@@ -116,8 +116,8 @@ git remote remove upstream
 
 以下约束在后续改造中必须持续遵守，原因与许可无关，与技术正确性有关：
 
-. `theme-bridge.css` 与 `export.css` 保持为 CSS，不转 SCSS。
-. `:root` 与 `html[data-theme]` 中的调色板字面量保持为 CSS 自定义属性，不转为编译期变量。原因有二：Obsidian 主题在运行时覆盖这些变量；`theme-bridge.css` 头部要求调色板与其逐字同步，变量化后无法用文本检索校验。
+. `theme-bridge.scss` 与 `export.scss` 的正文保持纯 CSS 写法（不使用 Sass 专有语法，后缀虽为 `.scss`）。
+. `:root` 与 `html[data-theme]` 中的调色板字面量保持为 CSS 自定义属性，不转为编译期变量。原因有二：Obsidian 主题在运行时覆盖这些变量；`theme-bridge.scss` 头部要求调色板与其逐字同步，变量化后无法用文本检索校验。
 
 == 商标与归属
 

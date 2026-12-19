@@ -12,9 +12,10 @@ import { runReferenceCheck } from "@core/referenceReportRunner";
 import { useI18n } from "@core/i18n";
 import { useStore } from "@core/store";
 import type { ReferenceEntry, RefFormat } from "@core/referenceReport";
+import type { LinkRefStatus } from "@core/types";
 import "./refcheck.scss";
 
-type StatusFilter = "all" | "broken" | "unresolved";
+type StatusFilter = "all" | "broken" | "anchor-missing" | "unresolved";
 type FormatFilter = "all" | RefFormat;
 
 function shortPath(path: string): string {
@@ -35,7 +36,11 @@ export function RefCheckView() {
   );
 
   const statusCounts = useMemo(() => {
-    const counts: Record<"broken" | "unresolved", number> = { broken: 0, unresolved: 0 };
+    const counts: Record<Exclude<LinkRefStatus, "resolved">, number> = {
+      broken: 0,
+      "anchor-missing": 0,
+      unresolved: 0,
+    };
     for (const e of flagged) {
       if (e.status !== "resolved") counts[e.status] += 1;
     }
@@ -107,6 +112,7 @@ export function RefCheckView() {
             {t("refcheck.all")} <span className="refcheck-chip-n">{flagged.length}</span>
           </button>
           {statusChip("broken", t("refcheck.status.broken"), statusCounts.broken)}
+          {statusChip("anchor-missing", t("refcheck.status.anchor-missing"), statusCounts["anchor-missing"])}
           {statusChip("unresolved", t("refcheck.status.unresolved"), statusCounts.unresolved)}
           <span className="refcheck-filter-sep" />
           {formatChip("md", t("refcheck.format.md"), formatCounts.md)}

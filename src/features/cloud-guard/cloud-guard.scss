@@ -1,0 +1,48 @@
+/* Cloud-drive placeholder warning bar. Colors go through theme variables;
+   the warning amber matches the other warning dots in the app. */
+.cloud-guard-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 14px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border-strong);
+  border-left: 3px solid #d9a441;
+  font-size: 13px;
+  color: var(--text-normal);
+
+  &-body {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+  }
+
+  &-title {
+    font-weight: 600;
+  }
+
+  &-text {
+    opacity: 0.9;
+  }
+
+  &-advice {
+    opacity: 0.75;
+  }
+
+  &-close {
+    margin-left: auto;
+    border: none;
+    background: transparent;
+    color: var(--text-normal);
+    font-size: 16px;
+    line-height: 1;
+    cursor: pointer;
+    padding: 2px 6px;
+    border-radius: 4px;
+
+    &:hover {
+      background: var(--bg-hover);
+    }
+  }
+}

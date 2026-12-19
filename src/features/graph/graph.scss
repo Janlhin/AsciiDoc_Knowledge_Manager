@@ -192,6 +192,14 @@
   left: 12px;
   z-index: 5;
   width: 230px;
+  /* #143: bounded by the positioned .graph-view (its containing block):
+     44px top offset + 12px bottom margin, matching the 12px left inset, and
+     12px on both sides when the view is narrower than the panel. The lower
+     groups scroll inside the panel instead of being clipped. */
+  max-width: calc(100% - 24px);
+  max-height: calc(100% - 56px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 8px;

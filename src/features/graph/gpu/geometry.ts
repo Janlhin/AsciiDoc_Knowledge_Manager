@@ -119,6 +119,12 @@ export interface NodePack {
 /** Packing options: an optional original→packed permutation remaps edge ends. */
 export interface PackOptions {
   perm?: Int32Array;
+  /**
+   * `graph.edges` ordinals per bucket, already in block order. Supplying it
+   * rewrites the index buffers so each culling block owns one contiguous
+   * `drawElements` range; without it edges keep their graph order.
+   */
+  edgeOrder?: { normal?: Int32Array; broken?: Int32Array };
 }
 
 /**
@@ -151,6 +157,13 @@ export function packNodeInstances(graph: GpuGraph, opts?: PackOptions): NodePack
     pushEdge(edge, edge.broken ? broken : normal);
   }
 
+  const normalEdges = opts?.edgeOrder?.normal
+    ? reorderEdges(graph, normal, opts.edgeOrder.normal, remap)
+    : new Uint32Array(normal);
+  const brokenEdges = opts?.edgeOrder?.broken
+    ? reorderEdges(graph, broken, opts.edgeOrder.broken, remap)
+    : new Uint32Array(broken);
+
   for (let i = 0; i < nodeCount; i++) {
     const metaOffset = i * META_STRIDE;
     meta[metaOffset + 5] = i + 1; // 1-based; 0 stays the backdrop miss
@@ -161,9 +174,35 @@ export function packNodeInstances(graph: GpuGraph, opts?: PackOptions): NodePack
     edgeCount: graph.edges.length,
     positions,
     meta,
-    normalEdges: new Uint32Array(normal),
-    brokenEdges: new Uint32Array(broken),
+    normalEdges,
+    brokenEdges,
   };
+}
+
+/**
+ * Emit one bucket's index pairs in the supplied edge order. Ordinals that point
+ * outside `graph.edges` or at a dropped endpoint are skipped, so the result can
+ * be shorter than the order itself.
+ */
+function reorderEdges(
+  graph: GpuGraph,
+  bucket: readonly number[],
+  order: Int32Array,
+  remap: (index: number) => number,
+): Uint32Array {
+  const out = new Uint32Array(bucket.length);
+  let cursor = 0;
+  for (let i = 0; i < order.length; i++) {
+    const edge = graph.edges[order[i] ?? -1];
+    if (!edge) continue;
+    const s = remap(edge.source);
+    const t = remap(edge.target);
+    if (s < 0 || t < 0) continue;
+    if (cursor + 2 > out.length) break;
+    out[cursor++] = s;
+    out[cursor++] = t;
+  }
+  return cursor === out.length ? out : out.slice(0, cursor);
 }
 
 /** Axis-aligned bounds of two position arrays; empty input collapses to the origin. */

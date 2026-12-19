@@ -21,7 +21,7 @@ import "./explorer.scss";
 
 const EXPANDED_KEY = "geode.explorer.expanded";
 
-/** must match `.explorer-item { height }` in explorer.css */
+/** must match `.explorer-item { height }` in explorer.scss */
 const ROW_HEIGHT = 26;
 /** virtualize only past this row count — small vaults keep the full DOM */
 const VIRTUAL_THRESHOLD = 200;

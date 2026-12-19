@@ -48,7 +48,7 @@ export interface GraphGroup {
   color: string;
 }
 export interface GraphPrefs {
-  mode: "global" | "local";
+  mode: "global" | "local" | "folder";
   /** R103: local-mode BFS depth (hops from the anchor), 1–5 (Obsidian range). */
   depth: number;
   /** R103: in local mode, follow outgoing links (anchor → notes it links to). default on. */
@@ -57,6 +57,10 @@ export interface GraphPrefs {
   incoming: boolean;
   /** R110: in local mode, show links BETWEEN neighbours (not just to the anchor). default on. */
   neighborLinks: boolean;
+  /** Folder mode: max folder depth drawn (root = 0, top-level = 1). default 1. */
+  folderDepth: number;
+  /** Folder mode: draw same-folder references as thin internal edges. default on. */
+  folderInternal: boolean;
   showAll: boolean;
   forces: GraphForces;
   display: GraphDisplay;
@@ -86,6 +90,9 @@ export const DEFAULT_PREFS: GraphPrefs = Object.freeze({
   incoming: true,
   // neighbour-to-neighbour links shown = prior behaviour (zero regression)
   neighborLinks: true,
+  // folder mode: only root-level folders expanded by default; same-folder thin edges on
+  folderDepth: 1,
+  folderInternal: true,
   showAll: false,
   forces: Object.freeze({ center: 0.06, circle: 0.06, repel: 200, linkForce: 0.5, linkDistance: 70 }),
   display: Object.freeze({ nodeSize: 1, linkThickness: 1, labelThreshold: 0.8, arrows: false, tags: false, attachments: false }),
@@ -116,7 +123,7 @@ export function parseGraphPrefs(raw: string | null): GraphPrefs {
     const fl = (p.filters ?? {}) as Record<string, unknown>;
     const D = DEFAULT_PREFS;
     return {
-      mode: p.mode === "local" ? "local" : "global",
+      mode: p.mode === "local" ? "local" : p.mode === "folder" ? "folder" : "global",
       // R103: depth 1–5 (old blobs stored 1|2; clamp + round any out-of-range value)
       depth: typeof p.depth === "number" && Number.isFinite(p.depth)
         ? Math.min(5, Math.max(1, Math.round(p.depth)))
@@ -125,6 +132,11 @@ export function parseGraphPrefs(raw: string | null): GraphPrefs {
       outgoing: p.outgoing !== false,
       incoming: p.incoming !== false,
       neighborLinks: p.neighborLinks !== false,
+      // folder mode: depth cap 1–3, default 1; same-folder thin edges default ON
+      folderDepth: typeof p.folderDepth === "number" && Number.isFinite(p.folderDepth)
+        ? Math.min(3, Math.max(1, Math.round(p.folderDepth)))
+        : 1,
+      folderInternal: p.folderInternal !== false,
       showAll: p.showAll === true,
       forces: {
         center: num(f.center, D.forces.center, GRAPH_RANGES.center),

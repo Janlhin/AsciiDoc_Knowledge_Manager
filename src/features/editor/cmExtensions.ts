@@ -63,6 +63,7 @@ import { tagCompletionSource } from "./tagCompletion";
 import { openWikilink, wikilinkTarget } from "./wikilinks";
 import { asciiDocLanguageSupport } from "./asciidocLanguage";
 import { adocXrefExtensions } from "./adocXref";
+import { adocChecklistWidgetExtensions } from "./adocChecklistWidget";
 
 /** Dispatched when the metadata index changes so wikilink resolution re-runs. */
 export const refreshWikilinks = StateEffect.define<null>();
@@ -763,7 +764,9 @@ export function buildEditorExtensions(opts: {
     wikilinkClickHandler(app, getPath),
     // T-067: adoc-only xref marks + Ctrl/Cmd+Click navigation. Empty for `.md`,
     // so the Markdown click path is unchanged.
-    ...(isAdoc ? adocXrefExtensions(app, getPath) : []),
+    // A7: adoc-only source-mode checklist checkboxes; gated by %interactive in
+    // the scanner, and likewise empty for `.md`.
+    ...(isAdoc ? [...adocXrefExtensions(app, getPath), adocChecklistWidgetExtensions()] : []),
     // R17 — base list, NOT the mode compartment: fold state lives in the
     // EditorState and must survive live<->source reconfigures
     attachmentIngest(app, getPath),

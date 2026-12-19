@@ -340,6 +340,19 @@ fn vault_slug(vault: &str) -> String {
 
 /* --------------------------------- commands --------------------------------- */
 
+/// The one place that turns an open index into what `index_open` returns, so the
+/// cached-connection path and the just-opened path cannot report different things.
+fn stats_of(open: &OpenIndex) -> Result<IndexStats, String> {
+    let (notes, links, tags) = stats(&open.conn).map_err(err)?;
+    Ok(IndexStats {
+        notes,
+        links,
+        tags,
+        parse_rules_version: schema::stored_rules_version(&open.conn).map_err(err)?,
+        db_path: open.db_path.display().to_string(),
+    })
+}
+
 #[tauri::command]
 pub fn index_open(
     app: AppHandle,
@@ -362,14 +375,7 @@ pub fn index_open(
             .map_err(|_| "index lock poisoned".to_string())?;
         if let Some(open) = guard.as_ref() {
             if open.vault == vault_path {
-                let (notes, links, tags) = stats(&open.conn).map_err(err)?;
-                return Ok(IndexStats {
-                    notes,
-                    links,
-                    tags,
-                    parse_rules_version: schema::stored_rules_version(&open.conn).map_err(err)?,
-                    db_path: open.db_path.display().to_string(),
-                });
+                return stats_of(open);
             }
         }
     }
@@ -400,14 +406,7 @@ pub fn index_open(
     // that connection and drop ours rather than leaving two on the same file.
     if let Some(open) = guard.as_ref() {
         if open.vault == vault_path {
-            let (notes, links, tags) = stats(&open.conn).map_err(err)?;
-            return Ok(IndexStats {
-                notes,
-                links,
-                tags,
-                parse_rules_version: schema::stored_rules_version(&open.conn).map_err(err)?,
-                db_path: open.db_path.display().to_string(),
-            });
+            return stats_of(open);
         }
     }
     *guard = Some(OpenIndex {

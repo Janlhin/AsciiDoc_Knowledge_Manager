@@ -53,6 +53,9 @@ export function usesOsCredentialStore(): boolean {
 export async function secretSet(name: string, value: string): Promise<void> {
   if (isTauri()) {
     const { invoke } = await import("@tauri-apps/api/core");
+    // The Rust backend refuses writes while the store is locked; make sure the
+    // user has answered the native unlock dialog before asking it to store.
+    await ensureSecretAccess();
     await invoke("secret_set", { name, value });
     rememberName(name);
     return;
@@ -86,6 +89,8 @@ export async function secretGet(name: string): Promise<string | null> {
 export async function secretDelete(name: string): Promise<void> {
   if (isTauri()) {
     const { invoke } = await import("@tauri-apps/api/core");
+    // The Rust backend refuses deletes while the store is locked; unlock first.
+    await ensureSecretAccess();
     await invoke("secret_delete", { name });
     forgetName(name);
     return;

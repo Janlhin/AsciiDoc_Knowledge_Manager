@@ -9,13 +9,24 @@
 interface ConversionRequest {
   id: number;
   source: string;
+  options?: { attributes?: Record<string, string> };
+  /** Vault-relative base dir passed through to the converter's `base_dir`. */
+  baseDir?: string;
 }
 
+/**
+ * A4 Tier 2 reservation only: the response may carry AST-derived anchors
+ * back to the caller. The worker does NOT populate this field yet — no
+ * `getCatalog().getRefs()` / `sourcemap` run in this slice. The channel is
+ * optional on both ends, so old callers and old workers keep working.
+ */
 interface ConversionResponse {
   id: number;
   html?: string;
   error?: string;
   computeMs?: number;
+  /** Reserved for the Tier 2 exact-anchor backfill; `undefined` for now. */
+  anchors?: unknown[];
 }
 
 interface AdocModule {
@@ -42,7 +53,7 @@ const ctx = self as unknown as {
 };
 
 ctx.onmessage = (event) => {
-  const { id, source } = event.data;
+  const { id, source, options, baseDir } = event.data;
   void (async () => {
     const t0 = performance.now();
     try {
@@ -51,11 +62,13 @@ ctx.onmessage = (event) => {
         standalone: false,
         // secure disables include:: and file-reading attributes
         safe: "secure",
+        ...(baseDir !== undefined ? { base_dir: baseDir } : {}),
         attributes: {
-          showtitle: true,
+          showtitle: "true",
           outfilesuffix: ".adoc",
           icons: "font",
-          sectanchors: false,
+          sectanchors: "false",
+          ...(options?.attributes ?? {}),
         },
       });
       ctx.postMessage({ id, html: String(raw), computeMs: performance.now() - t0 });

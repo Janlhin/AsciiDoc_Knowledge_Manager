@@ -28,6 +28,9 @@ export interface EventMap {
   "document:changed": { path: string };
   /** the LOCAL selection moved without a doc change (cursor motion, mouse click) */
   "document:selection-changed": { path: string };
+  /** A3: a checked save found the on-disk file diverged from the baseline;
+   *  the buffer is kept dirty and the conflict waits for an explicit resolution. */
+  "document:conflict": { path: string };
 }
 
 export type EventName = keyof EventMap;

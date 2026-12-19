@@ -11,7 +11,8 @@
  *   node scripts/t063-pool-bench.mjs
  *
  * Env overrides:
- *   ADKM_TOOLS_DIR   evidence directory (default D:\Projects\ADKM-1127-wt\t063-tools\p063-pool)
+ *   ADKM_TOOLS_DIR   evidence directory (default <repo>/t063-tools/p063-pool)
+ *   ADKM_NODE_DIR    Node bin dir to prepend to PATH (default: ambient PATH)
  *   ADKM_EDGE_PATH   override the Edge executable path
  *
  * Port plan (parallel agents): this line uses dev 1422 / CDP 9402; bench keeps
@@ -30,8 +31,10 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.dirname(HERE);
 
 const TOOLS_DIR =
-  process.env.ADKM_TOOLS_DIR || "D:\\Projects\\ADKM-1127-wt\\t063-tools\\p063-pool";
-const NODE_DIR = "D:\\Projects\\_tools\\node-v22.23.2";
+  process.env.ADKM_TOOLS_DIR ||
+  path.join(REPO_ROOT, "t063-tools", "p063-pool");
+/** Optional Node bin dir prepended to PATH for spawned processes; empty = ambient PATH. */
+const NODE_DIR = process.env.ADKM_NODE_DIR || "";
 const EDGE_PATH =
   process.env.ADKM_EDGE_PATH ||
   "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe";
@@ -206,7 +209,12 @@ async function devAlive() {
 
 async function ensureDevServer(notes) {
   if (await devAlive()) return { child: null, reused: true };
-  const env = { ...process.env, PATH: `${NODE_DIR};${process.env.PATH}` };
+  const env = {
+    ...process.env,
+    PATH: NODE_DIR
+      ? `${NODE_DIR}${path.delimiter}${process.env.PATH ?? ""}`
+      : process.env.PATH,
+  };
   const child = spawn(process.env.ComSpec, ["/d", "/s", "/c", "npm", "run", "dev", "--", "--port", String(DEV_PORT)], {
     cwd: REPO_ROOT,
     env,

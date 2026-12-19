@@ -3,6 +3,8 @@ import { useApp } from "@app/AppContext";
 import { Icon } from "@app/icons";
 import { confirmAction } from "@core/confirm";
 import { clearSettingsSection, peekSettingsSection } from "@core/settingsNav";
+import { auditConfigStore, setAuditRuleEnabled, updateAuditConfig } from "@core/auditSettings";
+import { AUDIT_CATEGORIES, type AuditCategory } from "@core/docAudit";
 import { setStartupMode, startupMode, type StartupMode } from "@core/startup";
 import { heavyLoadMode, setHeavyLoadMode, type HeavyLoadMode } from "@core/heavyLoad";
 import {
@@ -103,6 +105,10 @@ import {
 } from "@core/newNote";
 import { uriLinksEnabled, setUriLinksEnabled } from "@core/obsidianUri";
 import {
+  restrictAdocPassthrough,
+  setRestrictAdocPassthrough,
+} from "@core/security";
+import {
   dailyNoteFolder,
   dailyNoteFormat,
   dailyNoteTemplate,
@@ -143,6 +149,7 @@ import {
   type PluginSource,
 } from "@core/plugins";
 import { pluginWarningsMuted, setPluginWarningsMuted } from "@core/pluginWarnings";
+import { pluginSafeMode, setPluginSafeMode } from "@core/pluginSafeMode";
 import { useStore } from "@core/store";
 import { CORE_PLUGIN_ROWS, corePluginRowForBuiltin } from "./corePluginRows";
 import { testProvider } from "@core/llm/client";
@@ -177,6 +184,7 @@ import {
   updateSupported,
   type UpdateInfo,
 } from "@core/update";
+import { BackupSection } from "./BackupSection";
 import "./settings.scss";
 
 /** Current app version — single source for the About card and the update row.
@@ -190,9 +198,11 @@ type SectionId =
   | "files-and-links"
   | "appearance"
   | "startup"
+  | "backup"
   | "hotkeys"
   | "keychain"
   | "ai"
+  | "doc-audit"
   | "core-plugins"
   | "plugins"
   | "command-palette"
@@ -230,11 +240,13 @@ const NAV_GROUPS: Array<{
       { id: "about", labelKey: "settings.section.about", icon: "book-open" },
       { id: "editor", labelKey: "settings.editorHeading", icon: "file-text" },
       { id: "files-and-links", labelKey: "settings.filesAndLinks", icon: "file-text" },
+      { id: "backup", labelKey: "settings.section.backup", icon: "arrow-down-up" },
       { id: "appearance", labelKey: "settings.section.appearance", icon: "sun" },
       { id: "startup", labelKey: "settings.section.startup", icon: "clock" },
       { id: "hotkeys", labelKey: "settings.section.hotkeys", icon: "command" },
       { id: "keychain", labelKey: "settings.section.keychain", icon: "key" },
       { id: "ai", labelKey: "settings.section.ai", icon: "sparkles" },
+      { id: "doc-audit", labelKey: "settings.section.docAudit", icon: "list" },
       { id: "core-plugins", labelKey: "settings.section.corePlugins", icon: "puzzle" },
       { id: "plugins", labelKey: "settings.section.plugins", icon: "puzzle" },
     ],
@@ -380,9 +392,11 @@ export function SettingsModal() {
           {section === "files-and-links" && <FilesAndLinksSection />}
           {section === "appearance" && <AppearanceSection />}
           {section === "startup" && <StartupSection />}
+          {section === "backup" && <BackupSection />}
           {section === "hotkeys" && <HotkeysSection />}
           {section === "keychain" && <KeychainSection />}
           {section === "ai" && <AiSection />}
+          {section === "doc-audit" && <DocAuditSection />}
           {section === "core-plugins" && (
             <CorePluginsSection setSection={setSection} onReset={() => void resetBuiltins()} />
           )}
@@ -1322,6 +1336,7 @@ function FilesAndLinksSection() {
   const excluded = useStore(excludedRaw);
   /* R275: enable obsidian:// URI in-app routing (Files & Links → Advanced). */
   const uriLinks = useStore(uriLinksEnabled);
+  const restrictAdoc = useStore(restrictAdocPassthrough);
 
   return (
     <section>
@@ -1557,6 +1572,24 @@ function FilesAndLinksSection() {
           aria-label={t("settings.uriLinksEnabled")}
           data-testid="settings-uri-links-enabled"
           onClick={() => setUriLinksEnabled(!uriLinks)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+
+      {/* A11: restricted AsciiDoc preview — neutralize raw-HTML passthrough. Default OFF. */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.restrictAdocPassthrough")}</div>
+          <div className="setting-desc">{t("settings.restrictAdocPassthroughDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${restrictAdoc ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={restrictAdoc}
+          aria-label={t("settings.restrictAdocPassthrough")}
+          data-testid="settings-restrict-adoc-toggle"
+          onClick={() => setRestrictAdocPassthrough(!restrictAdoc)}
         >
           <span className="settings-toggle-thumb" />
         </button>
@@ -2092,6 +2125,111 @@ function AiSection() {
   );
 }
 
+function DocAuditSection() {
+  const t = useI18n();
+  const cfg = useStore(auditConfigStore);
+
+  const toggleRow = (category: AuditCategory, enabled: boolean) => (
+    <div className="setting-item" key={category}>
+      <div className="setting-info">
+        <div className="setting-name">{t(`docaudit.cat.${category}` as Parameters<typeof t>[0])}</div>
+      </div>
+      <button
+        className={`settings-toggle${enabled ? " is-on" : ""}`}
+        role="switch"
+        aria-checked={enabled}
+        aria-label={t(`docaudit.cat.${category}` as Parameters<typeof t>[0])}
+        data-testid={`settings-audit-rule-${category}`}
+        onClick={() => setAuditRuleEnabled(category, !enabled)}
+      >
+        <span className="settings-toggle-thumb" />
+      </button>
+    </div>
+  );
+
+  const jump = Number.isFinite(cfg.maxHeadingLevelJump) ? cfg.maxHeadingLevelJump : 1;
+
+  return (
+    <section>
+      <h2 className="settings-heading">{t("settings.section.docAudit")}</h2>
+      <p className="setting-desc">{t("settings.auditRulesDesc")}</p>
+
+      {AUDIT_CATEGORIES.map((cat) => toggleRow(cat, cfg.rules[cat] !== false))}
+
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.auditMaxJump")}</div>
+        </div>
+        <input
+          className="settings-text-input"
+          type="number"
+          min={1}
+          max={6}
+          value={jump}
+          aria-label={t("settings.auditMaxJump")}
+          data-testid="settings-audit-max-jump"
+          onChange={(e) => {
+            const n = Number.parseInt(e.target.value, 10);
+            if (Number.isFinite(n)) {
+              updateAuditConfig({ maxHeadingLevelJump: Math.max(1, Math.min(6, n)) });
+            }
+          }}
+        />
+      </div>
+
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.auditSingleH1")}</div>
+        </div>
+        <button
+          className={`settings-toggle${cfg.requireSingleH1 ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={cfg.requireSingleH1}
+          aria-label={t("settings.auditSingleH1")}
+          data-testid="settings-audit-single-h1"
+          onClick={() => updateAuditConfig({ requireSingleH1: !cfg.requireSingleH1 })}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.auditPunctuation")}</div>
+        </div>
+        <button
+          className={`settings-toggle${cfg.punctuationEnabled ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={cfg.punctuationEnabled}
+          aria-label={t("settings.auditPunctuation")}
+          data-testid="settings-audit-punctuation"
+          onClick={() => updateAuditConfig({ punctuationEnabled: !cfg.punctuationEnabled })}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.auditRequiredFields")}</div>
+        </div>
+        <input
+          className="settings-text-input"
+          type="text"
+          value={cfg.requiredFrontmatter.join(", ")}
+          placeholder="title"
+          spellCheck={false}
+          aria-label={t("settings.auditRequiredFields")}
+          data-testid="settings-audit-required-fields"
+          onChange={(e) => updateAuditConfig({
+            requiredFrontmatter: e.target.value.split(",").map((s) => s.trim()).filter(Boolean),
+          })}
+        />
+      </div>
+    </section>
+  );
+}
+
 function ProviderEditor({ provider }: { provider: LlmProvider }) {
   const t = useI18n();
   const [form, setForm] = useState<LlmProvider>(provider);
@@ -2558,6 +2696,7 @@ function PluginsSection() {
   useStore(app.plugins.revision); // re-render on enable/disable/register
   const pendingExternal = useStore(app.plugins.pendingExternal);
   const obsidianReport = useStore(app.obsidianLoadReport);
+  const safeMode = useStore(pluginSafeMode);
   const entries = app.plugins.list();
   const builtin = entries.filter((e) => e.source === "builtin");
   const external = entries.filter((e) => e.source === "external");
@@ -2582,6 +2721,23 @@ function PluginsSection() {
         <code>window.geode.registerPlugin</code>
         {t("settings.pluginsNotePost")}
       </p>
+
+      <div className="setting-item settings-plugin-warning-row">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.pluginSafeMode")}</div>
+          <div className="setting-desc">{t("settings.pluginSafeModeDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${safeMode ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={safeMode}
+          aria-label={t("settings.pluginSafeMode")}
+          data-testid="settings-plugin-safe-mode"
+          onClick={() => setPluginSafeMode(!safeMode)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
 
       <div className="plugin-group-header">
         <h3 className="plugin-group-title">{t("settings.pluginGroupBuiltin")}</h3>

@@ -14,10 +14,10 @@
 
 == 发版前置（代码通道，全部退出码 0）
 
-每条命令前把 Node 22.23.2 前置进 PATH（本机）：
+每条命令前把 Node 22.23.2 前置进 PATH（把 `<Node 安装目录>` 换成本机实际路径）：
 
 ```powershell
-$env:PATH = "D:\Projects\_tools\node-v22.23.2;$env:PATH"
+$env:PATH = "<Node 安装目录>;$env:PATH"
 ```
 
 | 检查 | 命令 | 期望 |

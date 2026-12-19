@@ -18,7 +18,8 @@
  *   node scripts/graph-gpu-bench.mjs
  *
  * Env overrides:
- *   ADKM_TOOLS_DIR    evidence directory
+ *   ADKM_TOOLS_DIR    evidence directory (default: <repo>/t063-tools)
+ *   ADKM_NODE_DIR     Node bin dir to prepend to PATH (default: ambient PATH)
  *   ADKM_EDGE_PATH    override the Edge executable path
  */
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -34,8 +35,9 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.dirname(HERE);
 
 const TOOLS_DIR =
-  process.env.ADKM_TOOLS_DIR || "D:\\Projects\\ADKM-1127-wt\\t063-tools";
-const NODE_DIR = "D:\\Projects\\_tools\\node-v22.23.2";
+  process.env.ADKM_TOOLS_DIR || path.join(REPO_ROOT, "t063-tools");
+/** Optional Node bin dir prepended to PATH for spawned processes; empty = ambient PATH. */
+const NODE_DIR = process.env.ADKM_NODE_DIR || "";
 const EDGE_PATH =
   process.env.ADKM_EDGE_PATH ||
   "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe";
@@ -207,7 +209,12 @@ async function ensureDevServer(notes) {
   if (await devAlive()) {
     return { child: null, port: DEV_PORT, reused: true };
   }
-  const env = { ...process.env, PATH: `${NODE_DIR};${process.env.PATH}` };
+  const env = {
+    ...process.env,
+    PATH: NODE_DIR
+      ? `${NODE_DIR}${path.delimiter}${process.env.PATH ?? ""}`
+      : process.env.PATH,
+  };
   const child = spawn(
     process.env.ComSpec,
     ["/d", "/s", "/c", "npm", "run", "dev"],

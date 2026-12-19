@@ -26,7 +26,8 @@ import { osEdgeTree } from "./bench-procs.mjs";
 const requireCjs = createRequire(import.meta.url);
 const WebSocket = requireCjs("ws");
 
-export const NODE_DIR = "D:\\Projects\\_tools\\node-v22.23.2";
+/** Optional Node bin dir prepended to PATH for spawned processes; empty = use the ambient PATH. */
+export const NODE_DIR = process.env.ADKM_NODE_DIR || "";
 export const EDGE_PATH =
   process.env.ADKM_EDGE_PATH ||
   "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe";
@@ -235,7 +236,12 @@ async function devAlive(devPort) {
  */
 export async function ensureDevServer(notes, devPort, repoRoot) {
   if (await devAlive(devPort)) return { child: null, reused: true };
-  const env = { ...process.env, PATH: `${NODE_DIR};${process.env.PATH}` };
+  const env = {
+    ...process.env,
+    PATH: NODE_DIR
+      ? `${NODE_DIR}${path.delimiter}${process.env.PATH ?? ""}`
+      : process.env.PATH,
+  };
   const child = spawn(
     process.env.ComSpec,
     ["/d", "/s", "/c", "npm", "run", "dev", "--", "--port", String(devPort)],

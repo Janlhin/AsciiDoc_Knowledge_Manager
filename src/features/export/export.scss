@@ -3,7 +3,7 @@
  * Inlined into the standalone document via Vite `?raw` and injected for the
  * print path, so every rule is scoped under `.geode-export` and all colors
  * come from the LOCAL variables below — light, print-friendly, independent
- * of the app theme (the exported file never sees src/styles/app.css).
+ * of the app theme (the exported file never sees src/styles/app.scss).
  */
 
 .geode-export {
@@ -188,6 +188,15 @@
 /* binary read / decode failed for one image — kept in the document, dimmed */
 .geode-export .geode-embed-failed {
   opacity: 0.45;
+}
+
+/* A1: neutralized in-app link in the read-only export — styled as plain text,
+   never navigates (href pinned to "#", pointer events disabled). */
+.geode-export .geode-export-inert {
+  pointer-events: none;
+  cursor: default;
+  color: inherit;
+  text-decoration: none;
 }
 
 /* note embed container — a span (block via CSS: a div would break the host
@@ -636,5 +645,21 @@
 
   .geode-export pre {
     white-space: pre-wrap;
+  }
+
+  /* A1: keep headings, tables, figures and code blocks together across pages */
+  .geode-export h1,
+  .geode-export h2,
+  .geode-export h3,
+  .geode-export table,
+  .geode-export figure,
+  .geode-export pre {
+    break-inside: avoid;
+  }
+
+  .geode-export h1,
+  .geode-export h2,
+  .geode-export h3 {
+    break-after: avoid;
   }
 }

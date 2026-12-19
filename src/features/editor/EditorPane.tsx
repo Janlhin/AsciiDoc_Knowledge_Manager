@@ -1,3 +1,4 @@
+import type { ChecklistMarker } from "@core/adocChecklist";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Compartment } from "@codemirror/state";
@@ -49,11 +50,20 @@ import {
   refreshWikilinks,
   revealFlash,
 } from "./cmExtensions";
-import { hydrateEmbeds } from "./embeds";
+import { getEmbedUrl, hydrateEmbeds } from "./embeds";
 import { hydrateCodeCopy } from "./codeCopy";
 import { runMarkdownPostProcessors } from "./markdownPostProcess";
 import { renderPreview, toggleTaskOnLine } from "./preview";
 import { isAsciiDocPath, renderAsciiDocPreview } from "@core/asciidoctorPreview";
+import { localizeAdocImages } from "@core/adocImages";
+import type { IncludeWarning } from "@core/includeExpand";
+import { IncludeWarningBar } from "./IncludeWarningBar";
+import {
+  hydrateAdocChecklists,
+  parseAdocChecklist,
+  toggleAdocChecklistLine,
+} from "@core/adocChecklist";
+import { restrictAdocPassthrough } from "@core/security";
 import { adocFoldService, markdownFoldService } from "./folding";
 import { PropertiesPanel } from "./PropertiesPanel";
 import { BacklinksInDocument } from "./BacklinksInDocument";
@@ -364,7 +374,13 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
   const [previewBump, setPreviewBump] = useState(0);
   /** ADKM L3: AsciiDoc reading view is rendered asynchronously (the converter
    *  is lazy-loaded); Markdown stays on the synchronous renderPreview path. */
-  const [adocResult, setAdocResult] = useState<{ html: string; error?: string } | null>(null);
+  const [adocResult, setAdocResult] = useState<{
+    checklistMarkers?: ChecklistMarker[];
+    sourceSnapshot?: string;
+    html: string;
+    error?: string;
+    warnings: IncludeWarning[];
+  } | null>(null);
 
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -959,15 +975,24 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
     }
     let cancelled = false;
     const source = handle.getText();
-    void renderAsciiDocPreview(source)
-      .then(({ html }) => {
-        if (!cancelled) setAdocResult({ html });
+    // A6: hand the source path + vault reader to the preview so resolvable
+    // `include::` partials are pre-expanded before conversion. Warnings come
+    // back on the result and feed the warning bar above the reading view.
+    void renderAsciiDocPreview(source, {
+      path: handle.path,
+      read: (p) => app.vault.read(p),
+      files: app.vault.getFiles().map((f) => f.path),
+      restrict: restrictAdocPassthrough.get(),
+    })
+      .then(({ html, warnings, checklistMarkers }) => {
+        if (!cancelled) setAdocResult({ html, warnings, checklistMarkers, sourceSnapshot: source });
       })
       .catch((err: unknown) => {
         if (!cancelled) {
           setAdocResult({
             html: "",
             error: err instanceof Error ? err.message : String(err),
+            warnings: [],
           });
         }
       });
@@ -1017,6 +1042,21 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
     hydrateCodeCopy(el); // R95: code-fence copy buttons (post-render, byte-neutral)
     // R132 plugin reading-view post-processors; R136 passes the render-time source so getSectionInfo
     // (data-line DOM-walk) can return the note text the data-line numbers index into.
+    // A7: AsciiDoc checklist hydration — Asciidoctor keeps the [ ]/[x] prefix
+    // as plain list text; this pass pairs source-ordered scanner items with the
+    // matching <li>s and prepends real checkboxes. Markdown checkboxes are
+    // already inputs from the markdown-it rule and are left untouched.
+    if (isAsciiDocPath(handle.path)) {
+      hydrateAdocChecklists(el, parseAdocChecklist(handle.getText()), adocResult?.checklistMarkers ?? []);
+      // A6: localize local <img src> values to real attachments through the
+      // shared blob-URL cache; unresolved / unreadable images degrade to a
+      // faded placeholder rather than a broken webview request.
+      void localizeAdocImages(el, {
+        resolveAttachment: (target, from) => app.metadata.resolveAttachment(target, from),
+        imageSrc: (p) => getEmbedUrl(app, p),
+        fromPath: handle.path,
+      });
+    }
     const owner = runMarkdownPostProcessors(el, app, handle.path, handle.getText());
     // R135: unload any children the processors added when this render is torn down — React replaces the
     // dangerouslySetInnerHTML subtree on previewHtml change, so onunload fires before the next render's
@@ -1192,7 +1232,12 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
       if (checkbox) {
         e.preventDefault();
         const line = Number(checkbox.dataset.line);
-        const next = toggleTaskOnLine(handle.getText(), line);
+        if (isAsciiDocPath(handle.path) && (adocResult?.sourceSnapshot !== handle.getText() || checkbox.dataset.sourceText !== handle.getText().split("\n")[line])) return;
+        // A7: `.adoc` checkboxes rewrite through the adoc line toggle; the
+        // Markdown path keeps its existing toggleTaskOnLine behaviour.
+        const next = isAsciiDocPath(handle.path)
+          ? toggleAdocChecklistLine(handle.getText(), line, checkbox.dataset.sourceText)
+          : toggleTaskOnLine(handle.getText(), line);
         if (next !== null) {
           const path = handle.path;
           // setText syncs every attached view (other panes) without marking
@@ -1440,6 +1485,11 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
             path={handle.path}
             revision={docRevision}
           />
+        )}
+        {/* A6: include-expansion warnings (remote / cycle / over-limit / …);
+            renders nothing when every include expanded cleanly. */}
+        {isAsciiDocPath(handle.path) && adocResult && (
+          <IncludeWarningBar warnings={adocResult.warnings} />
         )}
         <div
           className={

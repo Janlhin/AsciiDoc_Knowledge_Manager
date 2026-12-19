@@ -151,6 +151,8 @@ export interface RenderSelection {
 export interface RendererStats {
   nodes: number;
   edges: number;
+  /** edges actually submitted this frame (equals `edges` when culling is off) */
+  edgesDrawn?: number;
   drawCalls: number;
   /** CPU-side frame time measured by the caller, ms */
   frameMs: number;

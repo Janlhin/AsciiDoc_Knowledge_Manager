@@ -44,7 +44,8 @@
  * `--paired-gate` is for CI: it writes a baseline measured from the HEAD^
  * reference tree on the same runner, with a 25% relative threshold and
  * runaway-only absolute guards. Cross-runner CPU variance otherwise swamps
- * the signal (two ubuntu-latest runs differed by ~33% on the same fixture).
+ * the signal (two ubuntu-latest runs differed by 70%+ on the same fixture, as
+ * recorded in docs/evidence/perf-kernel-baseline.json).
  *
  * Exit codes: 0 pass/warn; 1 gate fail; 2 bad arguments; 3 runtime failure.
  */
@@ -59,7 +60,8 @@ import type { GpuEdge, GpuGraph, GpuNode } from "../src/features/graph/gpu/types
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.dirname(HERE);
-const TOOLS_DIR = process.env.ADKM_TOOLS_DIR || "D:\\Projects\\ADKM-1127-wt\\t063-tools";
+const TOOLS_DIR =
+  process.env.ADKM_TOOLS_DIR || path.join(REPO_ROOT, "t063-tools");
 const DEFAULT_BASELINE = path.join(REPO_ROOT, "docs", "evidence", "perf-kernel-baseline.json");
 
 /* ------------------------------------------------------------------ */
