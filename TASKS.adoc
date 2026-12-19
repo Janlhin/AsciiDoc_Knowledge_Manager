@@ -43,9 +43,9 @@
 * *方法*：
 .. ✅ 复用已在依赖树中的 `vitest` 5.1.0（原为 `vite-plus` 传递依赖），改为 `devDependencies` 显式声明并与 `package-lock.json` 对齐；
 .. ✅ 把 `npm test` 纳入 `npm run verify` 门禁，测试不通过则构建失败；
-.. ⬜ 覆盖率阈值：`@vitest/coverage-v8` 尚未引入（新增依赖需单独放行），阈值配置留待该步。
-* *解决*：*部分完成（2026-11-15）*。步骤 1/2 已落地；`npm test` 实测 30 passed + 1 预期失败 + 1 跳过，退出码 0；`npm install --package-lock-only --dry-run` 报 `up to date`，lock 与 package.json 一致。步骤 3 未做。
-* *完成判据（更新）*：① `npm test` 作为 `npm run verify` 的一环且退出码 0（已达成）；② `npx vitest run --coverage` 退出码 0，且覆盖率不低于 `vitest.config.ts` 声明阈值（未达成，依赖 `@vitest/coverage-v8`）。
+.. ✅ 覆盖率阈值：`@vitest/coverage-v8` 已引入（v8 provider），阈值 lines 25 / statements 25 / functions 20 / branches 22，配置在 `vite.config.ts` `test.coverage`。
+* *解决*：*完成（2026-12-20 收口第 3 步）*。步骤 1/2 此前已落地；`npm test` 退出码 0；覆盖率阈值随 #170 补进 verify 链。
+* *完成判据（更新）*：① `npm test` 作为 `npm run verify` 的一环且退出码 0（已达成）；② `npx vitest run --coverage` 退出码 0，且覆盖率不低于 `vite.config.ts` 声明阈值（已达成）。
 
 
 === T-004 接入 Playwright

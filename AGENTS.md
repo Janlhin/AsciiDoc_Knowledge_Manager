@@ -10,13 +10,13 @@
 
 | 命令 | 作用 | 期望 |
 | --- | --- | --- |
-| `npm run verify` | 全量校验（类型 + 脚本类型 + 命令注册 + 文档链接 + 单测 + 生产构建） | 退出码 0 |
+| `npm run verify` | 全量校验（lint + 样式 lint + 类型 + 脚本类型 + 命令注册 + 文档链接 + 格式库 + 单测 + 覆盖率 + 生产构建） | 退出码 0 |
 | `npm run typecheck` | `tsc --noEmit` | 退出码 0，零错误 |
 | `npm run build` | 前端产物构建 | 退出码 0 |
 | `npm run tauri build --no-bundle` | 桌面可执行文件 | 产出 `src-tauri/target/release/adkm.exe` |
 | `cargo build --release` | 仅 Rust 侧（在 `src-tauri/`） | 退出码 0 |
 
-`verify` 当前含类型检查、脚本类型检查、命令注册校验、文档链接校验、单测与生产构建。Lint 与样式检查尚未接入（`TASKS.adoc` T-005 / T-006）；覆盖率阈值未做（T-003 第 3 步）。
+`verify` 当前含 lint（oxlint）、样式 lint（stylelint）、类型检查、脚本类型检查、命令注册校验、文档链接校验、格式库校验、单测、覆盖率（v8，阈值 lines 25 / statements 25 / functions 20 / branches 22）与生产构建。测试通道：`npm test` 已纳入 verify；覆盖率阈值已设（T-003 第 3 步）；Husky + lint-staged + commitlint 钩子已接入（T-005）；浏览器 E2E 走手动 workflow（T-004，见 `.github/workflows/e2e-manual.yml`）。
 
 ## 条款索引
 
