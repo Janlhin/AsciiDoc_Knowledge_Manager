@@ -2,6 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { useApp } from "@app/AppContext";
 import { useI18n } from "@core/i18n";
 import { workerPool, TaskCanceledError } from "@core/workers/workerPool";
+import {
+  checkWorkbookLimit,
+  checkWorkbookRefs,
+  clampDimensions,
+  XlsxWorkbookTooLargeError,
+  type XlsxSizeViolation,
+} from "./xlsxLimits";
 
 /**
  * Excel preview (ADKM L4) — the one format we make genuinely EDITABLE (the user
@@ -59,6 +66,17 @@ async function parseInWorker(bytes: Uint8Array, signal?: AbortSignal): Promise<S
     priority: "visible",
     signal,
     decode: (reply) => {
+      if (reply.errorCode === "workbook_too_large") {
+        const violation = reply.violation as XlsxSizeViolation | null;
+        if (violation) {
+          throw new XlsxWorkbookTooLargeError(violation);
+        }
+        throw new Error(
+          typeof reply.error === "string" && reply.error !== ""
+            ? reply.error
+            : "XLSX workbook exceeds preview limits",
+        );
+      }
       if (Array.isArray(reply.sheets)) return reply.sheets as SheetPayload[];
       throw new Error(
         typeof reply.error === "string" && reply.error !== ""
@@ -73,7 +91,15 @@ async function parseInPage(bytes: Uint8Array, signal?: AbortSignal): Promise<She
   const XLSX = await import("xlsx");
   if (signal?.aborted) throw new TaskCanceledError();
   const wb = XLSX.read(bytes, { type: "array" });
-  return wb.SheetNames.map((name: string) =>
+
+  // Mirror the worker's size guard: the in-page fallback must not be an
+  // unchecked path an oversized workbook can slip through.
+  const refViolation = checkWorkbookRefs(
+    wb.SheetNames.map((name) => ({ name, ref: wb.Sheets[name]?.["!ref"] })),
+  );
+  if (refViolation) throw new XlsxWorkbookTooLargeError(refViolation);
+
+  const sheets = wb.SheetNames.map((name: string) =>
     toPayload(
       name,
       XLSX.utils.sheet_to_json(wb.Sheets[name], {
@@ -84,6 +110,9 @@ async function parseInPage(bytes: Uint8Array, signal?: AbortSignal): Promise<She
       }) as unknown[][],
     ),
   );
+  const limitViolation = checkWorkbookLimit(sheets);
+  if (limitViolation) throw new XlsxWorkbookTooLargeError(limitViolation);
+  return sheets;
 }
 
 export function isXlsxWorkerActive(): boolean {
@@ -96,7 +125,13 @@ export async function parseXlsx(bytes: Uint8Array, options: { forceInPage?: bool
   try {
     return await parseInWorker(bytes, options.signal);
   } catch (error) {
-    if (options.signal?.aborted || error instanceof TaskCanceledError) throw error;
+    if (
+      options.signal?.aborted ||
+      error instanceof TaskCanceledError ||
+      error instanceof XlsxWorkbookTooLargeError
+    ) {
+      throw error;
+    }
     return parseInPage(bytes, options.signal);
   }
 }
@@ -124,6 +159,10 @@ export function XlsxPreview({ path }: { path: string }) {
         if (controller.signal.aborted) return;
         const sheets = await parseXlsx(bytes, { signal: controller.signal });
         if (controller.signal.aborted) return;
+        // Defensive second gate: even if a worker reply slipped past its own
+        // check, an oversized grid must never be mounted on the main thread.
+        const limitViolation = checkWorkbookLimit(sheets);
+        if (limitViolation) throw new XlsxWorkbookTooLargeError(limitViolation);
         const el = containerRef.current;
         if (!el) return;
         const jspreadsheet = (await import("jspreadsheet-ce")).default;
@@ -133,10 +172,10 @@ export function XlsxPreview({ path }: { path: string }) {
         const worksheets = sheets.map((sheet) => ({
           name: sheet.name,
           data: sheet.data,
-          minDimensions: [Math.max(sheet.data[0]?.length ?? 1, 1), Math.max(sheet.data.length, 1)] as [
-            number,
-            number,
-          ],
+          minDimensions: clampDimensions(
+            sheet.data.length,
+            sheet.data[0]?.length ?? 1,
+          ),
         }));
         // The library attaches an internal `spreadsheet` handle to the root
         // element; cast to its declared element type (we never read that field).
@@ -167,7 +206,12 @@ export function XlsxPreview({ path }: { path: string }) {
         sheetNamesRef.current = sheets.map((sheet) => sheet.name);
         if (!cancelled) setReady(true);
       } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : String(err));
+        if (cancelled) return;
+        if (err instanceof XlsxWorkbookTooLargeError) {
+          setError(t("attachment.xlsxTooLarge"));
+        } else {
+          setError(err instanceof Error ? err.message : String(err));
+        }
       }
     })();
     return () => {
