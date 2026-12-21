@@ -89,7 +89,7 @@ import {
 } from "@core/backup";
 import { gitBackupSettings, REMOTE_KINDS } from "@core/gitBackup";
 import { requestBackupRunAll, requestSettingsSection } from "@core/settingsNav";
-import { evaluateSchedule } from "@core/backupSchedule";
+import { decideReapproveNotice, evaluateSchedule, type ReapproveNotice } from "@core/backupSchedule";
 import { useI18n, locale } from "@core/i18n";
 import { PRODUCT } from "@core/product";
 import { pluginSafeMode } from "@core/pluginSafeMode";
@@ -221,6 +221,7 @@ export function App() {
   useEffect(() => {
     const SCHEDULE_POLL_MS = 30_000;
     let missedReported = false;
+    let reapproveNotice: ReapproveNotice = { reported: false };
     const poll = () => {
       const settings = backupSettings.get();
       const decision = evaluateSchedule(settings.schedule, Date.now(), settings.lastAt);
@@ -228,7 +229,19 @@ export function App() {
         missedReported = false;
         void (async () => {
           const grant = await resolveBackupDir(settings.dir!);
-          if (grant === null) return;
+          const notice = decideReapproveNotice(reapproveNotice, grant);
+          reapproveNotice = notice.next;
+          if (grant === null) {
+            // The persisted folder's session token is no longer valid. Re-grant
+            // later (e.g. the user picks the folder again from Settings); the
+            // notice fires once per dead-token lifetime so the 30s poll does
+            // not spam the user with repeated toasts.
+            if (notice.report) {
+              showCommandNotice(t("backup.dirReapprove"));
+              console.warn("[backup] scheduled run skipped: persisted backup folder token is no longer valid, re-approve required", settings.dir);
+            }
+            return;
+          }
           saveBackupSettings({ ...settings, dir: grant.dir, dirToken: grant.token });
           const result = await runBackup(app.vault, tauriBackupIO(), {
             dir: grant.dir,

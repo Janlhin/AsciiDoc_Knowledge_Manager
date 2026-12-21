@@ -8,6 +8,7 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  decideReapproveNotice,
   evaluateSchedule,
   lastDueAt,
   nextDueAt,
@@ -143,5 +144,33 @@ describe("evaluateSchedule state machine", () => {
   it("reports no miss for a vault that never ran a backup", () => {
     const now = at(2026, 11, 16, 23, 0);
     expect(evaluateSchedule(daily(22, 0), now, null).missed).toBe(false);
+  });
+});
+
+describe("decideReapproveNotice — re-approval notice dedupe", () => {
+  const grant = { token: "session-token", dir: "C:/Vaults/Backups" };
+
+  it("fires the notice once when the first poll comes back null", () => {
+    const next = decideReapproveNotice({ reported: false }, null);
+    expect(next).toEqual({ report: true, next: { reported: true } });
+  });
+
+  it("stays silent on repeated null grants so the 30s poll does not spam toasts", () => {
+    const first = decideReapproveNotice({ reported: false }, null);
+    const second = decideReapproveNotice(first.next, null);
+    expect(second).toEqual({ report: false, next: { reported: true } });
+  });
+
+  it("resets the flag once a grant succeeds again", () => {
+    const afterNull = decideReapproveNotice({ reported: true }, null);
+    const afterGrant = decideReapproveNotice(afterNull.next, grant);
+    expect(afterGrant).toEqual({ report: false, next: { reported: false } });
+  });
+
+  it("does not notify on a fresh successful grant", () => {
+    expect(decideReapproveNotice({ reported: false }, grant)).toEqual({
+      report: false,
+      next: { reported: false },
+    });
   });
 });

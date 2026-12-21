@@ -97,6 +97,32 @@ export interface ScheduleDecision {
   missed: boolean;
 }
 
+/** A persisted folder grant: session token for later calls, display path for the UI. */
+interface ScheduledFolderGrant {
+  token: string;
+  dir: string;
+}
+
+/**
+ * Dedupe state for the scheduled poll's "folder must be re-approved" notice.
+ * The poll runs every 30s; a dead token stays dead, so the notice fires at
+ * most once per token lifetime, and the flag resets once a grant succeeds.
+ */
+export interface ReapproveNotice {
+  reported: boolean;
+}
+
+/** Decide the next poll's re-approval notice from the previous state and grant. */
+export function decideReapproveNotice(
+  prev: ReapproveNotice,
+  grant: ScheduledFolderGrant | null,
+): { report: boolean; next: ReapproveNotice } {
+  if (grant === null) {
+    return { report: !prev.reported, next: { reported: true } };
+  }
+  return { report: false, next: { reported: false } };
+}
+
 /**
  * Pure state machine for one poll. `lastRunAt` is the last successful backup
  * (BackupSettings.lastAt). A slot counts as missed when it is newer than the
