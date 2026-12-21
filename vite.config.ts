@@ -14,6 +14,7 @@ export default defineConfig({
   },
   clearScreen: false,
   test: {
+    // test:coverage（package.json）有意排除 tests/gpu-graph-layout.test.ts：v8 插桩下会触碰 30s 超时，理由见 DECISIONS.adoc D-054。
     coverage: {
       provider: "v8",
       include: ["src/**/*.{ts,tsx}"],
