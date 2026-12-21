@@ -31,6 +31,43 @@ Helpful details include:
 - Updater signing and release artifacts
 - Accidental inclusion of private vault data or signing keys
 
+## Current trust-model choices (tracked in #117)
+
+The bullets below describe how the current code behaves, not a target design.
+Open questions about tightening these boundaries are tracked in
+issue #117: <https://github.com/Janlhin/AsciiDoc_Knowledge_Manager/issues/117>.
+
+- **Credential store unlock is one process-wide gate.** `SECRETS_UNLOCKED`
+  (`src-tauri/src/commands/secret.rs`) is a single global flag: `secret_unlock`
+  shows a native confirmation dialog, and on approval the flag stays true until
+  the process exits. The current code has no timer, window-close, or
+  session-end relock. While locked, `secret_get`, `secret_set`, and
+  `secret_delete` all refuse with a clear error. Overwriting an existing stored
+  credential and deleting a credential each require a second native confirmation;
+  a brand-new entry does not.
+- **Plugin trust: the backend only supplies the dialog; the renderer decides
+  when to ask.** `plugin_trust_prompt` (`src-tauri/src/commands/plugins.rs`)
+  presents the native confirm; the renderer (`src/core/plugins.ts`) decides which
+  files are pending and whether to invoke it. An empty pending list is denied,
+  not approved. Trust records are held on the renderer side, per vault root
+  plus file hash; a previously trusted file is evaluated without another prompt
+  on later loads.
+- **Backup targets are approved by native picker and referenced by opaque
+  token.** The renderer never passes an absolute write or delete target. A
+  backup directory is chosen through a native folder picker and added to the
+  persisted backend allowlist; later list/delete/begin calls resolve a session
+  token under that approved directory. Only app-named backup artifacts (`.zip`,
+  `.adkmenc`, `.manifest.json`) may be listed or deleted; deleting a backup
+  requires a native confirmation.
+- **Restore is create-only behind a mandatory native gate.** The restore target
+  is created through a native folder picker; `restore_confirm` is a required
+  native confirmation before any write. Existing files are counted as skipped
+  and are never overwritten; traversal and absolute paths are refused.
+- **Undecided boundary changes.** Whether any of these should be tightened — for
+  example an unlock expiry or relock, per-plugin isolation, or moving trust
+  enforcement into the backend — has not been settled; follow #117 for the
+  decision.
+
 ## Renderer Content Security Policy (CSP)
 
 The Tauri webview CSP lives in `src-tauri/tauri.conf.json` under
