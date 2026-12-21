@@ -53,8 +53,43 @@ pub(crate) fn vault_list(state: tauri::State<'_, VaultState>) -> CmdResult<Node>
     })
 }
 
+/// Total nodes (files + folders) a single `vault_list` walk may build before it
+/// refuses to build the full tree. A personal note vault normally holds a few
+/// thousand notes; 100k is a generous ceiling well above that, while still
+/// bounding the `Vec<Node>` and the serde payload shipped over IPC. Beyond it,
+/// the whole-tree read is exactly the uncontrolled memory/IPC pressure R-11
+/// flagged.
+const MAX_TREE_NODES: usize = 100_000;
+/// Maximum folder nesting depth a `vault_list` walk may descend. Real vaults
+/// nest a handful of levels; 64 is far above any sensible human layout and
+/// keeps Rust recursion depth trivial.
+const MAX_TREE_DEPTH: usize = 64;
+
 /// Recursive tree read that never follows symlinks/junctions out of the vault.
+///
+/// The public wrapper injects the configured node budget and depth ceiling;
+/// the helper keeps them injectable so the gate can be exercised in tests.
 pub(crate) fn read_dir_recursive(abs: &Path, root: &Path, rel: &str) -> CmdResult<Vec<Node>> {
+    let mut budget = MAX_TREE_NODES;
+    read_dir_recursive_within(abs, root, rel, &mut budget, 0, MAX_TREE_DEPTH)
+}
+
+/// Shared recursive walker. Every produced Node (file or folder) consumes one
+/// budget slot.
+///
+/// We refuse with an explicit `Err` instead of silently truncating the tree:
+/// the frontend treats `vault_list` as the authoritative whole vault — the file
+/// browser and link resolution both index the full tree — so a truncated tree
+/// would drop files and broken links with no visible signal. Truncation is a
+/// "looks fine but is wrong" failure; an Err is a loud, visible failure.
+fn read_dir_recursive_within(
+    abs: &Path,
+    root: &Path,
+    rel: &str,
+    budget: &mut usize,
+    depth: usize,
+    max_depth: usize,
+) -> CmdResult<Vec<Node>> {
     let mut children = Vec::new();
     let entries =
         fs::read_dir(abs).map_err(|e| io_error_message(&format!("read_dir {rel}"), &e))?;
@@ -76,18 +111,41 @@ pub(crate) fn read_dir_recursive(abs: &Path, root: &Path, rel: &str) -> CmdResul
             format!("{rel}/{name}")
         };
         if meta.is_dir() {
+            if depth + 1 > max_depth {
+                return Err(format!("vault_list: directory depth exceeds {max_depth}"));
+            }
             let canonical = fs::canonicalize(&path)
                 .map_err(|e| io_error_message(&format!("canonicalize {child_rel}"), &e))?;
             let canonical = PathBuf::from(strip_verbatim(&canonical.to_string_lossy()));
             if !canonical.starts_with(root) {
-                continue;
+                continue; // outside the vault: skip without spending a budget slot
             }
+            if *budget == 0 {
+                return Err(format!(
+                    "vault_list: vault has more than {MAX_TREE_NODES} entries; refusing to build the full directory tree"
+                ));
+            }
+            *budget -= 1;
+            let grandchildren = read_dir_recursive_within(
+                &canonical,
+                root,
+                &child_rel,
+                budget,
+                depth + 1,
+                max_depth,
+            )?;
             children.push(Node::Folder {
                 path: child_rel.clone(),
                 name,
-                children: read_dir_recursive(&canonical, root, &child_rel)?,
+                children: grandchildren,
             });
         } else if meta.is_file() {
+            if *budget == 0 {
+                return Err(format!(
+                    "vault_list: vault has more than {MAX_TREE_NODES} entries; refusing to build the full directory tree"
+                ));
+            }
+            *budget -= 1;
             let basename = path
                 .file_stem()
                 .map(|s| s.to_string_lossy().into_owned())
@@ -802,5 +860,110 @@ mod trash_tests {
                 "alias {rel:?} moved the vault away"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod vault_tree_gate_tests {
+    use super::*;
+    use crate::test_support::Scratch;
+
+    fn count_nodes(nodes: &[Node]) -> usize {
+        nodes
+            .iter()
+            .map(|n| match n {
+                Node::Folder { children, .. } => 1 + count_nodes(children),
+                Node::File { .. } => 1,
+            })
+            .sum()
+    }
+
+    fn collect_files<'a>(nodes: &'a [Node], out: &mut Vec<&'a Node>) {
+        for n in nodes {
+            match n {
+                Node::Folder { children, .. } => collect_files(children, out),
+                Node::File { .. } => out.push(n),
+            }
+        }
+    }
+
+    #[test]
+    fn small_tree_within_budget_returns_full_tree() {
+        let s = Scratch::new("tree-gate-ok");
+        fs::create_dir_all(s.path("notes")).unwrap();
+        fs::write(s.path("notes/a.md"), b"a").unwrap();
+        fs::write(s.path("b.md"), b"b").unwrap();
+
+        // Public wrapper keeps its original signature and semantics.
+        let children = read_dir_recursive(&s.0, &s.0, "").unwrap();
+        assert_eq!(count_nodes(&children), 3);
+
+        let mut budget = MAX_TREE_NODES;
+        let children =
+            read_dir_recursive_within(&s.0, &s.0, "", &mut budget, 0, MAX_TREE_DEPTH).unwrap();
+        assert_eq!(count_nodes(&children), 3);
+
+        let mut files = Vec::new();
+        collect_files(&children, &mut files);
+        assert_eq!(files.len(), 2);
+        for f in files {
+            let Node::File {
+                basename,
+                extension,
+                size,
+                ..
+            } = f
+            else {
+                unreachable!()
+            };
+            assert!(!basename.is_empty());
+            assert_eq!(extension, "md");
+            assert!(*size > 0.0);
+        }
+    }
+
+    #[test]
+    fn node_budget_exhausted_is_an_explicit_err_not_truncation() {
+        let s = Scratch::new("tree-gate-budget");
+        for i in 0..5 {
+            fs::write(s.path(&format!("note{i}.md")), b"x").unwrap();
+        }
+
+        let mut budget = 5;
+        let ok = read_dir_recursive_within(&s.0, &s.0, "", &mut budget, 0, MAX_TREE_DEPTH);
+        assert!(ok.is_ok());
+        assert_eq!(count_nodes(&ok.unwrap()), 5);
+
+        let mut budget = 4;
+        let err = match read_dir_recursive_within(&s.0, &s.0, "", &mut budget, 0, MAX_TREE_DEPTH) {
+            Ok(_) => panic!("budget must refuse"),
+            Err(e) => e,
+        };
+        assert!(err.contains("entries"), "message: {err}");
+        assert!(
+            err.contains("refusing to build the full directory tree"),
+            "message: {err}"
+        );
+        assert!(err.contains(&MAX_TREE_NODES.to_string()), "message: {err}");
+    }
+
+    #[test]
+    fn depth_ceiling_exceeded_is_an_explicit_err() {
+        let s = Scratch::new("tree-gate-depth");
+        // root/a/b/c/d.txt: folder `c` sits at nesting level 3 under the root.
+        fs::create_dir_all(s.path("a/b/c")).unwrap();
+        fs::write(s.path("a/b/c/d.txt"), b"d").unwrap();
+
+        let mut budget = MAX_TREE_NODES;
+        let err = match read_dir_recursive_within(&s.0, &s.0, "", &mut budget, 0, 2) {
+            Ok(_) => panic!("depth must refuse"),
+            Err(e) => e,
+        };
+        assert!(err.contains("directory depth exceeds 2"), "message: {err}");
+
+        // The same tree walks fine under the production ceiling.
+        let mut budget = MAX_TREE_NODES;
+        let ok = read_dir_recursive_within(&s.0, &s.0, "", &mut budget, 0, MAX_TREE_DEPTH).unwrap();
+        assert_eq!(count_nodes(&ok), 4);
     }
 }
