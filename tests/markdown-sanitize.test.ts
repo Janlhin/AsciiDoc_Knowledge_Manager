@@ -12,7 +12,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { renderMarkdownToHtml } from "@core/markdown";
-import { sanitizeHtml } from "@core/htmlSanitize";
+import { normalizeAttributeUrl, sanitizeHtml } from "@core/htmlSanitize";
 
 function dom(html: string): HTMLElement {
   const host = document.createElement("div");
@@ -67,6 +67,45 @@ describe("F-02 — shared sanitizer against raw XSS payloads", () => {
     );
     expect(clean).not.toContain("<style");
     expect(dom(clean).querySelector("p")?.hasAttribute("style")).toBe(false);
+  });
+});
+
+describe("VP6 — sanitizer scheme allowlist matches the live-preview gate", () => {
+  it("keeps tel: anchors allowed by the shared SAFE_URL_SCHEMES", () => {
+    const clean = sanitizeHtml(
+      `<a href="tel:+15551234567">call</a>` +
+        `<a href="TEL:+15551234567">call upper</a>`,
+    );
+    const host = dom(clean);
+    const links = Array.from(host.querySelectorAll("a"));
+    expect(links.map((a) => a.getAttribute("href"))).toEqual([
+      "tel:+15551234567",
+      "TEL:+15551234567",
+    ]);
+  });
+
+  it("still downgrades javascript: and data:text/html targets to #", () => {
+    const clean = sanitizeHtml(
+      `<a href="javascript:alert(1)">evil</a>` +
+        `<a href="data:text/html;base64,PHY=">evil data</a>`,
+    );
+    const host = dom(clean);
+    for (const a of Array.from(host.querySelectorAll("a"))) {
+      expect(a.getAttribute("href")).toBe("#");
+    }
+  });
+
+  it("normalizes entity / control-confused tel: through normalizeAttributeUrl", () => {
+    expect(normalizeAttributeUrl("&#116;el:+15551234567", "href")).toBe(
+      "tel:+15551234567",
+    );
+    expect(normalizeAttributeUrl("\tTEL:+15551234567", "href")).toBe(
+      "TEL:+15551234567",
+    );
+    expect(normalizeAttributeUrl("javascript:alert(1)", "href")).toBeNull();
+    expect(
+      normalizeAttributeUrl("data:text/html,<script>alert(1)</script>", "href"),
+    ).toBeNull();
   });
 });
 
