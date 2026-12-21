@@ -38,7 +38,7 @@
     "typecheck": "tsc --noEmit",
     "typecheck:scripts": "tsc -p scripts/tsconfig.json",
     "test": "vitest run",
-    "test:coverage": "vitest run --coverage --exclude tests/gpu-graph-layout.test.ts",
+    "test:coverage": "vitest run --coverage",
     "test:e2e": "node tests/e2e/run.mjs --port=9222",
     "lint": "oxlint src scripts tests",
     "lint:styles": "stylelint \"src/**/*.scss\"",
