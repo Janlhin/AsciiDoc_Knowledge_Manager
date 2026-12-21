@@ -57,6 +57,34 @@ describe("xlsx workbook size limits", () => {
     expect(violation).toEqual({ kind: "cells", actual: 240_000, limit: XLSX_MAX_CELLS });
   });
 
+  it("rejects a workbook whose sheets add up over the cell cap", () => {
+    // 10 sheets × 4,000 rows × 10 cols = 400,000 cells: every sheet alone fits
+    // the per-sheet rows/cols caps, but the workbook total exceeds 200,000.
+    const sheets = Array.from({ length: XLSX_MAX_SHEETS }, () => sheet(4_000, 10));
+    const violation = checkWorkbookLimit(sheets);
+    expect(violation).toEqual({ kind: "cells", actual: 400_000, limit: XLSX_MAX_CELLS });
+  });
+
+  it("accepts a workbook whose cells total exactly at the cap", () => {
+    // 10 sheets × 2,000 rows × 10 cols = 200,000 cells, right at the ceiling.
+    const sheets = Array.from({ length: XLSX_MAX_SHEETS }, () => sheet(2_000, 10));
+    expect(checkWorkbookLimit(sheets)).toBeNull();
+  });
+
+  it("reports a per-sheet rows/cols violation before the workbook cell total", () => {
+    // First sheet breaks the row cap; the second sheet alone would already blow
+    // the cell total, but the rows violation wins on traversal order.
+    const violation = checkWorkbookLimit([
+      sheet(XLSX_MAX_ROWS + 1, 1),
+      sheet(4_000, 60),
+    ]);
+    expect(violation).toEqual({
+      kind: "rows",
+      actual: XLSX_MAX_ROWS + 1,
+      limit: XLSX_MAX_ROWS,
+    });
+  });
+
   it("rejects too many worksheets", () => {
     const sheets = Array.from({ length: XLSX_MAX_SHEETS + 1 }, () => sheet(1, 1));
     const violation = checkWorkbookLimit(sheets);
@@ -84,6 +112,36 @@ describe("xlsx !ref pre-check", () => {
   it("ignores a missing or malformed range", () => {
     expect(checkWorkbookRefs([{ name: "Sheet1", ref: undefined }])).toBeNull();
     expect(checkWorkbookRefs([{ name: "Sheet1", ref: "not-a-range" }])).toBeNull();
+  });
+
+  it("rejects a workbook whose ref ranges add up over the cell cap", () => {
+    // 10 ranges × 4,000 rows × 10 cols = 400,000 cells across the workbook.
+    const refs = Array.from({ length: XLSX_MAX_SHEETS }, () => ({
+      name: "Sheet1",
+      ref: "A1:J4000",
+    }));
+    const violation = checkWorkbookRefs(refs);
+    expect(violation).toEqual({ kind: "cells", actual: 400_000, limit: XLSX_MAX_CELLS });
+  });
+
+  it("accepts ref ranges totalling exactly at the cell cap", () => {
+    // 10 ranges × 2,000 rows × 10 cols = 200,000 cells, right at the ceiling.
+    const refs = Array.from({ length: XLSX_MAX_SHEETS }, () => ({
+      name: "Sheet1",
+      ref: "A1:J2000",
+    }));
+    expect(checkWorkbookRefs(refs)).toBeNull();
+  });
+
+  it("reports a ref row/cols violation before the accumulated cell total", () => {
+    // First range breaks the row cap; the second range alone would already blow
+    // the cell total, but the rows violation wins on traversal order.
+    const violation = checkWorkbookRefs([
+      { name: "Sheet1", ref: "A1:A5001" },
+      { name: "Sheet2", ref: "A1:BH4000" },
+    ]);
+    expect(violation?.kind).toBe("rows");
+    expect(violation?.actual).toBe(5001);
   });
 });
 
