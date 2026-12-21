@@ -11,6 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use serde::Serialize;
@@ -22,6 +23,16 @@ use super::*;
 /// count is still returned separately.
 const PROBE_PREVIEW_LIMIT: usize = 20;
 
+/// Idle lifetime of an open restore session. A session older than this is
+/// dropped on the next lookup or creation; no timer thread reaps them in the
+/// background.
+const RESTORE_SESSION_TTL: Duration = Duration::from_secs(30 * 60);
+
+/// Hard cap on live restore sessions. Past this size, the oldest session is
+/// evicted when a new one is created, so a stuck flow cannot grow the map
+/// without bound.
+const MAX_RESTORE_SESSIONS: usize = 32;
+
 static RESTORE_SEQ: AtomicU64 = AtomicU64::new(1);
 
 pub(crate) struct RestoreSession {
@@ -29,6 +40,16 @@ pub(crate) struct RestoreSession {
     confirmed: bool,
     written: u64,
     skipped: u64,
+    created: Instant,
+    /// Monotone order used only to pick the oldest session at the cap;
+    /// `Instant` resolution is too coarse for that in a tight test loop.
+    seq: u64,
+}
+
+impl RestoreSession {
+    fn is_expired(&self, now: Instant, ttl: Duration) -> bool {
+        now.duration_since(self.created) > ttl
+    }
 }
 
 /// Active restore sessions: opaque token → session state.
@@ -52,23 +73,46 @@ impl RestoreSessions {
                 .map_err(|e| e.to_string())?
                 .as_nanos()
         );
-        self.lock()?.insert(
+        let mut guard = self.lock()?;
+        // Sweep already-expired sessions before counting against the cap.
+        let now = Instant::now();
+        guard.retain(|_, session| !session.is_expired(now, RESTORE_SESSION_TTL));
+        if guard.len() >= MAX_RESTORE_SESSIONS {
+            let oldest = guard
+                .values()
+                .min_by_key(|session| session.seq)
+                .map(|session| session.seq);
+            if let Some(oldest) = oldest {
+                guard.retain(|_, session| session.seq != oldest);
+            }
+        }
+        guard.insert(
             token.clone(),
             RestoreSession {
                 root,
                 confirmed: false,
                 written: 0,
                 skipped: 0,
+                created: Instant::now(),
+                seq,
             },
         );
         Ok(token)
     }
 
-    /// Look up a session entry from a held lock guard.
+    /// Look up a session entry from a held lock guard. Expired sessions are
+    /// rejected and removed on the way out.
     fn lookup<'a>(
         guard: &'a mut MutexGuard<'_, HashMap<String, RestoreSession>>,
         session: &str,
     ) -> CmdResult<&'a mut RestoreSession> {
+        let expired = guard
+            .get(session)
+            .map(|entry| entry.is_expired(Instant::now(), RESTORE_SESSION_TTL))
+            .unwrap_or(false);
+        if expired {
+            guard.remove(session);
+        }
         guard
             .get_mut(session)
             .ok_or_else(|| "unknown or expired restore session".to_string())
@@ -184,8 +228,11 @@ pub(crate) fn restore_confirm(
     total: usize,
 ) -> CmdResult<bool> {
     let mut guard = state.lock()?;
-    let entry = RestoreSessions::lookup(&mut guard, &session)?;
-    let dir = entry.root.to_string_lossy();
+    let root = {
+        let entry = RestoreSessions::lookup(&mut guard, &session)?;
+        entry.root.clone()
+    };
+    let dir = root.to_string_lossy();
     let ok = native_confirm(
         &app,
         "Confirm restore",
@@ -193,7 +240,13 @@ pub(crate) fn restore_confirm(
             "ADKM is about to restore {total} file(s) into://n{dir}//n//nExisting files will NOT be overwritten. Allow?"
         ),
     );
-    entry.confirmed = ok;
+    if ok {
+        RestoreSessions::lookup(&mut guard, &session)?.confirmed = true;
+    } else {
+        // The user declined the native dialog: release the session right away
+        // instead of letting it linger until TTL eviction.
+        guard.remove(&session);
+    }
     Ok(ok)
 }
 
@@ -300,7 +353,7 @@ mod restore_tests {
         fs::write(s.path("keep.md"), b"original").unwrap();
         let state = RestoreSessions::default();
         let token = state.create(s.0.clone()).unwrap();
-        state.confirm_for_test(&token, true);
+        state.confirm_for_test(&token, true).unwrap();
         let outcome = state
             .write_for_test(&token, "keep.md", enc("replacement"))
             .unwrap();
@@ -316,7 +369,7 @@ mod restore_tests {
         let s = Scratch::new("restore-write");
         let state = RestoreSessions::default();
         let token = state.create(s.0.clone()).unwrap();
-        state.confirm_for_test(&token, true);
+        state.confirm_for_test(&token, true).unwrap();
         let outcome = state
             .write_for_test(&token, "notes/a.md", enc("hello vault"))
             .unwrap();
@@ -332,7 +385,7 @@ mod restore_tests {
         let s = Scratch::new("restore-traversal");
         let state = RestoreSessions::default();
         let token = state.create(s.0.clone()).unwrap();
-        state.confirm_for_test(&token, true);
+        state.confirm_for_test(&token, true).unwrap();
         assert!(state
             .write_for_test(&token, "../escape.txt", enc("x"))
             .is_err());
@@ -349,8 +402,8 @@ mod restore_tests {
         let state = RestoreSessions::default();
         let ta = state.create(a.0.clone()).unwrap();
         let tb = state.create(b.0.clone()).unwrap();
-        state.confirm_for_test(&ta, true);
-        state.confirm_for_test(&tb, true);
+        state.confirm_for_test(&ta, true).unwrap();
+        state.confirm_for_test(&tb, true).unwrap();
         // Session A's token cannot write into B's scratch: the session root
         // belongs to A, so a B-root-relative escape still resolves under A.
         let outcome = state.write_for_test(&ta, "b.md", enc("from a")).unwrap();
@@ -358,6 +411,46 @@ mod restore_tests {
         assert!(a.path("b.md").exists());
         assert!(!b.path("b.md").exists());
         assert!(state.write_for_test(&tb, "../a/b.md", enc("x")).is_err());
+    }
+
+    #[test]
+    fn over_limit_evicts_oldest_session() {
+        let s = Scratch::new("restore-cap");
+        let state = RestoreSessions::default();
+        let mut tokens: Vec<String> = (0..=MAX_RESTORE_SESSIONS)
+            .map(|_| state.create(s.0.clone()).unwrap())
+            .collect();
+        let oldest = tokens.remove(0);
+
+        // The oldest session was evicted at the cap; the rest still resolve.
+        assert!(state.probe_for_test(&oldest, &["a.md"]).is_err());
+        for token in &tokens {
+            assert!(state.probe_for_test(token, &["a.md"]).is_ok());
+        }
+    }
+
+    #[test]
+    fn expired_session_is_rejected_and_dropped() {
+        let s = Scratch::new("restore-expired");
+        let state = RestoreSessions::default();
+        let token = state.create(s.0.clone()).unwrap();
+        state.backdate_created_for_test(&token, RESTORE_SESSION_TTL + Duration::from_secs(1));
+
+        assert!(state.probe_for_test(&token, &["a.md"]).is_err());
+        // The rejected entry was removed, so finish fails as well.
+        assert!(state.finish_for_test(&token).is_err());
+    }
+
+    #[test]
+    fn declined_confirm_recycles_session() {
+        let s = Scratch::new("restore-declined");
+        let state = RestoreSessions::default();
+        let token = state.create(s.0.clone()).unwrap();
+        state.confirm_for_test(&token, false).unwrap();
+
+        assert!(state.write_for_test(&token, "a.md", enc("x")).is_err());
+        assert!(state.finish_for_test(&token).is_err());
+        assert!(!s.path("a.md").exists());
     }
 
     // ---- test-only thin wrappers over the locked session map ----
@@ -386,10 +479,25 @@ mod restore_tests {
             })
         }
 
-        fn confirm_for_test(&self, session: &str, ok: bool) {
+        fn confirm_for_test(&self, session: &str, ok: bool) -> CmdResult<()> {
+            let mut guard = self.lock()?;
+            if !ok {
+                // Mirrors restore_confirm: a declined confirmation recycles the
+                // session instead of leaving it in the map.
+                guard.remove(session);
+                return Ok(());
+            }
+            Self::lookup(&mut guard, session)?.confirmed = true;
+            Ok(())
+        }
+
+        /// Move a session's creation time back by `age`, so the expiry path
+        /// can be exercised deterministically without sleeping.
+        fn backdate_created_for_test(&self, session: &str, age: Duration) {
             let mut guard = self.lock().unwrap();
-            let entry = Self::lookup(&mut guard, session).unwrap();
-            entry.confirmed = ok;
+            if let Some(entry) = guard.get_mut(session) {
+                entry.created = Instant::now().checked_sub(age).unwrap_or(entry.created);
+            }
         }
 
         fn write_for_test(&self, session: &str, rel: &str, data: String) -> CmdResult<String> {
