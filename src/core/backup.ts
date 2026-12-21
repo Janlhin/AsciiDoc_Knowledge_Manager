@@ -425,10 +425,15 @@ export async function runEncryptedBackup(
 
 /* --------------------------------- restore ------------------------------- */
 
-/** One extracted archive entry ready to write back. */
-export interface RestoreEntry {
-  relPath: string;
-  bytes: Uint8Array;
+/**
+ * An opened restore archive: entry names are known up front, but bytes are read
+ * lazily one at a time. The renderer therefore keeps only the raw ZIP bytes
+ * plus a single largest entry in memory; the old `Promise.all` path used to
+ * materialize every decompressed entry at once.
+ */
+export interface RestoreArchive {
+  relPaths: string[];
+  readEntry(relPath: string): Promise<Uint8Array>;
 }
 
 /** Pre-write conflict probe result (mirrors the Rust `RestoreProbe` shape). */
@@ -462,33 +467,43 @@ function bytesToBase64(bytes: Uint8Array): string {
 }
 
 /**
- * Decrypt (when encrypted) and extract an archive into entries. A plain,
- * unencrypted archive passes straight through, so older backups still restore
- * through the same path.
+ * Decrypt (when encrypted) and open an archive for streaming restore. Only the
+ * entry names are listed; `readEntry` decompresses one entry on demand, so the
+ * pre-confirmation phase never allocates extracted bytes. A plain, unencrypted
+ * archive passes straight through, so older backups still restore through the
+ * same path.
  */
-export async function extractRestoreEntries(
+export async function openRestoreArchive(
   envelope: Uint8Array,
   credential: { password?: string; recoveryCode?: string },
-): Promise<RestoreEntry[]> {
+): Promise<RestoreArchive> {
   const plain = isEncryptedArchive(envelope) ? await decryptArchive(envelope, credential) : envelope;
   const zip = await JSZip.loadAsync(plain);
   const entries = Object.values(zip.files).filter((f) => !f.dir);
-  return Promise.all(
-    entries.map(async (entry) => ({ relPath: entry.name, bytes: await entry.async("uint8array") })),
-  );
+  const byName = new Map(entries.map((entry) => [entry.name, entry]));
+  return {
+    relPaths: entries.map((entry) => entry.name),
+    async readEntry(relPath: string): Promise<Uint8Array> {
+      const entry = byName.get(relPath);
+      if (!entry) throw new Error(`restore entry not found: ${relPath}`);
+      return entry.async("uint8array");
+    },
+  };
 }
 
 /**
- * Write the extracted entries into a confirmed restore session and return the
- * tally. Conflict probe and the native confirmation gate run before this call.
+ * Read entries one at a time and write them into a confirmed restore session,
+ * returning the tally. Conflict probe and the native confirmation gate run
+ * before this call.
  */
 export async function restoreEntries(
   session: string,
-  entries: RestoreEntry[],
+  archive: RestoreArchive,
   io: RestoreIO,
 ): Promise<RestoreSummary> {
-  for (const entry of entries) {
-    await io.writeRestoredFile(session, entry.relPath, entry.bytes);
+  for (const rel of archive.relPaths) {
+    const bytes = await archive.readEntry(rel);
+    await io.writeRestoredFile(session, rel, bytes);
   }
   return io.finish(session);
 }

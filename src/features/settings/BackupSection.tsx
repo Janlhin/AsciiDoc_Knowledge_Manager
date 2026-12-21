@@ -17,7 +17,7 @@ import { Icon } from "@app/icons";
 import {
   backupSettings,
   checkBackupDir,
-  extractRestoreEntries,
+  openRestoreArchive,
   pickBackupDir,
   resolveBackupDir,
   restoreEntries,
@@ -851,11 +851,14 @@ function ScheduledBackupBlock() {
     setNotice(null);
     try {
       const io = tauriRestoreIO();
-      const entries = await extractRestoreEntries(archive, {
+      // Two-phase restore: open the archive for entry names only, then after
+      // every confirmation gate decompress and write one entry at a time so
+      // the whole decompressed vault never sits in renderer memory.
+      const opened = await openRestoreArchive(archive, {
         password: restorePw || undefined,
         recoveryCode: restoreCode || undefined,
       });
-      const relPaths = entries.map((e) => e.relPath);
+      const relPaths = opened.relPaths;
       // F-05: probe conflicts before anything is written. Existing files are
       // never overwritten; skipped entries are reported in the final tally.
       const probe = await io.probe(grant.token, relPaths);
@@ -877,7 +880,7 @@ function ScheduledBackupBlock() {
         setNotice(t("backup.restoreCancelled"));
         return;
       }
-      const summary = await restoreEntries(grant.token, entries, io);
+      const summary = await restoreEntries(grant.token, opened, io);
       setNotice(
         summary.skipped > 0
           ? t("backup.restoreDoneSkipped", {

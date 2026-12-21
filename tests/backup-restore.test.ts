@@ -4,17 +4,18 @@
  * directory through the injected restore IO.
  *
  * These pin the end-to-end happy path in pure JS: build archive → write →
- * read back → decrypt when needed → probe → confirm → extract. The native
- * per-file write is covered by the Rust restore_write_file tests.
+ * open for names only → probe → confirm → read/write one entry at a time.
+ * The native per-file write is covered by the Rust restore_write_file tests.
  */
 import JSZip from "jszip";
 import { describe, expect, it, vi } from "vitest";
 import {
-  extractRestoreEntries,
+  openRestoreArchive,
   restoreEntries,
   runBackup,
   runEncryptedBackup,
   type BackupIO,
+  type RestoreArchive,
   type RestoreIO,
 } from "@core/backup";
 import { generateRecoveryCode } from "@core/backupCrypto";
@@ -96,12 +97,11 @@ async function runRestoreFlow(
   credential: { password?: string; recoveryCode?: string },
   io: RestoreIO,
 ): Promise<void> {
-  const entries = await extractRestoreEntries(archive, credential);
-  const relPaths = entries.map((e) => e.relPath);
-  await io.probe(RESTORE_TOKEN, relPaths);
-  const approved = await io.confirm(RESTORE_TOKEN, relPaths.length);
+  const opened = await openRestoreArchive(archive, credential);
+  await io.probe(RESTORE_TOKEN, opened.relPaths);
+  const approved = await io.confirm(RESTORE_TOKEN, opened.relPaths.length);
   if (!approved) return;
-  await restoreEntries(RESTORE_TOKEN, entries, io);
+  await restoreEntries(RESTORE_TOKEN, opened, io);
 }
 
 describe("restoreEntries", () => {
@@ -187,5 +187,98 @@ describe("restoreEntries", () => {
     const restored = restore.files;
     expect(restored.size).toBe(1);
     expect(new TextDecoder().decode(restored.get("fresh/note.md")!)).toBe("hand-built");
+  });
+});
+
+describe("streaming restore archive", () => {
+  it("openRestoreArchive lists names only and does not decompress any entry", async () => {
+    const zip = new JSZip();
+    zip.file("fresh/note.md", "hand-built");
+    const bytes = await zip.generateAsync({ type: "uint8array" });
+
+    const opened = await openRestoreArchive(bytes, {});
+    expect(opened.relPaths).toEqual(["fresh/note.md"]);
+    // The handle carries no pre-extracted payload: only names plus a lazy reader.
+    expect(Object.keys(opened).sort()).toEqual(["readEntry", "relPaths"]);
+    expect(opened).not.toHaveProperty("bytes");
+    const readSpy = vi.spyOn(opened, "readEntry");
+    expect(readSpy).not.toHaveBeenCalled();
+  });
+
+  it("restoreEntries reads one entry, writes it, then moves to the next", async () => {
+    const relPaths = ["note/a.md", "note/b.md"];
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const order: string[] = [];
+    const archive: RestoreArchive = {
+      relPaths,
+      async readEntry(rel) {
+        order.push(`read:${rel}`);
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        return new TextEncoder().encode(rel);
+      },
+    };
+    const io: RestoreIO = {
+      probe: vi.fn(async () => ({ conflicts: [], conflictCount: 0, newCount: relPaths.length })),
+      confirm: vi.fn(async () => true),
+      writeRestoredFile: vi.fn(async (_session, rel) => {
+        order.push(`write:${rel}`);
+        inFlight -= 1;
+        return "written";
+      }),
+      finish: vi.fn(async () => ({ written: relPaths.length, skipped: 0 })),
+    };
+
+    const summary = await restoreEntries(RESTORE_TOKEN, archive, io);
+
+    expect(order).toEqual([
+      "read:note/a.md",
+      "write:note/a.md",
+      "read:note/b.md",
+      "write:note/b.md",
+    ]);
+    // At no point were two unwritten entries held in memory.
+    expect(maxInFlight).toBe(1);
+    expect(inFlight).toBe(0);
+    expect(summary).toEqual({ written: 2, skipped: 0 });
+  });
+
+  it("propagates a readEntry failure and stops writing later entries", async () => {
+    const archive: RestoreArchive = {
+      relPaths: ["good.md", "bad.md", "later.md"],
+      async readEntry(rel) {
+        if (rel === "bad.md") throw new Error("boom");
+        return new TextEncoder().encode(rel);
+      },
+    };
+    const writeCalls: string[] = [];
+    const io: RestoreIO = {
+      probe: vi.fn(async () => ({ conflicts: [], conflictCount: 0, newCount: 3 })),
+      confirm: vi.fn(async () => true),
+      writeRestoredFile: vi.fn(async (_session, rel) => {
+        writeCalls.push(rel);
+        return "written";
+      }),
+      finish: vi.fn(async () => ({ written: 0, skipped: 0 })),
+    };
+
+    await expect(restoreEntries(RESTORE_TOKEN, archive, io)).rejects.toThrow("boom");
+    // The entry after the failing one is never touched.
+    expect(writeCalls).toEqual(["good.md"]);
+    expect(io.finish).not.toHaveBeenCalled();
+  });
+
+  it("does not write anything when the native gate rejects", async () => {
+    const zip = new JSZip();
+    zip.file("fresh/note.md", "hand-built");
+    const bytes = await zip.generateAsync({ type: "uint8array" });
+
+    const restore = makeRestoreIO();
+    vi.mocked(restore.io.confirm).mockResolvedValueOnce(false);
+    await runRestoreFlow(bytes, {}, restore.io);
+
+    expect(restore.io.writeRestoredFile).not.toHaveBeenCalled();
+    expect(restore.io.finish).not.toHaveBeenCalled();
   });
 });
