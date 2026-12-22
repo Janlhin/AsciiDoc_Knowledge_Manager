@@ -9,7 +9,7 @@
  * the common render exit.
  */
 import DOMPurify from "dompurify";
-import { decodeCharacterReferences } from "./urlSafety";
+import { SAFE_URL_SCHEMES, decodeCharacterReferences } from "./urlSafety";
 
 /** Tags that can execute script or navigate/replace the page. */
 export const BASE_FORBIDDEN_TAGS: readonly string[] = [
@@ -66,7 +66,10 @@ export function normalizeAttributeUrl(raw: string, attrName: string): string | n
   // No scheme ⇒ app-relative path / vault xref, which is safe.
   if (!schemeMatch) return compact;
   const scheme = schemeMatch[1];
-  if (scheme === "http" || scheme === "https" || scheme === "mailto") return compact;
+  // Shared scheme allowlist with the livePreview click gate (urlSafety):
+  // http / https / mailto / tel. One source of truth so the sanitizer never
+  // downgrades a scheme the click handler would allow.
+  if (SAFE_URL_SCHEMES.has(scheme)) return compact;
   // Raster data images are inert in WebView2; SVG/HTML data URIs are not.
   if (
     scheme === "data" &&
