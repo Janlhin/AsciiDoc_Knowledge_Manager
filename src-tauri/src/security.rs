@@ -132,7 +132,7 @@ pub fn resolve_under(root: &Path, rel: &str) -> Result<PathBuf, String> {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 pending.push(name.to_os_string());
             }
-            Err(e) => return Err(format!("stat {candidate:?}: {e}")),
+            Err(e) => return Err(io_error_message(&format!("stat {rel}"), &e)),
         }
         cursor = candidate;
     }
@@ -140,7 +140,7 @@ pub fn resolve_under(root: &Path, rel: &str) -> Result<PathBuf, String> {
     // Canonicalize the deepest existing ancestor to collapse any reparse point
     // we could not see via file_type(), and require it to stay in the vault.
     let live = fs::canonicalize(&existing)
-        .map_err(|e| format!("canonicalize {}: {e}", existing.display()))?;
+        .map_err(|e| io_error_message(&format!("canonicalize {rel}"), &e))?;
     let live = PathBuf::from(strip_verbatim(&live.to_string_lossy()));
     let root_norm = PathBuf::from(strip_verbatim(&root.to_string_lossy()));
     if !live.starts_with(&root_norm) {
@@ -313,6 +313,63 @@ mod tests {
         );
         assert_eq!(msg, "read notes/a.md: not found");
         assert!(!msg.contains("Janlhin"));
+    }
+
+    /// `stat` against a non-NotFound OS error: a component sitting under a
+    /// regular file gives ENOTDIR on Unix. The wire message keeps the operation
+    /// prefix and the vault-relative path, but never the on-disk absolute path.
+    #[cfg(unix)]
+    #[test]
+    fn stat_failure_message_keeps_rel_and_strips_absolute_path() {
+        let base = std::env::temp_dir().join(format!("adkm-sec-stat-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let vault = base.join("vault");
+        fs::create_dir_all(&vault).unwrap();
+        fs::write(vault.join("notes.md"), "body").unwrap();
+        let root = fs::canonicalize(&vault).unwrap();
+        let root = PathBuf::from(strip_verbatim(&root.to_string_lossy()));
+
+        let rel = "notes.md/child";
+        let err = resolve_under(&root, rel).unwrap_err();
+
+        // Renderer still sees the operation prefix and the vault-relative path.
+        assert!(err.starts_with("stat "), "message was: {err}");
+        assert!(err.contains(rel), "message was: {err}");
+        // ENOTDIR, not NotFound: this proves the non-NotFound stat branch ran.
+        assert!(err.ends_with("not a directory"), "message was: {err}");
+        assert!(
+            !err.contains(base.to_string_lossy().as_ref()),
+            "message was: {err}"
+        );
+        assert!(
+            !err.contains(root.join("notes.md").to_string_lossy().as_ref()),
+            "message was: {err}"
+        );
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// `canonicalize` against a missing ancestor: the root supplied here does
+    /// not exist on disk, so the deepest existing ancestor cannot be
+    /// canonicalized. The wire message carries the relative context only.
+    #[test]
+    fn canonicalize_failure_message_keeps_rel_and_strips_absolute_path() {
+        let base = std::env::temp_dir().join(format!("adkm-sec-canon-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let root = base.join("vault"); // never created on disk
+
+        let rel = "notes.md/child";
+        let err = resolve_under(&root, rel).unwrap_err();
+
+        assert!(err.starts_with("canonicalize "), "message was: {err}");
+        assert!(err.contains(rel), "message was: {err}");
+        assert!(
+            !err.contains(root.to_string_lossy().as_ref()),
+            "message was: {err}"
+        );
+        assert!(
+            !err.contains(base.to_string_lossy().as_ref()),
+            "message was: {err}"
+        );
     }
 
     #[test]
