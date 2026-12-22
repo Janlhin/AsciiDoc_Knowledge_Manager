@@ -5,6 +5,7 @@ import * as dictBlockRef from "./i18n/dict.blockref";
 import * as dictBookmarks from "./i18n/dict.bookmarks";
 import * as dictPanels from "./i18n/dict.panels";
 import * as dictQuery from "./i18n/dict.query";
+import * as dictReaderTts from "./i18n/dict.readerTts";
 import * as dictSlides from "./i18n/dict.slides";
 import * as dictViews from "./i18n/dict.views";
 
@@ -36,6 +37,7 @@ const en = {
   ...dictAllProperties.en,
   ...dictSlides.en,
   ...dictQuery.en,
+  ...dictReaderTts.en,
   ...dictBlockRef.en,
 };
 const zh: Record<string, string> = {
@@ -46,6 +48,7 @@ const zh: Record<string, string> = {
   ...dictAllProperties.zh,
   ...dictSlides.zh,
   ...dictQuery.zh,
+  ...dictReaderTts.zh,
   ...dictBlockRef.zh,
 };
 

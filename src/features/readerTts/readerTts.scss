@@ -1,0 +1,125 @@
+/* Reading-view read-aloud toolbar. Sits at the top of the reading scroller
+   and stays sticky so the controls remain reachable while the note scrolls. */
+
+.reader-tts-bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 6px 12px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.reader-tts-btn {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.reader-tts-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-normal);
+}
+
+.reader-tts-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.reader-tts-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.reader-tts-field input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 90px;
+  height: 4px;
+  padding: 0;
+  border: none;
+  border-radius: 2px;
+  background: var(--border-strong);
+  cursor: pointer;
+  outline: none;
+}
+
+.reader-tts-field input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: none;
+}
+
+.reader-tts-field input[type="range"]::-webkit-slider-thumb:hover {
+  background: var(--accent-hover);
+}
+
+.reader-tts-field input[type="range"]::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: none;
+}
+
+.reader-tts-field select {
+  -webkit-appearance: none;
+  appearance: none;
+  max-width: 220px;
+  padding: 4px 28px 4px 10px;
+  font-size: 13px;
+  color: var(--text-normal);
+  background-color: var(--bg-input);
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--text-muted) 50%),
+    linear-gradient(135deg, var(--text-muted) 50%, transparent 50%);
+  background-position:
+    calc(100% - 15px) center,
+    calc(100% - 10px) center;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  outline: none;
+  cursor: pointer;
+}
+
+.reader-tts-field select:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+.reader-tts-field select:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.reader-tts-status {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.reader-tts-warning {
+  flex-basis: 100%;
+  color: var(--danger);
+}
+
+.reader-tts-hint {
+  flex-basis: 100%;
+  color: var(--text-faint);
+}
