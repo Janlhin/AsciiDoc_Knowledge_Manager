@@ -14,9 +14,10 @@
  *    headroom while keeping main-thread layout bounded.
  *  - `MAX_COLS = 100`: ordinary tables stay under ~30 columns; 100 covers wide
  *    ledgers and rejects pathological 16k-column dumps.
- *  - `MAX_CELLS = 200_000`: rows × cols product bound. Even a 5,000 × 100
- *    grid would hold half a million cells; this ceiling bounds the serialized
- *    payload, the DOM cell count, and memory during the array-of-arrays step.
+ *  - `MAX_CELLS = 200_000`: total cell cap for the whole workbook — the cells
+ *    of every sheet added together; rows and columns are capped per sheet
+ *    (see above). This ceiling bounds the serialized payload, the DOM cell
+ *    count, and memory during the array-of-arrays step.
  *  - `MAX_SHEETS = 10`: covers multi-sheet ledgers; guards against workbooks
  *    with hundreds of empty sheets.
  *
@@ -60,39 +61,47 @@ export function measureSheet(data: string[][]): XlsxSheetSize {
   return { rows, cols, cells };
 }
 
-function violationForSize(size: XlsxSheetSize): XlsxSizeViolation | null {
+/** Per-sheet row/column caps; the workbook-wide cell total is rolled up by the callers. */
+function rowColViolation(size: XlsxSheetSize): XlsxSizeViolation | null {
   if (size.rows > XLSX_MAX_ROWS) {
     return { kind: "rows", actual: size.rows, limit: XLSX_MAX_ROWS };
   }
   if (size.cols > XLSX_MAX_COLS) {
     return { kind: "cols", actual: size.cols, limit: XLSX_MAX_COLS };
   }
-  if (size.cells > XLSX_MAX_CELLS) {
-    return { kind: "cells", actual: size.cells, limit: XLSX_MAX_CELLS };
-  }
   return null;
 }
 
 /**
  * Authoritative check over already-converted sheet payloads. Returns the first
- * broken cap, or `null` when the workbook fits the preview limits.
+ * broken cap, or `null` when the workbook fits the preview limits. Cells are
+ * counted across the whole workbook: the per-sheet rows/cols caps are checked
+ * in traversal order, and the cells of every sheet roll up into one total that
+ * is reported in the `actual` field.
  */
 export function checkWorkbookLimit(sheets: XlsxSheetPayload[]): XlsxSizeViolation | null {
   if (sheets.length > XLSX_MAX_SHEETS) {
     return { kind: "sheets", actual: sheets.length, limit: XLSX_MAX_SHEETS };
   }
+  let workbookCells = 0;
   for (const sheet of sheets) {
-    const violation = violationForSize(measureSheet(sheet.data));
+    const size = measureSheet(sheet.data);
+    const violation = rowColViolation(size);
     if (violation) return violation;
+    workbookCells += size.cells;
+  }
+  if (workbookCells > XLSX_MAX_CELLS) {
+    return { kind: "cells", actual: workbookCells, limit: XLSX_MAX_CELLS };
   }
   return null;
 }
 
 /**
  * Cheap pre-check from a SheetJS `!ref` range (e.g. `"A1:Z50000"`) run before
- * the array-of-arrays conversion, so an oversized sheet can bail out early
- * instead of materialising its full cell array. A missing or malformed range
- * returns `null` and the post-conversion check remains the authoritative gate.
+ * the array-of-arrays conversion, so an oversized workbook can bail out early
+ * instead of materialising its full cell array. Cells are accumulated across
+ * every sheet; a missing or malformed range skips that sheet, and the
+ * post-conversion check remains the authoritative gate.
  */
 export function checkWorkbookRefs(
   sheets: { name: string; ref: string | undefined }[],
@@ -100,11 +109,16 @@ export function checkWorkbookRefs(
   if (sheets.length > XLSX_MAX_SHEETS) {
     return { kind: "sheets", actual: sheets.length, limit: XLSX_MAX_SHEETS };
   }
+  let workbookCells = 0;
   for (const sheet of sheets) {
     const size = parseRef(sheet.ref);
     if (size === null) continue;
-    const violation = violationForSize(size);
+    const violation = rowColViolation(size);
     if (violation) return violation;
+    workbookCells += size.cells;
+  }
+  if (workbookCells > XLSX_MAX_CELLS) {
+    return { kind: "cells", actual: workbookCells, limit: XLSX_MAX_CELLS };
   }
   return null;
 }
