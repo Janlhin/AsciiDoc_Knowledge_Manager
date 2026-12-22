@@ -112,6 +112,8 @@ pub(crate) fn secret_set(app: tauri::AppHandle, name: String, value: String) -> 
 #[tauri::command(async)]
 pub(crate) fn secret_get(name: String) -> CmdResult<Option<String>> {
     require_unlocked("secret_get")?;
+    validate_secret_name(&name)?;
+
     let entry =
         keyring::Entry::new(SECRET_SERVICE, &name).map_err(|e| format!("secret_get: {e}"))?;
     match entry.get_password() {
@@ -211,5 +213,21 @@ mod gate_tests {
         }
         let too_long = "a".repeat(MAX_SECRET_NAME_LEN + 1);
         assert!(validate_secret_name(&too_long).is_err());
+    }
+
+    /// Read side must mirror set/delete: an unsafe name is rejected by the
+    /// validator before any OS keyring lookup happens. The error must be the
+    /// validator's own message, not a credential-store resolution failure.
+    #[test]
+    fn secret_get_rejects_invalid_name_before_keyring_call() {
+        unlock_secrets_for_test();
+        for bad in ["", "   ", "with space", "../x", "a/b", "中文键名"] {
+            let err = secret_get(bad.to_string())
+                .expect_err("invalid name must be rejected before any keyring call");
+            assert!(
+                err.starts_with("secret: name"),
+                "{bad:?} produced unexpected error: {err}"
+            );
+        }
     }
 }
