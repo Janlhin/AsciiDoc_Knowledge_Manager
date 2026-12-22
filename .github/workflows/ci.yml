@@ -6,7 +6,8 @@ name: CI
 # 覆盖分层：
 #   quality      —— npm run verify（lint / lint:styles / typecheck / typecheck:scripts /
 #                   verify:commands / verify:doc-links / verify:format-libs / test /
-#                   test:coverage / build）+ 其余独立 verify:* 校验脚本。
+#                   test:coverage / build）+ 其余独立 verify:* 校验脚本 +
+#                   security:audit（生产依赖高危审计）。
 #   rust         —— cargo fmt --check、cargo clippy -D warnings、cargo test
 #                   （含 src-tauri 与 features/index 的 Rust 单测）。
 #   windows-build—— windows-latest 上跑未签名 NSIS 构建并上传产物/日志，覆盖
@@ -71,6 +72,10 @@ jobs:
       # npm 脚本 verify:block-scan 缺少必需的 <目录> 参数，直接传 demo-vault 作为固定语料。
       - name: verify:block-scan（demo-vault）
         run: node scripts/verify-block-scan.ts demo-vault
+
+      # issue #33 验收：新增高危生产依赖必须在 PR 门禁里被挡住。
+      - name: 依赖安全审计 · 生产依赖高危（issue #33）
+        run: npm run security:audit
 
   rust:
     name: Rust · fmt / clippy / 单测
