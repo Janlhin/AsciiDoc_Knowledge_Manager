@@ -78,14 +78,26 @@ impl VaultState {
 /// Monotone issuer for opaque target tokens (backup dir grants).
 static TARGET_SEQ: AtomicU64 = AtomicU64::new(1);
 
+/// Upper bound on issued backup-target tokens. Once the table reaches this
+/// size, the oldest grant is evicted before a new one is inserted. Per-root
+/// reissue collapses older tokens for the same directory on its own, so this
+/// cap only guards against a long-running session accumulating many distinct
+/// approved directories.
+const MAX_BACKUP_TARGETS: usize = 64;
+
 /// Backend-approved off-disk backup directories: issued opaque token →
-/// canonical directory. The renderer never passes an absolute write/delete
-/// target; it only names the token it received from a backend-picked dialog.
+/// (canonical directory, insertion sequence). The renderer never passes an
+/// absolute write/delete target; it only names the token it received from a
+/// backend-picked dialog.
 #[derive(Default)]
-pub(crate) struct BackupTargets(pub(crate) Mutex<HashMap<String, PathBuf>>);
+pub(crate) struct BackupTargets(pub(crate) Mutex<HashMap<String, (PathBuf, u64)>>);
 
 impl BackupTargets {
     /// Record an approved directory and hand back an opaque token for it.
+    ///
+    /// Re-issuing the same directory retires its earlier token: only the newest
+    /// grant for a root stays valid. Past the cap, the oldest live grant is
+    /// evicted insertion-ordered.
     pub(crate) fn issue(&self, root: PathBuf) -> CmdResult<String> {
         let seq = TARGET_SEQ.fetch_add(1, Ordering::Relaxed);
         let token = format!(
@@ -96,10 +108,20 @@ impl BackupTargets {
                 .map_err(|e| e.to_string())?
                 .as_nanos()
         );
-        self.0
+        let mut guard = self
+            .0
             .lock()
-            .map_err(|_| "backup targets poisoned".to_string())?
-            .insert(token.clone(), root);
+            .map_err(|_| "backup targets poisoned".to_string())?;
+        // One valid grant per directory: drop earlier tokens for this root
+        // before counting against the cap.
+        guard.retain(|_, (dir, _)| *dir != root);
+        if guard.len() >= MAX_BACKUP_TARGETS {
+            let oldest = guard.values().min_by_key(|(_, s)| *s).map(|(_, s)| *s);
+            if let Some(oldest) = oldest {
+                guard.retain(|_, (_, s)| *s != oldest);
+            }
+        }
+        guard.insert(token.clone(), (root, seq));
         Ok(token)
     }
 
@@ -109,7 +131,53 @@ impl BackupTargets {
             .lock()
             .map_err(|_| "backup targets poisoned".to_string())?
             .get(token)
-            .cloned()
+            .map(|(dir, _)| dir.clone())
             .ok_or_else(|| "unknown or expired backup target".to_string())
+    }
+}
+
+#[cfg(test)]
+mod backup_targets_tests {
+    use super::*;
+
+    #[test]
+    fn reissue_same_directory_replaces_old_token() {
+        let store = BackupTargets::default();
+        let root = PathBuf::from("C:\\backups\\same");
+        let old = store.issue(root.clone()).unwrap();
+        let new = store.issue(root.clone()).unwrap();
+
+        assert!(store.resolve(&old).is_err());
+        assert_eq!(store.resolve(&new).unwrap(), root);
+        // Only one grant for this root remains.
+        assert_eq!(store.0.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn different_directories_keep_independent_tokens() {
+        let store = BackupTargets::default();
+        let a = PathBuf::from("C:\\backups\\a");
+        let b = PathBuf::from("C:\\backups\\b");
+        let ta = store.issue(a.clone()).unwrap();
+        let tb = store.issue(b.clone()).unwrap();
+
+        assert_eq!(store.resolve(&ta).unwrap(), a);
+        assert_eq!(store.resolve(&tb).unwrap(), b);
+    }
+
+    #[test]
+    fn over_limit_evicts_oldest_token() {
+        let store = BackupTargets::default();
+        let mut oldest: Option<String> = None;
+        for i in 0..=MAX_BACKUP_TARGETS {
+            let root = PathBuf::from(format!("C:\\backups\\dir-{i}"));
+            let token = store.issue(root).unwrap();
+            if i == 0 {
+                oldest = Some(token);
+            }
+        }
+
+        assert!(store.resolve(&oldest.unwrap()).is_err());
+        assert_eq!(store.0.lock().unwrap().len(), MAX_BACKUP_TARGETS);
     }
 }
