@@ -943,6 +943,7 @@
 ** **JS/TS lint 用 oxlint 代替 ESLint**：项目当前 TypeScript 7.0.2（Go 版编译器），`typescript-eslint` 不支持 TS 7；oxlint 原生跟进 TS 7、启动快、规则集中在 `.oxlintrc.json`（plugins: typescript / unicorn / oxc；correctness 为 error，其余既有规则按现有放行名单调 warn/off）。`no-control-regex` 关闭：现有 6 处正则都是 URL / 属性消毒器，主动剔除控制字符本身就是安全控制点（浏览器会忽略 scheme 里的制表/换行，留着会藏起 `javascript:`），不是匹配 bug；若后续出现非消毒用途的控制字符正则，再重新启用该规则。
 ** **SCSS 样式 lint 用 stylelint**：`stylelint` + `stylelint-config-standard-scss`，规则见 `.stylelintrc.json`（兼容层外部主题相关规则按现有名单放行）。
 ** **覆盖率走 v8 provider**：`@vitest/coverage-v8`，纳入 `npm run test:coverage`；初始阈值 lines 25 / statements 25 / functions 20 / branches 22（`vite.config.ts` `test.coverage.thresholds`），排除 `*.d.ts` 与 `*.scss`。
+** **覆盖率有意排除 gpu 布局性能 spec**（2026-12-21 补登；自 #170 / commit `bf22292` 起）：`test:coverage`（package.json）排除 `tests/gpu-graph-layout.test.ts`。v8 覆盖率插桩下该文件的确定性 / 性能用例耗时成倍放大，会触碰 30s 默认单测超时（PR #195 实测：移除排除后 CI quality 转红）；无插桩的 `npm test` 仍照常运行该文件（11 passed，约 20–40s）。复审条件：若把该性能用例迁到独立非插桩 CI job、或调大其超时 / 缩小 fixture 规模，可收回该排除。
 ** **Rust 工具链钉选 stable**：`src-tauri/rust-toolchain.toml` 固定 `channel = "stable"`，组件 `rustfmt` / `clippy`，避免不同机器拉到漂移的工具链。
 ** **提交门禁**：由 Husky 配置钩子，`pre-commit` 跑 lint-staged（按暂存文件跑 lint / 样式 lint），`commit-msg` 跑 commitlint（`@commitlint/config-conventional`，Conventional Commits）；钩子实体 `.husky/pre-commit`、`.husky/commit-msg`，配置 `commitlint.config.mjs`。
 * *背景*：#170 把 lint、样式 lint 与覆盖率补进 verify 链；此前 T-005 提交钩子未落地，校验只能在 CI 或人工跑。ESLint 路线在 TS 7 下受限于 typescript-eslint 兼容性，评估后改走 oxlint。
