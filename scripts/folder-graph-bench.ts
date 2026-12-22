@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 /**
- * Folder-aggregated graph benchmark — pure build layer only.
+ * Folder-graph benchmark — pure build layer only.
  *
- * Measures the cost of `buildFolderGraph` + LOD visibility + link splitting
- * on a synthetic 1,000-note vault, and reports the resulting folder / doc /
- * edge counts the Canvas2D simulation would receive. This does NOT run the d3
- * layout or the canvas paint step; those are covered by `graph-scale-bench.ts`.
+ * Measures the cost of `buildFolderGraph` + LOD visibility + representative
+ * edge aggregation on a synthetic vault, and reports the node / edge counts the
+ * Canvas2D simulation would receive in the folded view, an unfolded folder and a
+ * deeper depth cap. This does NOT run the d3 layout or the canvas paint step;
+ * those are covered by `graph-scale-bench.ts` and the jsdom shell test.
  *
  * Usage:
  *   node scripts/folder-graph-bench.ts [--count=1000] [--runs=9]
@@ -52,17 +53,20 @@ const server = await createServer(viteConfig);
 try {
   const {
     buildFolderGraph,
+    buildRepresentativeEdges,
     selectVisible,
-    splitVisibleLinks,
     normalizePath,
+    ROOT_FOLDER_ID,
   } = await server.ssrLoadModule("/src/features/graph/folderGraph.ts");
 
-  // 10 top folders, notes spread directly across them (typical vault layout).
+  // 10 top folders with two nested levels, notes spread across them (typical
+  // vault layout); a slice of the notes also lives one level deeper.
   const folders: string[] = Array.from({ length: 10 }, (_, f) => `f${String(f).padStart(3, "0")}`);
   const notes: { id: string; label: string; resolved: boolean; degree: number }[] = [];
   for (let i = 0; i < COUNT; i += 1) {
     const folder = folders[i % folders.length];
-    const id = `${folder}/n${String(i).padStart(5, "0")}.adoc`;
+    const sub = i % 3 === 0 ? "/sub" : "";
+    const id = `${folder}${sub}/n${String(i).padStart(5, "0")}.adoc`;
     notes.push({ id, label: `n${i}`, resolved: true, degree: 2 });
   }
   const noteKeys = new Set(notes.map((n) => normalizePath(n.id)));
@@ -94,6 +98,27 @@ try {
     return noteKeys.has(key) ? target : null;
   };
 
+  type Counts = { folders: number; docs: number; folder: number; docFolder: number; doc: number; internal: number };
+  const measure = (collapsed: Set<string>, depthCap: number): Counts => {
+    const visibility = selectVisible(graph, { collapsed, depthCap });
+    const edges = buildRepresentativeEdges(graph, visibility, { showInternal: true });
+    const counts: Counts = {
+      folders: visibility.visibleFolders.size,
+      docs: visibility.visibleDocs.size,
+      folder: 0,
+      docFolder: 0,
+      doc: 0,
+      internal: 0,
+    };
+    for (const e of edges) {
+      if (e.internal) counts.internal += 1;
+      else if (e.source.kind === "doc" && e.target.kind === "doc") counts.doc += 1;
+      else if (e.source.kind === "folder" && e.target.kind === "folder") counts.folder += 1;
+      else counts.docFolder += 1;
+    }
+    return counts;
+  };
+
   // Warm module + jit.
   buildFolderGraph(notes, entries, { resolveTarget: resolver });
 
@@ -106,19 +131,24 @@ try {
   }
 
   const graph = lastGraph!;
+  const allFolders: string[] = [...graph.folders.keys()].filter((k) => k !== ROOT_FOLDER_ID);
+  const foldedAll = new Set(allFolders);
+  const foldedExceptFirst = new Set(allFolders.filter((k) => k !== folders[0]));
+
   const lodMs: number[] = [];
-  let cap1 = { folders: 0, docs: 0, bridge: 0, internal: 0, doc: 0 };
-  let cap3 = { folders: 0, docs: 0, bridge: 0, internal: 0, doc: 0 };
+  let folded = { folders: 0, docs: 0, folder: 0, docFolder: 0, doc: 0, internal: 0 };
+  let unfolded = folded;
+  let cap3 = folded;
   for (let r = 0; r < RUNS; r += 1) {
     const t0 = performance.now();
-    const v1 = selectVisible(graph, { collapsed: new Set(), depthCap: 1 });
-    const s1 = splitVisibleLinks(graph, v1, true);
-    const v3 = selectVisible(graph, { collapsed: new Set(), depthCap: 3 });
-    const s3 = splitVisibleLinks(graph, v3, true);
+    const a = measure(foldedAll, 1);
+    const b = measure(foldedExceptFirst, 1);
+    const c = measure(foldedExceptFirst, 3);
     lodMs.push(performance.now() - t0);
     if (r === 0) {
-      cap1 = { folders: v1.visibleFolders.size, docs: v1.visibleDocs.size, bridge: s1.bridge.length, internal: s1.internal.length, doc: s1.doc.length };
-      cap3 = { folders: v3.visibleFolders.size, docs: v3.visibleDocs.size, bridge: s3.bridge.length, internal: s3.internal.length, doc: s3.doc.length };
+      folded = a;
+      unfolded = b;
+      cap3 = c;
     }
   }
 
@@ -127,12 +157,17 @@ try {
     return sorted[Math.floor(sorted.length / 2)];
   };
 
+  const show = (label: string, c: Counts) =>
+    `${label}: sim_nodes=${c.folders + c.docs} folders=${c.folders} docs=${c.docs} ` +
+    `edges folder=${c.folder} doc-folder=${c.docFolder} doc=${c.doc} internal=${c.internal}`;
+
   console.log(`folder-graph bench  notes=${COUNT} entries=${entries.length} runs=${RUNS}`);
   console.log(`build median_ms=${round(median(buildMs))} min=${round(Math.min(...buildMs))} max=${round(Math.max(...buildMs))}`);
-  console.log(`LOD(select+split) median_ms=${round(median(lodMs))} min=${round(Math.min(...lodMs))} max=${round(Math.max(...lodMs))}`);
-  console.log(`folders(total)=${graph.folders.size} docs(total)=${graph.docs.size} aggregated_links=${graph.links.length} doc_links=${graph.docLinks.length}`);
-  console.log(`depth cap 1: sim_nodes(folders+docs)=${cap1.folders + cap1.docs} folders=${cap1.folders} docs=${cap1.docs} bridge=${cap1.bridge} internal=${cap1.internal} doc=${cap1.doc}`);
-  console.log(`depth cap 3: sim_nodes(folders+docs)=${cap3.folders + cap3.docs} folders=${cap3.folders} docs=${cap3.docs} bridge=${cap3.bridge} internal=${cap3.internal} doc=${cap3.doc}`);
+  console.log(`LOD(select+representative edges x3) median_ms=${round(median(lodMs))} min=${round(Math.min(...lodMs))} max=${round(Math.max(...lodMs))}`);
+  console.log(`folders(total)=${graph.folders.size} docs(total)=${graph.docs.size} refs=${graph.refs.length}`);
+  console.log(show("folded depth 1", folded));
+  console.log(show(`unfolded ${folders[0]} depth 1`, unfolded));
+  console.log(show(`unfolded ${folders[0]} depth 3`, cap3));
 } catch (err) {
   console.error("folder-graph bench failed:", err);
   process.exit(1);
