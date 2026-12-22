@@ -31,6 +31,198 @@ function walk(dir: string, out: string[] = []): string[] {
   return out;
 }
 
+type WalkState = "normal" | "sq" | "dq" | "tpl" | "lc" | "bc";
+
+interface ObjectRange {
+  start: number;
+  end: number;
+  closed: boolean;
+}
+
+/**
+ * Walk the object literal opened at `openBrace` (`{`), skipping quoted
+ * strings, template literals (nested `${}` included) and line/block comments.
+ * `visit` fires for every identifier token in normal (code) state; return
+ * nothing. Returns the literal's text range (start inclusive, end exclusive).
+ * `closed` is false when the source runs out before a matching `}` (truncated
+ * file); callers then keep the old line-window fallback rather than silently
+ * treating the object as callback-free.
+ *
+ * Bracket stack: the object's own `{`, nested opener brackets, and "SUB"
+ * markers for each template `${ … }` substitution. A substitution close `}`
+ * pops the SUB marker back to the template state, instead of being mistaken
+ * for an object brace.
+ */
+function walkObject(
+  text: string,
+  openBrace: number,
+  visit?: (word: string, at: number) => void,
+): ObjectRange {
+  let i = openBrace + 1;
+  let state: WalkState = "normal";
+  const stack: string[] = ["{"];
+  while (i < text.length && stack.length > 0) {
+    const ch = text[i];
+    const next = text[i + 1];
+    switch (state) {
+      case "normal": {
+        if (ch === "/" && next === "/") {
+          state = "lc";
+          i += 2;
+          continue;
+        }
+        if (ch === "/" && next === "*") {
+          state = "bc";
+          i += 2;
+          continue;
+        }
+        if (ch === "'") {
+          state = "sq";
+          i++;
+          continue;
+        }
+        if (ch === '"') {
+          state = "dq";
+          i++;
+          continue;
+        }
+        if (ch === "`") {
+          state = "tpl";
+          i++;
+          continue;
+        }
+        if (ch === "{" || ch === "(" || ch === "[") {
+          stack.push(ch);
+          i++;
+          continue;
+        }
+        if (ch === "}" || ch === ")" || ch === "]") {
+          const top = stack.pop();
+          if (top === "SUB") state = "tpl";
+          i++;
+          continue;
+        }
+        if (/[A-Za-z_$]/.test(ch)) {
+          const word = /^[A-Za-z_$][\w$]*/.exec(text.slice(i))?.[0] ?? "";
+          visit?.(word, i);
+          i += word.length;
+          continue;
+        }
+        i++;
+        continue;
+      }
+      case "sq":
+        if (ch === "\\") {
+          i += 2;
+          continue;
+        }
+        if (ch === "'") {
+          state = "normal";
+          i++;
+          continue;
+        }
+        i++;
+        continue;
+      case "dq":
+        if (ch === "\\") {
+          i += 2;
+          continue;
+        }
+        if (ch === '"') {
+          state = "normal";
+          i++;
+          continue;
+        }
+        i++;
+        continue;
+      case "tpl":
+        if (ch === "\\") {
+          i += 2;
+          continue;
+        }
+        if (ch === "`") {
+          state = "normal";
+          i++;
+          continue;
+        }
+        if (ch === "$" && next === "{") {
+          stack.push("SUB");
+          state = "normal";
+          i += 2;
+          continue;
+        }
+        i++;
+        continue;
+      case "lc":
+        if (ch === "\n") state = "normal";
+        i++;
+        continue;
+      case "bc":
+        if (ch === "*" && next === "/") {
+          state = "normal";
+          i += 2;
+          continue;
+        }
+        i++;
+        continue;
+    }
+  }
+  return { start: openBrace, end: Math.min(i, text.length), closed: stack.length === 0 };
+}
+
+/** Balance the object literal opened at `openBrace`; see `walkObject`. */
+function balanceObjectLiteral(text: string, openBrace: number): ObjectRange {
+  return walkObject(text, openBrace);
+}
+
+/**
+ * Does the object literal range declare a real `callback` property (key or
+ * shorthand)? Occurrences inside strings, template literals and comments are
+ * ignored, so a `callback:` that only shows up in a message or comment does
+ * not count.
+ */
+function objectDeclaresCallback(text: string, range: ObjectRange): boolean {
+  let found = false;
+  walkObject(text, range.start, (word, at) => {
+    if (found || word !== "callback") return;
+    let j = at + word.length;
+    while (j < text.length && /\s/.test(text[j])) j++;
+    if (text[j] === ":" || text[j] === ",") found = true;
+  });
+  return found;
+}
+
+/** Byte offset of line `line` within `lines`. */
+function lineOffset(lines: string[], line: number): number {
+  let off = 0;
+  for (let i = 0; i < line; i += 1) off += lines[i].length + 1;
+  return off;
+}
+
+/**
+ * Object literal enclosing byte offset `offset`: a `commands.register({…})`
+ * object if the offset sits in one, otherwise the nearest plain object
+ * literal opening brace before it. Returns null when no balanced object can
+ * be located; the caller then keeps the line-window fallback.
+ */
+function enclosingObjectRange(text: string, offset: number): ObjectRange | null {
+  for (const m of text.matchAll(/commands\.register\(\{/g)) {
+    const open = m.index + "commands.register(".length;
+    const range = balanceObjectLiteral(text, open);
+    if (offset >= range.start && offset < range.end) return range;
+  }
+  let open = -1;
+  for (let i = offset - 1; i >= 0; i--) {
+    if (text[i] === "{") {
+      open = i;
+      break;
+    }
+  }
+  if (open === -1) return null;
+  const range = balanceObjectLiteral(text, open);
+  return offset >= range.start && offset < range.end ? range : null;
+}
+
 const files = walk(SRC);
 const isI18n = (p: string) => p.replace(/\\/g, "/").includes("/core/i18n/");
 const sources = files.filter((p) => !isI18n(p));
@@ -199,7 +391,11 @@ function familyKind(body: string): FamilyKind {
 }
 
 /** Does the registration object near `at` declare a callback (incl. shorthand)? */
-function registrationHasCallback(lines: string[], at: number): boolean {
+function registrationHasCallback(text: string, lines: string[], at: number): boolean {
+  const range = enclosingObjectRange(text, lineOffset(lines, at));
+  if (range && range.closed) return objectDeclaresCallback(text, range);
+  // Fallback (truncated source / unbalanced literal): keep the old ±15 line
+  // window instead of silently skipping the callback check.
   const from = Math.max(0, at - 15);
   const to = Math.min(lines.length - 1, at + 15);
   for (let i = from; i <= to; i += 1) {
@@ -216,10 +412,8 @@ for (const file of sources) {
   // only a command id inside one of these (elsewhere it is a type member or an
   // unrelated field, which is why the identifier form is scoped and the literal
   // forms are not).
-  const chunks = [...text.matchAll(/commands\.register\(/g)].map((m) => ({
-    start: m.index,
-    end: m.index + 1600,
-  }));
+  const chunks = [...text.matchAll(/commands\.register\(\{/g)].map((m) =>
+    balanceObjectLiteral(text, m.index + "commands.register(".length));
   let offset = 0;
   lines.forEach((line, i) => {
     const lineStart = offset;
@@ -255,7 +449,7 @@ for (const file of sources) {
           line: i + 1,
           expr,
           kind: familyKind(template[1]),
-          hasCallback: registrationHasCallback(lines, i),
+          hasCallback: registrationHasCallback(text, lines, i),
         });
       }
       return;
@@ -313,17 +507,27 @@ for (const file of sources) {
 const missingI18n = [...used].filter((k) => !defined.has(k));
 
 // ---- 3) registered commands must carry a callback -------------------------
-// Direct registrations are checked by looking at the following ~25 lines.
-// Non-literal ids (templates / factory objects) are reconciled by the expanded
-// and family checks above, so a chunk without a literal id is skipped here.
+// Each registration object is delimited by brace balancing (strings, template
+// literals and comments skipped); a chunk whose object cannot be closed
+// (truncated source) falls back to the old 1400-char slice rather than being
+// silently skipped. Non-literal ids (templates / factory objects) are
+// reconciled by the expanded and family checks above, so a chunk without a
+// literal id is skipped here.
 const noCallback: string[] = [];
 for (const file of sources) {
   const text = readFileSync(file, "utf-8");
   for (const m of text.matchAll(/commands\.register\(\{/g)) {
-    const chunk = text.slice(m.index, m.index + 1400);
+    const open = m.index + "commands.register(".length;
+    const range = balanceObjectLiteral(text, open);
+    const chunk = range.closed
+      ? text.slice(range.start + 1, range.end - 1)
+      : text.slice(m.index, m.index + 1400);
     const literalId = /id:\s*"([^"]+)"/.exec(chunk)?.[1];
     if (literalId == null) continue;
-    if (!/\bcallback\s*[:,]/.test(chunk)) noCallback.push(literalId);
+    const hasCallback = range.closed
+      ? objectDeclaresCallback(text, range)
+      : /\bcallback\s*[:,]/.test(chunk);
+    if (!hasCallback) noCallback.push(literalId);
   }
 }
 
