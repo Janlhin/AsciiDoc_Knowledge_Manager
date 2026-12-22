@@ -563,7 +563,9 @@ export function tauriBackupIO(): BackupIO {
 }
 
 /** Native "pick a backup folder" dialog. Returns null when cancelled / not on
- *  desktop; the backend records the picked folder and returns an opaque token. */
+ *  desktop; the backend records the picked folder and returns an opaque token.
+ *  null also means "not granted" or an IPC/backend call failure; failures are
+ *  logged here, while plain user cancellations are not. */
 export async function pickBackupDir(current: string | null): Promise<BackupDirGrant | null> {
   try {
     const { invoke } = await import("@tauri-apps/api/core");
@@ -571,25 +573,31 @@ export async function pickBackupDir(current: string | null): Promise<BackupDirGr
       current: current ?? undefined,
     });
     return grant === null ? null : grant;
-  } catch {
+  } catch (err) {
+    console.error("[backup] pickBackupDir failed", err);
     return null;
   }
 }
 
 /** Re-issue a grant for a folder approved in an earlier session. Returns null
  *  when the stored folder was never approved through a native dialog (the UI
- *  must ask the user to pick again). */
+ *  must ask the user to pick again). null also means "not granted" or an
+ *  IPC/backend call failure; failures are logged here, while plain user
+ *  cancellations are not. */
 export async function resolveBackupDir(dir: string): Promise<BackupDirGrant | null> {
   try {
     const { invoke } = await import("@tauri-apps/api/core");
     const grant = await invoke<BackupDirGrant | null>("export_resolve_backup_dir", { dir });
     return grant === null ? null : grant;
-  } catch {
+  } catch (err) {
+    console.error("[backup] resolveBackupDir failed", err);
     return null;
   }
 }
 
-/** Native "pick restore target folder" dialog. Returns null when cancelled. */
+/** Native "pick restore target folder" dialog. Returns null when cancelled.
+ *  null also means "not granted" or an IPC/backend call failure; failures are
+ *  logged here, while plain user cancellations are not. */
 export async function restorePickDir(current: string | null): Promise<BackupDirGrant | null> {
   try {
     const { invoke } = await import("@tauri-apps/api/core");
@@ -597,7 +605,8 @@ export async function restorePickDir(current: string | null): Promise<BackupDirG
       current: current ?? undefined,
     });
     return grant === null ? null : grant;
-  } catch {
+  } catch (err) {
+    console.error("[backup] restorePickDir failed", err);
     return null;
   }
 }
