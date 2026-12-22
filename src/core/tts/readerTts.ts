@@ -288,8 +288,12 @@ export class ReaderTtsController {
     utterance.rate = this.rate;
     utterance.voice = picked.voice;
     const self = this;
+    // A cancelled utterance still fires an error event ("canceled" /
+    // "interrupted") and may fire end late; only the utterance currently
+    // tracked may advance or fail the queue, or stop() / pause→play would let
+    // a stale callback clobber the new state.
     utterance.onend = () => {
-      if (self.disposed) return;
+      if (self.disposed || self.current !== utterance) return;
       self.current = null;
       if (self.index + 1 < self.chunks.length) {
         self.index += 1;
@@ -300,7 +304,7 @@ export class ReaderTtsController {
       }
     };
     utterance.onerror = (err: unknown) => {
-      if (self.disposed) return;
+      if (self.disposed || self.current !== utterance) return;
       self.current = null;
       self.error = err instanceof Error ? err.message : String(err);
       self.status = "idle";

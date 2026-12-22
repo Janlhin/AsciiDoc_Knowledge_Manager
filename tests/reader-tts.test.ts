@@ -283,4 +283,38 @@ describe("ReaderTtsController", () => {
     expect(host.cancelled).toBeGreaterThan(0);
     expect(ctl.getSnapshot().status).toBe("idle");
   });
+
+  it("ignores a cancelled utterance's late error after pause → play restarts", () => {
+    const host = new FakeHost([voice("en1", "en-US", "Sara", true)]);
+    const ctl = new ReaderTtsController(host);
+    ctl.setBlocks(["A.", "B."]);
+    ctl.play();
+    const first = host.current!;
+    ctl.pause();
+    ctl.play();
+    expect(ctl.getSnapshot().status).toBe("speaking");
+
+    // WebView2/Chromium fires error "interrupted" on the cancelled utterance
+    // after the replacement utterance has already started speaking.
+    first.onerror?.(new Error("interrupted"));
+
+    const snap = ctl.getSnapshot();
+    expect(snap.status).toBe("speaking");
+    expect(snap.error).toBeNull();
+  });
+
+  it("ignores a cancelled utterance's late end after stop", () => {
+    const host = new FakeHost([voice("en1", "en-US", "Sara", true)]);
+    const ctl = new ReaderTtsController(host);
+    ctl.setBlocks(["A.", "B."]);
+    ctl.play();
+    const first = host.current!;
+    ctl.stop();
+    const spokenBefore = host.spoken.length;
+
+    first.onend?.();
+
+    expect(ctl.getSnapshot().status).toBe("idle");
+    expect(host.spoken.length).toBe(spokenBefore);
+  });
 });
