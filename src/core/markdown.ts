@@ -12,8 +12,7 @@
  *  - R19: ```mermaid fences render a hydration placeholder (fence renderer
  *    override; every other fence keeps the default byte-identical output).
  */
-import MarkdownIt from "markdown-it";
-import { unescapeAll } from "markdown-it/lib/common/utils.mjs";
+import MarkdownIt, { type Env } from "markdown-it";
 import { sanitizeHtml } from "./htmlSanitize";
 
 /** Extract the link target from the inside of a [[...]] span (drops alias + heading). */
@@ -236,8 +235,10 @@ interface FootnoteState {
  *  prefix (see FootnoteState.seq). */
 let footnoteRenderSeq = 0;
 
-/** per-render data passed through markdown-it's env (md is a module singleton) */
-interface PreviewEnv {
+/** per-render data passed through markdown-it's env (md is a module singleton).
+ *  Extends markdown-it's Env (which has an index signature) so the object can be
+ *  handed to `md.render` now that markdown-it 15 ships its own types. */
+interface PreviewEnv extends Env {
   geodeLinks?: WikiLinkInfo[];
   geodeResolve?: (target: string) => string | null;
   geodeFootnotes?: FootnoteState;
@@ -554,7 +555,9 @@ const md = new MarkdownIt({ html: false, linkify: true });
 // (e.g. [text]([[x]])) to "#" so no placeholder ever survives into an attribute
 md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
   const token = tokens[idx];
-  let href = token.attrGet("href") ?? "";
+  // markdown-it 15 types attrGet as string | number | null; href is always
+  // written as a string here, so normalize to string explicitly.
+  let href = String(token.attrGet("href") ?? "");
   if (PLACEHOLDER_TEST.test(href)) {
     href = "#";
     token.attrSet("href", href);
@@ -593,7 +596,7 @@ md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
 const defaultImageRule = md.renderer.rules.image;
 md.renderer.rules.image = (tokens, idx, options, env, self) => {
   const token = tokens[idx];
-  const src = token.attrGet("src") ?? "";
+  const src = String(token.attrGet("src") ?? "");
   if (PLACEHOLDER_TEST.test(src)) token.attrSet("src", "#");
   if (defaultImageRule) return defaultImageRule(tokens, idx, options, env, self);
   return self.renderToken(tokens, idx, options);
@@ -611,7 +614,9 @@ md.renderer.rules.image = (tokens, idx, options, env, self) => {
 const defaultFenceRule = md.renderer.rules.fence;
 md.renderer.rules.fence = (tokens, idx, options, env, self) => {
   const token = tokens[idx];
-  const lang = unescapeAll(token.info).trim().split(/\s+/g)[0];
+  // markdown-it 15 no longer exposes `lib/common/utils.mjs` as a subpath; its
+  // instance `utils` namespace still carries unescapeAll.
+  const lang = md.utils.unescapeAll(token.info).trim().split(/\s+/g)[0];
   if (lang === "mermaid") {
     const src = escapeHtml(token.content.trimEnd());
     return `<div class="geode-mermaid" data-mermaid="${src}"><pre class="geode-mermaid-source"><code>${src}</code></pre></div>\n`;
