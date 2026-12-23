@@ -43,6 +43,11 @@ interface ReaderTtsBarProps {
   contentRef: RefObject<HTMLDivElement | null>;
   /** Current document path — playback stops and resets when it changes. */
   docPath: string;
+  /** Rendered-body identity (the preview HTML string). Changes when the
+   *  reading view re-renders its content — e.g. AsciiDoc renders
+   *  asynchronously, so the first commit is only the "rendering" placeholder
+   *  and the real prose arrives later; the bar re-captures blocks then. */
+  contentKey: string;
 }
 
 /**
@@ -50,7 +55,7 @@ interface ReaderTtsBarProps {
  * picker. The controller lives for the bar's lifetime; leaving the reading
  * view or switching documents tears it down and cancels playback.
  */
-export function ReaderTtsBar({ scrollerRef, contentRef, docPath }: ReaderTtsBarProps) {
+export function ReaderTtsBar({ scrollerRef, contentRef, docPath, contentKey }: ReaderTtsBarProps) {
   const t = useI18n();
   const controllerRef = useRef<ReaderTtsController | null>(null);
   if (controllerRef.current === null) {
@@ -59,19 +64,35 @@ export function ReaderTtsBar({ scrollerRef, contentRef, docPath }: ReaderTtsBarP
   const [snap, setSnap] = useState<ReaderTtsSnapshot>(() =>
     controllerRef.current!.getSnapshot(),
   );
+  /** Last captured prose — compared so an unrelated preview re-render that
+   *  leaves the prose identical does not reset a running read. */
+  const blocksRef = useRef<string[] | null>(null);
 
   useEffect(() => {
     const ctl = controllerRef.current!;
     return ctl.subscribe(() => setSnap(ctl.getSnapshot()));
   }, []);
 
-  /* Load this document's prose; stop when the document changes or the bar
-     unmounts (leaving the reading view / closing the tab). */
+  /* Stop when the document changes or the bar unmounts (leaving the reading
+     view / closing the tab). */
+  useEffect(() => {
+    blocksRef.current = null;
+    return () => controllerRef.current!.stop();
+  }, [docPath]);
+
+  /* Capture the document's prose after every rendered-body update (see
+     contentKey): the first commit of an AsciiDoc preview has no prose yet,
+     and a one-shot read on mount left the bar stuck on "nothing to read". */
   useEffect(() => {
     const ctl = controllerRef.current!;
-    ctl.setBlocks(extractReadingBlocks(contentRef.current));
-    return () => ctl.stop();
-  }, [docPath, contentRef]);
+    const next = extractReadingBlocks(contentRef.current);
+    const prev = blocksRef.current;
+    const same =
+      prev !== null && prev.length === next.length && next.every((b, i) => b === prev[i]);
+    if (same) return;
+    blocksRef.current = next;
+    ctl.setBlocks(next);
+  }, [docPath, contentKey, contentRef]);
 
   useEffect(() => {
     const ctl = controllerRef.current!;
@@ -183,7 +204,7 @@ export function ReaderTtsBar({ scrollerRef, contentRef, docPath }: ReaderTtsBarP
           {t("readerTts.unsupported")}
         </div>
       )}
-      {snap.supported && snap.fallback && (
+      {snap.supported && snap.fallback && snap.chunkCount > 0 && (
         <div className="reader-tts-warning" data-testid="reader-tts-warning">
           {t("readerTts.voiceFallback")}
         </div>

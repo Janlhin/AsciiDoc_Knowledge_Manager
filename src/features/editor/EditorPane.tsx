@@ -1496,6 +1496,7 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
           scrollerRef={previewScrollRef}
           contentRef={previewContentRef}
           docPath={handle.path}
+          contentKey={previewHtml}
         />
         <div
           className={
