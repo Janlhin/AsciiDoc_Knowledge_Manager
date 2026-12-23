@@ -6,10 +6,16 @@ type CspMap = Record<string, string | string[]>;
 const tauriConfig = JSON.parse(
   readFileSync(new URL("../src-tauri/tauri.conf.json", import.meta.url), "utf8"),
 ) as {
-  app?: { security?: { csp?: CspMap | string | null } };
+  app?: {
+    security?: {
+      csp?: CspMap | string | null;
+      dangerousDisableAssetCspModification?: boolean | string[];
+    };
+  };
 };
 
 const csp = tauriConfig.app?.security?.csp;
+const disabledCspModification = tauriConfig.app?.security?.dangerousDisableAssetCspModification;
 
 function sources(directive: string): string[] {
   if (csp === null || typeof csp !== "object") return [];
@@ -56,6 +62,16 @@ describe("Tauri renderer CSP", () => {
     expectSources("media-src", ["'self'", "blob:", "data:"]);
     expectSources("worker-src", ["'self'", "blob:"]);
     expectSources("frame-src", ["'self'", "blob:"]);
+  });
+
+  it("keeps Tauri from adding a style-src nonce that would void 'unsafe-inline'", () => {
+    // Tauri rewrites the inline <style> in index.html with a random nonce and
+    // appends it to style-src; a nonce source makes browsers ignore
+    // 'unsafe-inline', blocking every runtime <style> (CodeMirror's theme
+    // StyleModule, the Obsidian bridge) and blanking the editor body.
+    expect(disabledCspModification).toEqual(["style-src"]);
+    const doc = readFileSync(new URL("../docs/SECURITY.md", import.meta.url), "utf8");
+    expect(doc).toContain("dangerousDisableAssetCspModification");
   });
 
   it("documents the deliberate relaxations", () => {
