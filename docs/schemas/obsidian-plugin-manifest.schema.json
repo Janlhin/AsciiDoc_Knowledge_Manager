@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adkm.local/schemas/obsidian-plugin-manifest.schema.json",
+  "title": "Obsidian community-plugin manifest",
+  "description": "compat-fixtures/*/manifest.json — vendored upstream Obsidian plugin manifests. The files are byte-faithful upstream copies (no inline $schema); the mapping lives in scripts/verify-json-schemas.ts. SchemaStore has no obsidian-plugin-manifest schema, so this local one describes the fields ADKM's loader reads.",
+  "type": "object",
+  "required": ["id", "name", "version"],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "name": { "type": "string", "minLength": 1 },
+    "version": { "type": "string", "minLength": 1 },
+    "minAppVersion": { "type": "string" },
+    "description": { "type": "string" },
+    "author": { "type": "string" },
+    "authorUrl": { "type": "string" },
+    "fundingUrl": { "type": "string" },
+    "helpUrl": { "type": "string" },
+    "isDesktopOnly": { "type": "boolean" }
+  },
+  "additionalProperties": true
+}

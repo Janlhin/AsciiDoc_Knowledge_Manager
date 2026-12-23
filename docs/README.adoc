@@ -84,6 +84,20 @@
 |ADR-0005 |三态引用判定边界（锚点不判的已知缺口） |link:technical-decisions/ADR-0005-reference-status-boundary.adoc[technical-decisions/ADR-0005-reference-status-boundary.adoc]
 |===
 
+== JSON Schema
+
+`schemas/` 存放仓库自有 JSON 数据格式的 JSON Schema（draft 2020-12）；标准配置文件以 `$schema` 指向 SchemaStore。全仓 tracked JSON 的声明与本地校验由 `npm run verify:json-schemas` 把关（`scripts/verify-json-schemas.ts`）。
+
+[cols="a,a,a",options="header",]
+|===
+|文档 |用途 |路径
+|E2E smoke suite 清单 |`tests/e2e/smoke-suite.json`（adkm-e2e-smoke/v1） |link:schemas/smoke-suite.schema.json[schemas/smoke-suite.schema.json]
+|内核基准基线 |`evidence/perf-kernel-baseline.json`（t063-kernel-baseline/v1） |link:schemas/perf-kernel-baseline.schema.json[schemas/perf-kernel-baseline.schema.json]
+|渲染帧基线 |`evidence/perf-render-baseline.json`（t063-render-baseline/v1） |link:schemas/perf-render-baseline.schema.json[schemas/perf-render-baseline.schema.json]
+|Markdown 渲染字节基线 |`.calibration/r26-bytes.baseline.json` |link:schemas/r26-bytes-baseline.schema.json[schemas/r26-bytes-baseline.schema.json]
+|Obsidian 插件 manifest |`compat-fixtures/*/manifest.json` |link:schemas/obsidian-plugin-manifest.schema.json[schemas/obsidian-plugin-manifest.schema.json]
+|===
+
 == 子目录
 
 [cols="a,a,a",options="header",]

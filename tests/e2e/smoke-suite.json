@@ -1,4 +1,5 @@
 {
+  "$schema": "../../docs/schemas/smoke-suite.schema.json",
   "schema": "adkm-e2e-smoke/v1",
   "description": "显式 E2E smoke suite 清单。runner: tests/e2e/run-selected.mjs。新增 E2E 用例必须登记到这里，否则不会被执行。",
   "suites": {

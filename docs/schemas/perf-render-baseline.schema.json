@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adkm.local/schemas/perf-render-baseline.schema.json",
+  "title": "ADKM render-frame baseline (t063-render-baseline/v1)",
+  "description": "docs/evidence/perf-render-baseline.json — committed GPU render-frame baseline consumed by scripts/layout-bench.mjs --baseline.",
+  "type": "object",
+  "required": ["schema", "lockedAt", "source", "machine", "fixture", "budgetsMs", "entries"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "schema": { "const": "t063-render-baseline/v1" },
+    "lockedAt": { "type": "string", "minLength": 1 },
+    "source": { "type": "string" },
+    "machine": {
+      "type": "object",
+      "required": ["cpuModel", "gpu", "browser", "platform", "node"],
+      "properties": {
+        "cpuModel": { "type": "string" },
+        "gpu": { "type": "string" },
+        "browser": { "type": "string" },
+        "platform": { "type": "string" },
+        "node": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "fixture": {
+      "type": "object",
+      "required": ["seed", "frames", "warmupMs", "edgesPerNode", "rng"],
+      "properties": {
+        "seed": { "type": "integer" },
+        "frames": { "type": "integer", "minimum": 1 },
+        "warmupMs": { "type": "integer", "minimum": 0 },
+        "edgesPerNode": { "type": "number", "minimum": 0 },
+        "rng": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "budgetsMs": {
+      "type": "object",
+      "required": ["targetP95", "acceptedP95"],
+      "properties": {
+        "targetP95": { "type": "number", "minimum": 0 },
+        "acceptedP95": { "type": "number", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "entries": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["nodes", "workers", "sab", "medianMs", "p95Ms", "p99Ms", "low1Ms", "frames"],
+        "properties": {
+          "nodes": { "type": "integer", "minimum": 1 },
+          "workers": { "type": "integer", "minimum": 1 },
+          "sab": { "enum": ["on", "off"] },
+          "medianMs": { "type": "number", "minimum": 0 },
+          "p95Ms": { "type": "number", "minimum": 0 },
+          "p99Ms": { "type": "number", "minimum": 0 },
+          "low1Ms": { "type": "number", "minimum": 0 },
+          "frames": { "type": "integer", "minimum": 1 }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}
