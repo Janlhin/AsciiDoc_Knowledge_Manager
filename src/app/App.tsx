@@ -1256,15 +1256,7 @@ export function App() {
         },
       }),
     );
-    // R45 workspaces manager (save / load / delete named layout snapshots).
-    // No default key — Obsidian's core "Workspaces" plugin assigns none.
-    disposers.push(
-      commands.register({
-        id: "workspace:manage",
-        name: () => t("cmd.manageWorkspaces"),
-        callback: () => workspace.openModal("workspaces"),
-      }),
-    );
+    // Issue #70: the R45 workspaces command lives in the `workspaces` builtin plugin.
     // R49 file recovery — browse / restore version snapshots of the active note.
     // No default key (Obsidian's core "File recovery" plugin assigns none);
     // unavailable when there is no active file (no snapshots to browse).
@@ -1777,7 +1769,9 @@ export function App() {
       {ws.modal === "switcher" && <QuickSwitcher />}
       {ws.modal === "templates" && <TemplateSelector />}
       {ws.modal === "settings" && <SettingsModal />}
-      {ws.modal === "workspaces" && <WorkspacesModal />}
+      {/* Issue #70: the workspaces modal belongs to the `workspaces` builtin
+          plugin; the shell mounts it only while that plugin is enabled. */}
+      {ws.modal === "workspaces" && app.plugins.isEnabled("workspaces") && <WorkspacesModal />}
       {ws.modal === "recovery" && <RecoveryModal />}
       {ws.modal === "slides" && <SlidesOverlay />}
       {ws.modal === "vaultswitcher" && <VaultSwitcherModal />}

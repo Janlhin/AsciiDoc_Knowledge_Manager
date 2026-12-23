@@ -10,6 +10,7 @@ import { commandPalettePlugin } from "./command-palette";
 import { quickSwitcherPlugin } from "./quick-switcher";
 import { templatesPlugin } from "./templates";
 import { slidesPlugin } from "./slides";
+import { workspacesPlugin } from "./workspaces";
 
 /**
  * Built-in plugins, compiled into the app and registered at startup.
@@ -27,4 +28,5 @@ export const BUILTIN_PLUGINS: GeodePlugin[] = [
   quickSwitcherPlugin,
   templatesPlugin,
   slidesPlugin,
+  workspacesPlugin,
 ];

@@ -73,6 +73,7 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     nameKey: "settings.corePlugin.workspaces",
     descKey: "settings.corePlugin.workspacesDesc",
     defaultEnabled: false,
+    pluginId: "workspaces",
   },
   {
     id: "graph",
