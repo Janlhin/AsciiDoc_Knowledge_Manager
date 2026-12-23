@@ -101,6 +101,15 @@ Directive rationale:
   `core/llm/client.ts` runs outside the Tauri webview and is unaffected.
 - `style-src 'self' 'unsafe-inline'` — bundled CSS plus React inline styles,
   runtime CSS custom properties, and Obsidian theme CSS injected at runtime.
+  `app.security.dangerousDisableAssetCspModification` is set to `["style-src"]`
+  so Tauri leaves this directive untouched. `index.html` carries an inline
+  `<style>` for the first-frame theme colours, and Tauri's asset-CSP rewrite
+  replaces it with a random `'nonce-…'` source appended to `style-src`; per the
+  CSP spec a nonce makes the browser ignore `'unsafe-inline'`, which silently
+  blocks every runtime-created `<style>` — CodeMirror's theme StyleModule and
+  the Obsidian variable bridge — leaving the editor body un-styled and blank.
+  With the rewrite disabled for `style-src` the directive stays exactly
+  `'self' 'unsafe-inline'`, and the inline bootstrap style is still allowed.
 - `img-src 'self' data: blob:` — favicon and bundled assets; `data:` covers the
   inline SVG callout icons in SCSS and raster images embedded by DOCX / PPTX /
   FB2 / MOBI / EPUB parsers; `blob:` covers local vault images read through
