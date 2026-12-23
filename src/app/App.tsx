@@ -1256,17 +1256,9 @@ export function App() {
         },
       }),
     );
-    // Issue #70: the R45 workspaces command lives in the `workspaces` builtin plugin.
-    // R49 file recovery — browse / restore version snapshots of the active note.
-    // No default key (Obsidian's core "File recovery" plugin assigns none);
-    // unavailable when there is no active file (no snapshots to browse).
+    // Issue #70: the R45 workspaces and R49 file-recovery commands live in
+    // their own builtin plugins; the backup commands stay in the shell.
     disposers.push(
-      commands.register({
-        id: "editor:file-recovery",
-        name: () => t("cmd.fileRecovery"),
-        available: () => workspace.getActiveFile() !== null,
-        callback: () => workspace.openModal("recovery"),
-      }),
       // T-057 / D-026: optional off-disk backup. The target is picked once by the
       // user (another disk, a network share, or a cloud-sync folder) and every run
       // writes one timestamped archive there. No silent writes, no sync engine.
@@ -1769,10 +1761,11 @@ export function App() {
       {ws.modal === "switcher" && <QuickSwitcher />}
       {ws.modal === "templates" && <TemplateSelector />}
       {ws.modal === "settings" && <SettingsModal />}
-      {/* Issue #70: the workspaces modal belongs to the `workspaces` builtin
-          plugin; the shell mounts it only while that plugin is enabled. */}
+      {/* Issue #70: both modals belong to builtin plugins; the shell mounts them
+          only while the owning plugin is enabled. onunload closes an open modal
+          before the disable lands, so a disabled plugin can never keep one up. */}
       {ws.modal === "workspaces" && app.plugins.isEnabled("workspaces") && <WorkspacesModal />}
-      {ws.modal === "recovery" && <RecoveryModal />}
+      {ws.modal === "recovery" && app.plugins.isEnabled("file-recovery") && <RecoveryModal />}
       {ws.modal === "slides" && <SlidesOverlay />}
       {ws.modal === "vaultswitcher" && <VaultSwitcherModal />}
 
