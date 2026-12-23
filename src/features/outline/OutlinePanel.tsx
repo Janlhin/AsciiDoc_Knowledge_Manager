@@ -4,7 +4,7 @@ import { Icon } from "@app/icons";
 import { useStore } from "@core/store";
 import { useI18n } from "@core/i18n";
 import { findActiveTab } from "@core/workspace";
-import { buildRows, type OutlineRow } from "./outlineRows";
+import { buildRows, outlineLabel, type OutlineRow } from "./outlineRows";
 import "./outline.scss";
 
 /**
@@ -39,7 +39,7 @@ function filterRows(
   if (!q) return { rows, matched: new Set() };
   const matched = new Set<number>();
   for (const row of rows) {
-    if (row.heading.text.toLowerCase().includes(q)) matched.add(row.index);
+    if (outlineLabel(row.heading.text).toLowerCase().includes(q)) matched.add(row.index);
   }
   const show = new Set<number>(matched);
   for (const i of matched) {
@@ -192,10 +192,10 @@ export function OutlinePanel() {
               )}
               <button
                 className="outline-label"
-                title={row.heading.text}
+                title={outlineLabel(row.heading.text)}
                 onClick={() => jumpTo(row.heading.from)}
               >
-                {row.heading.text}
+                {outlineLabel(row.heading.text)}
               </button>
             </div>
           ))}
