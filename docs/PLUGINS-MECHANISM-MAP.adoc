@@ -80,7 +80,7 @@ ADKM 的插件壳在 `src/core/plugins.ts`：`PluginManager` 持有插件记录�
 |`tags`（本轮约定，待合并）
 |本轮 PR 待合并
 |`app:show-tags`
-|`metadata.revision`；`workspace.state`
+|`metadata.revision`（`TagsPanel.tsx:144`，无 workspace.state / lastActiveFile 订阅）
 |右侧 `TagsPanel`（标签层级树，点击搜索，右键跨库改名）
 |无
 |`features/tags/`；当前由 shell（`App.tsx`）无条件挂载，插件化后随插件生命周期挂载/卸载
@@ -98,7 +98,7 @@ ADKM 的插件壳在 `src/core/plugins.ts`：`PluginManager` 持有插件记录�
 |`outline`（本轮约定，待合并）
 |本轮 PR 待合并
 |`app:show-outline`；`outline:open-outline`
-|`metadata.revision`；`workspace.state`
+|`metadata.revision`；`workspace.state`；`workspace.lastActiveFile`（`OutlinePanel.tsx:61/62/65`）
 |右侧 `OutlinePanel`；可开主区单例标签页
 |无
 |`features/outline/`；当前 shell 挂载，待插件化
@@ -107,7 +107,7 @@ ADKM 的插件壳在 `src/core/plugins.ts`：`PluginManager` 持有插件记录�
 |`backlink-count`（编译插件；行上仅 `resetPluginIds`，无真开关）；面板本体本轮约定 `backlinks`（待合并）
 |部分已插件化 + 本轮 PR 待合并
 |`app:show-backlinks`；`backlink:open-backlinks`；`backlink:toggle-backlinks-in-document`（shell 注册）；`backlink-count` 插件无命令
-|面板：`metadata.revision`；`backlink-count`：`active-file:changed` 事件 + `metadata.revision` 订阅 + `locale` 订阅
+|面板：`workspace.state`、`metadata.revision`、`workspace.lastActiveFile`（`BacklinksPanel.tsx:185/186/190`）；`backlink-count`：`active-file:changed` 事件 + `metadata.revision` 订阅 + `locale` 订阅
 |右侧 `BacklinksPanel`；主区单例标签页；编辑器内联 `BacklinksInDocument`（直读 metadata，不依赖面板）
 |无
 |面板 `features/backlinks/`；状态栏计数 `src/plugins/backlink-count.ts`；`backlink-count` 的 Store 订阅在 onunload 自行释放，事件/状态栏项由 Proxy 与管理器回收
@@ -125,7 +125,7 @@ ADKM 的插件壳在 `src/core/plugins.ts`：`PluginManager` 持有插件记录�
 |`graph`（本轮约定，待合并）
 |本轮 PR 待合并
 |`app:open-graph`（Mod+G）；`app:open-gpu-graph`；`graph:open-local`
-|`metadata.revision`；图谱偏好 Store（`features/graph/graphPrefs.ts`）
+|`metadata.revision`；`workspace.lastActiveFile`、`excludedRaw`、`workspace.referenceReport`、`openLocalGraphRequest`；`theme:changed` 事件；图谱偏好（`features/graph/graphPrefs.ts`，localStorage 持久化）
 |`GraphView` / `GpuGraphView` 主区单例标签页；ribbon 按钮当前由 shell 提供
 |无
 |`features/graph/`（含 `gpu/` 子目录）；当前 shell 挂载，待插件化
@@ -214,8 +214,8 @@ ADKM 的插件壳在 `src/core/plugins.ts`：`PluginManager` 持有插件记录�
 |`file-explorer`
 |`file-explorer`（本轮约定，待合并）
 |本轮 PR 待合并
-|`app:show-file-explorer`；`file-explorer:new-file-in-new-pane`（Mod+Shift+N）；`file-explorer:reveal-active-file`；`file-explorer:copy-path`；`file-explorer:copy-absolute-path`；`workspace:copy-url`；`file-explorer:open-in-new-tab`；`file-explorer:open-to-right`；`file-explorer:reveal-in-system`；`file-explorer:open-in-default-app`；`file-explorer:duplicate-file`；`workspace:edit-file-title`；`file-explorer:move-file`；`file-explorer:new-folder`
-|`metadata.revision`；workspace 一次性请求 Store（`requestExplorerFileAction`、`requestRevealInExplorer`）
+|`app:show-file-explorer`；`file-explorer:new-file-in-new-pane`（Mod+Shift+N）；`file-explorer:reveal-active-file`；`file-explorer:copy-path`；`file-explorer:copy-absolute-path`；`workspace:copy-url`；`file-explorer:open-in-new-tab`；`file-explorer:open-to-right`；`file-explorer:reveal-in-system`；`file-explorer:open-in-default-app`；`file-explorer:duplicate-file`；`workspace:edit-file-title`；`file-explorer:move-file`；`file-explorer:new-folder`；`app:delete-file`（复用 Explorer 的回收站路径）
+|`metadata.revision`；`explorerSort`、`detectAllExtensions`、`excludedRaw` 等 core Store；workspace 一次性请求 Store（`requestExplorerFileAction`、`requestRevealInExplorer`）
 |左侧 `Explorer` 面板 + 右键菜单；菜单收集兼容层贡献的 file-menu / files-menu 条目
 |无
 |`features/explorer/`；当前 shell 挂载，待插件化
@@ -272,14 +272,14 @@ ADKM 的插件壳在 `src/core/plugins.ts`：`PluginManager` 持有插件记录�
 
 * 插件侧无跨插件引用：`src/plugins/*.ts` 的 import 只指向 `@core/*`、`@core/i18n`、`@codemirror/view` 与各自对应的 `@features/<命令注册器>`；除 `index.ts` 汇总导出外，没有插件 import 另一个插件文件（`src/plugins/` 下 `from "./<其他插件>"` 仅出现在 `index.ts`）。
 * 功能侧互不引用：8 个待插件化功能目录（`features/tags`、`features/outgoinglinks`、`features/outline`、`features/backlinks`、`features/graph`、`features/workspaces`、`features/recovery`、`features/explorer`）的 import 只指向 `@core/*`、`@app/AppContext`、`@app/icons` 与 react；目录之间互不 import（`features/outgoinglinks/OutgoingLinksPanel.tsx` 文件头明确注明「features must not import one another」）。
-* 没有启用标志守卫：`src/` 内 `isEnabled(` 只出现在兼容层 loader 与 SettingsModal；shell 没有按某插件的启用标志去挂载另一功能的面板或命令。也就是说，即使把某行对应的内置插件禁用，其余行的代码路径不会因此悬空。
+* 没有启用标志守卫：`src/` 内 `isEnabled(` 仅出现在 `src/compat/obsidian/loader.ts:505`（兼容层调用）与 `src/core/plugins.ts:779`（方法定义）；`SettingsModal.tsx:300-301` 读启用态走的是 `app.plugins.list().filter((e) => e.enabled)`，不调用 `isEnabled`。shell 没有按某插件的启用标志去挂载另一功能的面板或命令。也就是说，即使把某行对应的内置插件禁用，其余行的代码路径不会因此悬空。
 * 共享 core 服务不算依赖：各面板/插件都读 `vault` / `metadata` / `workspace` / `documents` / `events`，这些是核心层服务（见 §1.1），不属于任何一行；同用一个 core Store 不构成插件间硬依赖。
 
 === 3.4 已确认的软耦合（不要求级联，后续批次留档）
 
 * *命令面板是展示宿主*：`command-palette` 模态只负责列出并触发已注册命令；禁用它不影响其他插件注册命令，只是命令没有面板入口。
 * *快速切换器被笔记合并复用*：shell 命令 `editor:merge-file`（note-merge 功能，不在 21 行内）会打开 switcher 模态选文件；`quick-switcher` 插件只注册 `app:quick-switcher` 命令，模态本体仍由 shell 挂载，摘掉插件不会让合并流程的选择器路径悬空。
-* *模板纯函数三方共用*：`core/templates.ts` 的 `expandTemplate` 被 `templates` 命令、`core/dailyNote.ts`、`core/uniqueNote.ts` 与 `note-composer` 的提取模板读取；这是 core 纯函数共享，不依赖 `templates` 插件的开关状态。
+* *模板纯函数两组各自共用*：`core/templates.ts` 有两个相互独立的导出。`expandTemplate`（`templates.ts:123`，变量 `{{title}}/{{date}}/{{time}}`）由 templates 选择器（`features/palette/TemplateSelector.tsx:121/155`）、`core/dailyNote.ts:133`、`core/uniqueNote.ts:99` 与 App 的插入日期/时间命令（`src/app/App.tsx:1817`）调用；`expandExtractTemplate`（`templates.ts:145`，变量 `{{content}}/{{fromTitle}}/{{newTitle}}`）仅由 `note-composer` 的 `features/editor/noteComposerCommands.ts:56` 调用。两者都是 core 纯函数共享，不依赖 `templates` 插件的开关状态。
 * *反向链接双模块平级*：`backlinks` 面板与 `backlink-count` 状态栏插件都读 `app.metadata`，互相不调用；编辑器内联 `BacklinksInDocument` 直读 metadata，文件头注明不 import `features/backlinks`。
 * *图谱与标签共用元数据索引*：`graph`、`tags`、`outline`、`outgoing-links`、`backlinks` 都订阅 `metadata.revision` 或读 metadata 索引；索引是 core 服务，彼此之间无调用关系。
 
