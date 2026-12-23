@@ -1,7 +1,8 @@
 /**
  * Markdown → HTML pipeline (moved verbatim from features/editor/preview.ts in R6
  * so the compat layer's MarkdownRenderer can reuse it — core never imports features):
- * markdown-it (html disabled, linkify on) plus
+ * markdown-it (CommonMark raw HTML passed through, linkify on; the whole
+ * render output then runs through the shared DOMPurify policy) plus
  *  - wikilink pre-pass on the source ([[target|alias]] → placeholder → <a class="internal-link">)
  *  - #tag pills
  *  - interactive GFM task-list checkboxes carrying their source line number
@@ -551,7 +552,13 @@ function replaceWikilinks(
 
 /* ---------------- markdown-it instance + custom rules ---------------- */
 
-const md = new MarkdownIt({ html: false, linkify: true });
+// html: true = CommonMark's default raw-HTML passthrough, matching the
+// Obsidian reading view: inline anchors like <span id="ch-1"></span> (targets
+// for [x](#ch-1) TOC links) render as real elements and HTML comments stay
+// invisible. Every render exits through sanitizeHtml (DOMPurify allowlist)
+// below, which drops script/iframe/style/on* handlers and unwraps comments,
+// so passthrough does not widen the XSS surface.
+const md = new MarkdownIt({ html: true, linkify: true });
 
 // open external links in a new context; degrade placeholder destinations
 // (e.g. [text]([[x]])) to "#" so no placeholder ever survives into an attribute
@@ -1313,10 +1320,11 @@ export function renderMarkdownToHtml(
   // single newline → <br>, matching Obsidian's default reading view.
   md.options.breaks = !opts?.strictLineBreaks;
   const raw = md.render(pre, env);
-  // F-02: second gate through the shared DOMPurify policy. markdown-it's
-  // html:false + validateLink is the first gate; this strips any raw tag,
-  // event handler or dangerous URL scheme that ever slips through (a new
-  // markdown rule, or a markdown-it regression). Task-list checkboxes are
+  // F-02: mandatory DOMPurify gate through the shared policy. markdown-it
+  // passes raw HTML through (html:true, CommonMark default; validateLink is
+  // its only built-in URL filter), so this gate is what strips script /
+  // iframe / style / event handlers / dangerous URL schemes and unwraps HTML
+  // comments before the HTML reaches the DOM. Task-list checkboxes are
   // legitimate markdown output, so <input> stays allowed; data-* hydration
   // attributes for embeds/mermaid/math/tags are preserved. The XML breakout
   // regex is relaxed because mermaid/query source legitimately contains
