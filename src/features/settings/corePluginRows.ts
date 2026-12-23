@@ -86,6 +86,7 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     nameKey: "cmdSource.graph",
     descKey: "settings.corePlugin.graphDesc",
     defaultEnabled: true,
+    pluginId: "graph",
   },
   {
     id: "slides",

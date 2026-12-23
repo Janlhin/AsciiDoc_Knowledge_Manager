@@ -519,6 +519,8 @@ export const en = {
   "graph.localEmpty": "Open a note to see its local graph.",
   "graph.emptyTitle": "No notes to graph yet",
   "graph.emptyHint": "Create a note and add [[wiki links]] to see connections.",
+  "graph.disabledTitle": "Graph view disabled",
+  "graph.disabledDesc": "Enable the graph plugin in Settings → Core plugins to open this view.",
 
   // ---- editor ----
   "editor.noFile": "No file is open",
@@ -1078,6 +1080,8 @@ export const zh: Record<keyof typeof en, string> = {
   "graph.localEmpty": "打开笔记以查看其局部图谱。",
   "graph.emptyTitle": "还没有可生成图谱的笔记",
   "graph.emptyHint": "新建笔记并添加 [[wiki 链接]] 即可看到关联。",
+  "graph.disabledTitle": "图谱功能已停用",
+  "graph.disabledDesc": "可在「设置 → 核心插件」中重新启用图谱后再查看。",
 
   // ---- editor ----
   "editor.noFile": "没有打开的文件",
