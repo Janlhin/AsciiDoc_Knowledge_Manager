@@ -413,15 +413,17 @@ function replaceWikilinks(
   let inComment = false;
   const out = lines.map((rawLine, lineIdx) => {
     let line = rawLine;
-    // R18 fix 3b: leading frontmatter is excluded from wikilink/comment/marker
-    // processing, but it STILL participates in fence parity tracking — a fence
-    // opener inside the YAML block leaves markdown-it (which has no frontmatter
-    // support) inside a fence for the body, and the pre-pass must agree or a
-    // body wikilink leaks into the fence. (inComment is always false here:
-    // frontmatter is the document head.)
+    // Frontmatter never renders: the reading view shows the PropertiesPanel
+    // for it (the live preview swaps the block for the panel widget), and
+    // CommonMark parsers that support YAML frontmatter strip it before
+    // rendering too. Lines are blanked rather than dropped so every body line
+    // keeps its source line number (data-line stays exact). No fence tracking
+    // here either — markdown-it never sees these lines (they are blank), so a
+    // stray fence marker inside the YAML must not leave the pre-pass fencing
+    // the body; fence parity is decided on the text markdown-it parses.
+    // (inComment is always false here: frontmatter is the document head.)
     if (lineIdx < fmLines) {
-      stepFence(line, fc);
-      return line;
+      return "";
     }
     if (inComment) {
       // inside a multi-line %%block%%: the comment swallows everything (fence
