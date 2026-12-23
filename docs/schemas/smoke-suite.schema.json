@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adkm.local/schemas/smoke-suite.schema.json",
+  "title": "ADKM E2E smoke suite manifest (adkm-e2e-smoke/v1)",
+  "description": "tests/e2e/smoke-suite.json — explicit smoke-suite registry read by tests/e2e/run-selected.mjs; entry file/args paths resolve from the repo root.",
+  "type": "object",
+  "required": ["schema", "description", "suites"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "schema": { "const": "adkm-e2e-smoke/v1" },
+    "description": { "type": "string" },
+    "suites": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "$ref": "#/$defs/suite" }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "suite": {
+      "type": "object",
+      "required": ["description", "requires", "entries"],
+      "properties": {
+        "description": { "type": "string" },
+        "requires": { "type": "array", "items": { "type": "string" } },
+        "entries": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/entry" } }
+      },
+      "additionalProperties": false
+    },
+    "entry": {
+      "type": "object",
+      "required": ["id", "covers"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "file": { "type": "string", "minLength": 1 },
+        "args": { "type": "array", "items": { "type": "string" } },
+        "covers": { "type": "string" },
+        "timeoutMs": { "type": "integer", "exclusiveMinimum": 0 },
+        "skip": { "type": "string" }
+      },
+      "additionalProperties": false
+    }
+  }
+}

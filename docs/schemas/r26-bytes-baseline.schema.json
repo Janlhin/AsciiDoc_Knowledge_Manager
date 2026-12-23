@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adkm.local/schemas/r26-bytes-baseline.schema.json",
+  "title": "ADKM markdown render byte baseline (r26-bytes)",
+  "description": ".calibration/r26-bytes.baseline.json — rendered-HTML snapshot corpus diffed by .calibration/r26-bytes.mjs. Top-level array, so the file cannot carry an inline $schema; the mapping lives in scripts/verify-json-schemas.ts.",
+  "type": "array",
+  "minItems": 1,
+  "items": {
+    "type": "object",
+    "required": ["name", "html"],
+    "properties": {
+      "name": { "type": "string", "minLength": 1 },
+      "html": { "type": "string" }
+    },
+    "additionalProperties": false
+  }
+}

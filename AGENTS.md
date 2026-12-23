@@ -16,7 +16,7 @@
 | `npm run tauri build --no-bundle` | 桌面可执行文件 | 产出 `src-tauri/target/release/adkm.exe` |
 | `cargo build --release` | 仅 Rust 侧（在 `src-tauri/`） | 退出码 0 |
 
-`verify` 当前含 lint（oxlint）、样式 lint（stylelint）、类型检查、脚本类型检查、命令注册校验、文档链接校验、格式库校验、单测、覆盖率（v8，阈值 lines 25 / statements 25 / functions 20 / branches 22）与生产构建。测试通道：`npm test` 已纳入 verify；覆盖率阈值已设（T-003 第 3 步）；Husky + lint-staged + commitlint 钩子已接入（T-005）；浏览器 E2E 走手动 workflow（T-004，见 `.github/workflows/e2e-manual.yml`）。
+`verify` 当前含 lint（oxlint）、样式 lint（stylelint）、类型检查、脚本类型检查、命令注册校验、文档链接校验、格式库校验、JSON Schema 校验（`verify:json-schemas`）、单测、覆盖率（v8，阈值 lines 25 / statements 25 / functions 20 / branches 22）与生产构建。测试通道：`npm test` 已纳入 verify；覆盖率阈值已设（T-003 第 3 步）；Husky + lint-staged + commitlint 钩子已接入（T-005）；浏览器 E2E 走手动 workflow（T-004，见 `.github/workflows/e2e-manual.yml`）。
 
 ## 条款索引
 

@@ -949,3 +949,14 @@
 * *背景*：#170 把 lint、样式 lint 与覆盖率补进 verify 链；此前 T-005 提交钩子未落地，校验只能在 CI 或人工跑。ESLint 路线在 TS 7 下受限于 typescript-eslint 兼容性，评估后改走 oxlint。
 * *验证方式*：`npm ci` → `npm run verify` 退出 0（含 oxlint、stylelint、typecheck、typecheck:scripts、verify:commands、verify:doc-links、verify:format-libs、test、test:coverage、build）；CI `rust` job 跑 `cargo fmt --check`、`cargo clippy -D warnings`、`cargo test`。
 * *诚实缺口与复审条件*：25/25/20/22 是初始宽松基线，随测试补充再收紧阈值；commitlint / lint-staged 依赖与钩子文件随并行 PR 落地，合并前本仓 package.json 尚未声明 husky 依赖。若 oxlint 规则跟不上 TS 7 新语法，或需要 ESLint 生态专属插件，重开本决策再评估。
+
+== D-055 全仓 JSON 套 JSON Schema：自有数据本地 schema + 标准配置引 SchemaStore + verify:json-schemas 门禁
+
+* *日期*：2026-12-24
+* *背景*：仓库 22 个受控 JSON 里只有 3 个带 `$schema`；自有数据格式（smoke-suite 清单、性能基线、字节基线、插件 manifest）没有 schema，改错只能靠人眼。
+* *决策*：
+** 所有 git-tracked `*.json` 都要声明 schema：能内嵌的写顶层 `$schema`（标准格式引 SchemaStore：package.json / tsconfig / stylelintrc / claude-code-settings；自有数据引 `docs/schemas/` 本地 schema）；顶层是数组或上游逐字节原物（`.calibration/r26-bytes.baseline.json`、`compat-fixtures/*/manifest.json`）无法内嵌的，在 `scripts/verify-json-schemas.ts` 的 `SIDECAR_SCHEMAS` 登记映射。
+** 本地 schema 放 `docs/schemas/`（不动根目录白名单），draft 2020-12；`scripts/verify-json-schemas.ts`（devDependency `ajv`）校验本地 schema 命中的文件并确认每个 tracked JSON 有声明，接入 `npm run verify`（`verify:json-schemas`）。
+** `package-lock.json` ×3 是 npm 自管生成物，无 JSON Schema，豁免；`node_modules/`、`src-tauri/gen/` 下的工具/构建生成 schema 只认声明不拉取校验。
+* *验证方式*：`node scripts/verify-json-schemas.ts`（6 validated / 13 declared-only / 3 exempt）；`npm run verify` 全链。
+* *诚实缺口*：外部 URL 的 schema（SchemaStore / Tauri）离线门禁不拉取校验，只保证声明存在；应用运行时读写的 JSON（localStorage 快照、`.obsidian/types.json` 等）不在此次范围。

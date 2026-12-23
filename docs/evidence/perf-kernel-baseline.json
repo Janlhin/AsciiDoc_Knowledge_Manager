@@ -1,4 +1,5 @@
 {
+  "$schema": "../schemas/perf-kernel-baseline.schema.json",
   "schema": "t063-kernel-baseline/v1",
   "lockedAt": "2026-11-28T00:00:00Z",
   "source": "docs/t063-bench.adoc §Node 内核单 tick 微基准（集成树复跑）；warmup 5 / 20 ticks, seed 20261128, edges = 2 * nodes",

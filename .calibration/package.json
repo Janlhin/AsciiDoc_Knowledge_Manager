@@ -1,1 +1,1 @@
-{"name":"geode-calibration","private":true,"version":"0.0.0","dependencies":{"playwright":"^1.60.0"}}
+{"$schema":"https://json.schemastore.org/package.json","name":"geode-calibration","private":true,"version":"0.0.0","dependencies":{"playwright":"^1.60.0"}}
