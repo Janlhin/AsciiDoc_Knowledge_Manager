@@ -13,6 +13,10 @@ import { slidesPlugin } from "./slides";
 import { workspacesPlugin } from "./workspaces";
 import { fileRecoveryPlugin } from "./file-recovery";
 import { fileExplorerPlugin } from "./file-explorer";
+import { tagsPlugin } from "./tags";
+import { outgoingLinksPlugin } from "./outgoing-links";
+import { outlinePlugin } from "./outline";
+import { backlinksPlugin } from "./backlinks";
 
 /**
  * Built-in plugins, compiled into the app and registered at startup.
@@ -33,4 +37,8 @@ export const BUILTIN_PLUGINS: GeodePlugin[] = [
   workspacesPlugin,
   fileRecoveryPlugin,
   fileExplorerPlugin,
+  tagsPlugin,
+  outgoingLinksPlugin,
+  outlinePlugin,
+  backlinksPlugin,
 ];
