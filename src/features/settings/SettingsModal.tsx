@@ -3289,6 +3289,7 @@ function CommandPaletteSection() {
 /* ---------------- About ---------------- */
 
 function AboutSection() {
+  const app = useApp();
   const t = useI18n();
   // ADKM: the dropdown binds the PREFERENCE (may be "system"), while `t()`
   // keeps reading the resolved `locale`. See core/i18n.ts.
@@ -3305,6 +3306,23 @@ function AboutSection() {
         </div>
         <p className="about-desc">{PRODUCT.description}</p>
         <p className="about-stack">{PRODUCT.techStack}</p>
+      </div>
+
+      {/* Vault row: shows the active vault and opens the vault switcher modal
+          (same app:switch-vault command as the status-bar vault button). */}
+      <div className="setting-item" data-testid="settings-vault-row">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.vaultHeading")}</div>
+          <div className="setting-desc">{t("settings.vaultDesc", { name: app.vault.vaultName })}</div>
+        </div>
+        <button
+          className="settings-action-btn"
+          type="button"
+          data-testid="settings-switch-vault"
+          onClick={() => app.commands.execute("app:switch-vault")}
+        >
+          {t("cmd.switchVault")}
+        </button>
       </div>
 
       <div className="setting-item">
