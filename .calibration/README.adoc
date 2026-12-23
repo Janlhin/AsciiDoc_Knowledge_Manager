@@ -1,11 +1,24 @@
 = .calibration — ADKM 回归校准套件
 
-ADKM「双端可验证」底线里*浏览器侧*的自动化回归。这里的脚本与基线*入库*， 确保换机、CI、未来轮次都能复跑——不再像过去那样「gitignore 掉、换机即丢」。
+ADKM「双端可验证」底线里*浏览器侧*的自动化回归。这里的脚本与基线*入库*，确保换机、CI、未来轮次都能复跑。
+
+== 现存的脚本
+
+只保留*还在用*的；其余历史逐轮脚本已于 2026-12-24 清理（见下「已清理」）。
+
+[cols="a,a",options="header"]
+|===
+|文件 |用途
+|`r23-e2e.mjs`、`r24-e2e.mjs`、…、`r276-e2e.mjs`（16 个） |smoke-suite `browser-smoke` 条目，清单见 `tests/e2e/smoke-suite.json`；由 `tests/e2e/run-selected.mjs --suite=browser-smoke` 驱动（`.github/workflows/e2e-manual.yml`）
+|`r26-bytes.mjs` + `r26-bytes.baseline.json` |markdown 渲染字节基线：改 `src/core/markdown.ts` 前先 `node .calibration/r26-bytes.mjs --baseline` 快照，改后不带参数跑 diff（0 violations 才算过）
+|`r220-types.ts` / `tsconfig.r220.json`（`r221` 同） |compat Obsidian 类型对齐的编译期断言：`npx tsc -p .calibration/tsconfig.r220.json`
+|`package.json` / `package-lock.json` |独立 Playwright 依赖（不污染仓库根 `package.json`）
+|===
 
 == 入库策略（见仓库根 `.gitignore`）
 
-* ✅ 入库：`*.mjs`（各轮 E2E 脚本）、`package.json`、`package-lock.json`、字节级基线数据
-* 🚫 忽略：`node_modules/`、`*-results.md`（probe 运行产物）、`__*/` 临时夹具、`*-vault/`（会被 probe 改写的临时 vault）
+* ✅ 入库：需要的 `*.mjs`、`package.json`、`package-lock.json`、字节级基线数据
+* 🚫 忽略：`node_modules/`、`*-results.md`（运行产物）、`__*/` 临时夹具、`*-vault/`（临时 vault）
 
 == 本地怎么跑
 
@@ -20,17 +33,15 @@ node .calibration/r24-e2e.mjs     # 未链接提及（12 断言）
 node .calibration/r23-e2e.mjs     # 模板系统（22 断言）
 ----
 
-curl 探活记得加 `--noproxy '*'`（见 CLAUDE.md 环境口径）。
+curl 探活记得加 `--noproxy '*'`。
 
 == CI
 
-`.github/workflows/ci.yml` 在 push / PR 自动跑：typecheck、脚本 typecheck、命令注册校验、文档链接校验、单测、生产构建（`npm run verify` 链），另加四个独立校验脚本，以及 Rust 侧 fmt / clippy / 单测与 Windows 未签名 NSIS 构建。浏览器 E2E（含 r23 / r24）*不在* `ci.yml` 内，走手动 workflow `.github/workflows/e2e-manual.yml`。桌面端（Tauri + WKWebView probe）不在 CI，留本地（见 data-safety skill §D 时序纪律）。
+`.github/workflows/ci.yml` 在 push / PR 自动跑 `npm run verify` 链（lint、样式 lint、typecheck、脚本 typecheck、verify:* 校验、单测、覆盖率、生产构建），外加 Rust 侧 fmt / clippy / 单测与 Windows 未签名 NSIS 构建。浏览器 E2E（含 r23 / r24）*不在* `ci.yml` 内，走手动 workflow `.github/workflows/e2e-manual.yml`。
 
-== 待重建清单（换机未随迁，动对应代码前先建）
+== 已清理
 
-* *r18-diff 字节级套件*（72+ 用例）：改 `core/markdown.ts`（阅读视图管线）前*必须先重建再跑*。构建方式见 git R18 文档；本机尚未重建。
-* *compat-vault*（5 个 Obsidian 插件夹具）：按版本从 GitHub 重下；用于 compat 套件 probe。
-* *theme-vault*（Minimal 主题夹具）：R20 主题 CSS 套件用。
+2026-12-24：R23–R276 期间逐轮添加、未接入任何运行入口的脚本（`*-e2e.mjs` / `*-probe.mjs` / 零星 bench，共 328 个 `.mjs`）已删除；历史记录见 `docs/internal/` 施工日志。
 
 == 让质量闸在你的 shell 里生效
 
