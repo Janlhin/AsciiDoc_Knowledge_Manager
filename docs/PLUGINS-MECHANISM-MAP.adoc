@@ -1,0 +1,308 @@
+= 功能 → 插件机制对照表（issue #70）
+:toc: left
+:toclevels: 2
+
+[quote]
+____
+*用途*：按 issue #70「everything-is-a-plugin」批次，把 `src/features/settings/corePluginRows.ts` 里 `CORE_PLUGIN_ROWS` 的全部 21 行，逐行对照到当前真实存在的扩展点：命令 id、事件订阅、状态 store、视图/面板/模态框、设置页入口、归属代码与清理方式。
+
+*取证基线*：main `285c664`，命令 id 与事件/Store 均从 `src/` 实际检索（`commands.register`、`events.on`、`useStore`、`subscribe`），未猜测。本分支尚未合入本轮其余插件化 PR，故 8 个待插件化功能仍由 shell 无条件挂载，表中「pluginId」一列标注的是本轮约定（`pluginId = row.id`），不是本分支现状。
+
+*状态三态*：
+
+* *已插件化* —— 行已带 `pluginId` 真开关，实现位于 `src/plugins/`。
+* *本轮 PR 待合并* —— 功能真实存在（`src/features/` 有实现），行上暂无 `pluginId`，等本轮插件化 PR 合入后接线。
+* *暂未插件化* —— 仓内无对应功能实现（见末节证据）。
+____
+
+== 1. 微内核现状
+
+ADKM 的插件壳在 `src/core/plugins.ts`：`PluginManager` 持有插件记录与贡献点 Store，`AppHandle` 是传给插件的服务句柄。内置插件编译进产物，启动时在 `src/main.tsx` 逐条 `plugins.register(plugin, "builtin", ...)`；外部脚本经 `window.geode.registerPlugin` 在运行期注册。插件 API 的使用说明见 link:PLUGINS.adoc[PLUGINS.adoc]。
+
+=== 1.1 `AppHandle` 服务成员
+
+[cols="a,a",options="header",]
+|===
+|成员 |提供的能力
+|`vault` |读写文件、目录、唯一路径、可索引文件清单等仓库访问
+|`metadata` |元数据索引：反向链接、出站链接、标签表、图谱、属性与标题解析
+|`workspace` |活动文件/标签页、打开文件、模态框、侧栏面板、主题与布局控制
+|`commands` |注册命令（进命令面板与热键页）
+|`events` |类型化事件总线（见 1.3）
+|`documents` |共享文档模型：打开文件、脏状态、活动编辑器视图
+|`ui` |`setStatusBarItem(id, text)` / `removeStatusBarItem(id)` 状态栏纯文本项
+|===
+
+=== 1.2 插件可贡献的扩展点
+
+[cols="a,a",options="header",]
+|===
+|贡献点 |归属与说明
+|命令 |`app.commands.register({ id, name, hotkey?, available?, callback })`，进命令面板与热键绑定
+|事件订阅 |`app.events.on(event, handler)`，订阅 1.3 的事件总线
+|状态栏项（纯文本） |`app.ui.setStatusBarItem` / `removeStatusBarItem`，id 自动按插件 id 加前缀
+|状态栏元素 |`PluginManager.addStatusBarElement(id, el)`（兼容层元素型状态栏项，shell 挂载）
+|Ribbon 图标 |`PluginManager.addRibbonElement(id, el)`（兼容层 ribbon 按钮，shell 挂载）
+|侧栏面板 |`PluginManager.addSidebarPanel(panel)`（兼容 `registerView`，shell 挂载；含 side/title/iconSvg/el）
+|设置页区块 |`PluginManager.addSettingsSection(section)`（兼容 `PluginSettingTab`，SettingsModal 挂载）
+|文件右键菜单 |`registerFileMenuProvider` / `registerFilesMenuProvider`（兼容层；Explorer 打开菜单时同步收集）
+|===
+
+=== 1.3 事件总线事件（`src/core/events.ts`）
+
+`vault:changed`、`file:modified`、`file:created`、`file:deleted`、`file:renamed`、`metadata:updated`、`active-file:changed`、`modal:closed`、`file:external-modified`、`vault:external-changed`、`theme:changed`、`document:changed`、`document:selection-changed`、`document:conflict`。
+
+=== 1.4 生命周期与自动清理
+
+* 生命周期：`onload(app)` → 用户显式启用后 `onUserEnable()`；卸载时 `onunload()` 先跑，随后释放全部 disposer。
+* `commands.register` 与 `events.on` 经 `AppHandle` 的 Proxy 自动追踪 disposer：`disable()` 时命令注销、事件订阅摘除，重复启用/禁用不会残留重复 id。
+* 非 Proxy 追踪的订阅（如 `Store.subscribe`、`locale.subscribe`）由插件自己在 `onunload` 释放（`backlink-count`、`word-count` 即如此）。
+* 内置插件的默认启用标志由 `CORE_PLUGIN_ROWS` 经 `builtinDefaultEnabledMap()` 供给 `PluginManager.setBuiltinDefaults()`，「恢复默认」只动内置插件的启用标志，不碰用户笔记与外部脚本。
+
+== 2. 逐功能对照表
+
+汇总：21 行 = *10* 已插件化（行有 `pluginId` 真开关）+ *8* 本轮 PR 待合并（功能真实存在）+ *3* 暂未插件化（仓内无实现）。8 个待合并行中，`backlinks` 另有一个已编译进注册表的内置插件 `backlink-count`（行上用 `resetPluginIds` 接线，不是真开关）。
+
+[cols="a,a,a,a,a,a,a,a",options="header",]
+|===
+|行 id |pluginId |状态 |命令 id |事件 / 状态 store |视图 / 面板 / 模态框 |设置页入口 |归属代码 / 清理方式
+
+|`note-composer`
+|`note-composer`
+|已插件化
+|`editor:extract-selection`；`editor:move-heading`
+|无事件订阅；经 `documents.getActiveView()` 取活动编辑器
+|无自有视图；命令直取活动编辑器视图
+|`note-composer`（NoteComposerSection）
+|`src/plugins/note-composer.ts` + `features/editor/noteComposerCommands.ts`；命令 disposer 由 Proxy 追踪，disable 自动注销
+
+|`tags`
+|`tags`（本轮约定，待合并）
+|本轮 PR 待合并
+|`app:show-tags`
+|`metadata.revision`；`workspace.state`
+|右侧 `TagsPanel`（标签层级树，点击搜索，右键跨库改名）
+|无
+|`features/tags/`；当前由 shell（`App.tsx`）无条件挂载，插件化后随插件生命周期挂载/卸载
+
+|`outgoing-links`
+|`outgoing-links`（本轮约定，待合并）
+|本轮 PR 待合并
+|`app:show-outgoing-links`；`outgoing-links:open-outgoing-links`
+|`metadata.revision`；`workspace.state`；`workspace.lastActiveFile`
+|右侧 `OutgoingLinksPanel`；可开主区单例标签页
+|无
+|`features/outgoinglinks/`；当前 shell 挂载，待插件化
+
+|`outline`
+|`outline`（本轮约定，待合并）
+|本轮 PR 待合并
+|`app:show-outline`；`outline:open-outline`
+|`metadata.revision`；`workspace.state`
+|右侧 `OutlinePanel`；可开主区单例标签页
+|无
+|`features/outline/`；当前 shell 挂载，待插件化
+
+|`backlinks`
+|`backlink-count`（编译插件；行上仅 `resetPluginIds`，无真开关）；面板本体本轮约定 `backlinks`（待合并）
+|部分已插件化 + 本轮 PR 待合并
+|`app:show-backlinks`；`backlink:open-backlinks`；`backlink:toggle-backlinks-in-document`（shell 注册）；`backlink-count` 插件无命令
+|面板：`metadata.revision`；`backlink-count`：`active-file:changed` 事件 + `metadata.revision` 订阅 + `locale` 订阅
+|右侧 `BacklinksPanel`；主区单例标签页；编辑器内联 `BacklinksInDocument`（直读 metadata，不依赖面板）
+|无
+|面板 `features/backlinks/`；状态栏计数 `src/plugins/backlink-count.ts`；`backlink-count` 的 Store 订阅在 onunload 自行释放，事件/状态栏项由 Proxy 与管理器回收
+
+|`workspaces`
+|`workspaces`（本轮约定，待合并）
+|本轮 PR 待合并
+|`workspace:manage`
+|`workspacesStore`（`core/workspaces`）
+|`WorkspacesModal`（命名布局快照：保存/载入/删除）
+|无
+|`features/workspaces/` + `core/workspaces.ts`；当前 shell 挂载，待插件化
+
+|`graph`
+|`graph`（本轮约定，待合并）
+|本轮 PR 待合并
+|`app:open-graph`（Mod+G）；`app:open-gpu-graph`；`graph:open-local`
+|`metadata.revision`；图谱偏好 Store（`features/graph/graphPrefs.ts`）
+|`GraphView` / `GpuGraphView` 主区单例标签页；ribbon 按钮当前由 shell 提供
+|无
+|`features/graph/`（含 `gpu/` 子目录）；当前 shell 挂载，待插件化
+
+|`slides`
+|`slides`
+|已插件化
+|`slides:start`
+|无事件订阅；`workspace.openModal("slides")`
+|`SlidesOverlay` 演示模态（shell 挂载）
+|无
+|`src/plugins/slides.ts` + `features/slides/slidesCommands.ts`；命令 disposer 由 Proxy 追踪
+
+|`quick-switcher`
+|`quick-switcher`
+|已插件化
+|`app:quick-switcher`（Mod+O）
+|无事件订阅；`workspace.openModal("switcher")`
+|`QuickSwitcher` 模态（shell 挂载）
+|`quick-switcher`（QuickSwitcherSection）
+|`src/plugins/quick-switcher.ts` + `features/palette/quickSwitcherCommands.ts`；命令 disposer 由 Proxy 追踪
+
+|`random-note`
+|`random-note`
+|已插件化
+|`random-note:open`
+|无事件订阅；`vault.getIndexableFiles()` + `workspace.openFile()`
+|无自有视图
+|无
+|`src/plugins/random-note.ts`；命令 disposer 由 Proxy 追踪
+
+|`command-palette`
+|`command-palette`
+|已插件化
+|`app:command-palette`（Mod+P）
+|无事件订阅；`workspace.openModal("palette")`
+|`CommandPalette` 模态（shell 挂载）；命令面板是所有命令的展示宿主
+|`command-palette`（CommandPaletteSection）
+|`src/plugins/command-palette.ts` + `features/palette/commandPaletteCommands.ts`；命令 disposer 由 Proxy 追踪
+
+|`templates`
+|`templates`
+|已插件化
+|`editor:insert-template`；`app:new-note-from-template`
+|`templatePickerMode` Store（`core/templates`）；`workspace.openModal("templates")`
+|模板选择模态（shell 挂载）
+|`templates`（TemplatesSection）
+|`src/plugins/templates.ts` + `features/palette/templateCommands.ts`；命令 disposer 由 Proxy 追踪
+
+|`daily-notes`
+|`daily-note`
+|已插件化
+|`daily-note:open-today`（Mod+D）；`daily-note:next-day`；`daily-note:prev-day`
+|无事件订阅；`core/dailyNote.ts` 本地 Stores（目录/模板等）
+|无自有视图；打开/创建日记后 `workspace.openFile()`
+|`daily-notes`（DailyNotesSection）
+|`src/plugins/daily-note.ts`；命令 disposer 由 Proxy 追踪
+
+|`unique-notes`
+|`unique-note`
+|已插件化
+|`unique-note:create`
+|无事件订阅；`core/uniqueNote.ts` 本地 Stores（目录/格式/模板）
+|无自有视图；创建后 `workspace.openFile()`
+|`unique-notes`（UniqueNotesSection）
+|`src/plugins/unique-note.ts`；命令 disposer 由 Proxy 追踪
+
+|`word-count`
+|`word-count`
+|已插件化
+|无命令
+|`active-file:changed`、`file:modified`、`document:selection-changed`、`document:changed` 事件；`locale` 订阅
+|状态栏纯文本项（词数/字数；选中时显示选中词数）
+|无
+|`src/plugins/word-count.ts`；事件订阅与状态栏项由 Proxy/管理器回收，`locale` 订阅在 onunload 自行释放
+
+|`file-recovery`
+|`file-recovery`（本轮约定，待合并）
+|本轮 PR 待合并
+|`editor:file-recovery`
+|`snapshotsRevision` Store（`core/snapshots`）
+|`RecoveryModal`（历史版本浏览/还原）
+|无
+|`features/recovery/` + `core/snapshots.ts`；当前 shell 挂载，待插件化
+
+|`file-explorer`
+|`file-explorer`（本轮约定，待合并）
+|本轮 PR 待合并
+|`app:show-file-explorer`；`file-explorer:new-file-in-new-pane`（Mod+Shift+N）；`file-explorer:reveal-active-file`；`file-explorer:copy-path`；`file-explorer:copy-absolute-path`；`workspace:copy-url`；`file-explorer:open-in-new-tab`；`file-explorer:open-to-right`；`file-explorer:reveal-in-system`；`file-explorer:open-in-default-app`；`file-explorer:duplicate-file`；`workspace:edit-file-title`；`file-explorer:move-file`；`file-explorer:new-folder`
+|`metadata.revision`；workspace 一次性请求 Store（`requestExplorerFileAction`、`requestRevealInExplorer`）
+|左侧 `Explorer` 面板 + 右键菜单；菜单收集兼容层贡献的 file-menu / files-menu 条目
+|无
+|`features/explorer/`；当前 shell 挂载，待插件化
+
+|`page-preview`
+|`page-preview`
+|已插件化
+|无命令
+|`pagePreviewEnabled` Store（`core/hover`）；`onload`/`onunload`/`onUserEnable` 负责写 Store
+|无自有视图；悬停卡片由 `features/hover` 控制器读取该 Store
+|`page-preview`（PagePreviewSection）
+|`src/plugins/page-preview.ts`；Store 标志即插件状态，卸载时置回关闭
+
+|`canvas`
+|—
+|暂未插件化（无实现）
+|—
+|—
+|—
+|—
+|仓内无白板实现，详见 §4
+
+|`publish`
+|—
+|暂未插件化（无实现）
+|—
+|—
+|—
+|—
+|仓内无发布服务集成，详见 §4
+
+|`audio-recorder`
+|—
+|暂未插件化（无实现）
+|—
+|—
+|—
+|—
+|仓内无录音实现，详见 §4
+|===
+
+== 3. 依赖关系（级联核查）
+
+=== 3.1 判定口径
+
+*硬依赖*：关闭 B 之后，A 的代码路径会悬空、报错或功能失效（A 直接调用 B 的插件记录、命令、Store 或视图）。
+*软耦合*：A 与 B 共用某个 core 服务、共享某个纯函数，或只是同为 shell 挂载的平级功能——不算硬依赖。
+
+=== 3.2 结论
+
+**21 行之间不存在真实硬依赖 A→B。** 当前没有任何一对功能需要「关 B 时级联提示或强制禁用 A」。
+
+=== 3.3 核验范围与反证
+
+* 插件侧无跨插件引用：`src/plugins/*.ts` 的 import 只指向 `@core/*`、`@core/i18n`、`@codemirror/view` 与各自对应的 `@features/<命令注册器>`；除 `index.ts` 汇总导出外，没有插件 import 另一个插件文件（`src/plugins/` 下 `from "./<其他插件>"` 仅出现在 `index.ts`）。
+* 功能侧互不引用：8 个待插件化功能目录（`features/tags`、`features/outgoinglinks`、`features/outline`、`features/backlinks`、`features/graph`、`features/workspaces`、`features/recovery`、`features/explorer`）的 import 只指向 `@core/*`、`@app/AppContext`、`@app/icons` 与 react；目录之间互不 import（`features/outgoinglinks/OutgoingLinksPanel.tsx` 文件头明确注明「features must not import one another」）。
+* 没有启用标志守卫：`src/` 内 `isEnabled(` 只出现在兼容层 loader 与 SettingsModal；shell 没有按某插件的启用标志去挂载另一功能的面板或命令。也就是说，即使把某行对应的内置插件禁用，其余行的代码路径不会因此悬空。
+* 共享 core 服务不算依赖：各面板/插件都读 `vault` / `metadata` / `workspace` / `documents` / `events`，这些是核心层服务（见 §1.1），不属于任何一行；同用一个 core Store 不构成插件间硬依赖。
+
+=== 3.4 已确认的软耦合（不要求级联，后续批次留档）
+
+* *命令面板是展示宿主*：`command-palette` 模态只负责列出并触发已注册命令；禁用它不影响其他插件注册命令，只是命令没有面板入口。
+* *快速切换器被笔记合并复用*：shell 命令 `editor:merge-file`（note-merge 功能，不在 21 行内）会打开 switcher 模态选文件；`quick-switcher` 插件只注册 `app:quick-switcher` 命令，模态本体仍由 shell 挂载，摘掉插件不会让合并流程的选择器路径悬空。
+* *模板纯函数三方共用*：`core/templates.ts` 的 `expandTemplate` 被 `templates` 命令、`core/dailyNote.ts`、`core/uniqueNote.ts` 与 `note-composer` 的提取模板读取；这是 core 纯函数共享，不依赖 `templates` 插件的开关状态。
+* *反向链接双模块平级*：`backlinks` 面板与 `backlink-count` 状态栏插件都读 `app.metadata`，互相不调用；编辑器内联 `BacklinksInDocument` 直读 metadata，文件头注明不 import `features/backlinks`。
+* *图谱与标签共用元数据索引*：`graph`、`tags`、`outline`、`outgoing-links`、`backlinks` 都订阅 `metadata.revision` 或读 metadata 索引；索引是 core 服务，彼此之间无调用关系。
+
+=== 3.5 面向后续批次的级联建议（当前无需实现）
+
+若未来某功能真的依赖另一插件的贡献点（例如 A 的命令只有在 B 的面板存在时才有意义），建议在 `GeodePlugin` 上声明显式依赖清单，由 `PluginManager` 在 disable B 时给出级联提示或连带禁用 A；在此之前，本批次不引入隐式级联。
+
+== 4. 暂未插件化的三行（仓内无实现证据）
+
+以下三行在 `CORE_PLUGIN_ROWS` 中存在（含 i18n 文案），但全仓检索未找到对应功能实现。
+
+=== 4.1 `canvas`（白板）
+
+* 检索词：`canvas` / `Canvas` / `whiteboard` / `infinite canvas` / `无限画布`。
+* `src/` 下命中的 `canvas` 全部是图谱渲染用的 Web `<canvas>` 元素：`features/graph/GraphView.tsx`、`features/graph/gpu/*`（相机、几何体、着色器、渲染器等），以及 `main.tsx`:523 的一句注释（settings-panel DOM + canvas）。
+* 没有 Obsidian 式无限白板：无白板视图组件、无卡片/节点拖拽、无白板文件类型处理。
+
+=== 4.2 `publish`（发布服务）
+
+* 检索词：`publish` / `Publish` / `obsidian.com/publish` / `publishService`。
+* 命中项均为构建/审计语境措辞：`core/antora.ts`（组件版本「publishing / review view」）、`core/docsAsCode.ts`（文档流水线 publishing 语义）、各 runner 的注释；没有 Obsidian Publish 服务集成——无发布目标配置、无上传/同步链路、无发布命令。
+
+=== 4.3 `audio-recorder`（录音机）
+
+* 检索词：`MediaRecorder`、`getUserMedia`、`mediaRecorder`、`recorder`、`录音`。
+* 仓内无任何录音实现：没有 `MediaRecorder` / `getUserMedia` 调用，没有音频附件录制命令或模态；`compat/obsidian/menuCollect.ts:12` 命中的 recorder 是「捕获 MenuItem 形状的收集器」注释，与录音无关。
