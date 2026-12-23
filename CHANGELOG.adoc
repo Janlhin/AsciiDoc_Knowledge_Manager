@@ -10,6 +10,7 @@
 
 === 移除
 
+* **清理 `.calibration/` 中未引用的 328 个 `.mjs` 校准脚本**：只保留 `tests/e2e/smoke-suite.json` 登记的 16 个 `rNN-e2e.mjs` 与 markdown 字节基线工具 `r26-bytes.mjs`（共 17 个）；R23–R276 逐轮添加、未接入任何运行入口的 `*-e2e.mjs` / `*-probe.mjs` / bench 脚本（约 3.58 万行）删除。`.calibration/README.adoc` 同步改写，TASKS T-008 补复核记录。
 * **公开前移除 Obsidian 逆向分析文档（3 份）**：`docs/obsidian-reverse-engineering.adoc`、`docs/technical-decisions/ADR-0005-obsidian-rea-findings.adoc`、`docs/command-gap-matrix.adoc` 已删除，并重写 git 历史以从提交记录中清除。三者记录了对商业发行包的解包过程与内部结构，仓库转公开后不再保留。兼容层矩阵 `docs/internal/OBSIDIAN-COMPAT.adoc` 与功能差距审计 `docs/OBSIDIAN_REPLICA_GAP_AUDIT.adoc` 保留，结论不受影响。
 
 === 变更
