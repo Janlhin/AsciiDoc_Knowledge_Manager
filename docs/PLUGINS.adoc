@@ -52,7 +52,7 @@ Everything registered through the handle is tracked and torn down on disable —
 
 == Built-in plugins
 
-The following list is exhaustive, per `src/plugins/index.ts` (`BUILTIN_PLUGINS`):
+The following list is exhaustive for this branch, per `src/plugins/index.ts` (`BUILTIN_PLUGINS`):
 
 * `src/plugins/word-count.ts` — status-bar word count (selection-aware, locale-aware)
 * `src/plugins/backlink-count.ts` — status-bar backlink count for the active note
@@ -66,7 +66,9 @@ The following list is exhaustive, per `src/plugins/index.ts` (`BUILTIN_PLUGINS`)
 * `src/plugins/templates.ts` — insert template / new-note-from-template commands
 * `src/plugins/slides.ts` — slides presentation command
 
-Built-ins are regular `ADKMPlugin` objects compiled in; they have no special powers.
+Issue #70 pluginification batch: eight features (`tags`, `outgoing-links`, `outline`, `backlinks`, `graph`, `workspaces`, `file-recovery`, `file-explorer`) are still shell-mounted on this branch; their `GeodePlugin` wrappers land in follow-up PRs and will be added to `BUILTIN_PLUGINS` once merged. The feature → mechanism mapping and the dependency check are documented in link:PLUGINS-MECHANISM-MAP.adoc[PLUGINS-MECHANISM-MAP.adoc].
+
+Built-ins are regular `GeodePlugin` objects compiled in; they have no special powers.
 
 == External plugins
 
