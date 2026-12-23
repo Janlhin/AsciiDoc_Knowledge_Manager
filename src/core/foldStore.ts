@@ -15,7 +15,7 @@
  * degrade silently to session-only state — same idiom as Explorer.tsx /
  * core/hover.ts).
  */
-import { foldedRanges } from "@codemirror/language";
+import { foldable, foldedRanges } from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
 
 /** 0-based line range (mirrors Obsidian's FoldRange). */
@@ -92,8 +92,9 @@ export function foldInfoFromState(state: EditorState): FoldInfo {
 
 /**
  * Project saved 0-based line ranges back to char ranges for the current state.
- * Drops out-of-range segments (file shrank externally) — fail-safe: lose the
- * fold, never the content. No content-level reconcile this round.
+ * A file can change while closed. Only restore folds that the current editor
+ * still offers on the same lines. Clamping a stale fold to EOF can hide the
+ * entire body of a replacement note in both live and source mode.
  */
 export function foldRangesFromInfo(
   state: EditorState,
@@ -105,13 +106,10 @@ export function foldRangesFromInfo(
     // localStorage entry can't throw RangeError out of doc.line() (loadFoldInfo
     // only checks typeof number, not >= 0). Fail-safe: drop the fold, never throw.
     if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < 0) continue;
-    if (from + 1 > state.doc.lines) continue; // out of range (file shrank)
+    if (from >= to || to >= state.doc.lines) continue;
     const startLine = state.doc.line(from + 1);
-    const endLineNum = Math.min(to, state.doc.lines - 1) + 1;
-    const endLine = state.doc.line(endLineNum);
-    const charFrom = startLine.to;
-    const charTo = endLine.to;
-    if (charFrom < charTo) ranges.push({ from: charFrom, to: charTo });
+    const range = foldable(state, startLine.from, startLine.to);
+    if (range && state.doc.lineAt(range.to).number === to + 1) ranges.push(range);
   }
   return ranges;
 }
