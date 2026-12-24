@@ -336,6 +336,17 @@ textarea:focus {
   text-align: center;
 }
 
+/* #70: left-sidebar body when both plugin-owned left panels are disabled */
+.left-panel-disabled {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px 18px;
+  color: var(--text-faint);
+  text-align: center;
+}
+
 /* ============ plugin sidebar panels (compat registerView) ============ */
 
 /* hosts the plugin-owned panel element; fills the sidebar and scrolls itself */
