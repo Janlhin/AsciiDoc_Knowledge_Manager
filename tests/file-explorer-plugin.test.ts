@@ -177,15 +177,16 @@ describe("file-explorer plugin wiring (issue #70)", () => {
 
   it("falls back to a deterministic panel when the Explorer plugin is disabled", () => {
     // persisted / stale id resolves to Explorer only while enabled
-    expect(resolveLeftPanel("explorer", null, true)).toBe("explorer");
-    expect(resolveLeftPanel("explorer", null, false)).toBe("search");
-    expect(resolveLeftPanel("some-stale-id", null, false)).toBe("search");
-    // other shell panels stay reachable regardless of the plugin state
-    expect(resolveLeftPanel("bookmarks", null, false)).toBe("bookmarks");
-    expect(resolveLeftPanel("search", null, false)).toBe("search");
-    expect(resolveLeftPanel("bookmarks", null, true)).toBe("bookmarks");
+    expect(resolveLeftPanel("explorer", null, true, true)).toBe("explorer");
+    // Explorer disabled, search enabled → degrades to search
+    expect(resolveLeftPanel("explorer", null, false, true)).toBe("search");
+    expect(resolveLeftPanel("some-stale-id", null, false, true)).toBe("search");
+    // other shell panels stay reachable regardless of the Explorer plugin state
+    expect(resolveLeftPanel("bookmarks", null, false, true)).toBe("bookmarks");
+    expect(resolveLeftPanel("search", null, false, true)).toBe("search");
+    expect(resolveLeftPanel("bookmarks", null, true, true)).toBe("bookmarks");
     // a compat plugin-contributed panel wins over the persisted id
-    expect(resolveLeftPanel("explorer", "obsidian:view:recent", false)).toBe("compat");
+    expect(resolveLeftPanel("explorer", "obsidian:view:recent", false, false)).toBe("compat");
   });
 
   it("App.tsx no longer registers the explorer commands directly; other commands stay", () => {
