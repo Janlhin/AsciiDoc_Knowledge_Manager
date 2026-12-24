@@ -196,6 +196,10 @@ interface PluginRecord {
    *  (malformed shape / unknown entry). Kept separate from `lastError` so a
    *  later runtime capability denial does not overwrite the validation note. */
   permissionNote?: string;
+  /** ADR-0008: normalized permissions handed to the capability gate. Set when
+   *  an external declaration cannot be written back (frozen / read-only), so
+   *  the gate falls back to undeclared instead of trusting the raw property. */
+  normalizedPermissions?: readonly PluginPermission[];
   /** Lifecycle latch: the in-flight `onload` attempt. A second `enable()` while
    *  a load is pending joins this promise instead of running onload again. */
   loading?: Promise<void>;
@@ -357,7 +361,11 @@ export class PluginManager {
     // wrapper is only installed for external records, so the legacy handle
     // keeps handing over the same Vault object identity.
     const gate = createCapabilityGate(
-      { id: record.plugin.id, source: record.source, permissions: record.plugin.permissions },
+      {
+        id: record.plugin.id,
+        source: record.source,
+        permissions: record.normalizedPermissions ?? record.plugin.permissions,
+      },
       (err) => this.recordCapabilityDenied(record, err),
     );
     const vault =
@@ -495,12 +503,24 @@ export class PluginManager {
     // set), instead of a generic TypeError inside the gate.
     if (record.source === "external") {
       const parsedPerms = parsePluginPermissions({ permissions: record.plugin.permissions });
-      record.plugin.permissions = parsedPerms.permissions;
       record.permissionNote = undefined;
-      if (parsedPerms.issues.length > 0) {
-        record.permissionNote = `invalid permissions: ${parsedPerms.issues
-          .map((issue) => issue.message)
-          .join("; ")} — treated as undeclared`;
+      record.normalizedPermissions = undefined;
+      const notes = parsedPerms.issues.map((issue) => issue.message);
+      try {
+        record.plugin.permissions = parsedPerms.permissions;
+        // A non-strict caller or a silent setter may ignore the write; treat
+        // that the same way as a thrown TypeError.
+        if (record.plugin.permissions !== parsedPerms.permissions) {
+          throw new TypeError("permissions declaration is read-only");
+        }
+        record.normalizedPermissions = parsedPerms.permissions;
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        notes.push(`declaration is not writable (${reason})`);
+        record.normalizedPermissions = [];
+      }
+      if (notes.length > 0) {
+        record.permissionNote = `invalid permissions: ${notes.join("; ")} — treated as undeclared`;
         console.warn(`[plugins] ${id} ${record.permissionNote}`);
       }
     }

@@ -25,7 +25,7 @@ import {
   deriveEffectivePermissions,
   isLegacySource,
 } from "@core/pluginCapabilities";
-import { PLUGIN_PERMISSIONS } from "@core/pluginPermissions";
+import { PLUGIN_PERMISSIONS, type PluginPermission } from "@core/pluginPermissions";
 import { PluginManager, type AppHandle } from "@core/plugins";
 
 const mocks = vi.hoisted(() => ({ httpRequest: vi.fn() }));
@@ -322,5 +322,37 @@ describe("manager: external plugin seam", () => {
     const note = manager.getIssues().find((i) => i.message.includes("shell"));
     expect(note).toBeDefined();
     expect(note!.source).toBe("external");
+  });
+
+  it("treats a frozen declaration as undeclared and records an issue", async () => {
+    const { manager, vault } = makeHarness();
+    let storedHandle: AppHandle | undefined;
+    const onload = vi.fn(async (handle: AppHandle) => {
+      storedHandle = handle;
+    });
+
+    const frozen = Object.freeze({
+      id: "ext-frozen",
+      name: "Ext Frozen",
+      permissions: ["vault.write", "network"] as PluginPermission[],
+      onload,
+    });
+    await manager.register(frozen, "external", { enabled: false });
+    await expect(manager.enable("ext-frozen")).resolves.toBeUndefined();
+
+    expect(manager.isEnabled("ext-frozen")).toBe(true);
+    expect(onload).toHaveBeenCalledTimes(1);
+    await expect(storedHandle!.vault.modify("a.md", "x")).rejects.toThrow(CapabilityDeniedError);
+    expect(vault.modify).not.toHaveBeenCalled();
+    await expect(storedHandle!.requestUrl!({ url: "https://example.com" })).rejects.toThrow(
+      CapabilityDeniedError,
+    );
+    expect(mocks.httpRequest).not.toHaveBeenCalled();
+
+    const note = manager.getIssues().find((i) => i.message.includes("invalid permissions"));
+    expect(note).toBeDefined();
+    expect(note!.plugin).toBe(frozen);
+    expect(note!.source).toBe("external");
+    expect(note!.message).toContain("not writable");
   });
 });
