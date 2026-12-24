@@ -65,8 +65,16 @@ The following list is exhaustive for this branch, per `src/plugins/index.ts` (`B
 * `src/plugins/quick-switcher.ts` — quick switcher command
 * `src/plugins/templates.ts` — insert template / new-note-from-template commands
 * `src/plugins/slides.ts` — slides presentation command
+* `src/plugins/workspaces.ts` — workspaces management command and modal surface
+* `src/plugins/file-recovery.ts` — file recovery command and modal surface
+* `src/plugins/file-explorer.ts` — file explorer panel and commands
+* `src/plugins/tags.ts` — tags panel command
+* `src/plugins/outgoing-links.ts` — outgoing links panel and tab commands
+* `src/plugins/outline.ts` — outline panel and tab commands
+* `src/plugins/backlinks.ts` — backlinks panel and tab commands
+* `src/plugins/graph.ts` — graph and GPU graph commands
 
-Issue #70 pluginification batch: eight features (`tags`, `outgoing-links`, `outline`, `backlinks`, `graph`, `workspaces`, `file-recovery`, `file-explorer`) are still shell-mounted on this branch; their `GeodePlugin` wrappers land in follow-up PRs and will be added to `BUILTIN_PLUGINS` once merged. The feature → mechanism mapping and the dependency check are documented in link:PLUGINS-MECHANISM-MAP.adoc[PLUGINS-MECHANISM-MAP.adoc].
+Every built-in above has an enable/disable toggle under *Settings → Plugins*; its initial state comes from the built-in default, with a persisted user choice taking precedence. Disabling a built-in removes its commands and gates its shell-hosted surface: the workspaces and recovery modals render only while `workspaces` and `file-recovery` are enabled, the Explorer panel degrades to the search panel when `file-explorer` is disabled, and the four right-sidebar panels (`tags`, `outgoing-links`, `outline`, `backlinks`) hide their tabs and fall back to another available panel. The feature → mechanism mapping and the dependency check are documented in link:PLUGINS-MECHANISM-MAP.adoc[PLUGINS-MECHANISM-MAP.adoc].
 
 Built-ins are regular `GeodePlugin` objects compiled in; they have no special powers.
 
