@@ -60,6 +60,13 @@ describe("workspaces plugin wiring (issue #70)", () => {
     expect(h.workspace.state.get().modal).toBe("workspaces");
   });
 
+  it("defaults to disabled when registered without options under builtin defaults", async () => {
+    const h = harness();
+    await h.manager.register(workspacesPlugin);
+    expect(h.manager.isEnabled(ID)).toBe(false);
+    expect(h.present()).toHaveLength(0);
+  });
+
   it("disabling closes an open workspaces modal and removes the command", async () => {
     const h = harness();
     await h.manager.register(workspacesPlugin, "builtin", { enabled: true });
