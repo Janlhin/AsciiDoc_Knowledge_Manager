@@ -803,6 +803,10 @@ textarea:focus {
   color: var(--text-muted);
 }
 
+.empty-state-card .empty-state-hint {
+  margin-top: 8px;
+}
+
 /* R102: read-only attachment viewer (non-md files: images + binary placeholder) */
 .attachment-view {
   flex: 1;
