@@ -258,6 +258,16 @@ async function switchToFolder() {
   await settle();
 }
 
+async function switchToGlobal() {
+  const react = await import("react");
+  await react.act(async () => {
+    host.querySelector('[data-testid="graph-mode-global"]')!.dispatchEvent(
+      new MouseEvent("click", { bubbles: true }),
+    );
+  });
+  await settle();
+}
+
 function canvasEl() {
   return host.querySelector("canvas")!;
 }
@@ -508,6 +518,38 @@ describe("folder-mode graph shell", () => {
     snap = p.folder()!;
     expect(snap.expanded).not.toContain("");
     expect(reveal).not.toHaveBeenCalled();
+  });
+
+  it("keeps the located folder selected after a trip through global mode", async () => {
+    await switchToFolder();
+    const react = await import("react");
+    const p = probe();
+    await react.act(async () => {
+      p.select("notes");
+    });
+    expect(p.folder()!.selected).toBe("notes");
+    await switchToGlobal();
+    await switchToFolder();
+    expect(p.folder()!.selected).toBe("notes");
+  });
+
+  it("treats a root note carried over from global mode as a doc", async () => {
+    const react = await import("react");
+    await react.act(async () => root.unmount());
+    host.remove();
+    const target = { target: "one.adoc", format: "adoc", status: "resolved" };
+    await mountGraph(["root.adoc", "notes/one.adoc"], [
+      { ...makeReport().entries[0], ...target, path: "root.adoc" } as ReturnType<typeof makeReport>["entries"][number],
+    ]);
+    await settle(); // the global build must run first so its nodes are reused
+    await switchToFolder();
+    const p = probe();
+    await react.act(async () => {
+      p.toggle("notes");
+    });
+    expect(visibleLinks(p.folder()!).map((l) => [l.source, l.target, l.linkKind])).toEqual([
+      ["root.adoc", "notes/one.adoc", "doc"],
+    ]);
   });
 
   it("M2: visible edges expose status / kind / count for the three-state styling", async () => {

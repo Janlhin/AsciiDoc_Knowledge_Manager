@@ -1057,6 +1057,7 @@ export function GraphView() {
           folderId: d.folder,
         };
         node.degree = d.degree;
+        node.nodeKind = "doc"; // a node reused from global / local mode has no kind yet
         node.folderId = d.folder;
         nodes.push(node);
       }
@@ -1174,7 +1175,9 @@ export function GraphView() {
       s.visibility = visibility;
       s.anchorNode = null;
       if (s.hovered && !nodes.includes(s.hovered)) s.hovered = null;
-      if (s.selectedFolder && !nodes.includes(s.selectedFolder)) s.selectedFolder = null;
+      // Match by folder key: global / local mode drops folder nodes, so coming back
+      // creates new node objects for the same folders.
+      if (s.selectedFolder) s.selectedFolder = folderNode.get(s.selectedFolder.folderId ?? "") ?? null;
 
       const startSim = (alpha: number) => {
         s.sim?.stop();
