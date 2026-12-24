@@ -19,14 +19,18 @@ export type CorePluginRowDef = {
   /** Additional compiled-in plugin ids restored by this row's defaultEnabled. */
   resetPluginIds?: string[];
   settingsSection?: string;
+  /** Optional visible status note rendered beneath the row description. */
+  noteKey?: I18nKey;
 };
 
 export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
   {
+    // #70 暂未插件化：ADKM 未实现白板（canvas）功能，仓内无对应代码。
     id: "canvas",
     nameKey: "settings.corePlugin.canvas",
     descKey: "settings.corePlugin.canvasDesc",
     defaultEnabled: false,
+    noteKey: "settings.corePlugin.notImplemented",
   },
   {
     id: "note-composer",
@@ -55,10 +59,12 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     defaultEnabled: true,
   },
   {
+    // #70 暂未插件化：ADKM 未实现发布服务（publish）集成，仓内无对应代码。
     id: "publish",
     nameKey: "settings.corePlugin.publish",
     descKey: "settings.corePlugin.publishDesc",
     defaultEnabled: false,
+    noteKey: "settings.corePlugin.notImplemented",
   },
   {
     id: "backlinks",
@@ -96,10 +102,12 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     settingsSection: "quick-switcher",
   },
   {
+    // #70 暂未插件化：ADKM 未实现录音机（audio-recorder）功能，仓内无对应代码。
     id: "audio-recorder",
     nameKey: "settings.corePlugin.audioRecorder",
     descKey: "settings.corePlugin.audioRecorderDesc",
     defaultEnabled: false,
+    noteKey: "settings.corePlugin.notImplemented",
   },
   {
     id: "random-note",
