@@ -352,6 +352,8 @@ export const en = {
   "settings.corePlugin.fileRecoveryDesc": "Browse and restore snapshots of edited files.",
   "settings.corePlugin.fileExplorer": "File explorer",
   "settings.corePlugin.fileExplorerDesc": "Show and manage files in the left sidebar.",
+  "settings.corePlugin.readerTts": "Read aloud",
+  "settings.corePlugin.readerTtsDesc": "Read the current note aloud in the reading view.",
 
   // ---- settings: hotkeys ----
   // instruction note split around inline <em>/<code> elements:
@@ -918,6 +920,8 @@ export const zh: Record<keyof typeof en, string> = {
   "settings.corePlugin.fileRecoveryDesc": "浏览并恢复编辑中文件的快照。",
   "settings.corePlugin.fileExplorer": "文件列表",
   "settings.corePlugin.fileExplorerDesc": "在左侧边栏显示和管理文件。",
+  "settings.corePlugin.readerTts": "朗读",
+  "settings.corePlugin.readerTtsDesc": "在阅读视图中朗读当前笔记。",
 
   // ---- settings: hotkeys ----
   "settings.hotkeysNote1": "点击 ",

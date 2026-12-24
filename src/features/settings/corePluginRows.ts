@@ -178,6 +178,13 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     pluginId: "page-preview",
     settingsSection: "page-preview",
   },
+  {
+    id: "reader-tts",
+    nameKey: "settings.corePlugin.readerTts",
+    descKey: "settings.corePlugin.readerTtsDesc",
+    defaultEnabled: true,
+    pluginId: "reader-tts",
+  },
 ];
 
 /** Map of compiled-in plugin id → default enabled flag. Unknown ids are absent
