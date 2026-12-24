@@ -106,6 +106,7 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     descKey: "settings.corePlugin.aiDesc",
     defaultEnabled: true,
     pluginId: "ai",
+    settingsSection: "ai",
   },
   {
     id: "workspaces",
