@@ -352,6 +352,8 @@ export const en = {
   "settings.corePlugin.fileRecoveryDesc": "Browse and restore snapshots of edited files.",
   "settings.corePlugin.fileExplorer": "File explorer",
   "settings.corePlugin.fileExplorerDesc": "Show and manage files in the left sidebar.",
+  "settings.corePlugin.editor": "Editor",
+  "settings.corePlugin.editorDesc": "Edit notes in the built-in editor.",
 
   // ---- settings: hotkeys ----
   // instruction note split around inline <em>/<code> elements:
@@ -521,6 +523,8 @@ export const en = {
   "graph.emptyHint": "Create a note and add [[wiki links]] to see connections.",
   "graph.disabledTitle": "Graph view disabled",
   "graph.disabledDesc": "Enable the graph plugin in Settings → Core plugins to open this view.",
+  "editor.disabledTitle": "Editor disabled",
+  "editor.disabledDesc": "Enable the editor plugin in Settings → Core plugins to open this note.",
 
   // ---- editor ----
   "editor.noFile": "No file is open",
@@ -918,6 +922,8 @@ export const zh: Record<keyof typeof en, string> = {
   "settings.corePlugin.fileRecoveryDesc": "浏览并恢复编辑中文件的快照。",
   "settings.corePlugin.fileExplorer": "文件列表",
   "settings.corePlugin.fileExplorerDesc": "在左侧边栏显示和管理文件。",
+  "settings.corePlugin.editor": "编辑器",
+  "settings.corePlugin.editorDesc": "在内置编辑器中编辑笔记。",
 
   // ---- settings: hotkeys ----
   "settings.hotkeysNote1": "点击 ",
@@ -1082,6 +1088,8 @@ export const zh: Record<keyof typeof en, string> = {
   "graph.emptyHint": "新建笔记并添加 [[wiki 链接]] 即可看到关联。",
   "graph.disabledTitle": "图谱功能已停用",
   "graph.disabledDesc": "可在「设置 → 核心插件」中重新启用图谱后再查看。",
+  "editor.disabledTitle": "编辑器已停用",
+  "editor.disabledDesc": "可在「设置 → 核心插件」中重新启用编辑器后再查看。",
 
   // ---- editor ----
   "editor.noFile": "没有打开的文件",
