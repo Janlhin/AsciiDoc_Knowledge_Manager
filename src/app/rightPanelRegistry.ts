@@ -61,10 +61,10 @@ export function isPanelAvailable(
 /**
  * Resolve the panel to actually render/select.
  * - A compat-contributed panel whose id matches the persisted id wins.
- * - A non-owned persisted panel keeps its current value (unknown ids recognize
- *   backlinks, the historical default).
- * - A disabled plugin-owned panel falls back to the first still-available panel
- *   in RIGHT_PANEL_FALLBACK_ORDER; returns null when every panel is unavailable.
+ * - A known non-owned persisted panel keeps its current value.
+ * - An unknown persisted id or a disabled plugin-owned panel falls back to the
+ *   first still-available panel in RIGHT_PANEL_FALLBACK_ORDER; returns null when
+ *   no panel is available.
  */
 export function resolveRightPanel(
   persisted: string,
@@ -76,9 +76,10 @@ export function resolveRightPanel(
 
   const ownedPlugin = RIGHT_PANEL_PLUGIN[persisted];
   if (ownedPlugin === undefined) {
-    return KNOWN_BUILTIN_PANELS.has(persisted) ? persisted : "backlinks";
+    if (KNOWN_BUILTIN_PANELS.has(persisted)) return persisted;
+  } else if (isEnabled(ownedPlugin)) {
+    return persisted;
   }
-  if (isEnabled(ownedPlugin)) return persisted;
 
   return (
     RIGHT_PANEL_FALLBACK_ORDER.find((id) => isPanelAvailable(id, isEnabled)) ?? null
