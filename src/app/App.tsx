@@ -23,6 +23,7 @@ import { workerPool } from "@core/workers/workerPool";
 import type { PaneLeaf, PaneNode, PaneSplit, TabState } from "@core/types";
 import type { SidebarPanelContribution } from "@core/plugins";
 import { Icon } from "./icons";
+import { resolveRightPanel, isPanelAvailable } from "./rightPanelRegistry";
 import { Explorer } from "@features/explorer/Explorer";
 import { resolveLeftPanel } from "@features/explorer/explorerPanel";
 import { SearchPanel } from "@features/search/SearchPanel";
@@ -154,6 +155,9 @@ export function App() {
   const statusBarElements = useStore(app.plugins.statusBarElements);
   const ribbonItems = useStore(app.plugins.ribbonItems);
   const sidebarPanels = useStore(app.plugins.sidebarPanels);
+  /* #70: re-render the right-sidebar tabs/body when a plugin is toggled, so a
+     disabled plugin's panel hides and the persisted panel degrades immediately. */
+  useStore(app.plugins.revision);
   /* R94: Obsidian "Show ribbon" — hide the left primary nav (settings stay reachable
      via Ctrl+, / the command palette) */
   const ribbonVisible = useStore(showRibbon);
@@ -177,23 +181,15 @@ export function App() {
   /* effective panel ids AFTER fallback — selection highlights must agree with
      what is actually rendered, even when the persisted id is stale */
   const effectiveLeft = activeLeftPanel ? activeLeftPanel.id : resolvedLeft;
-  const effectiveRight = activeRightPanel
-    ? activeRightPanel.id
-    : ws.rightPanel === "outline"
-      ? "outline"
-      : ws.rightPanel === "outgoinglinks"
-        ? "outgoinglinks"
-        : ws.rightPanel === "footnotes"
-          ? "footnotes"
-        : ws.rightPanel === "allproperties"
-          ? "allproperties"
-          : ws.rightPanel === "fileproperties"
-            ? "fileproperties"
-          : ws.rightPanel === "tags"
-            ? "tags"
-            : ws.rightPanel === "calendar"
-              ? "calendar"
-              : "backlinks";
+  /* #70: a pluginified panel whose plugin is disabled hides its tab and degrades
+     to the next available panel; the resolver stays pure (see rightPanelRegistry). */
+  const rightPanelAvailable = (panelId: string) =>
+    isPanelAvailable(panelId, (pid) => app.plugins.isEnabled(pid));
+  const effectiveRight = resolveRightPanel(
+    ws.rightPanel,
+    rightPanels,
+    (id) => app.plugins.isEnabled(id),
+  );
 
   /* tab drag state shared by every TabBar / pane drop overlay */
   const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
@@ -540,11 +536,6 @@ export function App() {
         callback: () => workspace.toggleRightSidebar(),
       }),
       commands.register({
-        id: "app:show-outgoing-links",
-        name: () => t("cmd.showOutgoingLinks"),
-        callback: () => workspace.setRightPanel("outgoinglinks"),
-      }),
-      commands.register({
         id: "app:show-footnotes",
         name: () => t("cmd.showFootnotes"),
         callback: () => workspace.setRightPanel("footnotes"),
@@ -557,39 +548,6 @@ export function App() {
         name: () => t("cmd.showSearch"),
         hotkey: "Mod+Shift+F", // R185: Obsidian global-search default key (calibration)
         callback: () => workspace.setLeftPanel("search"),
-      }),
-      commands.register({
-        id: "app:show-backlinks",
-        name: () => t("cmd.showBacklinks"),
-        callback: () => workspace.setRightPanel("backlinks"),
-      }),
-      // R211 (G3 §8): open backlinks as a main-area tab (Obsidian "Open backlinks
-      // for the current file") — a singleton view tab, like the graph
-      commands.register({
-        id: "backlink:open-backlinks",
-        name: () => t("cmd.openBacklinks"),
-        callback: () => workspace.openBacklinks(),
-      }),
-      // R212 (G3 §8): open outgoing-links / outline as a main-area tab (reuse the host)
-      commands.register({
-        id: "outgoing-links:open-outgoing-links",
-        name: () => t("cmd.openOutgoingLinks"),
-        callback: () => workspace.openOutgoingLinks(),
-      }),
-      commands.register({
-        id: "outline:open-outline",
-        name: () => t("cmd.openOutline"),
-        callback: () => workspace.openOutline(),
-      }),
-      commands.register({
-        id: "app:show-outline",
-        name: () => t("cmd.showOutline"),
-        callback: () => workspace.setRightPanel("outline"),
-      }),
-      commands.register({
-        id: "app:show-tags",
-        name: () => t("cmd.showTags"),
-        callback: () => workspace.setRightPanel("tags"),
       }),
       commands.register({
         id: "app:show-all-properties",
@@ -1450,26 +1408,30 @@ export function App() {
           >
             <SidebarResizer side="right" />
             <div className="right-tabs" role="tablist" aria-label={t("app.rightPanelAria")}>
-              <button
-                role="tab"
-                aria-selected={effectiveRight === "backlinks"}
-                className={`right-tab${effectiveRight === "backlinks" ? " is-active" : ""}`}
-                title={t("app.tabBacklinks")}
-                data-testid="right-tab-backlinks"
-                onClick={() => app.workspace.setRightPanel("backlinks")}
-              >
-                <Icon name="link" size={15} />
-              </button>
-              <button
-                role="tab"
-                aria-selected={effectiveRight === "outgoinglinks"}
-                className={`right-tab${effectiveRight === "outgoinglinks" ? " is-active" : ""}`}
-                title={t("app.tabOutgoingLinks")}
-                data-testid="right-tab-outgoinglinks"
-                onClick={() => app.workspace.setRightPanel("outgoinglinks")}
-              >
-                <Icon name="external-link" size={15} />
-              </button>
+              {rightPanelAvailable("backlinks") && (
+                <button
+                  role="tab"
+                  aria-selected={effectiveRight === "backlinks"}
+                  className={`right-tab${effectiveRight === "backlinks" ? " is-active" : ""}`}
+                  title={t("app.tabBacklinks")}
+                  data-testid="right-tab-backlinks"
+                  onClick={() => app.workspace.setRightPanel("backlinks")}
+                >
+                  <Icon name="link" size={15} />
+                </button>
+              )}
+              {rightPanelAvailable("outgoinglinks") && (
+                <button
+                  role="tab"
+                  aria-selected={effectiveRight === "outgoinglinks"}
+                  className={`right-tab${effectiveRight === "outgoinglinks" ? " is-active" : ""}`}
+                  title={t("app.tabOutgoingLinks")}
+                  data-testid="right-tab-outgoinglinks"
+                  onClick={() => app.workspace.setRightPanel("outgoinglinks")}
+                >
+                  <Icon name="external-link" size={15} />
+                </button>
+              )}
               <button
                 role="tab"
                 aria-selected={effectiveRight === "footnotes"}
@@ -1480,16 +1442,18 @@ export function App() {
               >
                 <Icon name="footnote" size={15} />
               </button>
-              <button
-                role="tab"
-                aria-selected={effectiveRight === "outline"}
-                className={`right-tab${effectiveRight === "outline" ? " is-active" : ""}`}
-                title={t("app.tabOutline")}
-                data-testid="right-tab-outline"
-                onClick={() => app.workspace.setRightPanel("outline")}
-              >
-                <Icon name="list" size={15} />
-              </button>
+              {rightPanelAvailable("outline") && (
+                <button
+                  role="tab"
+                  aria-selected={effectiveRight === "outline"}
+                  className={`right-tab${effectiveRight === "outline" ? " is-active" : ""}`}
+                  title={t("app.tabOutline")}
+                  data-testid="right-tab-outline"
+                  onClick={() => app.workspace.setRightPanel("outline")}
+                >
+                  <Icon name="list" size={15} />
+                </button>
+              )}
               <button
                 role="tab"
                 aria-selected={effectiveRight === "allproperties"}
@@ -1510,16 +1474,18 @@ export function App() {
               >
                 <Icon name="file-text" size={15} />
               </button>
-              <button
-                role="tab"
-                aria-selected={effectiveRight === "tags"}
-                className={`right-tab${effectiveRight === "tags" ? " is-active" : ""}`}
-                title={t("app.tabTags")}
-                data-testid="right-tab-tags"
-                onClick={() => app.workspace.setRightPanel("tags")}
-              >
-                <Icon name="hash" size={15} />
-              </button>
+              {rightPanelAvailable("tags") && (
+                <button
+                  role="tab"
+                  aria-selected={effectiveRight === "tags"}
+                  className={`right-tab${effectiveRight === "tags" ? " is-active" : ""}`}
+                  title={t("app.tabTags")}
+                  data-testid="right-tab-tags"
+                  onClick={() => app.workspace.setRightPanel("tags")}
+                >
+                  <Icon name="hash" size={15} />
+                </button>
+              )}
               <button
                 role="tab"
                 aria-selected={effectiveRight === "calendar"}
@@ -1558,24 +1524,28 @@ export function App() {
             <div className="right-panel-body">
               {activeRightPanel ? (
                 <SidebarPanelHost key={activeRightPanel.id} panel={activeRightPanel} />
-              ) : ws.rightPanel === "outline" ? (
+              ) : effectiveRight === "outline" ? (
                 <OutlinePanel />
-              ) : ws.rightPanel === "outgoinglinks" ? (
+              ) : effectiveRight === "outgoinglinks" ? (
                 <OutgoingLinksPanel />
-              ) : ws.rightPanel === "footnotes" ? (
+              ) : effectiveRight === "footnotes" ? (
                 <FootnotesPanel />
-              ) : ws.rightPanel === "allproperties" ? (
+              ) : effectiveRight === "allproperties" ? (
                 <AllPropertiesPanel />
-              ) : ws.rightPanel === "fileproperties" ? (
+              ) : effectiveRight === "fileproperties" ? (
                 <FilePropertiesPanel />
-              ) : ws.rightPanel === "tags" ? (
+              ) : effectiveRight === "tags" ? (
                 <TagsPanel />
-              ) : ws.rightPanel === "calendar" ? (
+              ) : effectiveRight === "calendar" ? (
                 <CalendarPanel />
-              ) : ws.rightPanel === "ai" ? (
+              ) : effectiveRight === "ai" ? (
                 <AiPanel />
-              ) : (
+              ) : effectiveRight === "backlinks" ? (
                 <BacklinksPanel />
+              ) : (
+                <div className="right-panel-disabled" data-testid="right-panel-disabled">
+                  {t("app.rightPanelDisabled")}
+                </div>
               )}
             </div>
           </aside>
