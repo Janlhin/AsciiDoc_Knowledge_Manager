@@ -178,6 +178,13 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     pluginId: "page-preview",
     settingsSection: "page-preview",
   },
+  {
+    id: "attachment",
+    nameKey: "settings.corePlugin.attachment",
+    descKey: "settings.corePlugin.attachmentDesc",
+    defaultEnabled: true,
+    pluginId: "attachment",
+  },
 ];
 
 /** Map of compiled-in plugin id → default enabled flag. Unknown ids are absent

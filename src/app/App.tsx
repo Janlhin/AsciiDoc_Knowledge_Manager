@@ -33,6 +33,8 @@ import { GpuGraphView } from "@features/graph/gpu/GpuGraphView";
 import { GraphDisabledPlaceholder } from "@features/graph/GraphDisabledPlaceholder";
 import { isGraphEnabled } from "@features/graph/graphEnabled";
 import { AttachmentView } from "@features/attachment/AttachmentView";
+import { AttachmentDisabledPlaceholder } from "@features/attachment/AttachmentDisabledPlaceholder";
+import { isAttachmentEnabled } from "@features/attachment/attachmentEnabled";
 import { AllPropertiesPanel } from "@features/allproperties/AllPropertiesPanel";
 import { BacklinksPanel } from "@features/backlinks/BacklinksPanel";
 import { DocAuditView } from "@features/docaudit/DocAuditView";
@@ -66,7 +68,7 @@ import { foldAllInView, foldAtCursor, toggleFoldAtCursor, unfoldAllInView, unfol
 import { registerFormatCommands } from "@features/editor/formatCommands";
 import { registerLinkCommands } from "@features/editor/linkCommands";
 import { registerTableCommands } from "@features/editor/tableCommands";
-import { registerAttachCommand } from "@features/editor/attachCommand";
+import { getActiveFileEditorView } from "@features/editor/activeEditorView";
 import { togglePropertiesFold } from "@features/editor/foldProperties";
 import { registerBlockRefCommands } from "@features/editor/blockRefCommands";
 import { registerEditorMotionCommands } from "@features/editor/editorMotionCommands";
@@ -975,8 +977,6 @@ export function App() {
       ...registerLinkCommands(app, () => getActiveFileEditorView(app)),
       // R206: GFM table structural edits (insert/delete row & column)
       ...registerTableCommands(app, () => getActiveFileEditorView(app)?.view ?? null),
-      // R209: attach file — pick a file, import to vault, insert `![[]]` (needs the path)
-      ...registerAttachCommand(app, () => getActiveFileEditorView(app)),
     );
     // R34 in-editor find/replace commands (Mod+F search; replace = no default key,
     // macOS reserves Cmd+H). Same active-file gating as format commands.
@@ -1605,17 +1605,6 @@ export function App() {
   );
 }
 
-/** The reported active editor view, but only when it belongs to the
- *  workspace-active tab's file. The raw report is a latched field that can go
- *  stale (a background pane's live editor while a preview/graph tab is
- *  active) — writing through it would edit a NON-active file (R23 review
- *  major DS-1). Pre-R23 consumers (fold commands) are non-destructive. */
-function getActiveFileEditorView(app: ReturnType<typeof useApp>) {
-  const active = app.documents.getActiveView();
-  if (!active || active.path !== app.workspace.getActiveFile()) return null;
-  return active;
-}
-
 /**
  * Insert the formatted current date/time at the active editor's selection
  * (R23 insert-date / insert-time commands). Routing through expandTemplate
@@ -1950,6 +1939,10 @@ function PaneLeafView({ leaf }: { leaf: PaneLeaf }) {
   // tabs render a placeholder instead of the real view, which unmounts it and
   // stops its rAF loop, simulation and GPU layout worker.
   const graphAvailable = isGraphEnabled(app.plugins);
+  // Issue #70: a disabled attachment plugin leaves persisted/already-open
+  // attachment tabs on a placeholder, unmounting the real preview (blob URLs
+  // and format-previewer subscriptions are torn down).
+  const attachmentAvailable = isAttachmentEnabled(app.plugins);
 
   // R254: render one tab's content via the viewType dispatch. `autoFocus` gates
   // EditorPane's mount focus() so a stacked group (all tabs mounted at once)
@@ -1974,7 +1967,11 @@ function PaneLeafView({ leaf }: { leaf: PaneLeaf }) {
     ) : tab.viewType === "refcheck" ? (
       <RefCheckView />
     ) : tab.viewType === "attachment" ? (
-      <AttachmentView key={tab.id} tab={tab} />
+      attachmentAvailable ? (
+        <AttachmentView key={tab.id} tab={tab} />
+      ) : (
+        <AttachmentDisabledPlaceholder />
+      )
     ) : (
       <EditorPane key={tab.id} tab={tab} autoFocus={autoFocus} />
     );
