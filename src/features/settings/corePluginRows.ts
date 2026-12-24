@@ -19,6 +19,8 @@ export type CorePluginRowDef = {
   /** Additional compiled-in plugin ids restored by this row's defaultEnabled. */
   resetPluginIds?: string[];
   settingsSection?: string;
+  /** Optional visible status note rendered beneath the row description. */
+  noteKey?: I18nKey;
 };
 
 export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
@@ -28,6 +30,7 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     nameKey: "settings.corePlugin.canvas",
     descKey: "settings.corePlugin.canvasDesc",
     defaultEnabled: false,
+    noteKey: "settings.corePlugin.notImplemented",
   },
   {
     id: "note-composer",
@@ -61,6 +64,7 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     nameKey: "settings.corePlugin.publish",
     descKey: "settings.corePlugin.publishDesc",
     defaultEnabled: false,
+    noteKey: "settings.corePlugin.notImplemented",
   },
   {
     id: "backlinks",
@@ -103,6 +107,7 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     nameKey: "settings.corePlugin.audioRecorder",
     descKey: "settings.corePlugin.audioRecorderDesc",
     defaultEnabled: false,
+    noteKey: "settings.corePlugin.notImplemented",
   },
   {
     id: "random-note",
