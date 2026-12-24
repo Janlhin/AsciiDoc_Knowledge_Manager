@@ -6,7 +6,7 @@
  * downgrade reasons, and the three-preview concurrency case. Real browser
  * Workers are not exercised here; a fake worker stub stands in for the lane.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   createPool,
   PoolUnavailableError,
@@ -294,6 +294,36 @@ describe("WorkerPool", () => {
     worker.reply({ id: msg.id, echo: 1 });
     await task;
     pool.terminateAll();
+  });
+
+  it("calls both default timers on the browser global, not the pool hooks", async () => {
+    const { hooks, advance } = makeHooks(8);
+    // Browser timers reject a foreign receiver. Capture the default hooks at import.
+    const schedule = vi.fn(hooks.setTimeout);
+    const cancel = vi.fn(hooks.clearTimeout);
+    vi.resetModules();
+    vi.stubGlobal("setTimeout", schedule);
+    vi.stubGlobal("clearTimeout", cancel);
+    const { createPool: createBrowserPool } = await import("@core/workers/workerPool").finally(() => {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    });
+    const pool = createBrowserPool({ probe: hooks.probe, createWorker: hooks.createWorker });
+    FakeWorker.instances = [];
+    const task = pool.submit<string>({
+      spec: spec("adoc"),
+      payload: {},
+      priority: "visible",
+      decode: decodeEcho<string>,
+    });
+    const worker = FakeWorker.instances[0];
+    worker.reply({ id: worker.posted[0].message.id, echo: "ok" });
+    await task;
+    pool.terminateAll();
+    advance(30_000);
+    expect(worker.terminated).toBe(true);
+    expect(schedule.mock.contexts.at(-1) === globalThis).toBe(true);
+    expect(cancel.mock.contexts.at(-1) === globalThis).toBe(true);
   });
 
   it("reclaims an idle lane 30 s after its last task finishes", () => {
