@@ -55,6 +55,7 @@
 | [`docs/PLUGINS-MECHANISM-MAP.adoc`](docs/PLUGINS-MECHANISM-MAP.adoc) | issue #70：21 行核心功能 → 插件机制对照表（命令/事件/Store/视图/设置入口）与功能间依赖核查 |
 | [`docs/perf-1000-adoc.adoc`](docs/perf-1000-adoc.adoc) | T-069 千篇 adoc 性能基准：脚本、实测数值、与章程 §9.1 目标对照 |
 | [`docs/technical-decisions/ADR-0005-reference-status-boundary.adoc`](docs/technical-decisions/ADR-0005-reference-status-boundary.adoc) | T-070 三态引用判定边界、二值歧义根因与锚点不判的已知缺口 |
+| [`docs/technical-decisions/ADR-0009-shell-layer-pluginification.adoc`](docs/technical-decisions/ADR-0009-shell-layer-pluginification.adoc) | ADR-0009：壳层功能插件化边界（search / attachment / editor 收编为真插件、settings 留核壳）、降级口径、落地顺序与堆叠冲突点 |
 | [`docs/release-checklist.adoc`](docs/release-checklist.adoc) | T-072 发版清单：前置检查、五处版本号同步、unsigned/signed 构建命令、产物校验、回滚与 blocked 项 |
 | [`docs/gpu-graph-view.adoc`](docs/gpu-graph-view.adoc) | T-063 独立 GPU 图谱视图：模块边界、数据管线、降级矩阵、基准复跑命令、实测与已知缺口 |
 | [`docs/t063-layout-pool.adoc`](docs/t063-layout-pool.adoc) | T-063 布局多核池：分片协议、SAB/transferable、CPU 四档、冻结/局部重排与实测曲线（#20 / D-050） |
