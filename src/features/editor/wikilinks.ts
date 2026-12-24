@@ -1,4 +1,4 @@
-import type { GeodeApp } from "@app/AppContext";
+import type { EditorCommandsApp } from "./editorCommands";
 import { wikilinkTarget } from "@core/markdown";
 import { basename, stripExtension } from "@core/vault";
 import { createNewNote } from "@core/newNote";
@@ -18,7 +18,7 @@ export { wikilinkTarget };
  *   active) and reveal the subpath span. NEVER the create-note branch.
  */
 export async function openWikilink(
-  app: GeodeApp,
+  app: EditorCommandsApp,
   target: string,
   fromPath: string,
   subpath?: string,
