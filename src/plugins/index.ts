@@ -17,6 +17,7 @@ import { tagsPlugin } from "./tags";
 import { outgoingLinksPlugin } from "./outgoing-links";
 import { outlinePlugin } from "./outline";
 import { backlinksPlugin } from "./backlinks";
+import { graphPlugin } from "./graph";
 
 /**
  * Built-in plugins, compiled into the app and registered at startup.
@@ -41,4 +42,5 @@ export const BUILTIN_PLUGINS: GeodePlugin[] = [
   outgoingLinksPlugin,
   outlinePlugin,
   backlinksPlugin,
+  graphPlugin,
 ];
