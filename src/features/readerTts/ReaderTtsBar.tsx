@@ -17,16 +17,30 @@ const BLOCK_SELECTOR =
 const SKIP_SELECTOR =
   "pre, code, .properties-panel, .embedded-backlinks, .geode-embed-note, .geode-embed, .tag-pill, .geode-heading-folded";
 
-/** Collect visible prose blocks from the reading-view DOM in document order. */
+/** Read each text node once. A parent can resume after a nested list, so
+ *  collect consecutive runs in DOM order rather than one string per element. */
 function extractReadingBlocks(root: HTMLElement | null): string[] {
   if (root === null) return [];
   const blocks: string[] = [];
-  root.querySelectorAll(BLOCK_SELECTOR).forEach((el) => {
-    if (el.closest(SKIP_SELECTOR) !== null) return;
-    const text = (el.textContent ?? "").replace(/\s+/g, " ").trim();
-    // List items nested inside paragraphs repeat the same prose — skip the dup.
-    if (text !== "" && text !== blocks[blocks.length - 1]) blocks.push(text);
-  });
+  const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let owner: Element | null = null;
+  let text = "";
+  function flush() {
+    const prose = text.replace(/\s+/g, " ").trim();
+    if (prose !== "") blocks.push(prose);
+    text = "";
+  }
+  while (walker.nextNode() !== null) {
+    const node = walker.currentNode;
+    const block = node.parentElement?.closest(BLOCK_SELECTOR);
+    if (!block || block === root || !root.contains(block) || block.closest(SKIP_SELECTOR)) continue;
+    if (block !== owner) {
+      flush();
+      owner = block;
+    }
+    text += node.textContent ?? "";
+  }
+  flush();
   return blocks;
 }
 
