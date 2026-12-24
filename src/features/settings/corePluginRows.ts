@@ -41,18 +41,21 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     nameKey: "settings.corePlugin.tags",
     descKey: "settings.corePlugin.tagsDesc",
     defaultEnabled: true,
+    pluginId: "tags",
   },
   {
     id: "outgoing-links",
     nameKey: "cmdSource.outgoingLinks",
     descKey: "settings.corePlugin.outgoingLinksDesc",
     defaultEnabled: true,
+    pluginId: "outgoing-links",
   },
   {
     id: "outline",
     nameKey: "cmdSource.outline",
     descKey: "settings.corePlugin.outlineDesc",
     defaultEnabled: true,
+    pluginId: "outline",
   },
   {
     id: "publish",
@@ -65,7 +68,8 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     nameKey: "cmdSource.backlinks",
     descKey: "settings.corePlugin.backlinksDesc",
     defaultEnabled: true,
-    // compiled-in id differs from the row id; NOT a toggle wiring (#70)
+    pluginId: "backlinks",
+    // compiled-in id differs from the row id; reset also restores the status-bar item
     resetPluginIds: ["backlink-count"],
   },
   {
