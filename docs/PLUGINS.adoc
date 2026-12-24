@@ -52,7 +52,7 @@ Everything registered through the handle is tracked and torn down on disable —
 
 == Built-in plugins
 
-The following list is exhaustive, per `src/plugins/index.ts` (`BUILTIN_PLUGINS`):
+The following list is exhaustive for this branch, per `src/plugins/index.ts` (`BUILTIN_PLUGINS`):
 
 * `src/plugins/word-count.ts` — status-bar word count (selection-aware, locale-aware)
 * `src/plugins/backlink-count.ts` — status-bar backlink count for the active note
@@ -65,8 +65,18 @@ The following list is exhaustive, per `src/plugins/index.ts` (`BUILTIN_PLUGINS`)
 * `src/plugins/quick-switcher.ts` — quick switcher command
 * `src/plugins/templates.ts` — insert template / new-note-from-template commands
 * `src/plugins/slides.ts` — slides presentation command
+* `src/plugins/workspaces.ts` — workspaces management command and modal surface
+* `src/plugins/file-recovery.ts` — file recovery command and modal surface
+* `src/plugins/file-explorer.ts` — file explorer panel and commands
+* `src/plugins/tags.ts` — tags panel command
+* `src/plugins/outgoing-links.ts` — outgoing links panel and tab commands
+* `src/plugins/outline.ts` — outline panel and tab commands
+* `src/plugins/backlinks.ts` — backlinks panel and tab commands
+* `src/plugins/graph.ts` — graph and GPU graph commands
 
-Built-ins are regular `ADKMPlugin` objects compiled in; they have no special powers.
+Every built-in above has an enable/disable toggle under *Settings → Plugins*; its initial state comes from the built-in default, with a persisted user choice taking precedence. Disabling a built-in removes its commands and gates its shell-hosted surface: the workspaces and recovery modals render only while `workspaces` and `file-recovery` are enabled, the Explorer panel degrades to the search panel when `file-explorer` is disabled, and the four right-sidebar panels (`tags`, `outgoing-links`, `outline`, `backlinks`) hide their tabs and fall back to another available panel. The feature → mechanism mapping and the dependency check are documented in link:PLUGINS-MECHANISM-MAP.adoc[PLUGINS-MECHANISM-MAP.adoc].
+
+Built-ins are regular `GeodePlugin` objects compiled in; they have no special powers.
 
 == External plugins
 

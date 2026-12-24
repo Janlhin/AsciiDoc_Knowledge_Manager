@@ -23,6 +23,7 @@ export type CorePluginRowDef = {
 
 export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
   {
+    // #70 暂未插件化：ADKM 未实现白板（canvas）功能，仓内无对应代码。
     id: "canvas",
     nameKey: "settings.corePlugin.canvas",
     descKey: "settings.corePlugin.canvasDesc",
@@ -41,20 +42,24 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     nameKey: "settings.corePlugin.tags",
     descKey: "settings.corePlugin.tagsDesc",
     defaultEnabled: true,
+    pluginId: "tags",
   },
   {
     id: "outgoing-links",
     nameKey: "cmdSource.outgoingLinks",
     descKey: "settings.corePlugin.outgoingLinksDesc",
     defaultEnabled: true,
+    pluginId: "outgoing-links",
   },
   {
     id: "outline",
     nameKey: "cmdSource.outline",
     descKey: "settings.corePlugin.outlineDesc",
     defaultEnabled: true,
+    pluginId: "outline",
   },
   {
+    // #70 暂未插件化：ADKM 未实现发布服务（publish）集成，仓内无对应代码。
     id: "publish",
     nameKey: "settings.corePlugin.publish",
     descKey: "settings.corePlugin.publishDesc",
@@ -65,7 +70,8 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     nameKey: "cmdSource.backlinks",
     descKey: "settings.corePlugin.backlinksDesc",
     defaultEnabled: true,
-    // compiled-in id differs from the row id; NOT a toggle wiring (#70)
+    pluginId: "backlinks",
+    // compiled-in id differs from the row id; reset also restores the status-bar item
     resetPluginIds: ["backlink-count"],
   },
   {
@@ -73,12 +79,14 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     nameKey: "settings.corePlugin.workspaces",
     descKey: "settings.corePlugin.workspacesDesc",
     defaultEnabled: false,
+    pluginId: "workspaces",
   },
   {
     id: "graph",
     nameKey: "cmdSource.graph",
     descKey: "settings.corePlugin.graphDesc",
     defaultEnabled: true,
+    pluginId: "graph",
   },
   {
     id: "slides",
@@ -96,6 +104,7 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     settingsSection: "quick-switcher",
   },
   {
+    // #70 暂未插件化：ADKM 未实现录音机（audio-recorder）功能，仓内无对应代码。
     id: "audio-recorder",
     nameKey: "settings.corePlugin.audioRecorder",
     descKey: "settings.corePlugin.audioRecorderDesc",
@@ -152,12 +161,14 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     nameKey: "settings.corePlugin.fileRecovery",
     descKey: "settings.corePlugin.fileRecoveryDesc",
     defaultEnabled: true,
+    pluginId: "file-recovery",
   },
   {
     id: "file-explorer",
     nameKey: "settings.corePlugin.fileExplorer",
     descKey: "settings.corePlugin.fileExplorerDesc",
     defaultEnabled: true,
+    pluginId: "file-explorer",
   },
   {
     id: "page-preview",

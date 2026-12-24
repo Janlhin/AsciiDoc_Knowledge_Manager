@@ -23,11 +23,15 @@ import { workerPool } from "@core/workers/workerPool";
 import type { PaneLeaf, PaneNode, PaneSplit, TabState } from "@core/types";
 import type { SidebarPanelContribution } from "@core/plugins";
 import { Icon } from "./icons";
+import { resolveRightPanel, isPanelAvailable } from "./rightPanelRegistry";
 import { Explorer } from "@features/explorer/Explorer";
+import { resolveLeftPanel } from "@features/explorer/explorerPanel";
 import { SearchPanel } from "@features/search/SearchPanel";
 import { EditorPane } from "@features/editor/EditorPane";
 import { GraphView } from "@features/graph/GraphView";
 import { GpuGraphView } from "@features/graph/gpu/GpuGraphView";
+import { GraphDisabledPlaceholder } from "@features/graph/GraphDisabledPlaceholder";
+import { isGraphEnabled } from "@features/graph/graphEnabled";
 import { AttachmentView } from "@features/attachment/AttachmentView";
 import { AllPropertiesPanel } from "@features/allproperties/AllPropertiesPanel";
 import { BacklinksPanel } from "@features/backlinks/BacklinksPanel";
@@ -68,8 +72,7 @@ import { registerBlockRefCommands } from "@features/editor/blockRefCommands";
 import { registerEditorMotionCommands } from "@features/editor/editorMotionCommands";
 import { registerEditorEditCommands } from "@features/editor/editorEditCommands";
 import { registerSearchCommands } from "@features/editor/searchCommands";
-import { isTauri, basename, toAbsolutePath } from "@core/vault";
-import { revealInSystem, openInDefaultApp } from "@core/reveal";
+import { isTauri, basename } from "@core/vault";
 import { loadRecentVaults, pushRecentVault, removeRecentVault } from "@core/recentVaults";
 import { buildClearProperties, parseProperties } from "@core/properties";
 import { buildOpenUri } from "@core/obsidianUri";
@@ -154,12 +157,18 @@ export function App() {
   const statusBarElements = useStore(app.plugins.statusBarElements);
   const ribbonItems = useStore(app.plugins.ribbonItems);
   const sidebarPanels = useStore(app.plugins.sidebarPanels);
+  /* #70: re-render the right-sidebar tabs/body and the ribbon/empty-state graph
+     entries when a plugin is toggled, so a disabled plugin's panel hides and the
+     persisted panel degrades immediately. */
+  useStore(app.plugins.revision);
+  const graphAvailable = isGraphEnabled(app.plugins);
   /* R94: Obsidian "Show ribbon" — hide the left primary nav (settings stay reachable
      via Ctrl+, / the command palette) */
   const ribbonVisible = useStore(showRibbon);
   /* R100: Obsidian "Show status bar" — hide the bottom status bar */
   const statusBarVisible = useStore(showStatusBar);
 
+  useStore(app.plugins.revision); // re-render when a builtin plugin is enabled/disabled
   /* plugin-contributed sidebar panels (compat registerView custom views) */
   const leftPanels = sidebarPanels.filter((p) => p.side === "left");
   const rightPanels = sidebarPanels.filter((p) => p.side === "right");
@@ -168,32 +177,23 @@ export function App() {
      later wins again */
   const activeLeftPanel = leftPanels.find((p) => p.id === ws.leftPanel) ?? null;
   const activeRightPanel = rightPanels.find((p) => p.id === ws.rightPanel) ?? null;
+  /* Issue #70: the Explorer is owned by the file-explorer plugin. When the
+     plugin is disabled, a persisted/stale id that would resolve to the Explorer
+     degrades to the search panel (see resolveLeftPanel). */
+  const explorerEnabled = app.plugins.isEnabled("file-explorer");
+  const resolvedLeft = resolveLeftPanel(ws.leftPanel, activeLeftPanel?.id ?? null, explorerEnabled);
   /* effective panel ids AFTER fallback — selection highlights must agree with
      what is actually rendered, even when the persisted id is stale */
-  const effectiveLeft = activeLeftPanel
-    ? activeLeftPanel.id
-    : ws.leftPanel === "search"
-      ? "search"
-      : ws.leftPanel === "bookmarks"
-        ? "bookmarks"
-        : "explorer";
-  const effectiveRight = activeRightPanel
-    ? activeRightPanel.id
-    : ws.rightPanel === "outline"
-      ? "outline"
-      : ws.rightPanel === "outgoinglinks"
-        ? "outgoinglinks"
-        : ws.rightPanel === "footnotes"
-          ? "footnotes"
-        : ws.rightPanel === "allproperties"
-          ? "allproperties"
-          : ws.rightPanel === "fileproperties"
-            ? "fileproperties"
-          : ws.rightPanel === "tags"
-            ? "tags"
-            : ws.rightPanel === "calendar"
-              ? "calendar"
-              : "backlinks";
+  const effectiveLeft = activeLeftPanel ? activeLeftPanel.id : resolvedLeft;
+  /* #70: a pluginified panel whose plugin is disabled hides its tab and degrades
+     to the next available panel; the resolver stays pure (see rightPanelRegistry). */
+  const rightPanelAvailable = (panelId: string) =>
+    isPanelAvailable(panelId, (pid) => app.plugins.isEnabled(pid));
+  const effectiveRight = resolveRightPanel(
+    ws.rightPanel,
+    rightPanels,
+    (id) => app.plugins.isEnabled(id),
+  );
 
   /* tab drag state shared by every TabBar / pane drop overlay */
   const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
@@ -281,22 +281,6 @@ export function App() {
           })();
         },
       }),
-      // R215 (G3 §4): Obsidian "Create new note in new pane" (⌘⇧N). Reuses app:new-note's
-      // create path + R202's split-right pattern; splitActivePane returns null for a
-      // fileless-singleton active tab (can't be split) → fall back to a new tab.
-      commands.register({
-        id: "file-explorer:new-file-in-new-pane",
-        name: () => t("cmd.newNoteInNewPane"),
-        hotkey: "Mod+Shift+N",
-        callback: () => {
-          void (async () => {
-            const path = vault.uniquePath("", "Untitled");
-            await vault.create(path, "");
-            const paneId = workspace.splitActivePane("row");
-            workspace.openFile(path, paneId ? { paneId } : { newTab: true });
-          })();
-        },
-      }),
       commands.register({
         id: "app:toggle-mode",
         name: () => t("cmd.toggleMode"),
@@ -355,16 +339,6 @@ export function App() {
         callback: () => workspace.toggleStacked(workspace.getActivePane().id),
       }),
       commands.register({
-        // R180 (G4-b): Obsidian "Reveal active file in navigation"
-        id: "file-explorer:reveal-active-file",
-        name: () => t("cmd.revealActiveFile"),
-        available: () => workspace.getActiveFile() !== null,
-        callback: () => {
-          const path = workspace.getActiveFile();
-          if (path) workspace.requestRevealInExplorer(path);
-        },
-      }),
-      commands.register({
         id: "app:reload-plugins",
         name: () => t("cmd.reloadPlugins"),
         callback: () =>
@@ -375,28 +349,6 @@ export function App() {
             await app.plugins.loadExternal(vault);
             await loadObsidianPlugins(app, vault);
           })(),
-      }),
-      commands.register({
-        id: "app:open-graph",
-        name: () => t("cmd.openGraph"),
-        hotkey: "Mod+G",
-        callback: () => workspace.openGraph(),
-      }),
-      commands.register({
-        // T-063: standalone GPU-accelerated graph view (separate singleton tab).
-        id: "app:open-gpu-graph",
-        name: () => t("cmd.openGpuGraph"),
-        callback: () => workspace.openGpuGraph(),
-      }),
-      commands.register({
-        // R240: open the graph anchored to the active note (Obsidian "Open local graph").
-        // GraphView already supports local mode (R103/R110); this opens it + flips to local.
-        id: "graph:open-local",
-        name: () => t("cmd.openLocalGraph"),
-        callback: () => {
-          workspace.openLocalGraphRequest.set(true);
-          workspace.openGraph();
-        },
       }),
       commands.register({
         id: "app:toggle-theme",
@@ -566,11 +518,6 @@ export function App() {
         callback: () => workspace.toggleRightSidebar(),
       }),
       commands.register({
-        id: "app:show-outgoing-links",
-        name: () => t("cmd.showOutgoingLinks"),
-        callback: () => workspace.setRightPanel("outgoinglinks"),
-      }),
-      commands.register({
         id: "app:show-footnotes",
         name: () => t("cmd.showFootnotes"),
         callback: () => workspace.setRightPanel("footnotes"),
@@ -579,48 +526,10 @@ export function App() {
       // panel (setLeft/RightPanel also opens the sidebar). Real handlers, no empty
       // rows; mirrors Obsidian's "Backlinks: Show backlinks" / "Outline: Show outline" etc.
       commands.register({
-        id: "app:show-file-explorer",
-        name: () => t("cmd.showFileExplorer"),
-        callback: () => workspace.setLeftPanel("explorer"),
-      }),
-      commands.register({
         id: "app:show-search",
         name: () => t("cmd.showSearch"),
         hotkey: "Mod+Shift+F", // R185: Obsidian global-search default key (calibration)
         callback: () => workspace.setLeftPanel("search"),
-      }),
-      commands.register({
-        id: "app:show-backlinks",
-        name: () => t("cmd.showBacklinks"),
-        callback: () => workspace.setRightPanel("backlinks"),
-      }),
-      // R211 (G3 §8): open backlinks as a main-area tab (Obsidian "Open backlinks
-      // for the current file") — a singleton view tab, like the graph
-      commands.register({
-        id: "backlink:open-backlinks",
-        name: () => t("cmd.openBacklinks"),
-        callback: () => workspace.openBacklinks(),
-      }),
-      // R212 (G3 §8): open outgoing-links / outline as a main-area tab (reuse the host)
-      commands.register({
-        id: "outgoing-links:open-outgoing-links",
-        name: () => t("cmd.openOutgoingLinks"),
-        callback: () => workspace.openOutgoingLinks(),
-      }),
-      commands.register({
-        id: "outline:open-outline",
-        name: () => t("cmd.openOutline"),
-        callback: () => workspace.openOutline(),
-      }),
-      commands.register({
-        id: "app:show-outline",
-        name: () => t("cmd.showOutline"),
-        callback: () => workspace.setRightPanel("outline"),
-      }),
-      commands.register({
-        id: "app:show-tags",
-        name: () => t("cmd.showTags"),
-        callback: () => workspace.setRightPanel("tags"),
       }),
       commands.register({
         id: "app:show-all-properties",
@@ -664,34 +573,9 @@ export function App() {
           showCommandNotice(t("debugInfo.copied"));
         },
       }),
-      // R183 (G3 ui-only→done): promote R179's right-click "copy path / copy
-      // Obsidian URL" to commands operating on the active file (reuse buildOpenUri;
-      // pure read + clipboard, no vault write). Obsidian command ids per the matrix.
-      commands.register({
-        id: "file-explorer:copy-path",
-        name: () => t("explorer.copyPath"),
-        available: () => workspace.getActiveFile() !== null,
-        callback: () => {
-          const path = workspace.getActiveFile();
-          if (!path) return;
-          void navigator.clipboard.writeText(path).catch(() => {});
-          showCommandNotice(t("explorer.copiedPath"));
-        },
-      }),
-      commands.register({
-        // R241: Obsidian "Copy file path" — the file's absolute OS path. Desktop-only
-        // (the Memory adapter has no vault path), gated like reveal-in-system (R218).
-        id: "file-explorer:copy-absolute-path",
-        name: () => t("explorer.copyAbsolutePath"),
-        available: () => workspace.getActiveFile() !== null && vault.getVaultPath() !== null,
-        callback: () => {
-          const path = workspace.getActiveFile();
-          const vp = vault.getVaultPath();
-          if (!path || vp === null) return;
-          void navigator.clipboard.writeText(toAbsolutePath(vp, path)).catch(() => {});
-          showCommandNotice(t("explorer.copiedAbsolutePath"));
-        },
-      }),
+      // R183 (G3 ui-only→done): "copy Obsidian URL" command on the active file
+      // (reuse buildOpenUri; pure read + clipboard, no vault write). The explorer
+      // copy-path commands live in the file-explorer plugin (Issue #70).
       commands.register({
         id: "workspace:copy-url",
         name: () => t("explorer.copyObsidianUrl"),
@@ -703,67 +587,6 @@ export function App() {
           showCommandNotice(t("explorer.copiedUrl"));
         },
       }),
-      // R274: editor/file context actions — open the active file as another tab or
-      // in a right split. These mirror Explorer's vetted right-click handlers and
-      // carry no path parameter; the active markdown file is read at click time.
-      commands.register({
-        id: "file-explorer:open-in-new-tab",
-        name: () => t("explorer.openInNewTab"),
-        available: () => workspace.getActiveFile() !== null,
-        callback: () => {
-          const path = workspace.getActiveFile();
-          if (path) workspace.openFile(path, { newTab: true });
-        },
-      }),
-      commands.register({
-        id: "file-explorer:open-to-right",
-        name: () => t("explorer.openToRight"),
-        available: () => workspace.getActiveFile() !== null,
-        callback: () => {
-          const path = workspace.getActiveFile();
-          if (!path) return;
-          const paneId = workspace.splitActivePane("row");
-          workspace.openFile(path, paneId ? { paneId } : { newTab: true });
-        },
-      }),
-      // R218 (G3 §6): reveal / open the active file via the OS shell. Desktop-only
-      // (isTauri gate hides them in browser mode — host capability, like Obsidian
-      // mobile hiding desktop commands). The webview passes the vault-relative path;
-      // the Rust command safe_join's it (no absolute paths in the frontend). The OS
-      // window IS the feedback, so no toast — fire-and-forget, swallow host errors.
-      commands.register({
-        id: "file-explorer:reveal-in-system",
-        name: () => t("cmd.revealInSystem"),
-        available: () => isTauri() && workspace.getActiveFile() !== null,
-        callback: () => {
-          const path = workspace.getActiveFile();
-          const root = vault.adapter.getVaultPath();
-          if (!path || !root) return;
-          void revealInSystem(root, path).catch(() => {});
-        },
-      }),
-      commands.register({
-        id: "file-explorer:open-in-default-app",
-        name: () => t("cmd.openInDefaultApp"),
-        available: () => isTauri() && workspace.getActiveFile() !== null,
-        callback: () => {
-          const path = workspace.getActiveFile();
-          const root = vault.adapter.getVaultPath();
-          if (!path || !root) return;
-          void openInDefaultApp(root, path).catch(() => {});
-        },
-      }),
-      // R184 (G3 ui-only→done): file-op commands route the active file to the
-      // Explorer's existing vetted handlers via a one-shot store (no new write path).
-      commands.register({
-        id: "file-explorer:duplicate-file",
-        name: () => t("explorer.makeCopy"),
-        available: () => workspace.getActiveFile() !== null,
-        callback: () => {
-          const path = workspace.getActiveFile();
-          if (path) workspace.requestExplorerFileAction("duplicate", path);
-        },
-      }),
       commands.register({
         id: "workspace:edit-file-title",
         name: () => t("explorer.rename"),
@@ -772,20 +595,6 @@ export function App() {
           const path = workspace.getActiveFile();
           if (path) workspace.requestExplorerFileAction("rename", path);
         },
-      }),
-      commands.register({
-        id: "file-explorer:move-file",
-        name: () => t("explorer.moveTo"),
-        available: () => workspace.getActiveFile() !== null,
-        callback: () => {
-          const path = workspace.getActiveFile();
-          if (path) workspace.requestExplorerFileAction("move", path);
-        },
-      }),
-      commands.register({
-        id: "file-explorer:new-folder",
-        name: () => t("explorer.newFolder"),
-        callback: () => workspace.requestExplorerFileAction("new-folder", null),
       }),
       commands.register({
         id: "app:close-tab",
@@ -1256,25 +1065,9 @@ export function App() {
         },
       }),
     );
-    // R45 workspaces manager (save / load / delete named layout snapshots).
-    // No default key — Obsidian's core "Workspaces" plugin assigns none.
+    // Issue #70: the R45 workspaces and R49 file-recovery commands live in
+    // their own builtin plugins; the backup commands stay in the shell.
     disposers.push(
-      commands.register({
-        id: "workspace:manage",
-        name: () => t("cmd.manageWorkspaces"),
-        callback: () => workspace.openModal("workspaces"),
-      }),
-    );
-    // R49 file recovery — browse / restore version snapshots of the active note.
-    // No default key (Obsidian's core "File recovery" plugin assigns none);
-    // unavailable when there is no active file (no snapshots to browse).
-    disposers.push(
-      commands.register({
-        id: "editor:file-recovery",
-        name: () => t("cmd.fileRecovery"),
-        available: () => workspace.getActiveFile() !== null,
-        callback: () => workspace.openModal("recovery"),
-      }),
       // T-057 / D-026: optional off-disk backup. The target is picked once by the
       // user (another disk, a network share, or a cloud-sync folder) and every run
       // writes one timestamped archive there. No silent writes, no sync engine.
@@ -1489,16 +1282,18 @@ export function App() {
         {/* ribbon (R94: hidden when showRibbon is off) */}
         {ribbonVisible && (
         <nav className="ribbon workspace-ribbon side-dock-ribbon mod-left" aria-label={t("app.ribbonAria")}>
-          <RibbonButton
-            icon="files"
-            title={t("app.ribbonExplorer")}
-            active={ws.leftSidebarOpen && effectiveLeft === "explorer"}
-            onClick={() =>
-              effectiveLeft === "explorer" && ws.leftSidebarOpen
-                ? app.workspace.toggleLeftSidebar()
-                : app.workspace.setLeftPanel("explorer")
-            }
-          />
+          {explorerEnabled && (
+            <RibbonButton
+              icon="files"
+              title={t("app.ribbonExplorer")}
+              active={ws.leftSidebarOpen && effectiveLeft === "explorer"}
+              onClick={() =>
+                effectiveLeft === "explorer" && ws.leftSidebarOpen
+                  ? app.workspace.toggleLeftSidebar()
+                  : app.workspace.setLeftPanel("explorer")
+              }
+            />
+          )}
           <RibbonButton
             icon="search"
             title={t("app.ribbonSearch")}
@@ -1519,8 +1314,12 @@ export function App() {
                 : app.workspace.setLeftPanel("bookmarks")
             }
           />
-          <RibbonButton icon="graph" title={t("app.ribbonGraph")} onClick={() => app.workspace.openGraph()} />
-          <RibbonButton icon="graph" title={t("app.ribbonGpuGraph")} onClick={() => app.workspace.openGpuGraph()} />
+          {graphAvailable && (
+            <>
+              <RibbonButton icon="graph" title={t("app.ribbonGraph")} onClick={() => app.workspace.openGraph()} />
+              <RibbonButton icon="graph" title={t("app.ribbonGpuGraph")} onClick={() => app.workspace.openGpuGraph()} />
+            </>
+          )}
           <RibbonButton
             icon="command"
             title={t("app.ribbonPalette")}
@@ -1568,12 +1367,12 @@ export function App() {
           >
             {activeLeftPanel ? (
               <SidebarPanelHost key={activeLeftPanel.id} panel={activeLeftPanel} />
-            ) : ws.leftPanel === "search" ? (
-              <SearchPanel />
-            ) : ws.leftPanel === "bookmarks" ? (
+            ) : resolvedLeft === "bookmarks" ? (
               <BookmarksPanel />
-            ) : (
+            ) : resolvedLeft === "explorer" ? (
               <Explorer />
+            ) : (
+              <SearchPanel />
             )}
             <SidebarResizer side="left" />
           </aside>
@@ -1595,26 +1394,30 @@ export function App() {
           >
             <SidebarResizer side="right" />
             <div className="right-tabs" role="tablist" aria-label={t("app.rightPanelAria")}>
-              <button
-                role="tab"
-                aria-selected={effectiveRight === "backlinks"}
-                className={`right-tab${effectiveRight === "backlinks" ? " is-active" : ""}`}
-                title={t("app.tabBacklinks")}
-                data-testid="right-tab-backlinks"
-                onClick={() => app.workspace.setRightPanel("backlinks")}
-              >
-                <Icon name="link" size={15} />
-              </button>
-              <button
-                role="tab"
-                aria-selected={effectiveRight === "outgoinglinks"}
-                className={`right-tab${effectiveRight === "outgoinglinks" ? " is-active" : ""}`}
-                title={t("app.tabOutgoingLinks")}
-                data-testid="right-tab-outgoinglinks"
-                onClick={() => app.workspace.setRightPanel("outgoinglinks")}
-              >
-                <Icon name="external-link" size={15} />
-              </button>
+              {rightPanelAvailable("backlinks") && (
+                <button
+                  role="tab"
+                  aria-selected={effectiveRight === "backlinks"}
+                  className={`right-tab${effectiveRight === "backlinks" ? " is-active" : ""}`}
+                  title={t("app.tabBacklinks")}
+                  data-testid="right-tab-backlinks"
+                  onClick={() => app.workspace.setRightPanel("backlinks")}
+                >
+                  <Icon name="link" size={15} />
+                </button>
+              )}
+              {rightPanelAvailable("outgoinglinks") && (
+                <button
+                  role="tab"
+                  aria-selected={effectiveRight === "outgoinglinks"}
+                  className={`right-tab${effectiveRight === "outgoinglinks" ? " is-active" : ""}`}
+                  title={t("app.tabOutgoingLinks")}
+                  data-testid="right-tab-outgoinglinks"
+                  onClick={() => app.workspace.setRightPanel("outgoinglinks")}
+                >
+                  <Icon name="external-link" size={15} />
+                </button>
+              )}
               <button
                 role="tab"
                 aria-selected={effectiveRight === "footnotes"}
@@ -1625,16 +1428,18 @@ export function App() {
               >
                 <Icon name="footnote" size={15} />
               </button>
-              <button
-                role="tab"
-                aria-selected={effectiveRight === "outline"}
-                className={`right-tab${effectiveRight === "outline" ? " is-active" : ""}`}
-                title={t("app.tabOutline")}
-                data-testid="right-tab-outline"
-                onClick={() => app.workspace.setRightPanel("outline")}
-              >
-                <Icon name="list" size={15} />
-              </button>
+              {rightPanelAvailable("outline") && (
+                <button
+                  role="tab"
+                  aria-selected={effectiveRight === "outline"}
+                  className={`right-tab${effectiveRight === "outline" ? " is-active" : ""}`}
+                  title={t("app.tabOutline")}
+                  data-testid="right-tab-outline"
+                  onClick={() => app.workspace.setRightPanel("outline")}
+                >
+                  <Icon name="list" size={15} />
+                </button>
+              )}
               <button
                 role="tab"
                 aria-selected={effectiveRight === "allproperties"}
@@ -1655,16 +1460,18 @@ export function App() {
               >
                 <Icon name="file-text" size={15} />
               </button>
-              <button
-                role="tab"
-                aria-selected={effectiveRight === "tags"}
-                className={`right-tab${effectiveRight === "tags" ? " is-active" : ""}`}
-                title={t("app.tabTags")}
-                data-testid="right-tab-tags"
-                onClick={() => app.workspace.setRightPanel("tags")}
-              >
-                <Icon name="hash" size={15} />
-              </button>
+              {rightPanelAvailable("tags") && (
+                <button
+                  role="tab"
+                  aria-selected={effectiveRight === "tags"}
+                  className={`right-tab${effectiveRight === "tags" ? " is-active" : ""}`}
+                  title={t("app.tabTags")}
+                  data-testid="right-tab-tags"
+                  onClick={() => app.workspace.setRightPanel("tags")}
+                >
+                  <Icon name="hash" size={15} />
+                </button>
+              )}
               <button
                 role="tab"
                 aria-selected={effectiveRight === "calendar"}
@@ -1703,24 +1510,28 @@ export function App() {
             <div className="right-panel-body">
               {activeRightPanel ? (
                 <SidebarPanelHost key={activeRightPanel.id} panel={activeRightPanel} />
-              ) : ws.rightPanel === "outline" ? (
+              ) : effectiveRight === "outline" ? (
                 <OutlinePanel />
-              ) : ws.rightPanel === "outgoinglinks" ? (
+              ) : effectiveRight === "outgoinglinks" ? (
                 <OutgoingLinksPanel />
-              ) : ws.rightPanel === "footnotes" ? (
+              ) : effectiveRight === "footnotes" ? (
                 <FootnotesPanel />
-              ) : ws.rightPanel === "allproperties" ? (
+              ) : effectiveRight === "allproperties" ? (
                 <AllPropertiesPanel />
-              ) : ws.rightPanel === "fileproperties" ? (
+              ) : effectiveRight === "fileproperties" ? (
                 <FilePropertiesPanel />
-              ) : ws.rightPanel === "tags" ? (
+              ) : effectiveRight === "tags" ? (
                 <TagsPanel />
-              ) : ws.rightPanel === "calendar" ? (
+              ) : effectiveRight === "calendar" ? (
                 <CalendarPanel />
-              ) : ws.rightPanel === "ai" ? (
+              ) : effectiveRight === "ai" ? (
                 <AiPanel />
-              ) : (
+              ) : effectiveRight === "backlinks" ? (
                 <BacklinksPanel />
+              ) : (
+                <div className="right-panel-disabled" data-testid="right-panel-disabled">
+                  {t("app.rightPanelDisabled")}
+                </div>
               )}
             </div>
           </aside>
@@ -1777,8 +1588,11 @@ export function App() {
       {ws.modal === "switcher" && <QuickSwitcher />}
       {ws.modal === "templates" && <TemplateSelector />}
       {ws.modal === "settings" && <SettingsModal />}
-      {ws.modal === "workspaces" && <WorkspacesModal />}
-      {ws.modal === "recovery" && <RecoveryModal />}
+      {/* Issue #70: both modals belong to builtin plugins; the shell mounts them
+          only while the owning plugin is enabled. onunload closes an open modal
+          before the disable lands, so a disabled plugin can never keep one up. */}
+      {ws.modal === "workspaces" && app.plugins.isEnabled("workspaces") && <WorkspacesModal />}
+      {ws.modal === "recovery" && app.plugins.isEnabled("file-recovery") && <RecoveryModal />}
       {ws.modal === "slides" && <SlidesOverlay />}
       {ws.modal === "vaultswitcher" && <VaultSwitcherModal />}
 
@@ -2126,20 +1940,27 @@ function PaneResizer({
 function PaneLeafView({ leaf }: { leaf: PaneLeaf }) {
   const app = useApp();
   const ws = useStore(app.workspace.state);
+  useStore(app.plugins.revision); // mirror graph plugin enable/disable for the gate below
   const { draggingTabId, setDraggingTabId } = useContext(TabDragContext);
   const [dropZone, setDropZone] = useState<DropZone | null>(null);
   const isActive = ws.activePaneId === leaf.id;
   const activeTab = leaf.tabs.find((t) => t.id === leaf.activeTabId) ?? null;
   const stacked = leaf.stacked === true && leaf.tabs.length > 0;
+  // Issue #70: when the graph plugin is disabled, persisted/already-open graph
+  // tabs render a placeholder instead of the real view, which unmounts it and
+  // stops its rAF loop, simulation and GPU layout worker.
+  const graphAvailable = isGraphEnabled(app.plugins);
 
   // R254: render one tab's content via the viewType dispatch. `autoFocus` gates
   // EditorPane's mount focus() so a stacked group (all tabs mounted at once)
   // doesn't fight over focus — only the leaf's active tab grabs it.
   const renderTab = (tab: TabState, autoFocus: boolean) =>
-    tab.viewType === "graph" ? (
-      <GraphView />
-    ) : tab.viewType === "graphgpu" ? (
-      <GpuGraphView />
+    tab.viewType === "graph" || tab.viewType === "graphgpu" ? (
+      graphAvailable ? (
+        tab.viewType === "graph" ? <GraphView /> : <GpuGraphView />
+      ) : (
+        <GraphDisabledPlaceholder />
+      )
     ) : tab.viewType === "backlinks" ? (
       <div className="main-backlinks-view markdown-reading-view"><BacklinksPanel /></div>
     ) : tab.viewType === "outgoinglinks" ? (
@@ -2562,6 +2383,8 @@ function TabBar({ leaf }: { leaf: PaneLeaf }) {
 function EmptyState() {
   const app = useApp();
   const t = useI18n();
+  useStore(app.plugins.revision);
+  const graphAvailable = isGraphEnabled(app.plugins);
   return (
     <div className="empty-state" data-testid="empty-state">
       <div className="empty-state-card">
@@ -2569,8 +2392,12 @@ function EmptyState() {
         <div className="empty-actions">
           <button onClick={() => app.commands.execute("app:new-note")}>{t("app.emptyNewNote")}</button>
           <button onClick={() => app.workspace.openModal("switcher")}>{t("app.emptySwitcher")}</button>
-          <button onClick={() => app.workspace.openGraph()}>{t("app.emptyGraph")}</button>
-          <button onClick={() => app.workspace.openGpuGraph()}>{t("app.emptyGpuGraph")}</button>
+          {graphAvailable && (
+            <>
+              <button onClick={() => app.workspace.openGraph()}>{t("app.emptyGraph")}</button>
+              <button onClick={() => app.workspace.openGpuGraph()}>{t("app.emptyGpuGraph")}</button>
+            </>
+          )}
         </div>
       </div>
     </div>

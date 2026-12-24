@@ -32,6 +32,7 @@
 |Obsidian 复刻差距审计 |Obsidian 完整复刻差距审计（常驻活文档） |link:OBSIDIAN_REPLICA_GAP_AUDIT.adoc[OBSIDIAN_REPLICA_GAP_AUDIT.adoc]
 |性能基准 |10k 笔记基准测试与优化记录 |link:PERFORMANCE.adoc[PERFORMANCE.adoc]
 |插件 API |内置功能同款插件扩展接口说明 |link:PLUGINS.adoc[PLUGINS.adoc]
+|功能插件机制对照表 |issue #70：21 行核心功能 → 命令/事件/Store/视图/设置入口对照与依赖核查 |link:PLUGINS-MECHANISM-MAP.adoc[PLUGINS-MECHANISM-MAP.adoc]
 |G3 命令复刻矩阵（英文） |G3 侧栏域命令复刻矩阵 |link:G3-COMMAND-MATRIX.adoc[G3-COMMAND-MATRIX.adoc]
 |G3 命令复刻矩阵（中文） |G3 命令复刻矩阵：Obsidian → ADKM → 状态 |link:G3-命令复刻矩阵.adoc[G3-命令复刻矩阵.adoc]
 |MTX Loop 配置 |轮次编排体系的项目配置说明 |link:mtx.config.adoc[mtx.config.adoc]
