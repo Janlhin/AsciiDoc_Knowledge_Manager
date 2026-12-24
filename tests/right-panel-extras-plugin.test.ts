@@ -39,9 +39,8 @@ type StubWorkspace = {
 
 interface CommandExpectation {
   id: string;
-  /** invoke against the stub; omitted = callback needs full app deps (not run here) */
-  invoke?: (ws: StubWorkspace) => void;
-  /** expected workspace method called when invoked */
+  /** expected workspace method called when the registered callback runs;
+   *  omitted = callback needs full app deps (not run here) */
   method?: keyof StubWorkspace;
   /** expected argument, undefined = no argument */
   arg?: string;
@@ -62,7 +61,6 @@ const PLUGINS: PluginExpectation[] = [
     commands: [
       {
         id: "app:show-footnotes",
-        invoke: (ws) => ws.setRightPanel("footnotes"),
         method: "setRightPanel",
         arg: "footnotes",
       },
@@ -75,13 +73,11 @@ const PLUGINS: PluginExpectation[] = [
     commands: [
       {
         id: "app:show-all-properties",
-        invoke: (ws) => ws.setRightPanel("allproperties"),
         method: "setRightPanel",
         arg: "allproperties",
       },
       {
         id: "app:show-file-properties",
-        invoke: (ws) => ws.setRightPanel("fileproperties"),
         method: "setRightPanel",
         arg: "fileproperties",
       },
@@ -100,7 +96,6 @@ const PLUGINS: PluginExpectation[] = [
     commands: [
       {
         id: "app:show-ai",
-        invoke: (ws) => ws.setRightPanel("ai"),
         method: "setRightPanel",
         arg: "ai",
       },
@@ -161,12 +156,14 @@ describe("right-panel extras plugin wiring (issue #70)", () => {
     for (const expectation of p.commands) {
       const cmd = h.commands.list().find((c) => c.id === expectation.id);
       expect(cmd).not.toBeUndefined();
-      if (expectation.invoke === undefined) continue;
-      expectation.invoke(h.workspace);
+      if (expectation.method === undefined) continue;
+      vi.clearAllMocks();
+      cmd?.callback();
+      expect(h.workspace[expectation.method]).toHaveBeenCalledTimes(1);
       if (expectation.arg === undefined) {
-        expect(h.workspace[expectation.method!]).toHaveBeenCalledTimes(1);
+        expect(h.workspace[expectation.method]).toHaveBeenCalledWith();
       } else {
-        expect(h.workspace[expectation.method!]).toHaveBeenCalledWith(expectation.arg);
+        expect(h.workspace[expectation.method]).toHaveBeenCalledWith(expectation.arg);
       }
     }
   });
