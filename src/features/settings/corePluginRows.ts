@@ -73,6 +73,7 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     nameKey: "settings.corePlugin.workspaces",
     descKey: "settings.corePlugin.workspacesDesc",
     defaultEnabled: false,
+    pluginId: "workspaces",
   },
   {
     id: "graph",
@@ -152,6 +153,7 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     nameKey: "settings.corePlugin.fileRecovery",
     descKey: "settings.corePlugin.fileRecoveryDesc",
     defaultEnabled: true,
+    pluginId: "file-recovery",
   },
   {
     id: "file-explorer",
