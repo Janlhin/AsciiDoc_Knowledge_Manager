@@ -19,6 +19,10 @@ import { outlinePlugin } from "./outline";
 import { backlinksPlugin } from "./backlinks";
 import { graphPlugin } from "./graph";
 import { readerTtsPlugin } from "./reader-tts";
+import { footnotesPlugin } from "./footnotes";
+import { propertiesPlugin } from "./properties";
+import { calendarPlugin } from "./calendar";
+import { aiPlugin } from "./ai";
 
 /**
  * Built-in plugins, compiled into the app and registered at startup.
@@ -45,4 +49,8 @@ export const BUILTIN_PLUGINS: GeodePlugin[] = [
   backlinksPlugin,
   graphPlugin,
   readerTtsPlugin,
+  footnotesPlugin,
+  propertiesPlugin,
+  calendarPlugin,
+  aiPlugin,
 ];
