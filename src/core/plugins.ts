@@ -9,6 +9,7 @@ import { Workspace } from "./workspace";
 import type { PluginPermission } from "./pluginPermissions";
 import { pluginSafeMode } from "./pluginSafeMode";
 import { fnv1a32 } from "./hash";
+import { ServiceRegistry, type ServiceName } from "./pluginServices";
 
 /**
  * Geode plugin API — the extensibility surface, modelled on Obsidian's.
@@ -28,6 +29,14 @@ export interface AppHandle {
   events: EventBus;
   /** shared document model (R4) — open files, dirty state, the active editor view */
   documents: DocumentManager;
+  /**
+   * ADR-0007: typed core-service lookup over the same singletons above. The
+   * manager always attaches a registry to the handle it hands plugins; the
+   * field is optional so pre-existing object literals keep satisfying this
+   * type. New plugins may prefer `app.services?.get("vault")`; the legacy
+   * direct members stay fully valid.
+   */
+  services?: ServiceRegistry;
   ui: {
     /** set (or update) a status bar item; returns a disposer */
     setStatusBarItem(id: string, text: string): void;
@@ -51,6 +60,14 @@ export interface GeodePlugin {
    * registered object via `parsePluginPermissions`.
    */
   permissions?: PluginPermission[];
+  /**
+   * ADR-0007: core services this plugin requires before `onload` runs.
+   * Optional. The manager checks each declared service against the registry;
+   * a missing one keeps the plugin disabled and records a `PluginIssue`.
+   * Omitting this field keeps the legacy implicit-dependency behavior — the
+   * plugin receives the full `AppHandle` exactly as before.
+   */
+  inject?: readonly ServiceName[];
   onload(app: AppHandle): void | Promise<void>;
   onunload?(): void;
   /** called only when the user explicitly enables the plugin (settings toggle), after onload */
@@ -247,8 +264,22 @@ export class PluginManager {
   /** Issue #72: compiled-in plugin id → default enabled flag, supplied by the
    *  settings row definitions. Core never imports the settings feature. */
   private builtinDefaults = new Map<string, boolean>();
+  /** ADR-0007: typed core-service registry, seeded from the app handle. */
+  readonly services = new ServiceRegistry();
 
-  constructor(private app: Omit<AppHandle, "ui">) {}
+  constructor(private app: Omit<AppHandle, "ui">) {
+    this.seedCoreServices();
+  }
+
+  /** Seed the registry with the core singletons carried by the app handle. */
+  private seedCoreServices(): void {
+    this.services.provide("vault", this.app.vault);
+    this.services.provide("metadata", this.app.metadata);
+    this.services.provide("workspace", this.app.workspace);
+    this.services.provide("commands", this.app.commands);
+    this.services.provide("events", this.app.events);
+    this.services.provide("documents", this.app.documents);
+  }
 
   /** AppHandle handed to plugins, with disposer tracking per plugin. */
   private makeHandle(record: PluginRecord): AppHandle {
@@ -259,6 +290,7 @@ export class PluginManager {
     };
     return {
       ...this.app,
+      services: this.services,
       commands: new Proxy(commands, {
         get: (target, prop) => {
           if (prop === "register") {
@@ -356,6 +388,25 @@ export class PluginManager {
   /** Body of one `onload` attempt; `enable()` owns the latch around it. */
   private async runLoad(record: PluginRecord, opts?: { userAction?: boolean }): Promise<void> {
     const id = record.plugin.id;
+    // ADR-0007: declared services must be present before onload runs. A missing
+    // one keeps the plugin disabled and records an issue (same surface as an
+    // onload failure); nothing has been registered yet, so there is nothing to
+    // tear down. A later enable() retries once the service is available.
+    // External scripts bypass the TS shape, so guard `inject` before `.filter`:
+    // a non-array declaration is an invalid definition, not a throwaway TypeError.
+    const rawInject = record.plugin.inject;
+    if (rawInject !== undefined && !Array.isArray(rawInject)) {
+      record.lastError = `invalid inject: expected an array of service names, got ${typeof rawInject} — plugin not loaded`;
+      console.error(`[plugins] ${id} ${record.lastError}`);
+      return;
+    }
+    const deps: readonly ServiceName[] = Array.isArray(rawInject) ? rawInject : [];
+    const missing = deps.filter((name) => !this.services.has(name));
+    if (missing.length > 0) {
+      record.lastError = `missing required service(s): ${missing.join(", ")} — plugin not loaded`;
+      console.error(`[plugins] ${id} ${record.lastError}`);
+      return;
+    }
     try {
       await record.plugin.onload(this.makeHandle(record));
     } catch (err) {
