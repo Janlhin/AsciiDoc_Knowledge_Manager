@@ -297,7 +297,10 @@ export class ReaderTtsController {
       self.current = null;
       if (self.index + 1 < self.chunks.length) {
         self.index += 1;
-        self.speakCurrent();
+        // The synthesizer can still finish the current block after pause();
+        // speaking the next one here would undo the pause.
+        if (self.status === "paused") self.emit();
+        else self.speakCurrent();
       } else {
         self.status = "ended";
         self.emit();
