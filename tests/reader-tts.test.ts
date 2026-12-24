@@ -193,6 +193,20 @@ describe("ReaderTtsController", () => {
     expect(ctl.getSnapshot().status).toBe("speaking");
   });
 
+  it("stays paused when the current block ends right after pause()", () => {
+    const host = new FakeHost([voice("en1", "en-US", "Sara", true)]);
+    const ctl = new ReaderTtsController(host);
+    ctl.setBlocks(["A.", "B."]);
+    ctl.play();
+    ctl.pause();
+    host.endCurrent();
+    expect(ctl.getSnapshot()).toMatchObject({ status: "paused", chunkIndex: 1 });
+    expect(host.spoken.map((s) => s.text)).toEqual(["A."]);
+    ctl.play();
+    expect(ctl.getSnapshot().status).toBe("speaking");
+    expect(host.spoken.map((s) => s.text)).toEqual(["A.", "B."]);
+  });
+
   it("stop() cancels the queue and resets to the head", () => {
     const host = new FakeHost([voice("en1", "en-US", "Sara", true)]);
     const ctl = new ReaderTtsController(host);
