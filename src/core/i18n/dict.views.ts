@@ -352,6 +352,14 @@ export const en = {
   "settings.corePlugin.fileRecoveryDesc": "Browse and restore snapshots of edited files.",
   "settings.corePlugin.fileExplorer": "File explorer",
   "settings.corePlugin.fileExplorerDesc": "Show and manage files in the left sidebar.",
+  "settings.corePlugin.footnotes": "Footnotes",
+  "settings.corePlugin.footnotesDesc": "Show footnotes referenced by the current note.",
+  "settings.corePlugin.properties": "Properties",
+  "settings.corePlugin.propertiesDesc": "Show note properties: all vault properties and the current note's properties.",
+  "settings.corePlugin.calendar": "Calendar",
+  "settings.corePlugin.calendarDesc": "Browse notes by date in a monthly calendar.",
+  "settings.corePlugin.ai": "AI assistant",
+  "settings.corePlugin.aiDesc": "Chat with the configured AI provider and proofread the current note.",
 
   // ---- settings: hotkeys ----
   // instruction note split around inline <em>/<code> elements:
@@ -918,6 +926,14 @@ export const zh: Record<keyof typeof en, string> = {
   "settings.corePlugin.fileRecoveryDesc": "浏览并恢复编辑中文件的快照。",
   "settings.corePlugin.fileExplorer": "文件列表",
   "settings.corePlugin.fileExplorerDesc": "在左侧边栏显示和管理文件。",
+  "settings.corePlugin.footnotes": "脚注",
+  "settings.corePlugin.footnotesDesc": "显示当前笔记引用的脚注。",
+  "settings.corePlugin.properties": "属性",
+  "settings.corePlugin.propertiesDesc": "查看笔记属性：全部属性与当前笔记的属性。",
+  "settings.corePlugin.calendar": "日历",
+  "settings.corePlugin.calendarDesc": "按月历浏览与日期相关的笔记。",
+  "settings.corePlugin.ai": "AI 助手",
+  "settings.corePlugin.aiDesc": "与已配置的 AI 提供商对话，并校对当前笔记。",
 
   // ---- settings: hotkeys ----
   "settings.hotkeysNote1": "点击 ",

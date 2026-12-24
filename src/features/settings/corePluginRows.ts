@@ -75,6 +75,35 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     resetPluginIds: ["backlink-count"],
   },
   {
+    id: "footnotes",
+    nameKey: "settings.corePlugin.footnotes",
+    descKey: "settings.corePlugin.footnotesDesc",
+    defaultEnabled: true,
+    pluginId: "footnotes",
+  },
+  {
+    id: "properties",
+    nameKey: "settings.corePlugin.properties",
+    descKey: "settings.corePlugin.propertiesDesc",
+    defaultEnabled: true,
+    // one plugin owns both the all-properties and file-properties panels.
+    pluginId: "properties",
+  },
+  {
+    id: "calendar",
+    nameKey: "settings.corePlugin.calendar",
+    descKey: "settings.corePlugin.calendarDesc",
+    defaultEnabled: true,
+    pluginId: "calendar",
+  },
+  {
+    id: "ai",
+    nameKey: "settings.corePlugin.ai",
+    descKey: "settings.corePlugin.aiDesc",
+    defaultEnabled: true,
+    pluginId: "ai",
+  },
+  {
     id: "workspaces",
     nameKey: "settings.corePlugin.workspaces",
     descKey: "settings.corePlugin.workspacesDesc",

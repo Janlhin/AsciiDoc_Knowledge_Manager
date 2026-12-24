@@ -259,27 +259,45 @@ describe("right-panel plugin wiring (issue #70)", () => {
 });
 
 describe("right-panel fallback resolver (issue #70)", () => {
-  const owned = ["backlinks", "outgoing-links", "outline", "tags"];
-  const enabledSet = new Set(owned);
+  const pluginIds = [
+    "backlinks",
+    "outgoing-links",
+    "outline",
+    "tags",
+    "footnotes",
+    "properties",
+    "calendar",
+    "ai",
+  ];
+  const enabledSet = new Set(pluginIds);
   const isEnabled = (id: string) => enabledSet.has(id);
 
   beforeEach(() => {
     enabledSet.clear();
-    owned.forEach((id) => enabledSet.add(id));
+    pluginIds.forEach((id) => enabledSet.add(id));
   });
 
-  it("recognizes only the four plugin-owned panels", () => {
+  it("recognizes every plugin-owned panel", () => {
     expect(isPluginOwnedRightPanel("backlinks")).toBe(true);
     expect(isPluginOwnedRightPanel("outgoinglinks")).toBe(true);
     expect(isPluginOwnedRightPanel("outline")).toBe(true);
     expect(isPluginOwnedRightPanel("tags")).toBe(true);
-    expect(isPluginOwnedRightPanel("footnotes")).toBe(false);
+    expect(isPluginOwnedRightPanel("footnotes")).toBe(true);
+    expect(isPluginOwnedRightPanel("allproperties")).toBe(true);
+    expect(isPluginOwnedRightPanel("fileproperties")).toBe(true);
+    expect(isPluginOwnedRightPanel("calendar")).toBe(true);
+    expect(isPluginOwnedRightPanel("ai")).toBe(true);
     expect(isPanelAvailable("footnotes", isEnabled)).toBe(true);
   });
 
   it("keeps the persisted panel when its plugin is enabled", () => {
     expect(resolveRightPanel("outline", [], isEnabled)).toBe("outline");
     expect(resolveRightPanel("tags", [], isEnabled)).toBe("tags");
+    expect(resolveRightPanel("footnotes", [], isEnabled)).toBe("footnotes");
+    expect(resolveRightPanel("allproperties", [], isEnabled)).toBe("allproperties");
+    expect(resolveRightPanel("fileproperties", [], isEnabled)).toBe("fileproperties");
+    expect(resolveRightPanel("calendar", [], isEnabled)).toBe("calendar");
+    expect(resolveRightPanel("ai", [], isEnabled)).toBe("ai");
   });
 
   it("falls back to the next available panel when the persisted plugin is disabled", () => {
@@ -293,9 +311,16 @@ describe("right-panel fallback resolver (issue #70)", () => {
     expect(resolveRightPanel("tags", [], isEnabled)).toBe("outgoinglinks");
   });
 
-  it("falls through to a non-owned panel when every owned one is disabled", () => {
-    owned.forEach((id) => enabledSet.delete(id));
-    expect(resolveRightPanel("tags", [], isEnabled)).toBe("footnotes");
+  it("one properties plugin owns both the all- and file-properties panels", () => {
+    enabledSet.delete("properties");
+    expect(resolveRightPanel("allproperties", [], isEnabled)).toBe("backlinks");
+    expect(resolveRightPanel("fileproperties", [], isEnabled)).toBe("backlinks");
+  });
+
+  it("returns null when every panel plugin is disabled", () => {
+    enabledSet.clear();
+    expect(resolveRightPanel("tags", [], isEnabled)).toBe(null);
+    expect(resolveRightPanel("footnotes", [], isEnabled)).toBe(null);
   });
 
   it("an unknown persisted id degrades to backlinks, the historical default", () => {

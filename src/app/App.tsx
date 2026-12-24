@@ -41,7 +41,6 @@ import { BilingualAlignView } from "@features/bilingualalign/BilingualAlignView"
 import { runBilingualAlign } from "@core/bilingualAlignRunner";
 import { RefCheckView } from "@features/refcheck/RefCheckView";
 import { runReferenceCheck } from "@core/referenceReportRunner";
-import { startProofread } from "@core/llm/proofreadRunner";
 import { BookmarksPanel } from "@features/bookmarks/BookmarksPanel";
 import { OutlinePanel } from "@features/outline/OutlinePanel";
 import { AiPanel } from "@features/ai/AiPanel";
@@ -480,28 +479,6 @@ export function App() {
         },
       }),
       commands.register({
-        // T-047: send the active note + the T-046 rule set to the configured
-        // model and render jumpable findings in the AI panel. The panel owns
-        // the streaming; this only composes the turn.
-        id: "ai:proofread-note",
-        name: () => t("cmd.aiProofread"),
-        callback: () => {
-          void startProofread({
-            vault: app.vault,
-            metadata: app.metadata,
-            workspace,
-            locale: locale.get(),
-          }).then((result) => {
-            const notice =
-              result.status === "no-note" ? t("ai.proofreadNoNote")
-              : result.status === "empty-note" ? t("ai.proofreadEmpty")
-              : result.status === "too-large" ? t("ai.proofreadTooLarge")
-              : null;
-            if (notice !== null) showCommandNotice(notice);
-          });
-        },
-      }),
-      commands.register({
         id: "app:open-settings",
         name: () => t("cmd.openSettings"),
         hotkey: "Mod+,",
@@ -517,11 +494,6 @@ export function App() {
         name: () => t("cmd.toggleRightSidebar"),
         callback: () => workspace.toggleRightSidebar(),
       }),
-      commands.register({
-        id: "app:show-footnotes",
-        name: () => t("cmd.showFootnotes"),
-        callback: () => workspace.setRightPanel("footnotes"),
-      }),
       // R181 (G3): per-view "Show X" commands — open/focus an existing sidebar
       // panel (setLeft/RightPanel also opens the sidebar). Real handlers, no empty
       // rows; mirrors Obsidian's "Backlinks: Show backlinks" / "Outline: Show outline" etc.
@@ -530,24 +502,6 @@ export function App() {
         name: () => t("cmd.showSearch"),
         hotkey: "Mod+Shift+F", // R185: Obsidian global-search default key (calibration)
         callback: () => workspace.setLeftPanel("search"),
-      }),
-      commands.register({
-        id: "app:show-all-properties",
-        name: () => t("cmd.showAllProperties"),
-        callback: () => workspace.setRightPanel("allproperties"),
-      }),
-      // R214 (G3 §10): reveal the R86 FilePropertiesPanel (current note's properties) —
-      // Obsidian's "Show file properties" core command, the twin of "Show all properties".
-      commands.register({
-        id: "app:show-file-properties",
-        name: () => t("cmd.showFileProperties"),
-        callback: () => workspace.setRightPanel("fileproperties"),
-      }),
-      // ADKM AI: reveal the AI chat panel (sidebar tab + command entry point).
-      commands.register({
-        id: "app:show-ai",
-        name: () => t("cmd.showAi"),
-        callback: () => workspace.setRightPanel("ai"),
       }),
       // R217 (G3 §0): Obsidian "Show debug info" — copy version/platform/locale/plugins to
       // the clipboard for bug reports. buildDebugInfo is pure; the gathered values are live.
@@ -1418,16 +1372,18 @@ export function App() {
                   <Icon name="external-link" size={15} />
                 </button>
               )}
-              <button
-                role="tab"
-                aria-selected={effectiveRight === "footnotes"}
-                className={`right-tab${effectiveRight === "footnotes" ? " is-active" : ""}`}
-                title={t("app.tabFootnotes")}
-                data-testid="right-tab-footnotes"
-                onClick={() => app.workspace.setRightPanel("footnotes")}
-              >
-                <Icon name="footnote" size={15} />
-              </button>
+              {rightPanelAvailable("footnotes") && (
+                <button
+                  role="tab"
+                  aria-selected={effectiveRight === "footnotes"}
+                  className={`right-tab${effectiveRight === "footnotes" ? " is-active" : ""}`}
+                  title={t("app.tabFootnotes")}
+                  data-testid="right-tab-footnotes"
+                  onClick={() => app.workspace.setRightPanel("footnotes")}
+                >
+                  <Icon name="footnote" size={15} />
+                </button>
+              )}
               {rightPanelAvailable("outline") && (
                 <button
                   role="tab"
@@ -1440,26 +1396,30 @@ export function App() {
                   <Icon name="list" size={15} />
                 </button>
               )}
-              <button
-                role="tab"
-                aria-selected={effectiveRight === "allproperties"}
-                className={`right-tab${effectiveRight === "allproperties" ? " is-active" : ""}`}
-                title={t("app.tabAllProperties")}
-                data-testid="right-tab-allproperties"
-                onClick={() => app.workspace.setRightPanel("allproperties")}
-              >
-                <Icon name="book-open" size={15} />
-              </button>
-              <button
-                role="tab"
-                aria-selected={effectiveRight === "fileproperties"}
-                className={`right-tab${effectiveRight === "fileproperties" ? " is-active" : ""}`}
-                title={t("app.tabFileProperties")}
-                data-testid="right-tab-fileproperties"
-                onClick={() => app.workspace.setRightPanel("fileproperties")}
-              >
-                <Icon name="file-text" size={15} />
-              </button>
+              {rightPanelAvailable("allproperties") && (
+                <button
+                  role="tab"
+                  aria-selected={effectiveRight === "allproperties"}
+                  className={`right-tab${effectiveRight === "allproperties" ? " is-active" : ""}`}
+                  title={t("app.tabAllProperties")}
+                  data-testid="right-tab-allproperties"
+                  onClick={() => app.workspace.setRightPanel("allproperties")}
+                >
+                  <Icon name="book-open" size={15} />
+                </button>
+              )}
+              {rightPanelAvailable("fileproperties") && (
+                <button
+                  role="tab"
+                  aria-selected={effectiveRight === "fileproperties"}
+                  className={`right-tab${effectiveRight === "fileproperties" ? " is-active" : ""}`}
+                  title={t("app.tabFileProperties")}
+                  data-testid="right-tab-fileproperties"
+                  onClick={() => app.workspace.setRightPanel("fileproperties")}
+                >
+                  <Icon name="file-text" size={15} />
+                </button>
+              )}
               {rightPanelAvailable("tags") && (
                 <button
                   role="tab"
@@ -1472,26 +1432,30 @@ export function App() {
                   <Icon name="hash" size={15} />
                 </button>
               )}
-              <button
-                role="tab"
-                aria-selected={effectiveRight === "calendar"}
-                className={`right-tab${effectiveRight === "calendar" ? " is-active" : ""}`}
-                title={t("app.tabCalendar")}
-                data-testid="right-tab-calendar"
-                onClick={() => app.workspace.setRightPanel("calendar")}
-              >
-                <Icon name="calendar" size={15} />
-              </button>
-              <button
-                role="tab"
-                aria-selected={effectiveRight === "ai"}
-                className={`right-tab${effectiveRight === "ai" ? " is-active" : ""}`}
-                title={t("app.tabAi")}
-                data-testid="right-tab-ai"
-                onClick={() => app.workspace.setRightPanel("ai")}
-              >
-                <Icon name="sparkles" size={15} />
-              </button>
+              {rightPanelAvailable("calendar") && (
+                <button
+                  role="tab"
+                  aria-selected={effectiveRight === "calendar"}
+                  className={`right-tab${effectiveRight === "calendar" ? " is-active" : ""}`}
+                  title={t("app.tabCalendar")}
+                  data-testid="right-tab-calendar"
+                  onClick={() => app.workspace.setRightPanel("calendar")}
+                >
+                  <Icon name="calendar" size={15} />
+                </button>
+              )}
+              {rightPanelAvailable("ai") && (
+                <button
+                  role="tab"
+                  aria-selected={effectiveRight === "ai"}
+                  className={`right-tab${effectiveRight === "ai" ? " is-active" : ""}`}
+                  title={t("app.tabAi")}
+                  data-testid="right-tab-ai"
+                  onClick={() => app.workspace.setRightPanel("ai")}
+                >
+                  <Icon name="sparkles" size={15} />
+                </button>
+              )}
               {/* plugin-contributed sidebar panels (compat registerView): one tab each */}
               {rightPanels.map((p) => (
                 <button
