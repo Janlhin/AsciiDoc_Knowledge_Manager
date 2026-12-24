@@ -4,9 +4,6 @@ import { useApp } from "./AppContext";
 import { useStore } from "@core/store";
 import {
   showRibbon, showStatusBar, showTabTitleBar, setShowRibbon,
-  showLineNumbers, setShowLineNumbers,
-  readableLineLength, setReadableLineLength,
-  spellcheckEnabled, setSpellcheckEnabled,
   defaultNewTabMode, setDefaultNewTabMode,
   showBacklinksInDocument, setShowBacklinksInDocument,
   quickFontZoom,
@@ -28,6 +25,8 @@ import { Explorer } from "@features/explorer/Explorer";
 import { resolveLeftPanel } from "@features/explorer/explorerPanel";
 import { SearchPanel } from "@features/search/SearchPanel";
 import { EditorPane } from "@features/editor/EditorPane";
+import { EditorDisabledPlaceholder } from "@features/editor/EditorDisabledPlaceholder";
+import { isEditorEnabled } from "@features/editor/editorEnabled";
 import { GraphView } from "@features/graph/GraphView";
 import { GpuGraphView } from "@features/graph/gpu/GpuGraphView";
 import { GraphDisabledPlaceholder } from "@features/graph/GraphDisabledPlaceholder";
@@ -62,24 +61,12 @@ import { CloudGuardBanner } from "@features/cloud-guard/CloudGuardBanner";
 import { SlidesOverlay } from "@features/slides";
 import { HoverPreview } from "@features/hover/HoverPreview";
 import { exportActiveNoteHtml, printActiveNote } from "@features/export/export";
-import { foldAllInView, foldAtCursor, toggleFoldAtCursor, unfoldAllInView, unfoldAtCursor } from "@features/editor/folding";
-import { registerFormatCommands } from "@features/editor/formatCommands";
-import { registerLinkCommands } from "@features/editor/linkCommands";
-import { registerTableCommands } from "@features/editor/tableCommands";
 import { registerAttachCommand } from "@features/editor/attachCommand";
-import { togglePropertiesFold } from "@features/editor/foldProperties";
-import { registerBlockRefCommands } from "@features/editor/blockRefCommands";
-import { registerEditorMotionCommands } from "@features/editor/editorMotionCommands";
-import { registerEditorEditCommands } from "@features/editor/editorEditCommands";
-import { registerSearchCommands } from "@features/editor/searchCommands";
 import { isTauri, basename } from "@core/vault";
 import { loadRecentVaults, pushRecentVault, removeRecentVault } from "@core/recentVaults";
-import { buildClearProperties, parseProperties } from "@core/properties";
 import { buildOpenUri } from "@core/obsidianUri";
 import { confirmAction } from "@core/confirm";
-import { expandTemplate } from "@core/templates";
 import { updateSupported } from "@core/update";
-import { mergeTargetMode } from "@core/noteMerge";
 import { bookmarks } from "@core/bookmarks";
 import {
   backupSettings,
@@ -354,45 +341,6 @@ export function App() {
         id: "app:toggle-theme",
         name: () => t("cmd.toggleTheme"),
         callback: () => workspace.toggleTheme(),
-      }),
-      // R210 (G3 §10 missing→done): fold/unfold the current note's properties panel.
-      // Pure view state (per-path), never touches the document; the panel itself
-      // re-measures the CM heightmap via its onLayoutChange.
-      commands.register({
-        id: "editor:toggle-fold-properties",
-        name: () => t("cmd.toggleFoldProperties"),
-        // only when the active note actually has a properties block — otherwise the
-        // toggle would store fold state for a path with no panel, hiding a later-added
-        // property (review fix). parseProperties matches the panel's own render gate.
-        available: () => {
-          const a = getActiveFileEditorView(app);
-          return a !== null && parseProperties(a.view.state.doc.toString()) !== null;
-        },
-        callback: () => {
-          const active = getActiveFileEditorView(app);
-          if (active && parseProperties(active.view.state.doc.toString()) !== null) {
-            togglePropertiesFold(active.path);
-          }
-        },
-      }),
-      // R185 (G3 partial→done): view/appearance toggle commands — flip an existing
-      // appearance setting via its setter (pure display: line-number gutter / line
-      // width / spellcheck attr / ribbon — no document/vault write). Mirrors Obsidian's
-      // "Toggle line numbers" etc. which previously had a settings switch but no command.
-      commands.register({
-        id: "editor:toggle-line-numbers",
-        name: () => t("cmd.toggleLineNumbers"),
-        callback: () => setShowLineNumbers(!showLineNumbers.get()),
-      }),
-      commands.register({
-        id: "editor:toggle-readable-line-length",
-        name: () => t("cmd.toggleReadableLineLength"),
-        callback: () => setReadableLineLength(!readableLineLength.get()),
-      }),
-      commands.register({
-        id: "editor:toggle-spellcheck",
-        name: () => t("cmd.toggleSpellcheck"),
-        callback: () => setSpellcheckEnabled(!spellcheckEnabled.get()),
       }),
       commands.register({
         id: "app:toggle-ribbon",
@@ -708,131 +656,6 @@ export function App() {
         callback: () => workspace.focusDirectionalPane("bottom"),
       }),
       commands.register({
-        id: "editor:toggle-fold",
-        name: () => t("cmd.toggleFold"),
-        callback: () => {
-          const active = app.documents.getActiveView();
-          if (active) toggleFoldAtCursor(active.view);
-        },
-      }),
-      commands.register({
-        id: "editor:fold-all",
-        name: () => t("cmd.foldAll"),
-        callback: () => {
-          const active = app.documents.getActiveView();
-          if (active) foldAllInView(active.view);
-        },
-      }),
-      commands.register({
-        id: "editor:unfold-all",
-        name: () => t("cmd.unfoldAll"),
-        callback: () => {
-          const active = app.documents.getActiveView();
-          if (active) unfoldAllInView(active.view);
-        },
-      }),
-      commands.register({
-        id: "editor:fold",
-        name: () => t("cmd.fold"),
-        callback: () => {
-          const active = app.documents.getActiveView();
-          if (active) foldAtCursor(active.view);
-        },
-      }),
-      commands.register({
-        id: "editor:unfold",
-        name: () => t("cmd.unfold"),
-        callback: () => {
-          const active = app.documents.getActiveView();
-          if (active) unfoldAtCursor(active.view);
-        },
-      }),
-      // R238: move keyboard focus to the active editor (Obsidian "Focus on the editor").
-      commands.register({
-        id: "editor:focus",
-        name: () => t("cmd.focusEditor"),
-        callback: () => {
-          const active = app.documents.getActiveView();
-          if (active) active.view.focus();
-        },
-      }),
-      commands.register({
-        id: "editor:add-property",
-        name: () => t("cmd.addProperty"),
-        hotkey: "Mod+;",
-        callback: () => {
-          // no file in the active tab → no-op (contract)
-          const tab = workspace.getActiveTab();
-          if (!tab || !tab.filePath) return;
-          // source mode has no panel — flip to live first (contract); a
-          // hidden/source DISPLAY setting also has no panel — the command is
-          // an explicit edit intent, so flip the setting to visible too
-          // (R22 review fix INT-2: otherwise the request hangs unconsumed)
-          if (tab.mode === "source") workspace.setTabMode(tab.id, "live");
-          if (workspace.propertiesInDocument.get() !== "visible") {
-            workspace.setPropertiesInDocument("visible");
-          }
-          // one-shot request (revealTarget shape): the matching panel may not
-          // be MOUNTED yet when the mode just flipped — it consumes the
-          // request after mount, creates an empty frontmatter block when
-          // missing and focuses the add-name input
-          workspace.requestAddProperty(tab.id, tab.filePath);
-        },
-      }),
-      commands.register({
-        // R196: Obsidian editor:add-alias — add (or focus) an "aliases" property and focus
-        // its value. Mirrors add-property's flip-to-editable flow, passing the property key.
-        id: "editor:add-alias",
-        name: () => t("cmd.addAlias"),
-        callback: () => {
-          const tab = workspace.getActiveTab();
-          if (!tab || !tab.filePath) return;
-          if (tab.mode === "source") workspace.setTabMode(tab.id, "live");
-          if (workspace.propertiesInDocument.get() !== "visible") workspace.setPropertiesInDocument("visible");
-          workspace.requestAddProperty(tab.id, tab.filePath, "aliases");
-        },
-      }),
-      commands.register({
-        // R196: Obsidian editor:add-tag — add (or focus) a "tags" property and focus its value.
-        id: "editor:add-tag",
-        name: () => t("cmd.addTag"),
-        callback: () => {
-          const tab = workspace.getActiveTab();
-          if (!tab || !tab.filePath) return;
-          if (tab.mode === "source") workspace.setTabMode(tab.id, "live");
-          if (workspace.propertiesInDocument.get() !== "visible") workspace.setPropertiesInDocument("visible");
-          workspace.requestAddProperty(tab.id, tab.filePath, "tags");
-        },
-      }),
-      commands.register({
-        // R194: Obsidian editor:clear-metadata-properties — remove the whole frontmatter
-        // block. Reuses the R22-vetted properties bounds; the change is a normal CM
-        // transaction (undoable, dirty → autosave). No-op when there are no properties.
-        id: "editor:clear-metadata-properties",
-        name: () => t("cmd.clearProperties"),
-        available: () => getActiveFileEditorView(app) !== null,
-        callback: () => {
-          const view = getActiveFileEditorView(app)?.view;
-          if (!view) return;
-          const edit = buildClearProperties(view.state.doc.toString());
-          if (!edit) return;
-          view.dispatch({ changes: { from: edit.from, to: edit.to, insert: edit.insert }, userEvent: "input" });
-          view.focus();
-        },
-      }),
-      commands.register({
-        id: "editor:insert-date",
-        name: () => t("cmd.insertDate"),
-        available: () => getActiveFileEditorView(app) !== null,
-        callback: () => insertNowAtSelection(app, "{{date}}"),
-      }),
-      commands.register({
-        id: "editor:insert-time",
-        name: () => t("cmd.insertTime"),
-        available: () => getActiveFileEditorView(app) !== null,
-        callback: () => insertNowAtSelection(app, "{{time}}"),
-      }),
-      commands.register({
         id: "app:export-html",
         name: () => t("cmd.exportHtml"),
         callback: () => void exportActiveNoteHtml(app),
@@ -843,23 +666,6 @@ export function App() {
         name: () => t("cmd.exportPdf"),
         callback: () => void printActiveNote(app),
         available: () => workspace.getActiveFile() !== null,
-      }),
-      commands.register({
-        // R47: merge the active file INTO a picked target. The switcher reads
-        // mergeTargetMode on mount and turns a file pick into a merge (#⑬).
-        id: "editor:merge-file",
-        name: () => t("cmd.mergeFile"),
-        available: () => workspace.getActiveFile() !== null,
-        callback: () => {
-          const src = workspace.getActiveFile();
-          if (!src) return;
-          // if the switcher is already open, openModal("switcher") won't remount it
-          // (so it wouldn't snapshot merge mode) AND mergeTargetMode would leak into
-          // the NEXT plain switcher open → a surprise merge. No-op instead (R47 review).
-          if (workspace.state.get().modal === "switcher") return;
-          mergeTargetMode.set(src);
-          workspace.openModal("switcher");
-        },
       }),
       commands.register({
         id: "bookmarks:bookmark-file",
@@ -960,28 +766,15 @@ export function App() {
         },
       }),
     ];
-    // R33 markdown formatting commands (bold/italic/link + toggle heading/quote/
-    // code/callout/list). getView resolves the ACTIVE-FILE view only (R23 DS-1):
-    // a format command never mutates a background/non-active file.
-    // Issue #70: note-composer commands are owned by the note-composer plugin
-    // (registered at boot by PluginManager), NOT by this effect — registering
-    // both would replace/duplicate the same ids.
+    // Issue #70: the editor command set (format / block-ref / motion / edit /
+    // link / table / search registrars plus the inline fold/metadata/date/merge
+    // commands) is owned by the `editor` builtin plugin, registered at boot by
+    // PluginManager — NOT by this effect. note-composer commands are owned by the
+    // note-composer plugin the same way; registering both would replace/duplicate
+    // the same ids.
+    // R209: attach file — pick a file, import to vault, insert `![[]]` (needs the path)
     disposers.push(
-      ...registerFormatCommands(app, () => getActiveFileEditorView(app)?.view ?? null),
-      ...registerBlockRefCommands(app, () => getActiveFileEditorView(app)?.view ?? null),
-      ...registerEditorMotionCommands(app, () => getActiveFileEditorView(app)?.view ?? null),
-      ...registerEditorEditCommands(app, () => getActiveFileEditorView(app)?.view ?? null),
-      // R201: follow-link (⌥Enter) / open-link-in-new-leaf (⌘Enter) — need the path too
-      ...registerLinkCommands(app, () => getActiveFileEditorView(app)),
-      // R206: GFM table structural edits (insert/delete row & column)
-      ...registerTableCommands(app, () => getActiveFileEditorView(app)?.view ?? null),
-      // R209: attach file — pick a file, import to vault, insert `![[]]` (needs the path)
       ...registerAttachCommand(app, () => getActiveFileEditorView(app)),
-    );
-    // R34 in-editor find/replace commands (Mod+F search; replace = no default key,
-    // macOS reserves Cmd+H). Same active-file gating as format commands.
-    disposers.push(
-      ...registerSearchCommands(app, () => getActiveFileEditorView(app)?.view ?? null),
     );
     // R36 tab keyboard shortcuts. next/prev use LITERAL Ctrl on every platform
     // (Cmd+Tab is the macOS app switcher); go-to-N / new / reopen use Mod (Cmd on
@@ -1616,28 +1409,6 @@ function getActiveFileEditorView(app: ReturnType<typeof useApp>) {
   return active;
 }
 
-/**
- * Insert the formatted current date/time at the active editor's selection
- * (R23 insert-date / insert-time commands). Routing through expandTemplate
- * keeps the format consumption (trim, empty = default) in core/templates —
- * the replaced value is never re-scanned (single pass).
- */
-function insertNowAtSelection(
-  app: ReturnType<typeof useApp>,
-  variable: "{{date}}" | "{{time}}",
-): void {
-  const active = getActiveFileEditorView(app);
-  if (!active) return;
-  const insert = expandTemplate(variable, { title: "", now: new Date() });
-  const main = active.view.state.selection.main;
-  // single transaction: replaces a non-empty selection, cursor lands at the
-  // end of the inserted text
-  active.view.dispatch({
-    changes: { from: main.from, to: main.to, insert },
-    selection: { anchor: main.from + insert.length },
-  });
-}
-
 /** The active-file editor's path + parsed metadata + cursor offset, or null
  *  when there is no active editor file / no metadata (R27 shared preamble for
  *  the bookmark-heading / bookmark-block commands). */
@@ -1950,6 +1721,10 @@ function PaneLeafView({ leaf }: { leaf: PaneLeaf }) {
   // tabs render a placeholder instead of the real view, which unmounts it and
   // stops its rAF loop, simulation and GPU layout worker.
   const graphAvailable = isGraphEnabled(app.plugins);
+  // Issue #70: the editor plugin owns the built-in CodeMirror pane. When it is
+  // disabled, markdown tabs render a placeholder instead of the real editor,
+  // which unmounts it and tears down its CM instance, decorations and listeners.
+  const editorAvailable = isEditorEnabled(app.plugins);
 
   // R254: render one tab's content via the viewType dispatch. `autoFocus` gates
   // EditorPane's mount focus() so a stacked group (all tabs mounted at once)
@@ -1975,8 +1750,10 @@ function PaneLeafView({ leaf }: { leaf: PaneLeaf }) {
       <RefCheckView />
     ) : tab.viewType === "attachment" ? (
       <AttachmentView key={tab.id} tab={tab} />
-    ) : (
+    ) : editorAvailable ? (
       <EditorPane key={tab.id} tab={tab} autoFocus={autoFocus} />
+    ) : (
+      <EditorDisabledPlaceholder />
     );
 
   return (
