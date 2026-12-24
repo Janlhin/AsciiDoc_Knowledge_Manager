@@ -257,3 +257,57 @@ describe("right-panel plugin wiring (issue #70)", () => {
     expect(app).toContain('id: "backlink:toggle-backlinks-in-document"');
   });
 });
+
+describe("right-panel fallback resolver (issue #70)", () => {
+  const owned = ["backlinks", "outgoing-links", "outline", "tags"];
+  const enabledSet = new Set(owned);
+  const isEnabled = (id: string) => enabledSet.has(id);
+
+  beforeEach(() => {
+    enabledSet.clear();
+    owned.forEach((id) => enabledSet.add(id));
+  });
+
+  it("recognizes only the four plugin-owned panels", () => {
+    expect(isPluginOwnedRightPanel("backlinks")).toBe(true);
+    expect(isPluginOwnedRightPanel("outgoinglinks")).toBe(true);
+    expect(isPluginOwnedRightPanel("outline")).toBe(true);
+    expect(isPluginOwnedRightPanel("tags")).toBe(true);
+    expect(isPluginOwnedRightPanel("footnotes")).toBe(false);
+    expect(isPanelAvailable("footnotes", isEnabled)).toBe(true);
+  });
+
+  it("keeps the persisted panel when its plugin is enabled", () => {
+    expect(resolveRightPanel("outline", [], isEnabled)).toBe("outline");
+    expect(resolveRightPanel("tags", [], isEnabled)).toBe("tags");
+  });
+
+  it("falls back to the next available panel when the persisted plugin is disabled", () => {
+    enabledSet.delete("outline");
+    expect(resolveRightPanel("outline", [], isEnabled)).toBe("backlinks");
+
+    enabledSet.delete("backlinks");
+    expect(resolveRightPanel("backlinks", [], isEnabled)).toBe("outgoinglinks");
+
+    enabledSet.delete("tags");
+    expect(resolveRightPanel("tags", [], isEnabled)).toBe("outgoinglinks");
+  });
+
+  it("falls through to a non-owned panel when every owned one is disabled", () => {
+    owned.forEach((id) => enabledSet.delete(id));
+    expect(resolveRightPanel("tags", [], isEnabled)).toBe("footnotes");
+  });
+
+  it("an unknown persisted id degrades to backlinks, the historical default", () => {
+    expect(resolveRightPanel("no-such-panel", [], isEnabled)).toBe("backlinks");
+  });
+
+  it("a compat-contributed panel matching the persisted id wins", () => {
+    expect(resolveRightPanel("custom", [{ id: "custom" }], isEnabled)).toBe("custom");
+  });
+
+  it("App.tsx keeps a defensive placeholder body when the resolver yields no panel", () => {
+    const app = read("../src/app/App.tsx");
+    expect(app).toContain('data-testid="right-panel-disabled"');
+  });
+});
