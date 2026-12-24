@@ -28,6 +28,8 @@ import { SearchPanel } from "@features/search/SearchPanel";
 import { EditorPane } from "@features/editor/EditorPane";
 import { GraphView } from "@features/graph/GraphView";
 import { GpuGraphView } from "@features/graph/gpu/GpuGraphView";
+import { GraphDisabledPlaceholder } from "@features/graph/GraphDisabledPlaceholder";
+import { isGraphEnabled } from "@features/graph/graphEnabled";
 import { AttachmentView } from "@features/attachment/AttachmentView";
 import { AllPropertiesPanel } from "@features/allproperties/AllPropertiesPanel";
 import { BacklinksPanel } from "@features/backlinks/BacklinksPanel";
@@ -154,6 +156,10 @@ export function App() {
   const statusBarElements = useStore(app.plugins.statusBarElements);
   const ribbonItems = useStore(app.plugins.ribbonItems);
   const sidebarPanels = useStore(app.plugins.sidebarPanels);
+  // Issue #70: re-render the ribbon/empty-state graph entries when the graph
+  // plugin is toggled.
+  useStore(app.plugins.revision);
+  const graphAvailable = isGraphEnabled(app.plugins);
   /* R94: Obsidian "Show ribbon" — hide the left primary nav (settings stay reachable
      via Ctrl+, / the command palette) */
   const ribbonVisible = useStore(showRibbon);
@@ -375,28 +381,6 @@ export function App() {
             await app.plugins.loadExternal(vault);
             await loadObsidianPlugins(app, vault);
           })(),
-      }),
-      commands.register({
-        id: "app:open-graph",
-        name: () => t("cmd.openGraph"),
-        hotkey: "Mod+G",
-        callback: () => workspace.openGraph(),
-      }),
-      commands.register({
-        // T-063: standalone GPU-accelerated graph view (separate singleton tab).
-        id: "app:open-gpu-graph",
-        name: () => t("cmd.openGpuGraph"),
-        callback: () => workspace.openGpuGraph(),
-      }),
-      commands.register({
-        // R240: open the graph anchored to the active note (Obsidian "Open local graph").
-        // GraphView already supports local mode (R103/R110); this opens it + flips to local.
-        id: "graph:open-local",
-        name: () => t("cmd.openLocalGraph"),
-        callback: () => {
-          workspace.openLocalGraphRequest.set(true);
-          workspace.openGraph();
-        },
       }),
       commands.register({
         id: "app:toggle-theme",
@@ -1519,8 +1503,12 @@ export function App() {
                 : app.workspace.setLeftPanel("bookmarks")
             }
           />
-          <RibbonButton icon="graph" title={t("app.ribbonGraph")} onClick={() => app.workspace.openGraph()} />
-          <RibbonButton icon="graph" title={t("app.ribbonGpuGraph")} onClick={() => app.workspace.openGpuGraph()} />
+          {graphAvailable && (
+            <>
+              <RibbonButton icon="graph" title={t("app.ribbonGraph")} onClick={() => app.workspace.openGraph()} />
+              <RibbonButton icon="graph" title={t("app.ribbonGpuGraph")} onClick={() => app.workspace.openGpuGraph()} />
+            </>
+          )}
           <RibbonButton
             icon="command"
             title={t("app.ribbonPalette")}
@@ -2126,20 +2114,27 @@ function PaneResizer({
 function PaneLeafView({ leaf }: { leaf: PaneLeaf }) {
   const app = useApp();
   const ws = useStore(app.workspace.state);
+  useStore(app.plugins.revision); // mirror graph plugin enable/disable for the gate below
   const { draggingTabId, setDraggingTabId } = useContext(TabDragContext);
   const [dropZone, setDropZone] = useState<DropZone | null>(null);
   const isActive = ws.activePaneId === leaf.id;
   const activeTab = leaf.tabs.find((t) => t.id === leaf.activeTabId) ?? null;
   const stacked = leaf.stacked === true && leaf.tabs.length > 0;
+  // Issue #70: when the graph plugin is disabled, persisted/already-open graph
+  // tabs render a placeholder instead of the real view, which unmounts it and
+  // stops its rAF loop, simulation and GPU layout worker.
+  const graphAvailable = isGraphEnabled(app.plugins);
 
   // R254: render one tab's content via the viewType dispatch. `autoFocus` gates
   // EditorPane's mount focus() so a stacked group (all tabs mounted at once)
   // doesn't fight over focus — only the leaf's active tab grabs it.
   const renderTab = (tab: TabState, autoFocus: boolean) =>
-    tab.viewType === "graph" ? (
-      <GraphView />
-    ) : tab.viewType === "graphgpu" ? (
-      <GpuGraphView />
+    tab.viewType === "graph" || tab.viewType === "graphgpu" ? (
+      graphAvailable ? (
+        tab.viewType === "graph" ? <GraphView /> : <GpuGraphView />
+      ) : (
+        <GraphDisabledPlaceholder />
+      )
     ) : tab.viewType === "backlinks" ? (
       <div className="main-backlinks-view markdown-reading-view"><BacklinksPanel /></div>
     ) : tab.viewType === "outgoinglinks" ? (
@@ -2562,6 +2557,8 @@ function TabBar({ leaf }: { leaf: PaneLeaf }) {
 function EmptyState() {
   const app = useApp();
   const t = useI18n();
+  useStore(app.plugins.revision);
+  const graphAvailable = isGraphEnabled(app.plugins);
   return (
     <div className="empty-state" data-testid="empty-state">
       <div className="empty-state-card">
@@ -2569,8 +2566,12 @@ function EmptyState() {
         <div className="empty-actions">
           <button onClick={() => app.commands.execute("app:new-note")}>{t("app.emptyNewNote")}</button>
           <button onClick={() => app.workspace.openModal("switcher")}>{t("app.emptySwitcher")}</button>
-          <button onClick={() => app.workspace.openGraph()}>{t("app.emptyGraph")}</button>
-          <button onClick={() => app.workspace.openGpuGraph()}>{t("app.emptyGpuGraph")}</button>
+          {graphAvailable && (
+            <>
+              <button onClick={() => app.workspace.openGraph()}>{t("app.emptyGraph")}</button>
+              <button onClick={() => app.workspace.openGpuGraph()}>{t("app.emptyGpuGraph")}</button>
+            </>
+          )}
         </div>
       </div>
     </div>

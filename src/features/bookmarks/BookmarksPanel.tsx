@@ -134,7 +134,8 @@ export function BookmarksPanel() {
         app.workspace.setLeftPanel("explorer");
         break;
       case "graph":
-        app.workspace.openGraph();
+        // Issue #70: no-op when the graph plugin is disabled.
+        if (app.plugins.isEnabled("graph")) app.workspace.openGraph();
         break;
       case "search":
         // R239: open the search panel seeded with the bookmarked query (requestSearch

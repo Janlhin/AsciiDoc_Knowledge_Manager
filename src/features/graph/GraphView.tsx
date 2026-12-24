@@ -39,6 +39,7 @@ import {
   type GraphPrefs,
 } from "./graphPrefs";
 import { createNewNote } from "@core/newNote";
+import { isGraphEnabled } from "./graphEnabled";
 import {
   buildFolderGraph,
   buildRepresentativeEdges,
@@ -340,6 +341,8 @@ function buildAdjacency(edges: GraphEdge[]): Map<string, Set<string>> {
 export function GraphView() {
   const app = useApp();
   const t = useI18n();
+  // Issue #70: the GPU entry is a graph feature entry; hide it when disabled.
+  const graphAvailable = isGraphEnabled(app.plugins);
   const rev = useStore(app.metadata.revision);
   const lastActiveFile = useStore(app.workspace.lastActiveFile);
   const excluded = useStore(excludedRaw); // R96: rebuild when the exclude list changes
@@ -1936,15 +1939,17 @@ export function GraphView() {
         >
           {t("graph.fit")}
         </button>
-        <button
-          type="button"
-          className="graph-gpu-btn"
-          data-testid="graph-open-gpu"
-          onClick={() => app.workspace.openGpuGraph()}
-          title={t("app.gpuOpenGpuView")}
-        >
-          {t("app.gpuOpenGpuView")}
-        </button>
+        {graphAvailable && (
+          <button
+            type="button"
+            className="graph-gpu-btn"
+            data-testid="graph-open-gpu"
+            onClick={() => app.workspace.openGpuGraph()}
+            title={t("app.gpuOpenGpuView")}
+          >
+            {t("app.gpuOpenGpuView")}
+          </button>
+        )}
         <button
           type="button"
           className={"graph-settings-btn" + (settingsOpen ? " is-active" : "")}
