@@ -52,7 +52,6 @@ import {
   type FolderGraph,
   type FolderStatus,
   type FolderVisibility,
-  type RepresentativeEdge,
 } from "./folderGraph";
 import "./graph.scss";
 
