@@ -18,7 +18,7 @@
 import { copyLineDown, copyLineUp, moveLineDown, moveLineUp } from "@codemirror/commands";
 import { EditorSelection } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
-import type { GeodeApp } from "@app/AppContext";
+import type { EditorCommandsApp } from "./editorCommands";
 import { t, type I18nKey } from "@core/i18n";
 
 /**
@@ -62,7 +62,7 @@ const MOTION_COMMANDS: ReadonlyArray<MotionSpec> = [
  * and the callback no-ops. Returns disposers for the registration effect cleanup.
  */
 export function registerEditorMotionCommands(
-  app: GeodeApp,
+  app: EditorCommandsApp,
   getView: () => EditorView | null,
 ): Array<() => void> {
   return MOTION_COMMANDS.map((spec) =>

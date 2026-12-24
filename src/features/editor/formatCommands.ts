@@ -18,7 +18,7 @@ import { syntaxTree } from "@codemirror/language";
 import type { SyntaxNode } from "@lezer/common";
 import type { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import type { GeodeApp } from "@app/AppContext";
+import type { EditorCommandsApp } from "./editorCommands";
 import { applyFormatOp, insertFootnote, type FormatOp } from "@core/format";
 import { currentHeadingText, renameHeadingAt } from "@core/renameHeading";
 import { t, type I18nKey } from "@core/i18n";
@@ -260,7 +260,7 @@ const FORMAT_COMMANDS: ReadonlyArray<FormatCommandSpec> = [
  * the callback no-ops. Returns disposers for the registration effect cleanup.
  */
 export function registerFormatCommands(
-  app: GeodeApp,
+  app: EditorCommandsApp,
   getView: () => EditorView | null,
 ): Array<() => void> {
   const disposers = FORMAT_COMMANDS.map((spec) =>

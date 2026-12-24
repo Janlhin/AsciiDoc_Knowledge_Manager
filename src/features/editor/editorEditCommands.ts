@@ -20,7 +20,7 @@ import { indentLess, indentMore, insertBlankLine, selectLine, toggleComment } fr
 import { syntaxTree } from "@codemirror/language";
 import type { Text } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
-import type { GeodeApp } from "@app/AppContext";
+import type { EditorCommandsApp } from "./editorCommands";
 import { t, type I18nKey } from "@core/i18n";
 import { commentSpans } from "./formatCommands";
 
@@ -140,7 +140,7 @@ const EDIT_COMMANDS: ReadonlyArray<EditSpec> = [
  * disposers for the registration effect cleanup.
  */
 export function registerEditorEditCommands(
-  app: GeodeApp,
+  app: EditorCommandsApp,
   getView: () => EditorView | null,
 ): Array<() => void> {
   return EDIT_COMMANDS.map((spec) =>
