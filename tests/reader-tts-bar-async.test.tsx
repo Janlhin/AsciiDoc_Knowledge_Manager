@@ -109,6 +109,26 @@ describe("ReaderTtsBar — async reading content", () => {
     expect(spoken).toEqual(["标题一", "正文内容"]);
   });
 
+  it("reads prose in nested blocks once", async () => {
+    const content = document.createElement("div");
+    content.innerHTML =
+      "<blockquote><p>引用一</p><p>引用二</p></blockquote>" +
+      "<ul><li>父项 <b>重点</b><ul><li><p>子项</p></li></ul>末尾</li></ul>" +
+      "<table><tbody><tr><td><p>同值</p></td><td><p>同值</p></td></tr></tbody></table>";
+    await renderBar({ docPath: "nested.md", contentKey: "nested", contentRef: { current: content } });
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="reader-tts-play"]')!.click();
+    });
+    for (let i = 0; i < 8; i++) {
+      await act(async () => {
+        const ended = lastUtterance;
+        lastUtterance = null;
+        ended?.onend?.();
+      });
+    }
+    expect(spoken).toEqual(["引用一", "引用二", "父项 重点", "子项", "末尾", "同值", "同值"]);
+  });
+
   it("still warns about voice fallback when there is prose to read", async () => {
     const content = document.createElement("div");
     content.innerHTML = "<p>Hello world</p>";
