@@ -192,6 +192,41 @@ describe("runBackup", () => {
     expect(Object.keys(sidecarManifest.files).sort()).toEqual(["img/x.png", "notes/a.adoc"]);
   });
 
+  it("stores the exact bytes of files that are not plain UTF-8 text", async () => {
+    const bytes: Record<string, Uint8Array> = {
+      "windows.md": new TextEncoder().encode("\ufeffa\r\nb\r\n"),
+      "gbk.txt": new Uint8Array([0xd6, 0xd0, 0xce, 0xc4]),
+      ".obsidian/themes/t/font.woff2": new Uint8Array([0x77, 0x4f, 0x46, 0x32, 0xff]),
+    };
+    const vault = makeVault({ "windows.md": "a\nb\n", "gbk.txt": "" }, { "themes/t/font.woff2": "" });
+    const readBinary = async (path: string) => bytes[path]!;
+    vault.readBinary = readBinary;
+    vault.adapter.readBinary = readBinary;
+    vault.read = vault.adapter.readConfig = async (path: string) => {
+      throw new Error(`read ${path}: invalid UTF-8`);
+    };
+    const { io, written } = makeIO();
+
+    const result = await runBackup(vault, io, { dir: "D:/bk", dirToken: "bk-token", keep: 10, now: 0 });
+
+    expect(result).toMatchObject({ ok: true, documents: 2, configFiles: 1 });
+    const zip = await JSZip.loadAsync([...written].find(([name]) => name.endsWith(".zip"))![1]);
+    for (const [path, content] of Object.entries(bytes)) {
+      expect([...(await zip.file(path)!.async("uint8array"))]).toEqual([...content]);
+    }
+  });
+
+  it("falls back to the text reader for a file the byte reader refuses", async () => {
+    const vault = makeVault({ "huge.md": "text" });
+    vault.readBinary = async () => {
+      throw new Error("file exceeds the 26214400 byte limit");
+    };
+    const { io, written } = makeIO();
+    expect((await runBackup(vault, io, { dir: "D:/bk", dirToken: "bk-token", keep: 10, now: 0 })).ok).toBe(true);
+    const zip = await JSZip.loadAsync([...written].find(([name]) => name.endsWith(".zip"))![1]);
+    expect(await zip.file("huge.md")!.async("string")).toBe("text");
+  });
+
   it("refuses a target inside the vault without touching the disk", async () => {
     const vault = makeVault(docs);
     const { io, written } = makeIO();
@@ -231,9 +266,9 @@ describe("backup concurrency and failures", () => {
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
     const first = makeVault({ "a.md": "first" });
-    const read = vi.spyOn(first, "read").mockImplementation(async () => { await gate; return "first"; });
+    const read = vi.spyOn(first, "readBinary").mockImplementation(async () => { await gate; return new TextEncoder().encode("first"); });
     const second = makeVault({ "b.md": "second" });
-    const secondRead = vi.spyOn(second, "read");
+    const secondRead = vi.spyOn(second, "readBinary");
     const a = makeIO(); const b = makeIO();
     const pending = runBackup(first, a.io, opts);
     expect(read).toHaveBeenCalledOnce();
