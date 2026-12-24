@@ -6,7 +6,8 @@
  *  - enable/disable really adds/removes the commands; repeated toggles cannot
  *    duplicate a command id;
  *  - the properties plugin owns both the all-properties and file-properties panels;
- *  - the calendar plugin contributes no standalone command (tab is the only entry);
+ *  - the calendar plugin owns the `app:show-calendar` command that opens its pane;
+ *  - the ai row wires its existing "ai" settings partition via settingsSection;
  *  - the moved commands left App.tsx and live in their feature registrars;
  *  - every row label / description resolves through the i18n layer.
  */
@@ -87,7 +88,13 @@ const PLUGINS: PluginExpectation[] = [
     id: "calendar",
     rowId: "calendar",
     plugin: calendarPlugin,
-    commands: [],
+    commands: [
+      {
+        id: "app:show-calendar",
+        method: "setRightPanel",
+        arg: "calendar",
+      },
+    ],
   },
   {
     id: "ai",
@@ -203,20 +210,24 @@ describe("right-panel extras plugin wiring (issue #70)", () => {
     ).toHaveLength(p.commands.length);
   });
 
-  it("calendar contributes no command: the sidebar tab stays its only entry point", async () => {
-    const h = harness();
-    await h.manager.register(calendarPlugin, "builtin", { enabled: true });
-    expect(h.manager.isEnabled("calendar")).toBe(true);
-    expect(h.commands.list()).toHaveLength(0);
+  it("ai row wires its existing settings partition; calendar/footnotes/properties have none yet", () => {
+    const aiRow = CORE_PLUGIN_ROWS.find((r) => r.id === "ai");
+    expect(aiRow?.settingsSection).toBe("ai");
+
+    for (const rowId of ["calendar", "footnotes", "properties"]) {
+      const row = CORE_PLUGIN_ROWS.find((r) => r.id === rowId);
+      expect(row?.settingsSection).toBeUndefined();
+    }
   });
 
-  it("App.tsx no longer registers the five moved commands; registrars own them", () => {
+  it("App.tsx no longer registers the moved commands; registrars own them", () => {
     const app = read("../src/app/App.tsx");
     const moved = [
       "app:show-footnotes",
       "app:show-all-properties",
       "app:show-file-properties",
       "app:show-ai",
+      "app:show-calendar",
       "ai:proofread-note",
     ];
     for (const id of moved) expect(app).not.toContain(`id: "${id}"`);
@@ -231,6 +242,9 @@ describe("right-panel extras plugin wiring (issue #70)", () => {
     );
     expect(read("../src/features/allproperties/propertiesCommands.ts")).toContain(
       'id: "app:show-file-properties"',
+    );
+    expect(read("../src/features/calendar/calendarCommands.ts")).toContain(
+      'id: "app:show-calendar"',
     );
     expect(read("../src/features/ai/aiCommands.ts")).toContain('id: "app:show-ai"');
     expect(read("../src/features/ai/aiCommands.ts")).toContain('id: "ai:proofread-note"');
