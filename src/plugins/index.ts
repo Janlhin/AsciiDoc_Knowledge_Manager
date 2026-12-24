@@ -18,6 +18,10 @@ import { outgoingLinksPlugin } from "./outgoing-links";
 import { outlinePlugin } from "./outline";
 import { backlinksPlugin } from "./backlinks";
 import { graphPlugin } from "./graph";
+import { docAuditPlugin } from "./doc-audit";
+import { bilingualAlignPlugin } from "./bilingual-align";
+import { refCheckPlugin } from "./ref-check";
+import { exportPlugin } from "./export";
 
 /**
  * Built-in plugins, compiled into the app and registered at startup.
@@ -43,4 +47,8 @@ export const BUILTIN_PLUGINS: GeodePlugin[] = [
   outlinePlugin,
   backlinksPlugin,
   graphPlugin,
+  docAuditPlugin,
+  bilingualAlignPlugin,
+  refCheckPlugin,
+  exportPlugin,
 ];

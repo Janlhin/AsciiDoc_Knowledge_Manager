@@ -352,6 +352,14 @@ export const en = {
   "settings.corePlugin.fileRecoveryDesc": "Browse and restore snapshots of edited files.",
   "settings.corePlugin.fileExplorer": "File explorer",
   "settings.corePlugin.fileExplorerDesc": "Show and manage files in the left sidebar.",
+  "settings.corePlugin.docAudit": "Doc audit",
+  "settings.corePlugin.docAuditDesc": "Scan the vault against documentation conventions and report issues.",
+  "settings.corePlugin.bilingualAlign": "Bilingual alignment",
+  "settings.corePlugin.bilingualAlignDesc": "Compare bilingual document pairs for missing or extra sections.",
+  "settings.corePlugin.refCheck": "Reference check",
+  "settings.corePlugin.refCheckDesc": "Resolve every internal reference and report broken, missing-anchor and unresolved links.",
+  "settings.corePlugin.export": "Export",
+  "settings.corePlugin.exportDesc": "Export the active note as standalone HTML, or print it to PDF.",
 
   // ---- settings: hotkeys ----
   // instruction note split around inline <em>/<code> elements:
@@ -521,6 +529,10 @@ export const en = {
   "graph.emptyHint": "Create a note and add [[wiki links]] to see connections.",
   "graph.disabledTitle": "Graph view disabled",
   "graph.disabledDesc": "Enable the graph plugin in Settings → Core plugins to open this view.",
+  "doctools.disabledDesc": "Enable this plugin in Settings → Core plugins to open this view.",
+  "doctools.docAuditDisabledTitle": "Doc audit disabled",
+  "doctools.bilingualAlignDisabledTitle": "Bilingual alignment disabled",
+  "doctools.refCheckDisabledTitle": "Reference check disabled",
 
   // ---- editor ----
   "editor.noFile": "No file is open",
@@ -918,6 +930,14 @@ export const zh: Record<keyof typeof en, string> = {
   "settings.corePlugin.fileRecoveryDesc": "浏览并恢复编辑中文件的快照。",
   "settings.corePlugin.fileExplorer": "文件列表",
   "settings.corePlugin.fileExplorerDesc": "在左侧边栏显示和管理文件。",
+  "settings.corePlugin.docAudit": "文档规范检查",
+  "settings.corePlugin.docAuditDesc": "按文档规范扫描整个仓库并报告问题。",
+  "settings.corePlugin.bilingualAlign": "双语对齐",
+  "settings.corePlugin.bilingualAlignDesc": "对比双语文档对，检查缺失或多出的小节。",
+  "settings.corePlugin.refCheck": "引用校验",
+  "settings.corePlugin.refCheckDesc": "解析所有内部引用，报告失效、锚点缺失与未解析的链接。",
+  "settings.corePlugin.export": "导出",
+  "settings.corePlugin.exportDesc": "将当前笔记导出为独立 HTML，或打印为 PDF。",
 
   // ---- settings: hotkeys ----
   "settings.hotkeysNote1": "点击 ",
@@ -1082,6 +1102,10 @@ export const zh: Record<keyof typeof en, string> = {
   "graph.emptyHint": "新建笔记并添加 [[wiki 链接]] 即可看到关联。",
   "graph.disabledTitle": "图谱功能已停用",
   "graph.disabledDesc": "可在「设置 → 核心插件」中重新启用图谱后再查看。",
+  "doctools.disabledDesc": "在「设置 → 核心插件」中启用该插件后再打开此视图。",
+  "doctools.docAuditDisabledTitle": "文档规范检查已停用",
+  "doctools.bilingualAlignDisabledTitle": "双语对齐已停用",
+  "doctools.refCheckDisabledTitle": "引用校验已停用",
 
   // ---- editor ----
   "editor.noFile": "没有打开的文件",
