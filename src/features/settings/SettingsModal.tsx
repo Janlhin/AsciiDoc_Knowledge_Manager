@@ -2552,7 +2552,8 @@ function CorePluginsSection({
     if (!q) return true;
     return (
       t(row.nameKey).toLowerCase().includes(q) ||
-      t(row.descKey).toLowerCase().includes(q)
+      t(row.descKey).toLowerCase().includes(q) ||
+      (row.noteKey ? t(row.noteKey).toLowerCase().includes(q) : false)
     );
   });
 
@@ -2607,10 +2608,20 @@ function CorePluginsSection({
           // than a phantom switch. Future rounds wire each feature as a real plugin.
           const wired = !!entry;
           return (
-            <div className="core-plugin-row" key={row.id} data-testid={`core-plugin-${row.id}`}>
+            <div
+              className="core-plugin-row"
+              key={row.id}
+              data-testid={`core-plugin-${row.id}`}
+              title={row.noteKey ? t(row.noteKey) : undefined}
+            >
               <div className="plugin-info">
                 <div className="plugin-name">{t(row.nameKey)}</div>
                 <div className="plugin-desc">{t(row.descKey)}</div>
+                {row.noteKey && (
+                  <div className="plugin-desc" data-testid={`core-plugin-note-${row.id}`}>
+                    {t(row.noteKey)}
+                  </div>
+                )}
               </div>
               <div className="core-plugin-actions">
                 <button
