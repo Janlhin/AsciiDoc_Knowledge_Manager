@@ -352,6 +352,8 @@ export const en = {
   "settings.corePlugin.fileRecoveryDesc": "Browse and restore snapshots of edited files.",
   "settings.corePlugin.fileExplorer": "File explorer",
   "settings.corePlugin.fileExplorerDesc": "Show and manage files in the left sidebar.",
+  "settings.corePlugin.attachment": "Attachment preview",
+  "settings.corePlugin.attachmentDesc": "Preview attached images, documents, ebooks and other files.",
 
   // ---- settings: hotkeys ----
   // instruction note split around inline <em>/<code> elements:
@@ -508,6 +510,8 @@ export const en = {
   "attachment.nextChapter": "Next chapter",
   "attachment.chapterOf": "Chapter {page} / {total}",
   "attachment.mobiEmpty": "This chapter has no readable content",
+  "attachment.disabledTitle": "Attachment preview disabled",
+  "attachment.disabledDesc": "Enable the attachment plugin in Settings → Core plugins to open this view.",
   "graph.legendTop": "top {shown} of {total} nodes",
   "graph.nodesOne": "{count} node",
   "graph.nodesMany": "{count} nodes",
@@ -918,6 +922,8 @@ export const zh: Record<keyof typeof en, string> = {
   "settings.corePlugin.fileRecoveryDesc": "浏览并恢复编辑中文件的快照。",
   "settings.corePlugin.fileExplorer": "文件列表",
   "settings.corePlugin.fileExplorerDesc": "在左侧边栏显示和管理文件。",
+  "settings.corePlugin.attachment": "附件预览",
+  "settings.corePlugin.attachmentDesc": "预览图片、文档、电子书等附件文件。",
 
   // ---- settings: hotkeys ----
   "settings.hotkeysNote1": "点击 ",
@@ -1069,6 +1075,8 @@ export const zh: Record<keyof typeof en, string> = {
   "attachment.nextChapter": "下一章",
   "attachment.chapterOf": "第 {page} / {total} 章",
   "attachment.mobiEmpty": "本章没有可阅读内容",
+  "attachment.disabledTitle": "附件预览已停用",
+  "attachment.disabledDesc": "可在「设置 → 核心插件」中重新启用附件预览后再查看。",
   "graph.legendTop": "显示前 {shown} 个节点（共 {total} 个）",
   "graph.nodesOne": "{count} 个节点",
   "graph.nodesMany": "{count} 个节点",
