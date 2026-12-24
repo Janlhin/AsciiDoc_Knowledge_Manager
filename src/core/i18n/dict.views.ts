@@ -365,6 +365,8 @@ export const en = {
   "settings.corePlugin.aiDesc": "Chat with the configured AI provider and proofread the current note.",
   "settings.corePlugin.search": "Search",
   "settings.corePlugin.searchDesc": "Search all files in the current vault.",
+  "settings.corePlugin.bookmarks": "Bookmarks",
+  "settings.corePlugin.bookmarksDesc": "Save and access notes, headings, blocks and searches from the left sidebar.",
 
   // ---- settings: hotkeys ----
   // instruction note split around inline <em>/<code> elements:
@@ -944,6 +946,8 @@ export const zh: Record<keyof typeof en, string> = {
   "settings.corePlugin.aiDesc": "与已配置的 AI 提供商对话，并校对当前笔记。",
   "settings.corePlugin.search": "搜索",
   "settings.corePlugin.searchDesc": "在当前仓库的所有文件中搜索。",
+  "settings.corePlugin.bookmarks": "书签",
+  "settings.corePlugin.bookmarksDesc": "在左侧边栏收藏并快速访问笔记、标题、块与搜索。",
 
   // ---- settings: hotkeys ----
   "settings.hotkeysNote1": "点击 ",
