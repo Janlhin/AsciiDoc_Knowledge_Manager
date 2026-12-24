@@ -257,3 +257,52 @@ ADKM 的插件壳在 `src/core/plugins.ts`：`PluginManager` 持有插件记录�
 |仓内无录音实现，详见 §4
 |===
 
+== 3. 依赖关系（级联核查）
+
+=== 3.1 判定口径
+
+*硬依赖*：关闭 B 之后，A 的代码路径会悬空、报错或功能失效（A 直接调用 B 的插件记录、命令、Store 或视图）。
+*软耦合*：A 与 B 共用某个 core 服务、共享某个纯函数，或只是同为 shell 挂载的平级功能——不算硬依赖。
+
+=== 3.2 结论
+
+**21 行之间不存在真实硬依赖 A→B。** 当前没有任何一对功能需要「关 B 时级联提示或强制禁用 A」。
+
+=== 3.3 核验范围与反证
+
+* 插件侧无跨插件引用：`src/plugins/*.ts` 的 import 只指向 `@core/*`、`@core/i18n`、`@codemirror/view` 与各自对应的 `@features/<命令注册器>`；除 `index.ts` 汇总导出外，没有插件 import 另一个插件文件（`src/plugins/` 下 `from "./<其他插件>"` 仅出现在 `index.ts`）。
+* 功能侧互不引用：8 个待插件化功能目录（`features/tags`、`features/outgoinglinks`、`features/outline`、`features/backlinks`、`features/graph`、`features/workspaces`、`features/recovery`、`features/explorer`）的 import 只指向 `@core/*`、`@app/AppContext`、`@app/icons` 与 react；目录之间互不 import（`features/outgoinglinks/OutgoingLinksPanel.tsx` 文件头明确注明「features must not import one another」）。
+* 没有启用标志守卫：`src/` 内 `isEnabled(` 仅出现在 `src/compat/obsidian/loader.ts:505`（兼容层调用）与 `src/core/plugins.ts:779`（方法定义）；`SettingsModal.tsx:300-301` 读启用态走的是 `app.plugins.list().filter((e) => e.enabled)`，不调用 `isEnabled`。shell 没有按某插件的启用标志去挂载另一功能的面板或命令。也就是说，即使把某行对应的内置插件禁用，其余行的代码路径不会因此悬空。
+* 共享 core 服务不算依赖：各面板/插件都读 `vault` / `metadata` / `workspace` / `documents` / `events`，这些是核心层服务（见 §1.1），不属于任何一行；同用一个 core Store 不构成插件间硬依赖。
+
+=== 3.4 已确认的软耦合（不要求级联，后续批次留档）
+
+* *命令面板是展示宿主*：`command-palette` 模态只负责列出并触发已注册命令；禁用它不影响其他插件注册命令，只是命令没有面板入口。
+* *快速切换器被笔记合并复用*：shell 命令 `editor:merge-file`（note-merge 功能，不在 21 行内）会打开 switcher 模态选文件；`quick-switcher` 插件只注册 `app:quick-switcher` 命令，模态本体仍由 shell 挂载，摘掉插件不会让合并流程的选择器路径悬空。
+* *模板纯函数两组各自共用*：`core/templates.ts` 有两个相互独立的导出。`expandTemplate`（`templates.ts:123`，变量 `{{title}}/{{date}}/{{time}}`）由 templates 选择器（`features/palette/TemplateSelector.tsx:121/155`）、`core/dailyNote.ts:133`、`core/uniqueNote.ts:99` 与 App 的插入日期/时间命令（`src/app/App.tsx:1817`）调用；`expandExtractTemplate`（`templates.ts:145`，变量 `{{content}}/{{fromTitle}}/{{newTitle}}`）仅由 `note-composer` 的 `features/editor/noteComposerCommands.ts:56` 调用。两者都是 core 纯函数共享，不依赖 `templates` 插件的开关状态。
+* *反向链接双模块平级*：`backlinks` 面板与 `backlink-count` 状态栏插件都读 `app.metadata`，互相不调用；编辑器内联 `BacklinksInDocument` 直读 metadata，文件头注明不 import `features/backlinks`。
+* *图谱与标签共用元数据索引*：`graph`、`tags`、`outline`、`outgoing-links`、`backlinks` 都订阅 `metadata.revision` 或读 metadata 索引；索引是 core 服务，彼此之间无调用关系。
+
+=== 3.5 面向后续批次的级联建议（当前无需实现）
+
+若未来某功能真的依赖另一插件的贡献点（例如 A 的命令只有在 B 的面板存在时才有意义），建议在 `GeodePlugin` 上声明显式依赖清单，由 `PluginManager` 在 disable B 时给出级联提示或连带禁用 A；在此之前，本批次不引入隐式级联。
+
+== 4. 暂未插件化的三行（仓内无实现证据）
+
+以下三行在 `CORE_PLUGIN_ROWS` 中存在（含 i18n 文案），但全仓检索未找到对应功能实现。
+
+=== 4.1 `canvas`（白板）
+
+* 检索词：`canvas` / `Canvas` / `whiteboard` / `infinite canvas` / `无限画布`。
+* `src/` 下命中的 `canvas` 全部是图谱渲染用的 Web `<canvas>` 元素：`features/graph/GraphView.tsx`、`features/graph/gpu/*`（相机、几何体、着色器、渲染器等），以及 `main.tsx`:523 的一句注释（settings-panel DOM + canvas）。
+* 没有 Obsidian 式无限白板：无白板视图组件、无卡片/节点拖拽、无白板文件类型处理。
+
+=== 4.2 `publish`（发布服务）
+
+* 检索词：`publish` / `Publish` / `obsidian.com/publish` / `publishService`。
+* 命中项均为构建/审计语境措辞：`core/antora.ts`（组件版本「publishing / review view」）、`core/docsAsCode.ts`（文档流水线 publishing 语义）、各 runner 的注释；没有 Obsidian Publish 服务集成——无发布目标配置、无上传/同步链路、无发布命令。
+
+=== 4.3 `audio-recorder`（录音机）
+
+* 检索词：`MediaRecorder`、`getUserMedia`、`mediaRecorder`、`recorder`、`录音`。
+* 仓内无任何录音实现：没有 `MediaRecorder` / `getUserMedia` 调用，没有音频附件录制命令或模态；`compat/obsidian/menuCollect.ts:12` 命中的 recorder 是「捕获 MenuItem 形状的收集器」注释，与录音无关。
