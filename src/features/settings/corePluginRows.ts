@@ -213,6 +213,13 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     pluginId: "search",
   },
   {
+    id: "bookmarks",
+    nameKey: "settings.corePlugin.bookmarks",
+    descKey: "settings.corePlugin.bookmarksDesc",
+    defaultEnabled: true,
+    pluginId: "bookmarks",
+  },
+  {
     id: "page-preview",
     nameKey: "settings.pagePreviewHeading",
     descKey: "settings.pagePreviewDesc",
