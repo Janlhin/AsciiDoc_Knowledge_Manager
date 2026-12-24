@@ -1,18 +1,24 @@
 /**
- * Issue #70 — right-sidebar panel ↔ builtin-plugin wiring for the four
- * right-panel plugins (tags / outgoing-links / outline / backlinks).
+ * Issue #70 — right-sidebar panel ↔ builtin-plugin wiring for the pluginified
+ * right-panel features: tags / outgoing-links / outline / backlinks /
+ * footnotes / properties (all + file) / calendar / ai.
  *
  * The shell hides a disabled plugin's tab and degrades the persisted panel to
  * another still-available one. This module is pure so the fallback decision is
  * unit-testable without rendering the App.
  */
 
-/** Right-sidebar panel id → plugin id, covering only the four pluginified panels. */
+/** Right-sidebar panel id → plugin id, covering every pluginified panel. */
 export const RIGHT_PANEL_PLUGIN: Readonly<Record<string, string>> = {
   backlinks: "backlinks",
   outgoinglinks: "outgoing-links",
   outline: "outline",
   tags: "tags",
+  footnotes: "footnotes",
+  allproperties: "properties",
+  fileproperties: "properties",
+  calendar: "calendar",
+  ai: "ai",
 };
 
 /** Deterministic fallback order when the persisted panel belongs to a disabled plugin. */
@@ -41,7 +47,7 @@ const KNOWN_BUILTIN_PANELS: ReadonlySet<string> = new Set([
   "backlinks",
 ]);
 
-/** Is this panel owned by one of the four #70 right-panel plugins? */
+/** Is this panel owned by one of the #70 right-panel plugins? */
 export function isPluginOwnedRightPanel(panelId: string): boolean {
   return panelId in RIGHT_PANEL_PLUGIN;
 }
