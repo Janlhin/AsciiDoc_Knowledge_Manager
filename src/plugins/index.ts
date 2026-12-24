@@ -23,6 +23,7 @@ import { footnotesPlugin } from "./footnotes";
 import { propertiesPlugin } from "./properties";
 import { calendarPlugin } from "./calendar";
 import { aiPlugin } from "./ai";
+import { searchPlugin } from "./search";
 
 /**
  * Built-in plugins, compiled into the app and registered at startup.
@@ -53,4 +54,5 @@ export const BUILTIN_PLUGINS: GeodePlugin[] = [
   propertiesPlugin,
   calendarPlugin,
   aiPlugin,
+  searchPlugin,
 ];
