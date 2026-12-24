@@ -262,3 +262,90 @@ describe("doc-tool plugin wiring (issue #70)", () => {
       p.commands.length,
     );
   });
+
+  it("App.tsx no longer registers the moved commands; the registrars own them", () => {
+    const app = read("../src/app/App.tsx");
+    const moved = [
+      "tools:doc-audit",
+      "tools:bilingual-align",
+      "tools:reference-check",
+      "app:export-html",
+      "app:export-pdf",
+    ];
+    for (const id of moved) expect(app).not.toContain(`id: "${id}"`);
+
+    expect(read("../src/features/docaudit/docAuditCommands.ts")).toContain(
+      'id: "tools:doc-audit"',
+    );
+    expect(read("../src/features/bilingualalign/bilingualAlignCommands.ts")).toContain(
+      'id: "tools:bilingual-align"',
+    );
+    expect(read("../src/features/refcheck/refCheckCommands.ts")).toContain(
+      'id: "tools:reference-check"',
+    );
+    expect(read("../src/features/export/exportCommands.ts")).toContain('id: "app:export-html"');
+    expect(read("../src/features/export/exportCommands.ts")).toContain('id: "app:export-pdf"');
+  });
+});
+
+describe("doc-tool disable gate (issue #70)", () => {
+  it("isToolEnabled delegates to the plugin manager and defaults to enabled", () => {
+    const enabled = { isEnabled: vi.fn(() => true) };
+    expect(isToolEnabled(enabled, DOC_AUDIT_PLUGIN_ID)).toBe(true);
+    expect(enabled.isEnabled).toHaveBeenCalledWith(DOC_AUDIT_PLUGIN_ID);
+
+    const disabled = { isEnabled: vi.fn(() => false) };
+    expect(isToolEnabled(disabled, BILINGUAL_ALIGN_PLUGIN_ID)).toBe(false);
+    expect(disabled.isEnabled).toHaveBeenCalledWith(BILINGUAL_ALIGN_PLUGIN_ID);
+
+    expect(isToolEnabled(undefined, REF_CHECK_PLUGIN_ID)).toBe(true);
+  });
+
+  it("localizes every new plugin row and placeholder string", () => {
+    const keys: I18nKey[] = [
+      "settings.corePlugin.docAudit",
+      "settings.corePlugin.docAuditDesc",
+      "settings.corePlugin.bilingualAlign",
+      "settings.corePlugin.bilingualAlignDesc",
+      "settings.corePlugin.refCheck",
+      "settings.corePlugin.refCheckDesc",
+      "settings.corePlugin.export",
+      "settings.corePlugin.exportDesc",
+      "doctools.disabledDesc",
+      "doctools.docAuditDisabledTitle",
+      "doctools.bilingualAlignDisabledTitle",
+      "doctools.refCheckDisabledTitle",
+    ];
+    for (const key of keys) expect(t(key)).not.toBe(key);
+  });
+});
+
+describe("doc-tool disabled placeholder (issue #70)", () => {
+  let root: Root | null = null;
+  let host: HTMLDivElement | null = null;
+
+  afterEach(() => {
+    act(() => root?.unmount());
+    root = null;
+    host?.remove();
+    host = null;
+  });
+
+  it("renders the shared disabled notice without mounting the real report view", () => {
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    act(() => {
+      root!.render(
+        createElement(DocToolDisabledPlaceholder, {
+          icon: "file-text",
+          titleKey: "doctools.docAuditDisabledTitle",
+          testId: "doc-audit-disabled-placeholder",
+        }),
+      );
+    });
+    const el = host!.querySelector('[data-testid="doc-audit-disabled-placeholder"]');
+    expect(el).not.toBeNull();
+    expect(host!.querySelector('[data-testid="doc-audit-view"]')).toBeNull();
+  });
+});
