@@ -24,6 +24,7 @@ import type { PaneLeaf, PaneNode, PaneSplit, TabState } from "@core/types";
 import type { SidebarPanelContribution } from "@core/plugins";
 import { Icon } from "./icons";
 import { Explorer } from "@features/explorer/Explorer";
+import { resolveLeftPanel } from "@features/explorer/explorerPanel";
 import { SearchPanel } from "@features/search/SearchPanel";
 import { EditorPane } from "@features/editor/EditorPane";
 import { GraphView } from "@features/graph/GraphView";
@@ -68,8 +69,7 @@ import { registerBlockRefCommands } from "@features/editor/blockRefCommands";
 import { registerEditorMotionCommands } from "@features/editor/editorMotionCommands";
 import { registerEditorEditCommands } from "@features/editor/editorEditCommands";
 import { registerSearchCommands } from "@features/editor/searchCommands";
-import { isTauri, basename, toAbsolutePath } from "@core/vault";
-import { revealInSystem, openInDefaultApp } from "@core/reveal";
+import { isTauri, basename } from "@core/vault";
 import { loadRecentVaults, pushRecentVault, removeRecentVault } from "@core/recentVaults";
 import { buildClearProperties, parseProperties } from "@core/properties";
 import { buildOpenUri } from "@core/obsidianUri";
@@ -160,6 +160,7 @@ export function App() {
   /* R100: Obsidian "Show status bar" — hide the bottom status bar */
   const statusBarVisible = useStore(showStatusBar);
 
+  useStore(app.plugins.revision); // re-render when a builtin plugin is enabled/disabled
   /* plugin-contributed sidebar panels (compat registerView custom views) */
   const leftPanels = sidebarPanels.filter((p) => p.side === "left");
   const rightPanels = sidebarPanels.filter((p) => p.side === "right");
@@ -168,15 +169,14 @@ export function App() {
      later wins again */
   const activeLeftPanel = leftPanels.find((p) => p.id === ws.leftPanel) ?? null;
   const activeRightPanel = rightPanels.find((p) => p.id === ws.rightPanel) ?? null;
+  /* Issue #70: the Explorer is owned by the file-explorer plugin. When the
+     plugin is disabled, a persisted/stale id that would resolve to the Explorer
+     degrades to the search panel (see resolveLeftPanel). */
+  const explorerEnabled = app.plugins.isEnabled("file-explorer");
+  const resolvedLeft = resolveLeftPanel(ws.leftPanel, activeLeftPanel?.id ?? null, explorerEnabled);
   /* effective panel ids AFTER fallback — selection highlights must agree with
      what is actually rendered, even when the persisted id is stale */
-  const effectiveLeft = activeLeftPanel
-    ? activeLeftPanel.id
-    : ws.leftPanel === "search"
-      ? "search"
-      : ws.leftPanel === "bookmarks"
-        ? "bookmarks"
-        : "explorer";
+  const effectiveLeft = activeLeftPanel ? activeLeftPanel.id : resolvedLeft;
   const effectiveRight = activeRightPanel
     ? activeRightPanel.id
     : ws.rightPanel === "outline"
@@ -281,22 +281,6 @@ export function App() {
           })();
         },
       }),
-      // R215 (G3 §4): Obsidian "Create new note in new pane" (⌘⇧N). Reuses app:new-note's
-      // create path + R202's split-right pattern; splitActivePane returns null for a
-      // fileless-singleton active tab (can't be split) → fall back to a new tab.
-      commands.register({
-        id: "file-explorer:new-file-in-new-pane",
-        name: () => t("cmd.newNoteInNewPane"),
-        hotkey: "Mod+Shift+N",
-        callback: () => {
-          void (async () => {
-            const path = vault.uniquePath("", "Untitled");
-            await vault.create(path, "");
-            const paneId = workspace.splitActivePane("row");
-            workspace.openFile(path, paneId ? { paneId } : { newTab: true });
-          })();
-        },
-      }),
       commands.register({
         id: "app:toggle-mode",
         name: () => t("cmd.toggleMode"),
@@ -353,16 +337,6 @@ export function App() {
         id: "workspace:toggle-stacked-tabs",
         name: () => t("cmd.toggleStackedTabs"),
         callback: () => workspace.toggleStacked(workspace.getActivePane().id),
-      }),
-      commands.register({
-        // R180 (G4-b): Obsidian "Reveal active file in navigation"
-        id: "file-explorer:reveal-active-file",
-        name: () => t("cmd.revealActiveFile"),
-        available: () => workspace.getActiveFile() !== null,
-        callback: () => {
-          const path = workspace.getActiveFile();
-          if (path) workspace.requestRevealInExplorer(path);
-        },
       }),
       commands.register({
         id: "app:reload-plugins",
@@ -579,11 +553,6 @@ export function App() {
       // panel (setLeft/RightPanel also opens the sidebar). Real handlers, no empty
       // rows; mirrors Obsidian's "Backlinks: Show backlinks" / "Outline: Show outline" etc.
       commands.register({
-        id: "app:show-file-explorer",
-        name: () => t("cmd.showFileExplorer"),
-        callback: () => workspace.setLeftPanel("explorer"),
-      }),
-      commands.register({
         id: "app:show-search",
         name: () => t("cmd.showSearch"),
         hotkey: "Mod+Shift+F", // R185: Obsidian global-search default key (calibration)
@@ -664,34 +633,9 @@ export function App() {
           showCommandNotice(t("debugInfo.copied"));
         },
       }),
-      // R183 (G3 ui-only→done): promote R179's right-click "copy path / copy
-      // Obsidian URL" to commands operating on the active file (reuse buildOpenUri;
-      // pure read + clipboard, no vault write). Obsidian command ids per the matrix.
-      commands.register({
-        id: "file-explorer:copy-path",
-        name: () => t("explorer.copyPath"),
-        available: () => workspace.getActiveFile() !== null,
-        callback: () => {
-          const path = workspace.getActiveFile();
-          if (!path) return;
-          void navigator.clipboard.writeText(path).catch(() => {});
-          showCommandNotice(t("explorer.copiedPath"));
-        },
-      }),
-      commands.register({
-        // R241: Obsidian "Copy file path" — the file's absolute OS path. Desktop-only
-        // (the Memory adapter has no vault path), gated like reveal-in-system (R218).
-        id: "file-explorer:copy-absolute-path",
-        name: () => t("explorer.copyAbsolutePath"),
-        available: () => workspace.getActiveFile() !== null && vault.getVaultPath() !== null,
-        callback: () => {
-          const path = workspace.getActiveFile();
-          const vp = vault.getVaultPath();
-          if (!path || vp === null) return;
-          void navigator.clipboard.writeText(toAbsolutePath(vp, path)).catch(() => {});
-          showCommandNotice(t("explorer.copiedAbsolutePath"));
-        },
-      }),
+      // R183 (G3 ui-only→done): "copy Obsidian URL" command on the active file
+      // (reuse buildOpenUri; pure read + clipboard, no vault write). The explorer
+      // copy-path commands live in the file-explorer plugin (Issue #70).
       commands.register({
         id: "workspace:copy-url",
         name: () => t("explorer.copyObsidianUrl"),
@@ -703,67 +647,6 @@ export function App() {
           showCommandNotice(t("explorer.copiedUrl"));
         },
       }),
-      // R274: editor/file context actions — open the active file as another tab or
-      // in a right split. These mirror Explorer's vetted right-click handlers and
-      // carry no path parameter; the active markdown file is read at click time.
-      commands.register({
-        id: "file-explorer:open-in-new-tab",
-        name: () => t("explorer.openInNewTab"),
-        available: () => workspace.getActiveFile() !== null,
-        callback: () => {
-          const path = workspace.getActiveFile();
-          if (path) workspace.openFile(path, { newTab: true });
-        },
-      }),
-      commands.register({
-        id: "file-explorer:open-to-right",
-        name: () => t("explorer.openToRight"),
-        available: () => workspace.getActiveFile() !== null,
-        callback: () => {
-          const path = workspace.getActiveFile();
-          if (!path) return;
-          const paneId = workspace.splitActivePane("row");
-          workspace.openFile(path, paneId ? { paneId } : { newTab: true });
-        },
-      }),
-      // R218 (G3 §6): reveal / open the active file via the OS shell. Desktop-only
-      // (isTauri gate hides them in browser mode — host capability, like Obsidian
-      // mobile hiding desktop commands). The webview passes the vault-relative path;
-      // the Rust command safe_join's it (no absolute paths in the frontend). The OS
-      // window IS the feedback, so no toast — fire-and-forget, swallow host errors.
-      commands.register({
-        id: "file-explorer:reveal-in-system",
-        name: () => t("cmd.revealInSystem"),
-        available: () => isTauri() && workspace.getActiveFile() !== null,
-        callback: () => {
-          const path = workspace.getActiveFile();
-          const root = vault.adapter.getVaultPath();
-          if (!path || !root) return;
-          void revealInSystem(root, path).catch(() => {});
-        },
-      }),
-      commands.register({
-        id: "file-explorer:open-in-default-app",
-        name: () => t("cmd.openInDefaultApp"),
-        available: () => isTauri() && workspace.getActiveFile() !== null,
-        callback: () => {
-          const path = workspace.getActiveFile();
-          const root = vault.adapter.getVaultPath();
-          if (!path || !root) return;
-          void openInDefaultApp(root, path).catch(() => {});
-        },
-      }),
-      // R184 (G3 ui-only→done): file-op commands route the active file to the
-      // Explorer's existing vetted handlers via a one-shot store (no new write path).
-      commands.register({
-        id: "file-explorer:duplicate-file",
-        name: () => t("explorer.makeCopy"),
-        available: () => workspace.getActiveFile() !== null,
-        callback: () => {
-          const path = workspace.getActiveFile();
-          if (path) workspace.requestExplorerFileAction("duplicate", path);
-        },
-      }),
       commands.register({
         id: "workspace:edit-file-title",
         name: () => t("explorer.rename"),
@@ -772,20 +655,6 @@ export function App() {
           const path = workspace.getActiveFile();
           if (path) workspace.requestExplorerFileAction("rename", path);
         },
-      }),
-      commands.register({
-        id: "file-explorer:move-file",
-        name: () => t("explorer.moveTo"),
-        available: () => workspace.getActiveFile() !== null,
-        callback: () => {
-          const path = workspace.getActiveFile();
-          if (path) workspace.requestExplorerFileAction("move", path);
-        },
-      }),
-      commands.register({
-        id: "file-explorer:new-folder",
-        name: () => t("explorer.newFolder"),
-        callback: () => workspace.requestExplorerFileAction("new-folder", null),
       }),
       commands.register({
         id: "app:close-tab",
@@ -1473,16 +1342,18 @@ export function App() {
         {/* ribbon (R94: hidden when showRibbon is off) */}
         {ribbonVisible && (
         <nav className="ribbon workspace-ribbon side-dock-ribbon mod-left" aria-label={t("app.ribbonAria")}>
-          <RibbonButton
-            icon="files"
-            title={t("app.ribbonExplorer")}
-            active={ws.leftSidebarOpen && effectiveLeft === "explorer"}
-            onClick={() =>
-              effectiveLeft === "explorer" && ws.leftSidebarOpen
-                ? app.workspace.toggleLeftSidebar()
-                : app.workspace.setLeftPanel("explorer")
-            }
-          />
+          {explorerEnabled && (
+            <RibbonButton
+              icon="files"
+              title={t("app.ribbonExplorer")}
+              active={ws.leftSidebarOpen && effectiveLeft === "explorer"}
+              onClick={() =>
+                effectiveLeft === "explorer" && ws.leftSidebarOpen
+                  ? app.workspace.toggleLeftSidebar()
+                  : app.workspace.setLeftPanel("explorer")
+              }
+            />
+          )}
           <RibbonButton
             icon="search"
             title={t("app.ribbonSearch")}
@@ -1552,12 +1423,12 @@ export function App() {
           >
             {activeLeftPanel ? (
               <SidebarPanelHost key={activeLeftPanel.id} panel={activeLeftPanel} />
-            ) : ws.leftPanel === "search" ? (
-              <SearchPanel />
-            ) : ws.leftPanel === "bookmarks" ? (
+            ) : resolvedLeft === "bookmarks" ? (
               <BookmarksPanel />
-            ) : (
+            ) : resolvedLeft === "explorer" ? (
               <Explorer />
+            ) : (
+              <SearchPanel />
             )}
             <SidebarResizer side="left" />
           </aside>
