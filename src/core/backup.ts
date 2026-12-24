@@ -254,9 +254,9 @@ export interface BackupDirGrant {
   dir: string;
 }
 
-/** Every file under `<vault>/.obsidian/`, recursively, as `relPath → text`. */
-async function collectConfig(vault: Vault): Promise<Record<string, string>> {
-  const out: Record<string, string> = {};
+/** Every file under `<vault>/.obsidian/`, recursively, as `relPath → content`. */
+async function collectConfig(vault: Vault): Promise<Record<string, string | Uint8Array>> {
+  const out: Record<string, string | Uint8Array> = {};
   const walk = async (rel: string): Promise<void> => {
     let entries;
     try {
@@ -270,7 +270,10 @@ async function collectConfig(vault: Vault): Promise<Record<string, string>> {
         await walk(child);
         continue;
       }
-      const raw = await vault.adapter.readConfig(child);
+      // rejected = not text (a theme font, .DS_Store): keep its bytes
+      const raw = await vault.adapter
+        .readConfig(child)
+        .catch(() => vault.adapter.readBinary(`.obsidian/${child}`));
       if (raw !== null) out[child] = raw;
     }
   };
@@ -302,19 +305,20 @@ export async function runBackup(
 async function buildBackup(vault: Vault): Promise<{
   zip: JSZip;
   plan: BackupPlan;
-  config: Record<string, string>;
+  config: Record<string, string | Uint8Array>;
 }> {
   const plan = planBackup(vault.getFiles().map((f) => f.path));
   const zip = new JSZip();
   for (const path of plan.text) {
-    zip.file(path, await vault.read(path));
+    // read() changes line endings and rejects non-UTF-8 text, but takes larger files
+    zip.file(path, await vault.readBinary(path).catch(() => vault.read(path)));
   }
   for (const path of plan.binary) {
     zip.file(path, await vault.readBinary(path));
   }
   const config = await collectConfig(vault);
-  for (const [rel, text] of Object.entries(config)) {
-    zip.file(`.obsidian/${rel}`, text);
+  for (const [rel, content] of Object.entries(config)) {
+    zip.file(`.obsidian/${rel}`, content);
   }
   return { zip, plan, config };
 }
