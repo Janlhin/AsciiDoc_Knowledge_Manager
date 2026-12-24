@@ -76,6 +76,38 @@ Recognized service names: `vault`, `metadata`, `workspace`, `commands`, `events`
 - This slice does **not** cascade: withdrawing a service does not auto-disable plugins that use it. Plugins do not register their own services in this slice.
 - Design rationale and boundaries: link:technical-decisions/ADR-0007-plugin-dependency-injection.adoc[ADR-0007].
 
+== Declared capabilities (`permissions`)
+
+A plugin may declare which sensitive capabilities it needs with an optional `permissions` list. Recognized values: `vault.read`, `vault.write`, `network`, `clipboard`.
+
+The enforcement is tiered (ADR-0008):
+
+* **Built-in plugins** (`src/plugins/*.ts`) are compiled in: the legacy unrestricted surface, every capability stays available.
+* **Obsidian-compat plugins** are a legacy tier in this slice: the compatibility shim keeps its own format-contract write gate, and this seam does not additionally restrict them.
+* **External plugins** (`.geode/plugins/*.js`) are restricted to their declared permissions on the sanctioned `AppHandle` surface:
+
+[source,js]
+----
+geode.registerPlugin({
+  id: "my-plugin",
+  name: "My Plugin",
+  permissions: ["vault.write", "network"],
+  onload(app) {
+    // `app.vault.modify(...)` / `app.requestUrl(...)` are allowed because
+    // they are declared; an undeclared capability throws CapabilityDeniedError
+    // and is recorded under Settings → Plugins.
+  },
+});
+----
+
+- A non-array `permissions` value or an unknown entry is normalized through the parser: recorded as a permissions issue under Settings → Plugins and treated as undeclared. An external plugin that omits `permissions` loads with an empty effective capability set.
+- The seam covers the managed `AppHandle` surface only. Two internal channels are not gated in this slice and are documented as known gaps in ADR-0008:
+  - `app.services.get("vault")` returns the raw core singleton from the ADR-0007 registry (not the gated Proxy); writes reached through it bypass this seam.
+  - `app.vault.adapter` reaches adapter write methods directly, bypassing the Proxy.
+- External scripts are still unsandboxed local code: direct global channels (e.g. `fetch`, `XMLHttpRequest`, `navigator.clipboard`) are not gated in this slice. Real isolation (Worker/iframe) is a later batch.
+- `vault.read` and `clipboard` are not enforced yet; they are listed as recognized declarations and deferred in the ADR.
+- Design rationale, threat model and open policy choices: link:technical-decisions/ADR-0008-plugin-capability-seam.adoc[ADR-0008].
+
 == Built-in plugins
 
 The following list is exhaustive for this branch, per `src/plugins/index.ts` (`BUILTIN_PLUGINS`):
@@ -179,7 +211,7 @@ Reloading is idempotent: all previously loaded external plugins are unloaded (th
 
 === Trust model
 
-External plugins are *not sandboxed*. When executed they get the full `AppHandle` — the same trust model as Obsidian community plugins.
+External plugins are *not sandboxed*. The sanctioned `AppHandle` surface is restricted to the permissions they declare (ADR-0008); undeclared capability calls are refused at the seam and recorded. This is a handle-level gate, not a real sandbox — direct global channels are not gated in this slice, and the trust model otherwise mirrors Obsidian community plugins.
 
 *Opening a vault does not execute its plugins.* On first discovery a script is only listed in *Settings → Plugins → Untrusted vault plugins* with its file name and content hash. Evaluation happens only after you press *Trust & enable* and confirm the native dialog. Trust is remembered per vault root and file hash; editing the file requires a new confirmation. You can disable a trusted plugin at any time in Settings → Plugins, and it stays disabled on later opens.
 
