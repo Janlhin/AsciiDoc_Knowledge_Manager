@@ -178,6 +178,34 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     pluginId: "page-preview",
     settingsSection: "page-preview",
   },
+  {
+    id: "doc-audit",
+    nameKey: "settings.corePlugin.docAudit",
+    descKey: "settings.corePlugin.docAuditDesc",
+    defaultEnabled: true,
+    pluginId: "doc-audit",
+  },
+  {
+    id: "bilingual-align",
+    nameKey: "settings.corePlugin.bilingualAlign",
+    descKey: "settings.corePlugin.bilingualAlignDesc",
+    defaultEnabled: true,
+    pluginId: "bilingual-align",
+  },
+  {
+    id: "ref-check",
+    nameKey: "settings.corePlugin.refCheck",
+    descKey: "settings.corePlugin.refCheckDesc",
+    defaultEnabled: true,
+    pluginId: "ref-check",
+  },
+  {
+    id: "export",
+    nameKey: "settings.corePlugin.export",
+    descKey: "settings.corePlugin.exportDesc",
+    defaultEnabled: true,
+    pluginId: "export",
+  },
 ];
 
 /** Map of compiled-in plugin id → default enabled flag. Unknown ids are absent
