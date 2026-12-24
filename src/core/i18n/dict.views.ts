@@ -352,6 +352,8 @@ export const en = {
   "settings.corePlugin.fileRecoveryDesc": "Browse and restore snapshots of edited files.",
   "settings.corePlugin.fileExplorer": "File explorer",
   "settings.corePlugin.fileExplorerDesc": "Show and manage files in the left sidebar.",
+  "settings.corePlugin.bookmarks": "Bookmarks",
+  "settings.corePlugin.bookmarksDesc": "Save and access notes, headings, blocks and searches from the left sidebar.",
 
   // ---- settings: hotkeys ----
   // instruction note split around inline <em>/<code> elements:
@@ -918,6 +920,8 @@ export const zh: Record<keyof typeof en, string> = {
   "settings.corePlugin.fileRecoveryDesc": "浏览并恢复编辑中文件的快照。",
   "settings.corePlugin.fileExplorer": "文件列表",
   "settings.corePlugin.fileExplorerDesc": "在左侧边栏显示和管理文件。",
+  "settings.corePlugin.bookmarks": "书签",
+  "settings.corePlugin.bookmarksDesc": "在左侧边栏收藏并快速访问笔记、标题、块与搜索。",
 
   // ---- settings: hotkeys ----
   "settings.hotkeysNote1": "点击 ",
