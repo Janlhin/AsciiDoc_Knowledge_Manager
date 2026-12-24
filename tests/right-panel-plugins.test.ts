@@ -302,8 +302,27 @@ describe("right-panel fallback resolver (issue #70)", () => {
     expect(resolveRightPanel("no-such-panel", [], isEnabled)).toBe("backlinks");
   });
 
+  it("an unknown persisted id skips a disabled backlinks panel", () => {
+    enabledSet.delete("backlinks");
+    const resolved = resolveRightPanel("no-such-panel", [], isEnabled);
+    expect(resolved).not.toBe("backlinks");
+    expect(isPanelAvailable(resolved ?? "", isEnabled)).toBe(true);
+    expect(resolved).toBe("outgoinglinks");
+  });
+
+  it("an unknown persisted id falls through to a non-owned panel when all owned plugins are disabled", () => {
+    owned.forEach((id) => enabledSet.delete(id));
+    expect(resolveRightPanel("no-such-panel", [], isEnabled)).toBe("footnotes");
+  });
+
   it("a compat-contributed panel matching the persisted id wins", () => {
     expect(resolveRightPanel("custom", [{ id: "custom" }], isEnabled)).toBe("custom");
+  });
+
+  it("App.tsx gates the backlinks tab on availability and renders the body from the resolved panel", () => {
+    const app = read("../src/app/App.tsx");
+    expect(app).toMatch(/rightPanelAvailable\("backlinks"\)[\s\S]*?effectiveRight === "backlinks"/);
+    expect(app).toMatch(/effectiveRight === "backlinks"[\s\S]*?<BacklinksPanel \/>/);
   });
 
   it("App.tsx keeps a defensive placeholder body when the resolver yields no panel", () => {
