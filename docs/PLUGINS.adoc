@@ -45,10 +45,36 @@ The plugin immediately appears under *Settings → Plugins* with an enable/disab
 |`app.workspace` |`openFile`, `openGraph`, `getActiveFile`, theme & layout controls
 |`app.commands` |`register({ id, name, hotkey?, callback })` → shows up in the palette
 |`app.events` |`on("file:modified" \| "active-file:changed" \| ...)` typed event bus
+|`app.services` |ADR-0007: typed service lookup over the same singletons above (`app.services.get("vault")`); the direct members stay fully valid
 |`app.ui` |`setStatusBarItem(id, text)` / `removeStatusBarItem(id)`
 |===
 
 Everything registered through the handle is tracked and torn down on disable — plugins cannot leak handlers.
+
+== Declared service dependencies (`inject`)
+
+A plugin that wants to be explicit about which core services it relies on can declare an optional `inject` list. The manager checks every declared service before `onload` runs:
+
+[source,js]
+----
+window.geode.registerPlugin({
+  id: "my-plugin",
+  name: "My Plugin",
+  inject: ["vault", "metadata"],
+  onload(app) {
+    // `app.services` is the same registry; `app.vault` / `app.metadata` still work.
+    const vault = app.services.get("vault");
+  },
+});
+----
+
+Recognized service names: `vault`, `metadata`, `workspace`, `commands`, `events`, `documents`.
+
+- A missing service keeps the plugin disabled and records an issue under *Settings → Plugins*; its commands and handlers are never registered. Once the service is available, enabling the plugin again retries the load.
+- `inject` must be an array of service names. A non-array declaration (string, object, number, …) is treated as an invalid definition: the plugin stays disabled and records an issue; the host keeps running. An unrecognized name inside an otherwise valid array counts as a missing service.
+- Omitting `inject` keeps the legacy behavior: the plugin receives the full `AppHandle` unchanged.
+- This slice does **not** cascade: withdrawing a service does not auto-disable plugins that use it. Plugins do not register their own services in this slice.
+- Design rationale and boundaries: link:technical-decisions/ADR-0007-plugin-dependency-injection.adoc[ADR-0007].
 
 == Built-in plugins
 
