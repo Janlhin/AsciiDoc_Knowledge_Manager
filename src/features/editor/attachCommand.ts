@@ -14,18 +14,22 @@
  * handler re-fetches the active view + path FRESH — a closure captured at trigger
  * time would target a stale document/offset if the user switched files meanwhile
  * (the same async-reads-fresh-state discipline as one-shot Store consumers).
+ *
+ * Issue #70: the registrar is shared-shape — a full GeodeApp and the PluginManager
+ * AppHandle both satisfy `AttachCommandsApp`, so the attachment builtin plugin can
+ * own this command set from onload without a cast.
  */
-import type { EditorView } from "@codemirror/view";
 import type { GeodeApp } from "@app/AppContext";
 import { t } from "@core/i18n";
 import { ingestFiles } from "./attachments";
+import type { ActiveFileEditorView } from "./activeEditorView";
 
-interface ActiveView {
-  view: EditorView;
-  path: string;
-}
+export type AttachCommandsApp = Pick<GeodeApp, "vault" | "metadata" | "commands">;
 
-export function registerAttachCommand(app: GeodeApp, getActive: () => ActiveView | null): Array<() => void> {
+export function registerAttachCommand(
+  app: AttachCommandsApp,
+  getActive: () => ActiveFileEditorView | null,
+): Array<() => void> {
   return [
     app.commands.register({
       id: "editor:attach-file",

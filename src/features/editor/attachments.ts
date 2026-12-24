@@ -70,7 +70,7 @@ interface PendingFile {
  * A single failed file is logged and skipped; it never blocks the rest.
  */
 export async function ingestFiles(
-  app: GeodeApp,
+  app: Pick<GeodeApp, "vault" | "metadata">,
   getPath: () => string,
   view: EditorView,
   files: PendingFile[],
