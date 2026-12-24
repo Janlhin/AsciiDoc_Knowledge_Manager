@@ -1,14 +1,13 @@
 import { t } from "@core/i18n";
 import type { GeodePlugin } from "@core/plugins";
+import { registerCalendarCommands } from "@features/calendar/calendarCommands";
 
 /**
  * Issue #70 — Calendar as a real built-in plugin.
  *
- * The CalendarPanel remains shell-hosted and contributes no standalone command
- * (the right-sidebar tab is the only entry point, same as before). The plugin
- * owns its enable/disable toggle and the right-panel availability gating, so
- * disabling it hides the calendar tab and degrades the persisted panel via the
- * resolver.
+ * The CalendarPanel remains shell-hosted; the plugin owns the `app:show-calendar`
+ * command (open the right-sidebar pane). The AppHandle Proxy tracks the command
+ * disposer, so disable() unregisters it and re-enable() cannot duplicate an id.
  */
 export const calendarPlugin: GeodePlugin = {
   id: "calendar",
@@ -16,7 +15,7 @@ export const calendarPlugin: GeodePlugin = {
   description: () => t("settings.corePlugin.calendarDesc"),
   version: "1.0.0",
 
-  onload() {
-    // No command to register: the panel is reached through its sidebar tab.
+  onload(app) {
+    registerCalendarCommands(app);
   },
 };
