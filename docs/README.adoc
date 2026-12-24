@@ -83,6 +83,7 @@
 |ADR-0003 |交付形态与实现基础的选择 |link:technical-decisions/ADR-0003-geode-as-base.adoc[technical-decisions/ADR-0003-geode-as-base.adoc]
 |ADR-0004 |从最小增量改为深度改造 |link:technical-decisions/ADR-0004-deep-modification.adoc[technical-decisions/ADR-0004-deep-modification.adoc]
 |ADR-0005 |三态引用判定边界（锚点不判的已知缺口） |link:technical-decisions/ADR-0005-reference-status-boundary.adoc[technical-decisions/ADR-0005-reference-status-boundary.adoc]
+|ADR-0009 |壳层功能插件化边界：search / attachment / editor 入插件，settings 留核壳 |link:technical-decisions/ADR-0009-shell-layer-pluginification.adoc[technical-decisions/ADR-0009-shell-layer-pluginification.adoc]
 |===
 
 == JSON Schema
