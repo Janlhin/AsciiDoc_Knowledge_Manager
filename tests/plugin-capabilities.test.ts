@@ -138,3 +138,189 @@ describe("manager: built-in legacy path is unrestricted", () => {
   });
 });
 
+describe("manager: external plugin seam", () => {
+  it("allows declared write and network calls, reaches the backend", async () => {
+    const { manager, vault } = makeHarness();
+    mocks.httpRequest.mockResolvedValue({ status: 200, headers: {}, bodyBase64: "" });
+    const onload = vi.fn(captureHandle(async (handle) => {
+      await handle.vault.modify("a.md", "x");
+      await handle.requestUrl!({ url: "https://example.com" });
+    }));
+
+    await manager.register(
+      { id: "ext-full", name: "Ext Full", permissions: ["vault.write", "network"], onload },
+      "external",
+      { enabled: false },
+    );
+    await manager.enable("ext-full");
+
+    expect(manager.isEnabled("ext-full")).toBe(true);
+    expect(vault.modify).toHaveBeenCalledWith("a.md", "x");
+    expect(mocks.httpRequest).toHaveBeenCalledWith({ url: "https://example.com" });
+    expect(manager.getIssues()).toHaveLength(0);
+  });
+
+  it("refuses an undeclared write with no backend side effect and a recorded issue", async () => {
+    const { manager, vault } = makeHarness();
+    let storedHandle: AppHandle | undefined;
+    const onload = vi.fn(async (handle: AppHandle) => {
+      storedHandle = handle;
+    });
+
+    await manager.register(
+      { id: "ext-naked", name: "Ext Naked", permissions: ["network"], onload },
+      "external",
+      { enabled: false },
+    );
+    await manager.enable("ext-naked");
+    expect(manager.isEnabled("ext-naked")).toBe(true);
+
+    await expect(storedHandle!.vault.modify("a.md", "x")).rejects.toThrow(CapabilityDeniedError);
+    expect(vault.modify).not.toHaveBeenCalled();
+    expect(vault.create).not.toHaveBeenCalled();
+
+    const issues = manager.getIssues();
+    expect(issues).toHaveLength(1);
+    expect(issues[0].plugin.id).toBe("ext-naked");
+    expect(issues[0].source).toBe("external");
+    expect(issues[0].message).toContain("vault.write");
+  });
+
+  it("refuses an undeclared network call even when a write permission is declared", async () => {
+    const { manager } = makeHarness();
+    let storedHandle: AppHandle | undefined;
+    const onload = vi.fn(async (handle: AppHandle) => {
+      storedHandle = handle;
+    });
+
+    await manager.register(
+      { id: "ext-write-only", name: "Ext Write", permissions: ["vault.write"], onload },
+      "external",
+      { enabled: false },
+    );
+    await manager.enable("ext-write-only");
+
+    await expect(storedHandle!.requestUrl!({ url: "https://example.com" })).rejects.toThrow(
+      CapabilityDeniedError,
+    );
+    expect(mocks.httpRequest).not.toHaveBeenCalled();
+  });
+
+  it("grants nothing to an external plugin that omits permissions entirely", async () => {
+    const { manager, vault } = makeHarness();
+    let storedHandle: AppHandle | undefined;
+    const onload = vi.fn(async (handle: AppHandle) => {
+      storedHandle = handle;
+    });
+
+    await manager.register({ id: "ext-empty", name: "Ext Empty", onload }, "external", {
+      enabled: false,
+    });
+    await manager.enable("ext-empty");
+
+    await expect(storedHandle!.vault.remove("a.md")).rejects.toThrow(CapabilityDeniedError);
+    expect(vault.remove).not.toHaveBeenCalled();
+  });
+
+  it("keeps gating consistently across disable/enable rounds", async () => {
+    const { manager, vault } = makeHarness();
+    let storedHandle: AppHandle | undefined;
+    const onunload = vi.fn();
+    const onload = vi.fn(async (handle: AppHandle) => {
+      storedHandle = handle;
+    });
+
+    await manager.register(
+      { id: "ext-rounds", name: "Ext Rounds", permissions: [], onload, onunload },
+      "external",
+      { enabled: false },
+    );
+    await manager.enable("ext-rounds");
+    await expect(storedHandle!.vault.modify("a.md", "x")).rejects.toThrow(CapabilityDeniedError);
+
+    manager.disable("ext-rounds");
+    await manager.enable("ext-rounds");
+    await expect(storedHandle!.vault.modify("a.md", "x")).rejects.toThrow(CapabilityDeniedError);
+    expect(vault.modify).not.toHaveBeenCalled();
+    expect(onload).toHaveBeenCalledTimes(2);
+  });
+
+  it("coexists with the ADR-0007 inject registry", async () => {
+    const { manager, vault } = makeHarness();
+    const onload = vi.fn(captureHandle((handle) => {
+      expect(handle.services?.get("vault")).toBe(vault);
+      // network declared; the inject registry still works alongside the gate
+    }));
+
+    await manager.register(
+      {
+        id: "ext-inject",
+        name: "Ext Inject",
+        inject: ["vault"],
+        permissions: ["network"],
+        onload,
+      },
+      "external",
+      { enabled: false },
+    );
+    await manager.enable("ext-inject");
+
+    expect(manager.isEnabled("ext-inject")).toBe(true);
+    expect(manager.getIssues()).toHaveLength(0);
+  });
+
+  it.each([
+    ["object", { "vault.write": true }],
+    ["number", 42],
+    ["boolean", true],
+    ["string", "vault.write"],
+  ])("treats a malformed permissions %s as undeclared and records a clear issue", async (_label, bad) => {
+    const { manager, vault } = makeHarness();
+    let storedHandle: AppHandle | undefined;
+    const onload = vi.fn(async (handle: AppHandle) => {
+      storedHandle = handle;
+    });
+
+    await manager.register(
+      { id: `ext-bad-${_label}`, name: "Ext Bad", permissions: bad as never, onload },
+      "external",
+      { enabled: false },
+    );
+    await manager.enable(`ext-bad-${_label}`);
+
+    // The plugin still loads, but the effective set is empty — no generic TypeError.
+    expect(manager.isEnabled(`ext-bad-${_label}`)).toBe(true);
+    await expect(storedHandle!.vault.modify("a.md", "x")).rejects.toThrow(CapabilityDeniedError);
+    expect(vault.modify).not.toHaveBeenCalled();
+
+    const note = manager.getIssues().find((i) => i.message.includes("invalid permissions"));
+    expect(note).toBeDefined();
+    expect(note!.source).toBe("external");
+  });
+
+  it("drops an unknown permission string, keeps the recognized one, and records an issue", async () => {
+    const { manager, vault } = makeHarness();
+    mocks.httpRequest.mockResolvedValue({ status: 200, headers: {}, bodyBase64: "" });
+    let storedHandle: AppHandle | undefined;
+    const onload = vi.fn(async (handle: AppHandle) => {
+      storedHandle = handle;
+    });
+
+    await manager.register(
+      { id: "ext-mixed", name: "Ext Mixed", permissions: ["network", "shell"], onload },
+      "external",
+      { enabled: false },
+    );
+    await manager.enable("ext-mixed");
+
+    // `network` survives; `shell` is dropped, so the write seam still refuses.
+    await storedHandle!.requestUrl!({ url: "https://example.com" });
+    expect(mocks.httpRequest).toHaveBeenCalledWith({ url: "https://example.com" });
+    await expect(storedHandle!.vault.modify("a.md", "x")).rejects.toThrow(CapabilityDeniedError);
+    expect(vault.modify).not.toHaveBeenCalled();
+
+    const note = manager.getIssues().find((i) => i.message.includes("shell"));
+    expect(note).toBeDefined();
+    expect(note!.source).toBe("external");
+  });
+});
