@@ -142,6 +142,34 @@ describe("plugin lifecycle latch", () => {
     expect(storedEnabled("demo")).toBe(true);
   });
 
+  it("saves a disable() that arrives before the load fails", async () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ demo: true }));
+    const { manager, disposers } = makeManager();
+    let fail!: (err: Error) => void;
+    const gate = new Promise<void>((_, reject) => {
+      fail = reject;
+    });
+    const onload = vi.fn(async (handle: AppHandle) => {
+      handle.commands.register({ id: "demo:run", title: "Run" } as never);
+      await gate;
+    });
+
+    const pending = manager.register({ id: "demo", name: "Demo", onload }, "builtin");
+    manager.disable("demo"); // the user closes the toggle mid-load
+    fail(new Error("onload exploded"));
+    await pending;
+
+    expect(manager.isEnabled("demo")).toBe(false);
+    expect(manager.getLastError("demo")).toBe("onload exploded");
+    expect(disposers[0]).toHaveBeenCalledTimes(1);
+    expect(storedEnabled("demo")).toBe(false);
+
+    // The next start must not load it again.
+    const next = makeManager();
+    await next.manager.register({ id: "demo", name: "Demo", onload }, "builtin");
+    expect(onload).toHaveBeenCalledTimes(1);
+  });
+
   it("rolls a failed load back and allows a retry", async () => {
     const { manager, register, disposers } = makeManager();
     const onload = vi

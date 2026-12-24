@@ -361,6 +361,13 @@ export class PluginManager {
       // (not just a generic "see error above"). Native plugins are unaffected.
       record.lastError = err instanceof Error ? err.message : String(err);
       this.teardown(record);
+      if (record.cancelRequested && this.records.get(id) === record) {
+        // disable() raced a load that then failed: still save the disabled state,
+        // or the plugin loads again on the next start.
+        record.cancelRequested = false;
+        this.persistRecord(record);
+        this.revision.update((n) => n + 1);
+      }
       return;
     }
 
