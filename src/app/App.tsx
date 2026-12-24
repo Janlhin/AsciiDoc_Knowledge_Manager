@@ -502,7 +502,6 @@ export function App() {
       // R181 (G3): per-view "Show X" commands — open/focus an existing sidebar
       // panel (setLeft/RightPanel also opens the sidebar). Real handlers, no empty
       // rows; mirrors Obsidian's "Backlinks: Show backlinks" / "Outline: Show outline" etc.
-      }),
       // R217 (G3 §0): Obsidian "Show debug info" — copy version/platform/locale/plugins to
       // the clipboard for bug reports. buildDebugInfo is pure; the gathered values are live.
       commands.register({
