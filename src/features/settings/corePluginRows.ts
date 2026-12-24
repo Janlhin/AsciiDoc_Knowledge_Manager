@@ -171,6 +171,13 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     pluginId: "file-explorer",
   },
   {
+    id: "search",
+    nameKey: "settings.corePlugin.search",
+    descKey: "settings.corePlugin.searchDesc",
+    defaultEnabled: true,
+    pluginId: "search",
+  },
+  {
     id: "page-preview",
     nameKey: "settings.pagePreviewHeading",
     descKey: "settings.pagePreviewDesc",
