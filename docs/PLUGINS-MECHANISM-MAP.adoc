@@ -287,6 +287,8 @@ ADKM 的插件壳在 `src/core/plugins.ts`：`PluginManager` 持有插件记录�
 
 ADR-0007 已落地 Cordis 式 `inject` 声明与核心服务注册表：插件可声明所需核心服务（`vault` / `metadata` / `workspace` / `commands` / `events` / `documents`），管理器在 `onload` 前核对，缺服务记为 issue。插件对**其他插件**贡献点（命令 / 面板 / Store / 视图）的依赖仍未显式建模。若未来某功能真的依赖另一插件（例如 A 的命令只有在 B 的面板存在时才有意义），再在 `GeodePlugin` 上扩展插件间依赖清单，由 `PluginManager` 在 disable B 时给出级联提示或连带禁用 A；在此之前，本批次不引入隐式级联。
 
+ADR-0008 落地了插件能力缝：`permissions` 按来源分级——builtin / obsidian 为 legacy 放行，external 按声明在受管 `AppHandle` 表面强制（`vault.write` 写族与 `network` 门面已接缝；`vault.read`、`clipboard` 与真实沙箱隔离留待后续）。详见 link:technical-decisions/ADR-0008-plugin-capability-seam.adoc[ADR-0008]。
+
 == 4. 暂未插件化的三行（仓内无实现证据）
 
 以下三行在 `CORE_PLUGIN_ROWS` 中存在（含 i18n 文案），但全仓检索未找到对应功能实现。

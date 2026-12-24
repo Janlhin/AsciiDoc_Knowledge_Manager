@@ -6,10 +6,20 @@ import { MetadataIndex } from "./metadata";
 import { Store } from "./store";
 import { isTauri, Vault } from "./vault";
 import { Workspace } from "./workspace";
-import type { PluginPermission } from "./pluginPermissions";
+import { parsePluginPermissions, type PluginPermission } from "./pluginPermissions";
 import { pluginSafeMode } from "./pluginSafeMode";
 import { fnv1a32 } from "./hash";
 import { ServiceRegistry, type ServiceName } from "./pluginServices";
+import {
+  CapabilityDeniedError,
+  createCapabilityGate,
+  type CapabilityGate,
+} from "./pluginCapabilities";
+import {
+  httpRequest,
+  type HttpResponseData,
+  type HttpRequestParams,
+} from "./net";
 
 /**
  * Geode plugin API — the extensibility surface, modelled on Obsidian's.
@@ -37,6 +47,13 @@ export interface AppHandle {
    * direct members stay fully valid.
    */
   services?: ServiceRegistry;
+  /**
+   * ADR-0008: gated network facade delegating to core `httpRequest`. The seam
+   * enforces the `network` capability for external plugins; built-in and
+   * Obsidian-compat plugins bypass the check. The field is optional so existing
+   * object literals keep satisfying this type.
+   */
+  requestUrl?: (params: HttpRequestParams) => Promise<HttpResponseData>;
   ui: {
     /** set (or update) a status bar item; returns a disposer */
     setStatusBarItem(id: string, text: string): void;
@@ -55,9 +72,11 @@ export interface GeodePlugin {
   description?: string | (() => string);
   version?: string;
   /**
-   * A10: capabilities the plugin declares it needs. Advisory only in this
-   * slice — recorded and surfaced, NOT enforced. Parsed from the manifest /
-   * registered object via `parsePluginPermissions`.
+   * ADR-0008: capabilities the plugin declares it needs. The capability seam
+   * enforces the declared-only policy for `external` plugins at the sanctioned
+   * AppHandle surface; `builtin` / `obsidian` sources keep the legacy
+   * unrestricted surface. Parsed from the manifest / registered object via
+   * `parsePluginPermissions`.
    */
   permissions?: PluginPermission[];
   /**
@@ -173,6 +192,14 @@ interface PluginRecord {
    *  report (otherwise the real reason only reaches the console). Cleared on a
    *  successful enable so a retry doesn't show a stale error. */
   lastError?: string;
+  /** ADR-0008: static declaration-level note from the permissions parser
+   *  (malformed shape / unknown entry). Kept separate from `lastError` so a
+   *  later runtime capability denial does not overwrite the validation note. */
+  permissionNote?: string;
+  /** ADR-0008: normalized permissions handed to the capability gate. Set when
+   *  an external declaration cannot be written back (frozen / read-only), so
+   *  the gate falls back to undeclared instead of trusting the raw property. */
+  normalizedPermissions?: readonly PluginPermission[];
   /** Lifecycle latch: the in-flight `onload` attempt. A second `enable()` while
    *  a load is pending joins this promise instead of running onload again. */
   loading?: Promise<void>;
@@ -209,6 +236,47 @@ export function getPluginName(p: GeodePlugin): string {
 /** Resolve a plugin's display description (R10: may be a locale-aware thunk). */
 export function getPluginDescription(p: GeodePlugin): string | undefined {
   return typeof p.description === "function" ? p.description() : p.description;
+}
+
+/**
+ * ADR-0008: vault write-family methods routed through the `vault.write` seam.
+ * Read methods (`read`, `readFresh`, `readBinary`, `readCached`, `stat` and
+ * the list/query surface) are deferred to a later slice (ADR-0008 后续演进).
+ */
+const VAULT_WRITE_METHODS = new Set<string>([
+  "modify",
+  "writeFileChecked",
+  "create",
+  "createBinary",
+  "modifyBinary",
+  "createFolder",
+  "rename",
+  "remove",
+  "trash",
+  "restoreFromTrash",
+]);
+
+/**
+ * Wrap the vault handed to an external plugin so every write-family method
+ * goes through the `vault.write` capability gate. Reads and every other
+ * member pass through unchanged.
+ */
+function wrapVaultWithCapabilityGate(vault: Vault, gate: CapabilityGate): Vault {
+  return new Proxy(vault, {
+    get(target, prop, receiver) {
+      const value = Reflect.get(target, prop, receiver);
+      // The gate fires when the method is CALLED, not when the property is
+      // read: a denied call produces no backend side effect and surfaces as a
+      // rejected promise, matching the other handle facades.
+      if (typeof prop === "string" && VAULT_WRITE_METHODS.has(prop) && typeof value === "function") {
+        return async (...args: unknown[]) => {
+          gate.check("vault.write");
+          return Reflect.apply(value, target, args);
+        };
+      }
+      return value;
+    },
+  });
 }
 
 const ENABLED_KEY = "geode.plugins.enabled.v1";
@@ -288,9 +356,30 @@ export class PluginManager {
       record.disposers.push(d);
       return d;
     };
+    // ADR-0008: per-plugin capability gate. Legacy sources pass every check;
+    // external sources are restricted to their declared permissions. The vault
+    // wrapper is only installed for external records, so the legacy handle
+    // keeps handing over the same Vault object identity.
+    const gate = createCapabilityGate(
+      {
+        id: record.plugin.id,
+        source: record.source,
+        permissions: record.normalizedPermissions ?? record.plugin.permissions,
+      },
+      (err) => this.recordCapabilityDenied(record, err),
+    );
+    const vault =
+      record.source === "external"
+        ? wrapVaultWithCapabilityGate(this.app.vault, gate)
+        : this.app.vault;
     return {
       ...this.app,
+      vault,
       services: this.services,
+      requestUrl: async (params) => {
+        gate.check("network");
+        return httpRequest(params);
+      },
       commands: new Proxy(commands, {
         get: (target, prop) => {
           if (prop === "register") {
@@ -407,6 +496,34 @@ export class PluginManager {
       console.error(`[plugins] ${id} ${record.lastError}`);
       return;
     }
+    // ADR-0008: external scripts bypass the TS shape, so normalize `permissions`
+    // through the parser before the gate derives the effective set. A non-array
+    // value or an unknown entry is an invalid declaration: recorded as an issue
+    // and treated as undeclared (the plugin still loads with an empty effective
+    // set), instead of a generic TypeError inside the gate.
+    if (record.source === "external") {
+      const parsedPerms = parsePluginPermissions({ permissions: record.plugin.permissions });
+      record.permissionNote = undefined;
+      record.normalizedPermissions = undefined;
+      const notes = parsedPerms.issues.map((issue) => issue.message);
+      try {
+        record.plugin.permissions = parsedPerms.permissions;
+        // A non-strict caller or a silent setter may ignore the write; treat
+        // that the same way as a thrown TypeError.
+        if (record.plugin.permissions !== parsedPerms.permissions) {
+          throw new TypeError("permissions declaration is read-only");
+        }
+        record.normalizedPermissions = parsedPerms.permissions;
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        notes.push(`declaration is not writable (${reason})`);
+        record.normalizedPermissions = [];
+      }
+      if (notes.length > 0) {
+        record.permissionNote = `invalid permissions: ${notes.join("; ")} — treated as undeclared`;
+        console.warn(`[plugins] ${id} ${record.permissionNote}`);
+      }
+    }
     try {
       await record.plugin.onload(this.makeHandle(record));
     } catch (err) {
@@ -462,6 +579,18 @@ export class PluginManager {
     this.teardown(record);
     record.enabled = false;
     this.persistRecord(record);
+    this.revision.update((n) => n + 1);
+  }
+
+  /**
+   * ADR-0008: record a capability denial as an observable issue on the reused
+   * `lastError` / `getIssues()` surface. The gate still throws so the plugin's
+   * own callback sees the failure; this only makes the denial surface under
+   * Settings → Plugins instead of being swallowed.
+   */
+  private recordCapabilityDenied(record: PluginRecord, err: CapabilityDeniedError): void {
+    record.lastError = err.message;
+    console.error(`[plugins] capability denied: ${err.message}`);
     this.revision.update((n) => n + 1);
   }
 
@@ -521,13 +650,16 @@ export class PluginManager {
    * warning preference — muting confirmations must not hide broken plugins.
    */
   getIssues(): PluginIssue[] {
-    return [...this.records.values()]
-      .filter((r) => r.lastError !== undefined)
-      .map((r) => ({
-        plugin: r.plugin,
-        source: r.source,
-        message: r.lastError as string,
-      }));
+    return [...this.records.values()].flatMap((r) => {
+      const issues: PluginIssue[] = [];
+      if (r.lastError !== undefined) {
+        issues.push({ plugin: r.plugin, source: r.source, message: r.lastError });
+      }
+      if (r.permissionNote !== undefined) {
+        issues.push({ plugin: r.plugin, source: r.source, message: r.permissionNote });
+      }
+      return issues;
+    });
   }
 
   /** Persist one record's enabled flag — external hook wins over localStorage. */

@@ -1,13 +1,15 @@
 /**
  * A10: manifest `permissions` declaration parsing.
  *
- * This slice records and surfaces declared permissions only — there is NO
- * runtime enforcement yet (no Worker RPC, no capability proxy). The four
- * values below are the only recognized ones; anything else is dropped and
- * reported as an issue rather than silently swallowed.
+ * This slice records and parses declared permissions. Runtime enforcement
+ * lives in `src/core/pluginCapabilities.ts` (ADR-0008): external plugins are
+ * restricted to the permissions declared here at the sanctioned AppHandle
+ * surface; built-in and Obsidian-compat plugins stay on the legacy unrestricted
+ * tier. The four values below are the only recognized ones; anything else is
+ * dropped and reported as an issue rather than silently swallowed.
  *
- * NOTE: these declarations do not grant anything today. They exist so the
- * first-load consent dialog can show what a plugin claims to touch.
+ * NOTE: these declarations are still what the first-load consent dialog shows
+ * the user; the capability seam enforces them on the handle handed over.
  */
 
 /** A declared capability the plugin asks for. */

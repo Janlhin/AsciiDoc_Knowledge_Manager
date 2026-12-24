@@ -84,6 +84,7 @@
 |ADR-0004 |从最小增量改为深度改造 |link:technical-decisions/ADR-0004-deep-modification.adoc[technical-decisions/ADR-0004-deep-modification.adoc]
 |ADR-0005 |三态引用判定边界（锚点不判的已知缺口） |link:technical-decisions/ADR-0005-reference-status-boundary.adoc[technical-decisions/ADR-0005-reference-status-boundary.adoc]
 |ADR-0007 |插件依赖注入：Cordis 式 `inject` 声明与类型化服务注册表 |link:technical-decisions/ADR-0007-plugin-dependency-injection.adoc[technical-decisions/ADR-0007-plugin-dependency-injection.adoc]
+|ADR-0008 |插件能力缝：permissions 分级强制（builtin/obsidian legacy 放行，external 按声明强制） |link:technical-decisions/ADR-0008-plugin-capability-seam.adoc[technical-decisions/ADR-0008-plugin-capability-seam.adoc]
 |===
 
 == JSON Schema

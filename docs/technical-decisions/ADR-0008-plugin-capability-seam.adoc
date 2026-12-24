@@ -1,0 +1,145 @@
+= ADR-0008：插件能力缝（permissions 从声明到最小强制）
+:revnumber: 1.0.0
+:revdate: 2026-12-24
+:status: accepted
+:toc:
+:toclevels: 2
+
+== 状态
+
+已接受。对应 issue #70「everything-is-a-plugin」批次中的插件安全切片。本 ADR 把 `permissions` 从「只解析、只在 consent 弹窗展示」推进到在核心边界上做最小强制：外部 `.geode` 脚本按声明限制生效能力集，内置编译期插件与 Obsidian 兼容插件维持 legacy 放行。堆叠在 ADR-0007（依赖注入）之上，不破坏服务注册表与既有 `AppHandle` 成员语义。
+
+== 背景
+
+`src/core/pluginPermissions.ts` 早已定义四个可识别能力：`vault.read`、`vault.write`、`network`、`clipboard`，并提供 `parsePluginPermissions` 解析清单：识别值保留、未知值丢弃并记一条 issue。但在本切片之前，这份声明**只被记录和展示，没有任何运行时强制**：
+
+- 首次加载外部插件的 consent 弹窗把清单声明念给用户看（`docs/PLUGINS.adoc` §Trust model），可插件加载后实际摸到的能力与声明并不对应——弹窗展示的是一份「愿望单」，不是一份「权限清单」。
+- `AppHandle` 把整个 `vault`、网络传输句柄直接交给插件；外部脚本即使没声明 `vault.write`，也能在 `onload` 或回调里调用写方法。
+- 现有代码里没有一处按来源（builtin / external / obsidian）区分信任等级的强制点。
+
+ADR-0007 解决的是「依赖哪些核心服务，加载前是否就绪」；本 ADR 解决的是「能不能碰某一类敏感能力，调用时是否被允许」。两者正交：缺服务加载不了，缺能力被缝拒绝。
+
+== 威胁模型：三类来源，三个信任等级
+
+[cols="1,3,3,3",options="header"]
+|===
+|来源 |怎么进来 |信任等级 |本切片策略
+|`builtin`
+|编译进 App 包的 `src/plugins/*.ts`，随构建一起发布。
+|构建期可信：代码随包审查、随版本分发，不存在运行时不可信输入。
+|Legacy 放行：生效能力集为全部四个能力，不设额外检查。
+|`obsidian`
+|`.obsidian/plugins/` 下的 Obsidian 社区插件，经兼容 shim（`src/compat/obsidian/loader.ts`）包装后注册。
+|半信任：本地脚本、经 consent 弹窗同意；shim 已有自己的格式契约写门（`write-gate.ts`，防 AsciiDoc/Markdown 互相污染）。
+|Legacy 放行：本切片不对兼容层再加一道能力强制；声明保留在记录上供设置界面与后续分级使用。
+|`external`
+|`.geode/plugins/*.js`，由 `new Function` 求值执行，未做沙箱隔离。
+|最低信任：用户机器上的本地脚本，但内容不受构建期审查；这是本切片强制的主要对象。
+|按声明强制：生效能力集 = 声明且在四个识别值内的子集；未声明能力在核心边界缝上拒绝。
+|===
+
+需要明确：**这不是真正的安全沙箱**。外部脚本仍是未隔离的本地代码，仍能直接碰到全局对象（如 `fetch`、`XMLHttpRequest`、`navigator.clipboard`）。与兼容层 `write-gate.ts` 的口径一致：缝只覆盖管理器交出去的、受管的 `AppHandle` 表面；未受管的全局通道属于后续演进（真实 Worker RPC / iframe 沙箱）的范围，本切片不承诺封堵。
+
+== 问题
+
+1. **声明与强制脱节**：consent 弹窗展示的能力清单没有对应的运行时限制，用户读到的承诺与实际权限不符。
+2. **无统一判定点**：某插件能不能碰某类能力，散落在各个调用路径上，没有可单测的纯函数来回答。
+3. **不可观测**：即使将来拒绝，也需要一条可落到 `PluginIssue` 表面的记录，而不是静默吞掉或只打一条 console。
+4. **不能为强制而破坏兼容**：既有内置插件、既有 Obsidian 兼容路径、既有 inject 行为必须保持不变。
+
+== 选项对比
+
+[cols="1,3,3",options="header"]
+|===
+|选项 |做法 |优点 / 代价
+
+|A. 维持不强制
+|继续把 `permissions` 作为纯展示字段，不设运行时检查。
+|优点：零改动、零新间接层。代价：上述四个问题原样保留；consent 弹窗继续是愿望单。
+
+|B. 统一强校验（三类来源一视同仁）
+|builtin / obsidian / external 全部按声明限制生效能力集；未声明即拒。
+|优点：模型最一致。代价：内置插件与兼容插件目前几乎都不写 `permissions`，会被大面积锁死；需要先给仓内全部内置插件和兼容 shim 补声明、并复核既有兼容行为，改动面跨 `src/core` 与 `src/compat`，超出本批次。
+
+|C. 分级策略（本 PR）
+|builtin / obsidian legacy 放行；external 按声明强制：生效能力集 = 声明 ∩ 识别值，未声明能力在受管表面拒绝；拒绝时记一条可观测 issue。判定逻辑收敛为 core 内纯函数 + 一个可测的 gate。
+|优点：最小但真能拦住外部脚本；既有路径行为不变；纯逻辑可单测；改动内聚在 `src/core`，兼容层只补记录字段。代价：legacy 两类仍全量放行，真正的沙箱封堵留待后续。
+|===
+
+== 决策
+
+采纳 **选项 C**：落地分级的最小能力缝。
+
+- 新模块 `src/core/pluginCapabilities.ts`：
+  - `deriveEffectivePermissions(source, declared)`：从来源与声明派生生效能力集；legacy 来源返回全部识别值，external 返回声明与识别值的交集（未知字符串在解析层已丢弃，这里再做一次防御性交集）。
+  - `isCapabilityAllowed(...)`：回答「能不能碰这个能力」。
+  - `CapabilityDeniedError`：携带插件 id、来源、被拒绝的能力名。
+  - `createCapabilityGate(subject, onDenied?)`：单插件 gate，`check(permission)` 在未授权时先回调 `onDenied` 记录 issue，再抛错。
+- external 记录在 `onload` 前经 `parsePluginPermissions` 归一化：非数组形状与未知条目记为一条静态 `permissionNote` issue，按未声明处理（生效集为空），不在 gate 内抛通用 TypeError。
+- 接线点在 `src/core/plugins.ts` 的 `makeHandle`（核心边界，不深入 compat 内部实现）：
+  - **`vault.write` 缝**：external 记录拿到的 `vault` 包一层 Proxy，写族方法（`modify` / `writeFileChecked` / `create` / `createBinary` / `modifyBinary` / `createFolder` / `rename` / `remove` / `trash` / `restoreFromTrash`）在**调用时**先过 gate，未授权则拒绝、不触达后端；读方法与其他成员原样透传。
+  - **`network` 缝**：句柄上新增可选的 `requestUrl` 门面，委托 core 的 `httpRequest`；external 未声明 `network` 时在调用时拒绝。legacy 来源同样走该门面但 gate 恒放行。
+  - 拒绝记录复用既有 `lastError` / `getIssues()` 表面，在 Settings → Plugins 可见，不静默吞掉。
+- 兼容包装层（`src/compat/obsidian/loader.ts`）把 manifest 上解析出的 `permissions` 带到 `GeodePlugin` 记录上；obsidian 来源仍是 legacy 放行，不经过 external 那道 Proxy。
+
+== 需要用户拍板的策略点
+
+> 以下是策略取舍，本 PR 按推荐默认实现；落地前请确认是否维持。
+
+1. **旧外部插件未声明任何 `permissions` 时怎么处理？**
+   - *推荐默认（本 PR 实现）*：迁移期放行加载，生效能力集为空——插件能注册、能在设置界面出现，但任何被强制的能力调用在缝上被拒绝并记 issue；不在加载/consent 阶段直接拒绝该插件。
+   - 备选 a：**拒绝加载**。清单为空的 external 插件在 `onload` 前就拦下，记 issue，必须补声明后再启用。模型更严，但会卡住存量只做命令/状态栏、不碰敏感能力的旧脚本。
+   - 备选 b：**放行并告警**。生效集按空集之外的宽松口径放行，仅在 issue 里提示「未声明能力」。本 PR 不采用：告警不强制，等于回到选项 A。
+2. **长期是否升级到真实沙箱**（Worker RPC / iframe 隔离，封堵未受管全局通道）：留待 issue #70 后续批次评估，本 ADR 只把受管表面缝住。
+
+== 边界（本切片不做的事）
+
+- **向后兼容**：builtin / obsidian 插件的句柄身份与行为不变；inject 注册表（ADR-0007）完全不受影响；既有测试契约不改动（如确有旧断言把「不强制」当契约，最小更新并在 PR 正文说明）。
+- **`vault.read` 暂不强制**：读路径与元数据索引、编辑器、预览等多处耦合，本切片把读族方法留在透传路径；作为后续演进的第一项。
+- **`clipboard` 暂不设受管门面**：当前插件经 `navigator.clipboard` 全局通道访问剪贴板，句柄上没有现成入口；与 `vault.read` 一起留待后续。
+- **两条内部通道本切片未封堵**（已知缺口，避免误判句柄写路径已全覆盖）：
+  - *服务注册表通道*：`app.services.get("vault")` 返回 ADR-0007 注册表中的原始核心单例，未包能力 Proxy；经注册表取到的 vault 写方法绕过本缝。inject 就绪判定与既有身份断言不受影响。
+  - *`vault.adapter` 通道*：`vault.adapter` 公开字段直接到达 adapter 写方法（`writeFile` / `writeBinary` / `writeConfig` / `remove` / `rename` 等），绕过 Proxy。
+- **不级联、不撤回**：与 ADR-0007 一致，一个能力被拒不会连带禁用插件；gate 跟随记录生命周期。
+- **不改信任流程**：trust / consent / 内容哈希的既有流程与键值不变；能力缝不参与是否信任脚本的判定。
+- **不引新依赖**：纯逻辑 + 一个 Proxy + 既有 net 传输；不动 `package.json` / lockfile。
+
+== 最小落地范围
+
+- 新增 `src/core/pluginCapabilities.ts`：生效集派生、`CapabilityDeniedError`、`createCapabilityGate`。
+- 修改 `src/core/plugins.ts`：句柄上的能力 gate、vault 写族 Proxy、`requestUrl` 网络门面、拒绝 issue 记录。
+- 修改 `src/compat/obsidian/loader.ts`：包装记录携带 manifest 声明的 permissions（不改变其 legacy 放行口径）。
+- 修改 `src/core/pluginPermissions.ts`：顶部说明从「NO runtime enforcement yet」更新为实际强制状态。
+- 新增 `tests/plugin-capabilities.test.ts`：生效集派生、gate 拒绝与回调、内置 legacy 不受限、external 声明放行 / 未声明拒绝且无后端副作用、未知值丢弃、空声明、重复启停一致、与 inject 共存。
+- 文档：`docs/PLUGINS.adoc` 更新 permissions 语义；`docs/README.adoc`、`AGENTS.md` 登记本 ADR；`docs/PLUGINS-MECHANISM-MAP.adoc` 补一条指向。
+
+== 后续演进
+
+1. 补 `vault.read` 强制：梳理读路径（`read` / `readFresh` / `readBinary` / `readCached` / 列表与查询表面）后纳入缝。
+2. 补 `clipboard` 受管门面（句柄层的复制/读取入口），再决定是否收口全局剪贴板通道。
+3. 封堵两条内部通道：注册表返回的 vault 单例与 `vault.adapter` 写方法纳入缝（或在注册表 / 适配器边界统一加门）。
+4. 为仓内内置插件逐步补写显式 `permissions` 声明（legacy 放行口径不变，纯显式化）。
+5. 评估真实隔离：Worker RPC 或 iframe 沙箱，封堵未受管全局通道（`fetch` / XHR / 全局剪贴板）。
+6. 视外部插件存量，再决定策略点 1 是否从「迁移期放行加载」收紧为「空声明拒绝加载」。
+
+== 风险
+
+- **Proxy 身份语义**：external 句柄拿到的是 Proxy 包装而非原 `Vault` 对象；既有「`handle.vault === 单例`」类断言只对 legacy 成立。缓解：包装只装在 external 记录上，legacy 原样返回；测试覆盖身份保持。
+- **拒绝时机**：gate 在方法调用时而非属性读取时触发，避免把同步抛错误当成 rejected promise；异步门面统一返回 Promise。
+- **未受管通道仍可达**：缝只覆盖受管表面，不能当成沙箱承诺；ADR 与 PR 正文如实标注该边界。
+- **兼容层误判**：obsidian 记录携带声明但不走 external 强制；若后续把 obsidian 升级为受控层，再复核 shim 既有行为是否仍成立。
+
+== 影响范围
+
+- 代码：`src/core/pluginCapabilities.ts`（新增）、`src/core/plugins.ts`、`src/core/pluginPermissions.ts`、`src/compat/obsidian/loader.ts`、`tests/plugin-capabilities.test.ts`（新增）。
+- 文档：`docs/PLUGINS.adoc`、`docs/README.adoc`、`AGENTS.md`、`docs/PLUGINS-MECHANISM-MAP.adoc`。
+- 不改 `src/compat/**` 内部实现（仅 loader 包装记录补字段）、`docs/plans/**`、`package.json` 与 lockfile；不新增根目录文件；零新增依赖。
+
+== 修订记录
+
+[cols="1,2,3",options="header"]
+|===
+|版本 |日期 |说明
+
+|1.0.0 |2026-12-24 |初版：分级能力缝（builtin/obsidian legacy 放行、external 按声明强制），最小强制范围、策略待拍板点与后续演进。
+|===
