@@ -363,6 +363,8 @@ export const en = {
   "settings.corePlugin.calendarDesc": "Browse notes by date in a monthly calendar.",
   "settings.corePlugin.ai": "AI assistant",
   "settings.corePlugin.aiDesc": "Chat with the configured AI provider and proofread the current note.",
+  "settings.corePlugin.search": "Search",
+  "settings.corePlugin.searchDesc": "Search all files in the current vault.",
 
   // ---- settings: hotkeys ----
   // instruction note split around inline <em>/<code> elements:
@@ -940,6 +942,8 @@ export const zh: Record<keyof typeof en, string> = {
   "settings.corePlugin.calendarDesc": "按月历浏览与日期相关的笔记。",
   "settings.corePlugin.ai": "AI 助手",
   "settings.corePlugin.aiDesc": "与已配置的 AI 提供商对话，并校对当前笔记。",
+  "settings.corePlugin.search": "搜索",
+  "settings.corePlugin.searchDesc": "在当前仓库的所有文件中搜索。",
 
   // ---- settings: hotkeys ----
   "settings.hotkeysNote1": "点击 ",
