@@ -100,8 +100,9 @@ export interface PoolHooks {
 
 const defaultHooks: PoolHooks = {
   now: () => performance.now(),
-  setTimeout,
-  clearTimeout,
+  // Browser timers reject the hooks object as their receiver.
+  setTimeout: globalThis.setTimeout.bind(globalThis),
+  clearTimeout: globalThis.clearTimeout.bind(globalThis),
   createWorker: (spec) => spec.create(),
   probe: () =>
     readProbe({
