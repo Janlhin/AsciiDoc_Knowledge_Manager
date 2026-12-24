@@ -44,9 +44,11 @@ describe("plugin reset (issue #72)", () => {
     localStorage.clear();
     const { manager, remove } = makeManager();
 
-    // backlink-count is the compiled-in plugin behind the "backlinks" row —
-    // its row has no toggle wiring, but its default still drives the reset.
-    expect(CORE_PLUGIN_ROWS.find((r) => r.id === "backlinks")?.pluginId).toBeUndefined();
+    // The "backlinks" row now wires the `backlinks` right-panel plugin; its
+    // resetPluginIds still restores the separate `backlink-count` status-bar plugin.
+    const backlinksRow = CORE_PLUGIN_ROWS.find((r) => r.id === "backlinks");
+    expect(backlinksRow?.pluginId).toBe("backlinks");
+    expect(backlinksRow?.resetPluginIds).toEqual(["backlink-count"]);
 
     await manager.register(plugin("random-note"), "builtin", { enabled: false });
     await manager.register(
