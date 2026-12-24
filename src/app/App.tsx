@@ -175,11 +175,17 @@ export function App() {
      later wins again */
   const activeLeftPanel = leftPanels.find((p) => p.id === ws.leftPanel) ?? null;
   const activeRightPanel = rightPanels.find((p) => p.id === ws.rightPanel) ?? null;
-  /* Issue #70: the Explorer is owned by the file-explorer plugin. When the
-     plugin is disabled, a persisted/stale id that would resolve to the Explorer
-     degrades to the search panel (see resolveLeftPanel). */
+  /* Issue #70: the Explorer and Search panels are owned by builtin plugins.
+     When a plugin is disabled, a persisted/stale id that would resolve to its
+     panel degrades to the next available panel (see resolveLeftPanel). */
   const explorerEnabled = app.plugins.isEnabled("file-explorer");
-  const resolvedLeft = resolveLeftPanel(ws.leftPanel, activeLeftPanel?.id ?? null, explorerEnabled);
+  const searchEnabled = app.plugins.isEnabled("search");
+  const resolvedLeft = resolveLeftPanel(
+    ws.leftPanel,
+    activeLeftPanel?.id ?? null,
+    explorerEnabled,
+    searchEnabled,
+  );
   /* effective panel ids AFTER fallback — selection highlights must agree with
      what is actually rendered, even when the persisted id is stale */
   const effectiveLeft = activeLeftPanel ? activeLeftPanel.id : resolvedLeft;
@@ -496,11 +502,6 @@ export function App() {
       // R181 (G3): per-view "Show X" commands — open/focus an existing sidebar
       // panel (setLeft/RightPanel also opens the sidebar). Real handlers, no empty
       // rows; mirrors Obsidian's "Backlinks: Show backlinks" / "Outline: Show outline" etc.
-      commands.register({
-        id: "app:show-search",
-        name: () => t("cmd.showSearch"),
-        hotkey: "Mod+Shift+F", // R185: Obsidian global-search default key (calibration)
-        callback: () => workspace.setLeftPanel("search"),
       }),
       // R217 (G3 §0): Obsidian "Show debug info" — copy version/platform/locale/plugins to
       // the clipboard for bug reports. buildDebugInfo is pure; the gathered values are live.
@@ -1247,16 +1248,18 @@ export function App() {
               }
             />
           )}
-          <RibbonButton
-            icon="search"
-            title={t("app.ribbonSearch")}
-            active={ws.leftSidebarOpen && effectiveLeft === "search"}
-            onClick={() =>
-              effectiveLeft === "search" && ws.leftSidebarOpen
-                ? app.workspace.toggleLeftSidebar()
-                : app.workspace.setLeftPanel("search")
-            }
-          />
+          {searchEnabled && (
+            <RibbonButton
+              icon="search"
+              title={t("app.ribbonSearch")}
+              active={ws.leftSidebarOpen && effectiveLeft === "search"}
+              onClick={() =>
+                effectiveLeft === "search" && ws.leftSidebarOpen
+                  ? app.workspace.toggleLeftSidebar()
+                  : app.workspace.setLeftPanel("search")
+              }
+            />
+          )}
           <RibbonButton
             icon="bookmark"
             title={t("app.ribbonBookmarks")}
@@ -1324,8 +1327,12 @@ export function App() {
               <BookmarksPanel />
             ) : resolvedLeft === "explorer" ? (
               <Explorer />
-            ) : (
+            ) : resolvedLeft === "search" ? (
               <SearchPanel />
+            ) : (
+              <div className="left-panel-disabled" data-testid="left-panel-unavailable">
+                {t("app.leftPanelUnavailable")}
+              </div>
             )}
             <SidebarResizer side="left" />
           </aside>
