@@ -180,10 +180,12 @@ export function App() {
   const explorerEnabled = app.plugins.isEnabled("file-explorer");
   const searchEnabled = app.plugins.isEnabled("search");
   const bookmarksEnabled = app.plugins.isEnabled("bookmarks");
+  // #221: a disabled bookmarks plugin must not mount the Bookmarks panel;
+  // degrade its persisted id before the shared left-panel resolver runs.
+  const persistedLeft = ws.leftPanel === "bookmarks" && !bookmarksEnabled ? "search" : ws.leftPanel;
   const resolvedLeft = resolveLeftPanel(
-    ws.leftPanel,
+    persistedLeft,
     activeLeftPanel?.id ?? null,
-    bookmarksEnabled,
     explorerEnabled,
     searchEnabled,
   );

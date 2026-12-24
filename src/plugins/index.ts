@@ -24,7 +24,7 @@ import { propertiesPlugin } from "./properties";
 import { calendarPlugin } from "./calendar";
 import { aiPlugin } from "./ai";
 import { searchPlugin } from "./search";
-
+import { bookmarksPlugin } from "./bookmarks";
 /**
  * Built-in plugins, compiled into the app and registered at startup.
  * External scripts can register more at runtime via window.geode.registerPlugin.
@@ -55,4 +55,6 @@ export const BUILTIN_PLUGINS: GeodePlugin[] = [
   calendarPlugin,
   aiPlugin,
   searchPlugin,
+];
+  bookmarksPlugin,
 ];
