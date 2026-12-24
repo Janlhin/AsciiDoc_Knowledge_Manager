@@ -60,6 +60,27 @@ describe("workspaces plugin wiring (issue #70)", () => {
     expect(h.workspace.state.get().modal).toBe("workspaces");
   });
 
+  it("defaults to disabled when registered without options under builtin defaults", async () => {
+    const h = harness();
+    await h.manager.register(workspacesPlugin);
+    expect(h.manager.isEnabled(ID)).toBe(false);
+    expect(h.present()).toHaveLength(0);
+  });
+
+  it("a persisted preference takes precedence over the builtin default without options", async () => {
+    localStorage.setItem("geode.plugins.enabled.v1", JSON.stringify({ [ID]: true }));
+    const enabled = harness();
+    await enabled.manager.register(workspacesPlugin);
+    expect(enabled.manager.isEnabled(ID)).toBe(true);
+    expect(enabled.present()).toHaveLength(1);
+
+    localStorage.setItem("geode.plugins.enabled.v1", JSON.stringify({ [ID]: false }));
+    const disabled = harness();
+    await disabled.manager.register(workspacesPlugin);
+    expect(disabled.manager.isEnabled(ID)).toBe(false);
+    expect(disabled.present()).toHaveLength(0);
+  });
+
   it("disabling closes an open workspaces modal and removes the command", async () => {
     const h = harness();
     await h.manager.register(workspacesPlugin, "builtin", { enabled: true });

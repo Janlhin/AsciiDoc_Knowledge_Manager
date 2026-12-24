@@ -304,8 +304,8 @@ export class PluginManager {
   }
 
   /**
-   * Register a plugin definition; enables it unless previously disabled
-   * (or unless `opts.enabled` explicitly says otherwise).
+   * Register a plugin definition; enables it unless previously disabled,
+   * its built-in default is off, or `opts.enabled` explicitly says otherwise.
    */
   async register(
     plugin: GeodePlugin,
@@ -318,7 +318,10 @@ export class PluginManager {
     }
     const record: PluginRecord = { plugin, enabled: false, source, options: opts, disposers: [] };
     this.records.set(plugin.id, record);
-    const initiallyEnabled = opts?.enabled ?? this.loadEnabledSet()[plugin.id] !== false;
+    const storedEnabled = this.loadEnabledSet()[plugin.id];
+    const initiallyEnabled =
+      opts?.enabled ??
+      (storedEnabled !== undefined ? storedEnabled : (this.builtinDefaults.get(plugin.id) ?? true));
     if (initiallyEnabled) {
       await this.enable(plugin.id);
     } else {
