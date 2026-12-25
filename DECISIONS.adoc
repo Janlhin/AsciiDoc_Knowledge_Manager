@@ -960,3 +960,19 @@
 ** `package-lock.json` ×3 是 npm 自管生成物，无 JSON Schema，豁免；`node_modules/`、`src-tauri/gen/` 下的工具/构建生成 schema 只认声明不拉取校验。
 * *验证方式*：`node scripts/verify-json-schemas.ts`（6 validated / 13 declared-only / 3 exempt）；`npm run verify` 全链。
 * *诚实缺口*：外部 URL 的 schema（SchemaStore / Tauri）离线门禁不拉取校验，只保证声明存在；应用运行时读写的 JSON（localStorage 快照、`.obsidian/types.json` 等）不在此次范围。
+
+'''
+
+== D-056 补登 mermaid 12.4.1 跨主版本依赖升级（PR #65）
+
+* *日期*：2026-12-25（补登；PR #65 于 2026-12-07 合并，merge commit `4e01dd7`）。
+* *背景*：Dependabot 的 PR #65 将 `mermaid` 从 `11.15.0` 跨主版本升至 `12.4.1`（`package.json` 现为 `^12.4.1`，同步改动 `package-lock.json`）。按仓库约定，主版本依赖升级须在决策台账留痕；合并时未同步登记，本次补登。
+* *决策*：保留已合并的 `12.4.1`，不回滚、不修改产品代码、依赖或锁文件；仅补记可核实的升级内容与验证缺口。
+* *升级内容摘要*（仅据 PR #65 发布说明可见部分；该 PR 正文在展示时被截断，未逐条验证各版本行为）：
+** `mermaid@12.4.1`：修复 state、flowchart、ER、class 图在容器自嵌套或类与其命名空间同名时挂起的问题。
+** `mermaid@12.4.0`：agentflow 图接受 `agentflow` 关键字（`agentflow-beta` 保留为别名）；新增 grid 布局（可配置行列放置、递归子图、对齐与正交边路由），且传给布局引擎的 flowchart 子图元数据收窄为 `row`、`column`、`horizontalAlign`、`verticalAlign`、`algorithm`，经 `registerLayoutLoaders` 注册的自定义布局不再收到其他子图元数据字段；新增 beta 版 `layered` 布局（用 `layout: layered` 选择，含 `layered.edgeRouting` 与 `layered.lineHops` 选项）；另有多项布局与渲染修复。
+** `mermaid@12.3.0`：新增 open-arrow 与 hollow-circle 边标记，以及 BPMN 元素形状（事件、网关、活动、数据对象、数据存储、文本注释）。
+* *影响范围*：仅 `package.json` 与 `package-lock.json` 中的 mermaid 版本声明；本次补登只改决策台账。
+* *验证方式*：PR #65 为独立 `chore(deps):` 提交，其三项 CI 检查（Rust fmt / clippy / 单测、Windows NSIS 构建、前端全量 verify）均 pass。本次补登仅核对 PR #65 标题/正文/检查状态、merge commit 与 `package.json`，未重新运行构建或测试。
+* *诚实缺口*：合并当时未同步登记决策台账，属事后补登；未针对 mermaid 12 的渲染行为或语法变更做专门兼容性验证，也未逐条核对被截断的发布说明，故不对升级兼容性作结论。
+* *复审条件*：若 mermaid 12 在实际图谱渲染或语法上出现回归，或后续再次进行主版本升级，重开本决策并补做针对性验证与登记。
