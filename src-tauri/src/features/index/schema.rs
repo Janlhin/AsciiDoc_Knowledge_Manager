@@ -296,26 +296,69 @@ mod tests {
         let tmp = temp_dir("wal");
         let db = tmp.join("index.sqlite");
 
-        {
-            let conn = open(&db).expect("open first");
-            conn.execute("INSERT INTO notes (path, title) VALUES ('a.md', 'A')", [])
-                .unwrap();
-            drop(conn);
-        }
+        // Keep the writer connection open so SQLite cannot checkpoint on close.
+        // First checkpoint 'base.md' into the main DB, then write 'a.md' which
+        // lives only in the WAL until a checkpoint or clean close.
+        let conn = open(&db).expect("open first");
+        conn.execute(
+            "INSERT INTO notes (path, title) VALUES ('base.md', 'Base')",
+            [],
+        )
+        .unwrap();
+        let checkpoint: i64 = conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(checkpoint, 0, "checkpoint must succeed");
+        conn.execute("INSERT INTO notes (path, title) VALUES ('a.md', 'A')", [])
+            .unwrap();
+        assert!(
+            std::fs::metadata(wal_path(&db))
+                .map(|m| m.len() > 0)
+                .unwrap_or(false),
+            "'a.md' must be in the uncheckpointed WAL"
+        );
 
-        // Simulate a crash that lost the WAL: with no connection open, remove
-        // the `-wal` / `-shm` siblings. The main DB stays consistent at the last
-        // checkpoint, and the next open must recover without panicking or failing.
-        std::fs::remove_file(wal_path(&db)).ok();
-        std::fs::remove_file(shm_path(&db)).ok();
+        // Simulate a crash that lost the WAL: copy only the main DB file, which
+        // is consistent at the last checkpoint, with no WAL/SHM siblings.
+        let recovered = tmp.join("lost-wal.sqlite");
+        std::fs::copy(&db, &recovered).expect("copy main db without WAL");
+        assert!(!wal_path(&recovered).exists());
+        assert!(!shm_path(&recovered).exists());
+        drop(conn);
 
-        let conn = open(&db).expect("reopen without WAL");
+        let conn = open(&recovered).expect("reopen without WAL");
+        assert_eq!(
+            stored_rules_version(&conn).unwrap(),
+            PARSE_RULES_VERSION,
+            "reopened index must be stamped with the current rules"
+        );
+        let paths: Vec<String> = conn
+            .prepare("SELECT path FROM notes ORDER BY path")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            paths,
+            vec!["base.md"],
+            "'a.md' lived only in the lost WAL, while the checkpointed row must survive"
+        );
+
         conn.execute("INSERT INTO notes (path, title) VALUES ('b.md', 'B')", [])
             .unwrap();
-        let notes: i64 = conn
-            .query_row("SELECT count(*) FROM notes", [], |r| r.get(0))
+        let paths: Vec<String> = conn
+            .prepare("SELECT path FROM notes ORDER BY path")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
             .unwrap();
-        assert!(notes >= 1, "reopened index must be readable and writable");
+        assert_eq!(
+            paths,
+            vec!["b.md", "base.md"],
+            "reopened index must be writable without resurrecting 'a.md'"
+        );
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
