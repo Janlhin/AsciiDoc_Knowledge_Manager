@@ -2,6 +2,8 @@
 
 第三方二进制、源码与逆向对象的来源登记。字段：名称 · 来源 URL · 版本 · 校验值 · 用途 · 许可结论。
 
+项目目标定位：link:docs/PROJECT-GOALS.adoc[项目目标]（AsciiDoc 优先 + 万物插件 + 兼容 Obsidian 插件） · #73 验收项：link:docs/format-contract.adoc[格式契约]
+
 *许可结论非空*为硬要求；空白的登记项视为未登记。
 
 '''

@@ -60,6 +60,8 @@
 | [`docs/t063-graph-motion.adoc`](docs/t063-graph-motion.adoc) | T-063 图谱动效：GPU 插值、显示位置拾取、分块剔除、reduced-motion、HUD 口径（#19 / D-051） |
 | [`docs/t063-worker-pool.adoc`](docs/t063-worker-pool.adoc) | T-063 全应用线程池：优先级、四档、预览收编与重活例外台账（#21 / D-052） |
 | [`docs/t063-bench.adoc`](docs/t063-bench.adoc) | T-063 性能基准体系：帧时间四件套、Worker×SAB 矩阵、soak、质量对比、CI 门禁（D-053） |
+| [`docs/PROJECT-GOALS.adoc`](docs/PROJECT-GOALS.adoc) | 项目目标：三目标定位、实施顺序与明确不做的事（PR #75） |
+| [`docs/format-contract.adoc`](docs/format-contract.adoc) | #73 格式契约：AsciiDoc-first 与 Obsidian 插件共处的格式边界、映射策略与验收标准（PR #78） |
 
 文档格式：除本文件、`CLAUDE.md`、`.claude/` 约定、`demo-vault/` 与 `compat-fixtures/` 测试载荷、`docs/CONTRIBUTING.md`、`docs/SECURITY.md`、`.github/pull_request_template.md` 外，项目文档一律 AsciiDoc（`.adoc`）；根 `README.md` 只作 GitHub 首页入口指针，GitHub 支持渲染 `.adoc`，保留 `.md` 是首页入口策略，不是平台限制。迁移理由见 `DECISIONS.adoc` D-048。
 
