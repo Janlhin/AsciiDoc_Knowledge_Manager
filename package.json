@@ -99,7 +99,7 @@
   "devDependencies": {
     "@commitlint/cli": "^21.3.0",
     "@commitlint/config-conventional": "^21.3.0",
-    "@tauri-apps/cli": "^2.13.0",
+    "@tauri-apps/cli": "^2.13.1",
     "@types/d3-force": "^3.0.10",
     "@types/katex": "^0.16.8",
     "@types/node": "^26.6.12",
