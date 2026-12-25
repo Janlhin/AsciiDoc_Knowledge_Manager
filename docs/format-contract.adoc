@@ -196,7 +196,7 @@ Obsidian 插件按下列假定的集合编写。兼容层目前「部分照做�
 
 == 7. 验收标准
 
-. 本文落地，xref:PROJECT-GOALS.adoc[项目目标] 实施顺序表将 #73 标为「契约已定义」。xref:../README.adoc[README] 与 xref:../MANIFEST.adoc[MANIFEST] 的目标定位引用本文为 issue #73 的验收项，当前 PR 只交付契约与状态行，该引用另行处理。
+. 本文落地，xref:PROJECT-GOALS.adoc[项目目标] 实施顺序表将 #73 标为「契约已定义」。xref:../README.adoc[README] 与 xref:../MANIFEST.adoc[MANIFEST] 的目标定位已补齐对本文的引用，作为 issue #73 的验收项；真实插件在混合格式库上的读写验证仍待后续任务完成。
 . #74 适配层按 <<write-gate>> 实现写入准入，并按 <<short-links>> 修正链接生成与自动建文件兜底；`getMarkdownFiles()` 与事件补偿按 <<adkm-contract>>、<<events>> 有明确行为。
 . 至少一个真实 Obsidian 插件在含 `.adoc` 的混合 vault 上完成读/写验证，不损坏 `.adoc` 内容、不产生幽灵 `.md`、不把未解析引用写成断链。
 . `npx tsx scripts/verify-doc-links.ts` 无死链；`npm run verify` 全绿。
