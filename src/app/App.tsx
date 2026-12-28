@@ -149,7 +149,6 @@ export function App() {
      entries when a plugin is toggled. */
   useStore(app.plugins.revision);
   const graphAvailable = isGraphEnabled(app.plugins);
-  const attachmentAvailable = isAttachmentEnabled(app.plugins);
   /* R94: Obsidian "Show ribbon" — hide the left primary nav (settings stay reachable
      via Ctrl+, / the command palette) */
   const ribbonVisible = useStore(showRibbon);
@@ -1576,6 +1575,7 @@ function PaneLeafView({ leaf }: { leaf: PaneLeaf }) {
   // tabs render a placeholder instead of the real view, which unmounts it and
   // stops its rAF loop, simulation and GPU layout worker.
   const graphAvailable = isGraphEnabled(app.plugins);
+  const attachmentAvailable = isAttachmentEnabled(app.plugins);
   // Issue #70: the editor plugin owns the built-in CodeMirror pane. When it is
   // disabled, markdown tabs render a placeholder instead of the real editor,
   // which unmounts it and tears down its CM instance, decorations and listeners.
