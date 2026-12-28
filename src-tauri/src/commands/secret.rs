@@ -159,9 +159,15 @@ pub(crate) fn secret_delete(app: tauri::AppHandle, name: String) -> CmdResult<()
 #[cfg(test)]
 mod gate_tests {
     use super::*;
+    use std::sync::Mutex;
+
+    /// `SECRETS_UNLOCKED` is process-global; serialize tests that toggle it so
+    /// parallel test threads cannot observe another test's locked state.
+    static GATE_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
     fn locked_store_rejects_reads_writes_and_deletes() {
+        let _guard = GATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         SECRETS_UNLOCKED.store(false, Ordering::Relaxed);
         assert!(require_unlocked("secret_get").is_err());
         assert!(require_unlocked("secret_set").is_err());
@@ -220,6 +226,7 @@ mod gate_tests {
     /// validator's own message, not a credential-store resolution failure.
     #[test]
     fn secret_get_rejects_invalid_name_before_keyring_call() {
+        let _guard = GATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unlock_secrets_for_test();
         for bad in ["", "   ", "with space", "../x", "a/b", "中文键名"] {
             let err = secret_get(bad.to_string())
