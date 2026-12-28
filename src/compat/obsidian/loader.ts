@@ -438,6 +438,10 @@ async function runLoad(
       name: manifest.name,
       description: manifest.description || undefined,
       version: manifest.version,
+      // ADR-0008: Obsidian-compat plugins are a legacy tier that bypass the
+      // external-only capability seam; the declarations are carried on the
+      // record for the settings surface and later tiers.
+      permissions: manifest.permissions,
       onload: async () => {
         if (source.stylesCss) {
           styleEl = document.createElement("style");
