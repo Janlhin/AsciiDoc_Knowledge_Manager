@@ -10,7 +10,7 @@
 import type { PluginManager } from "@core/plugins";
 
 /** Compiled-in plugin id for the built-in editor. */
-export const EDITOR_PLUGIN_ID = "editor";
+export const EDITOR_PLUGIN_ID = "editor"; // #70 builtin editor plugin id
 
 /** True when the editor plugin is enabled; true when the manager is unavailable. */
 export function isEditorEnabled(
