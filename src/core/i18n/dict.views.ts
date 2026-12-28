@@ -369,6 +369,8 @@ export const en = {
   "settings.corePlugin.bookmarksDesc": "Save and access notes, headings, blocks and searches from the left sidebar.",
   "settings.corePlugin.attachment": "Attachment preview",
   "settings.corePlugin.attachmentDesc": "Preview attached images, documents, ebooks and other files.",
+  "settings.corePlugin.editor": "Editor",
+  "settings.corePlugin.editorDesc": "Edit notes in the built-in editor.",
 
   // ---- settings: hotkeys ----
   // instruction note split around inline <em>/<code> elements:
@@ -954,6 +956,8 @@ export const zh: Record<keyof typeof en, string> = {
   "settings.corePlugin.bookmarksDesc": "在左侧边栏收藏并快速访问笔记、标题、块与搜索。",
   "settings.corePlugin.attachment": "附件预览",
   "settings.corePlugin.attachmentDesc": "预览图片、文档、电子书等附件文件。",
+  "settings.corePlugin.editor": "编辑器",
+  "settings.corePlugin.editorDesc": "在内置编辑器中编辑笔记。",
 
   // ---- settings: hotkeys ----
   "settings.hotkeysNote1": "点击 ",

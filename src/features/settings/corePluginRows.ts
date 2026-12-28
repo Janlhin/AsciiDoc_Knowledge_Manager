@@ -241,6 +241,13 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     defaultEnabled: true,
     pluginId: "attachment",
   },
+  {
+    id: "editor",
+    nameKey: "settings.corePlugin.editor",
+    descKey: "settings.corePlugin.editorDesc",
+    defaultEnabled: true,
+    pluginId: "editor",
+  },
 ];
 
 /** Map of compiled-in plugin id → default enabled flag. Unknown ids are absent

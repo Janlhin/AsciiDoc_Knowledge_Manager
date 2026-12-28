@@ -11,7 +11,7 @@
  * background file (R23 DS-1).
  */
 import { EditorView } from "@codemirror/view";
-import type { GeodeApp } from "@app/AppContext";
+import type { EditorCommandsApp } from "./editorCommands";
 import { blockRefAt } from "@core/blockId";
 import { t } from "@core/i18n";
 import { formatLink } from "@core/linkFormat";
@@ -27,7 +27,7 @@ function showBlockNotice(message: string): void {
 }
 
 /** Mint (or reuse) the cursor block's id and copy a link/embed to it. */
-export async function copyBlockRef(app: GeodeApp, view: EditorView, embed: boolean): Promise<void> {
+export async function copyBlockRef(app: EditorCommandsApp, view: EditorView, embed: boolean): Promise<void> {
   const path = app.workspace.getActiveFile();
   if (!path) return;
   const result = blockRefAt(view.state.doc.toString(), view.state.selection.main.head);
@@ -59,7 +59,7 @@ export async function copyBlockRef(app: GeodeApp, view: EditorView, embed: boole
  *  editor view or null (App passes `() => getActiveFileEditorView(app)?.view`).
  *  Returns disposers for the registration effect cleanup. */
 export function registerBlockRefCommands(
-  app: GeodeApp,
+  app: EditorCommandsApp,
   getView: () => EditorView | null,
 ): Array<() => void> {
   const make = (id: string, nameKey: "cmd.copyBlockLink" | "cmd.copyBlockEmbed", embed: boolean) =>

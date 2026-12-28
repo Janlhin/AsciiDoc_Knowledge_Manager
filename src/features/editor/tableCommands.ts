@@ -9,7 +9,7 @@
  * unset). Whole-table replace touches .md bytes → data-safety 逻辑档.
  */
 import { EditorView } from "@codemirror/view";
-import type { GeodeApp } from "@app/AppContext";
+import type { EditorCommandsApp } from "./editorCommands";
 import { t, type I18nKey } from "@core/i18n";
 import { applyTableOp, type TableOp } from "@core/tableEditor";
 import { findTableRanges } from "./liveTables";
@@ -75,7 +75,7 @@ function runTableOp(view: EditorView, op: TableOp): boolean {
   return true;
 }
 
-export function registerTableCommands(app: GeodeApp, getView: () => EditorView | null) {
+export function registerTableCommands(app: EditorCommandsApp, getView: () => EditorView | null) {
   return TABLE_COMMANDS.map((spec) =>
     app.commands.register({
       id: spec.id,

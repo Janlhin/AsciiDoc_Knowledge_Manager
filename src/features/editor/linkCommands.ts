@@ -7,7 +7,7 @@
  */
 import type { EditorView } from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
-import type { GeodeApp } from "@app/AppContext";
+import type { EditorCommandsApp } from "./editorCommands";
 import { linkAtCursor } from "@core/linkAtCursor";
 import { t, type I18nKey } from "@core/i18n";
 import { openWikilink } from "./wikilinks";
@@ -31,7 +31,7 @@ export type FollowMode = "current" | "tab" | "split";
  * subsequent open lands there. The link is read from the original view BEFORE the split.
  */
 export function followLinkAtCursor(
-  app: GeodeApp,
+  app: EditorCommandsApp,
   view: EditorView,
   fromPath: string,
   mode: FollowMode,
@@ -97,7 +97,7 @@ const LINK_COMMANDS: ReadonlyArray<LinkCommandSpec> = [
  * is hidden / the hotkey is skipped).
  */
 export function registerLinkCommands(
-  app: GeodeApp,
+  app: EditorCommandsApp,
   getActive: () => ActiveView | null,
 ): Array<() => void> {
   return LINK_COMMANDS.map((spec) =>
