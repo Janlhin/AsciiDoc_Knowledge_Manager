@@ -2,7 +2,8 @@
 /**
  * Issue #70 — third batch: `app:quick-switcher` must be owned by the
  * quick-switcher plugin, with a stable id/hotkey and a real lifecycle.
- * `editor:merge-file` stays in the shell (it reuses the modal as a picker).
+ * `editor:merge-file` is owned by the editor plugin (it reuses the switcher
+ * modal as its picker, but the command registration lives there).
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -85,10 +86,11 @@ describe("quick-switcher command plugin wiring (issue #70, batch 3)", () => {
     expect(h.present()).toHaveLength(1);
   });
 
-  it("App.tsx no longer registers the command directly; merge-file stays", () => {
+  it("App.tsx no longer registers the command directly; merge-file moved to the editor plugin", () => {
     const app = read("../src/app/App.tsx");
     expect(app).not.toContain(`id: "${CMD}"`);
-    expect(app).toContain('id: "editor:merge-file"');
+    expect(app).not.toContain('id: "editor:merge-file"');
+    expect(read("../src/features/editor/editorCommands.ts")).toContain('id: "editor:merge-file"');
     expect(read("../src/features/palette/quickSwitcherCommands.ts")).toContain(`id: "${CMD}"`);
   });
 });

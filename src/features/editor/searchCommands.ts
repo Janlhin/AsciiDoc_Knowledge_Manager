@@ -26,7 +26,7 @@ import {
   setSearchQuery,
 } from "@codemirror/search";
 import type { EditorView } from "@codemirror/view";
-import type { GeodeApp } from "@app/AppContext";
+import type { EditorCommandsApp } from "./editorCommands";
 import { t, type I18nKey } from "@core/i18n";
 
 /**
@@ -75,7 +75,7 @@ function focusReplaceField(view: EditorView): void {
  * skips them) when no editor is active. Returns disposers.
  */
 export function registerSearchCommands(
-  app: GeodeApp,
+  app: EditorCommandsApp,
   getView: () => EditorView | null,
 ): Array<() => void> {
   return [
@@ -111,7 +111,7 @@ export function registerSearchCommands(
  * CDP; same pattern as `__geodeFormat`/`__geodeHotkey`). Must be called BEFORE
  * `plugins.loadExternal` so an external plugin's onload can capture it.
  */
-export function installSearchProbe(app: GeodeApp): void {
+export function installSearchProbe(app: EditorCommandsApp): void {
   // ACTIVE-FILE gated (R23 DS-1): the latched active-view field can go stale (a
   // background pane's editor while a non-editor tab is active) — replace through
   // it would mutate a NON-active file. Mirror getActiveFileEditorView so this
