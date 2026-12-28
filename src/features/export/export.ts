@@ -7,7 +7,10 @@
  * export.scss (light, print-friendly, theme-independent), no scripts —
  * wikilinks become non-navigating styled text (href="#").
  */
-import type { GeodeApp } from "@app/AppContext";
+import type { DocumentManager } from "@core/documents";
+import type { MetadataIndex } from "@core/metadata";
+import type { Workspace } from "@core/workspace";
+import type { Vault } from "@core/vault";
 import { hydrateEmbeds } from "@core/embeds";
 import { saveTextFile } from "@core/export";
 import { t } from "@core/i18n";
@@ -28,6 +31,19 @@ function escapeHtml(s: string): string {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+/**
+ * Slice of the app the export/print pipeline needs. The registrar keeps this
+ * narrow contract so the PluginManager AppHandle satisfies it without a cast;
+ * the pure render/export functions never touch plugins, events or the compat
+ * surface.
+ */
+export interface ExportDeps {
+  vault: Vault;
+  metadata: MetadataIndex;
+  workspace: Workspace;
+  documents: DocumentManager;
 }
 
 /** The export is a read-only document — render every task checkbox disabled.
@@ -58,7 +74,7 @@ function bytesToBase64(bytes: Uint8Array): string {
  * live DOM never sees intermediate states. Core hydrateEmbeds never throws;
  * a single readBinary failure only marks that img `.geode-embed-failed`.
  */
-async function inlineEmbeds(app: GeodeApp, notePath: string, bodyHtml: string): Promise<string> {
+async function inlineEmbeds(app: ExportDeps, notePath: string, bodyHtml: string): Promise<string> {
   const container = document.createElement("div");
   container.innerHTML = bodyHtml;
   await hydrateEmbeds(container, {
@@ -109,7 +125,7 @@ function markImageFailed(img: HTMLImageElement): void {
  * local image keeps its alt text and gets a failed-placeholder class instead of
  * vanishing. Runs on a detached container.
  */
-export async function inlineAdocImages(app: GeodeApp, notePath: string, bodyHtml: string): Promise<string> {
+export async function inlineAdocImages(app: ExportDeps, notePath: string, bodyHtml: string): Promise<string> {
   const container = document.createElement("div");
   container.innerHTML = bodyHtml;
   const baseDir = notePath.includes("/") ? notePath.slice(0, notePath.lastIndexOf("/")) : "";
@@ -188,7 +204,7 @@ ${disableTaskCheckboxes(bodyHtml)}
 /** Render the active note for export. Returns null when no file is active
  *  (commands are `available`-guarded, but a race is still possible). */
 async function renderActiveNote(
-  app: GeodeApp,
+  app: ExportDeps,
 ): Promise<{ title: string; bodyHtml: string } | null> {
   const path = app.workspace.getActiveFile();
   if (path === null) return null;
@@ -236,7 +252,7 @@ function showExportNotice(message: string, isError = false): void {
 /** Export the active note as a standalone HTML file via the save dialog
  *  (desktop) or a download (browser). Never rejects — failures surface as a
  *  visible notice (callers fire-and-forget from command callbacks). */
-export async function exportActiveNoteHtml(app: GeodeApp): Promise<void> {
+export async function exportActiveNoteHtml(app: ExportDeps): Promise<void> {
   try {
     const note = await renderActiveNote(app);
     if (!note) return;
@@ -264,7 +280,7 @@ export async function exportActiveNoteHtml(app: GeodeApp): Promise<void> {
  *  (listener, timer, title restore), not just remove its DOM. */
 let pendingPrintCleanup: (() => void) | null = null;
 
-export async function printActiveNote(app: GeodeApp): Promise<void> {
+export async function printActiveNote(app: ExportDeps): Promise<void> {
   let note: { title: string; bodyHtml: string } | null;
   try {
     note = await renderActiveNote(app);

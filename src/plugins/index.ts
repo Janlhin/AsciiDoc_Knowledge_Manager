@@ -27,6 +27,10 @@ import { searchPlugin } from "./search";
 import { bookmarksPlugin } from "./bookmarks";
 import { attachmentPlugin } from "./attachment";
 import { editorPlugin } from "./editor";
+import { docAuditPlugin } from "./doc-audit";
+import { bilingualAlignPlugin } from "./bilingual-align";
+import { refCheckPlugin } from "./ref-check";
+import { exportPlugin } from "./export";
 
 /**
  * Built-in plugins, compiled into the app and registered at startup.
@@ -61,4 +65,8 @@ export const BUILTIN_PLUGINS: GeodePlugin[] = [
   bookmarksPlugin,
   attachmentPlugin,
   editorPlugin,
+  docAuditPlugin,
+  bilingualAlignPlugin,
+  refCheckPlugin,
+  exportPlugin,
 ];
