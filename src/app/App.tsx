@@ -58,7 +58,6 @@ import { CommandPalette } from "@features/palette/CommandPalette";
 import { QuickSwitcher } from "@features/palette/QuickSwitcher";
 import { TemplateSelector } from "@features/palette/TemplateSelector";
 import { SettingsModal, requestUpdateAutoCheck, APP_VERSION } from "@features/settings/SettingsModal";
-import { expandTemplate } from "@core/templates";
 import { buildDebugInfo } from "@core/debugInfo";
 import { WorkspacesModal } from "@features/workspaces";
 import { RecoveryModal } from "@features/recovery";
@@ -1241,28 +1240,6 @@ export function App() {
       <ConflictHost />
     </div>
   );
-}
-
-/**
- * Insert the formatted current date/time at the active editor's selection
- * (R23 insert-date / insert-time commands). Routing through expandTemplate
- * keeps the format consumption (trim, empty = default) in core/templates —
- * the replaced value is never re-scanned (single pass).
- */
-function insertNowAtSelection(
-  app: ReturnType<typeof useApp>,
-  variable: "{{date}}" | "{{time}}",
-): void {
-  const active = getActiveFileEditorView(app);
-  if (!active) return;
-  const insert = expandTemplate(variable, { title: "", now: new Date() });
-  const main = active.view.state.selection.main;
-  // single transaction: replaces a non-empty selection, cursor lands at the
-  // end of the inserted text
-  active.view.dispatch({
-    changes: { from: main.from, to: main.to, insert },
-    selection: { anchor: main.from + insert.length },
-  });
 }
 
 /* ---------------- pieces ---------------- */
