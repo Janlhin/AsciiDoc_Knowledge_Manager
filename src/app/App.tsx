@@ -65,7 +65,6 @@ import { ConflictHost } from "@features/conflict";
 import { CloudGuardBanner } from "@features/cloud-guard/CloudGuardBanner";
 import { SlidesOverlay } from "@features/slides";
 import { HoverPreview } from "@features/hover/HoverPreview";
-import { getActiveFileEditorView } from "@features/editor/activeEditorView";
 import { isTauri, basename } from "@core/vault";
 import { loadRecentVaults, pushRecentVault, removeRecentVault } from "@core/recentVaults";
 import { buildOpenUri } from "@core/obsidianUri";
