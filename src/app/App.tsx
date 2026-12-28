@@ -34,14 +34,18 @@ import { isGraphEnabled } from "@features/graph/graphEnabled";
 import { AttachmentView } from "@features/attachment/AttachmentView";
 import { AttachmentDisabledPlaceholder } from "@features/attachment/AttachmentDisabledPlaceholder";
 import { isAttachmentEnabled } from "@features/attachment/attachmentEnabled";
+import {
+  DOC_AUDIT_PLUGIN_ID,
+  BILINGUAL_ALIGN_PLUGIN_ID,
+  REF_CHECK_PLUGIN_ID,
+  isToolEnabled,
+} from "@features/doc-tools/gating";
+import { DocToolDisabledPlaceholder } from "@features/doc-tools/DisabledPlaceholder";
 import { AllPropertiesPanel } from "@features/allproperties/AllPropertiesPanel";
 import { BacklinksPanel } from "@features/backlinks/BacklinksPanel";
 import { DocAuditView } from "@features/docaudit/DocAuditView";
-import { runDocAudit } from "@core/docAuditRunner";
 import { BilingualAlignView } from "@features/bilingualalign/BilingualAlignView";
-import { runBilingualAlign } from "@core/bilingualAlignRunner";
 import { RefCheckView } from "@features/refcheck/RefCheckView";
-import { runReferenceCheck } from "@core/referenceReportRunner";
 import { BookmarksPanel } from "@features/bookmarks/BookmarksPanel";
 import { OutlinePanel } from "@features/outline/OutlinePanel";
 import { AiPanel } from "@features/ai/AiPanel";
@@ -62,7 +66,6 @@ import { ConflictHost } from "@features/conflict";
 import { CloudGuardBanner } from "@features/cloud-guard/CloudGuardBanner";
 import { SlidesOverlay } from "@features/slides";
 import { HoverPreview } from "@features/hover/HoverPreview";
-import { exportActiveNoteHtml, printActiveNote } from "@features/export/export";
 import { getActiveFileEditorView } from "@features/editor/activeEditorView";
 import { isTauri, basename } from "@core/vault";
 import { loadRecentVaults, pushRecentVault, removeRecentVault } from "@core/recentVaults";
@@ -406,38 +409,6 @@ export function App() {
         callback: () => void app.metadata.rebuildAll().then(() => showCommandNotice(t("cmd.rebuildCacheDone"))),
       }),
       commands.register({
-        // T-046: scan the vault against documentation conventions, then focus
-        // the singleton result view. Async by nature (reads every note).
-        id: "tools:doc-audit",
-        name: () => t("cmd.docAudit"),
-        callback: () => {
-          workspace.openDocAudit();
-          void runDocAudit(app);
-        },
-      }),
-      commands.register({
-        // T-066: pair bilingual documents and compare versions / heading
-        // counts / section structure / line counts, then focus the singleton
-        // alignment view. Async by nature (reads every note).
-        id: "tools:bilingual-align",
-        name: () => t("cmd.bilingualAlign"),
-        callback: () => {
-          workspace.openBilingualAlign();
-          void runBilingualAlign(app);
-        },
-      }),
-      commands.register({
-        // T-070: resolve every reference against the index into the charter
-        // three states, then focus the singleton check view. Async by nature
-        // (reads every note).
-        id: "tools:reference-check",
-        name: () => t("cmd.referenceCheck"),
-        callback: () => {
-          workspace.openReferenceCheck();
-          void runReferenceCheck(app);
-        },
-      }),
-      commands.register({
         id: "app:open-settings",
         name: () => t("cmd.openSettings"),
         hotkey: "Mod+,",
@@ -613,18 +584,6 @@ export function App() {
         id: "app:focus-bottom-pane",
         name: () => t("cmd.focusBottomPane"),
         callback: () => workspace.focusDirectionalPane("bottom"),
-      }),
-      commands.register({
-        id: "app:export-html",
-        name: () => t("cmd.exportHtml"),
-        callback: () => void exportActiveNoteHtml(app),
-        available: () => workspace.getActiveFile() !== null,
-      }),
-      commands.register({
-        id: "app:export-pdf",
-        name: () => t("cmd.exportPdf"),
-        callback: () => void printActiveNote(app),
-        available: () => workspace.getActiveFile() !== null,
       }),
       commands.register({
         id: "app:check-updates",
@@ -1575,6 +1534,9 @@ function PaneLeafView({ leaf }: { leaf: PaneLeaf }) {
   // tabs render a placeholder instead of the real view, which unmounts it and
   // stops its rAF loop, simulation and GPU layout worker.
   const graphAvailable = isGraphEnabled(app.plugins);
+  const docAuditAvailable = isToolEnabled(app.plugins, DOC_AUDIT_PLUGIN_ID);
+  const bilingualAlignAvailable = isToolEnabled(app.plugins, BILINGUAL_ALIGN_PLUGIN_ID);
+  const refCheckAvailable = isToolEnabled(app.plugins, REF_CHECK_PLUGIN_ID);
   const attachmentAvailable = isAttachmentEnabled(app.plugins);
   // Issue #70: the editor plugin owns the built-in CodeMirror pane. When it is
   // disabled, markdown tabs render a placeholder instead of the real editor,
@@ -1598,11 +1560,35 @@ function PaneLeafView({ leaf }: { leaf: PaneLeaf }) {
     ) : tab.viewType === "outline" ? (
       <div className="main-outline-view markdown-reading-view"><OutlinePanel /></div>
     ) : tab.viewType === "docaudit" ? (
-      <DocAuditView />
+      docAuditAvailable ? (
+        <DocAuditView />
+      ) : (
+        <DocToolDisabledPlaceholder
+          icon="file-text"
+          titleKey="doctools.docAuditDisabledTitle"
+          testId="doc-audit-disabled-placeholder"
+        />
+      )
     ) : tab.viewType === "bilingualalign" ? (
-      <BilingualAlignView />
+      bilingualAlignAvailable ? (
+        <BilingualAlignView />
+      ) : (
+        <DocToolDisabledPlaceholder
+          icon="list-tree"
+          titleKey="doctools.bilingualAlignDisabledTitle"
+          testId="bilingual-align-disabled-placeholder"
+        />
+      )
     ) : tab.viewType === "refcheck" ? (
-      <RefCheckView />
+      refCheckAvailable ? (
+        <RefCheckView />
+      ) : (
+        <DocToolDisabledPlaceholder
+          icon="list"
+          titleKey="doctools.refCheckDisabledTitle"
+          testId="ref-check-disabled-placeholder"
+        />
+      )
     ) : tab.viewType === "attachment" ? (
       attachmentAvailable ? (
         <AttachmentView key={tab.id} tab={tab} />
