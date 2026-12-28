@@ -55,6 +55,5 @@ export const BUILTIN_PLUGINS: GeodePlugin[] = [
   calendarPlugin,
   aiPlugin,
   searchPlugin,
-];
   bookmarksPlugin,
 ];

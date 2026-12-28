@@ -181,10 +181,10 @@ describe("file-explorer plugin wiring (issue #70)", () => {
     // Explorer disabled, search enabled -> degrades to search
     expect(resolveLeftPanel("explorer", null, false, true)).toBe("search");
     expect(resolveLeftPanel("some-stale-id", null, false, true)).toBe("search");
-    // bookmarks is now its own plugin-owned panel; search stays reachable
-    expect(resolveLeftPanel("bookmarks", null, false, true)).toBe("search");
-    expect(resolveLeftPanel("search", null, false, true)).toBe("search");
+    // bookmarks is its own plugin-owned panel (gated in App.tsx); search stays
+    // reachable regardless of the Explorer plugin state
     expect(resolveLeftPanel("bookmarks", null, false, true)).toBe("bookmarks");
+    expect(resolveLeftPanel("search", null, false, true)).toBe("search");
     // a compat plugin-contributed panel wins over the persisted id
     expect(resolveLeftPanel("explorer", "obsidian:view:recent", false, true)).toBe("compat");
   });
