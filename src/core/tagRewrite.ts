@@ -14,8 +14,9 @@
  * types.json carry).
  */
 import type { DocumentManager } from "./documents";
-import { asList, maskCodeRegions, parseFrontmatter, parseNote, TAG_RE } from "./metadata";
+import { asList, maskCodeRegions, parseDocument, parseFrontmatter, TAG_RE } from "./metadata";
 import type { MetadataIndex } from "./metadata";
+import { isAsciiDoc } from "./parsers/asciidoc";
 import { buildSetProperty } from "./properties";
 import type { Vault } from "./vault";
 
@@ -135,57 +136,64 @@ async function doRename(
       const content = handle !== null ? handle.getText() : await vault.readFresh(path);
 
       // authoritative count of occurrences to rename in THIS fresh content
-      const before = parseNote(path, content);
+      const before = parseDocument(path, content);
       const intended = before.tags.filter((tg) => matches(tg.tag)).length;
       if (intended === 0) continue; // tag gone since capture (buffer edited) — skip, uncounted
 
       const edits: Edit[] = [];
 
-      // --- inline `#tag` edits: re-scan masked text with the indexer's TAG_RE ---
-      const fm = parseFrontmatter(content);
-      const withoutFm = fm ? " ".repeat(fm.to) + content.slice(fm.to) : content;
-      const masked = maskCodeRegions(withoutFm);
-      for (const m of masked.matchAll(TAG_RE)) {
-        const token = m[2];
-        if (!matches(token)) continue;
-        const hashPos = m.index! + m[1].length; // position of `#` (same in original — masking is same-length)
-        edits.push({ from: hashPos, to: hashPos + 1 + token.length, insert: "#" + xform(token) });
-      }
-
-      // --- frontmatter `tags:` edit: rewrite the array value via the builder ---
-      if (fm) {
-        let fmKey: string | null = null;
-        for (const cand of ["tags", "tag"]) {
-          const k = Object.keys(fm.fields).find((kk) => kk.toLowerCase() === cand);
-          if (k !== undefined) {
-            fmKey = k;
-            break;
-          }
+      if (isAsciiDoc(path)) {
+        // AsciiDoc keeps tags in `:tags: a, b`; `#text#` there is highlighting
+        for (const { tag, from } of before.tags) {
+          if (matches(tag)) edits.push({ from, to: from + tag.length, insert: xform(tag) });
         }
-        if (fmKey !== null) {
-          const raw = fm.fields[fmKey];
-          const list = asList(raw);
-          let fmChanged = false;
-          const newList = list.map((item) => {
-            // mirror parseNote's frontmatter-tag index predicate EXACTLY
-            // (metadata.ts: `replace(/^#/)` + drop empty/whitespace) so the
-            // rewrite set ⊆ the index set — never silently touch a token the
-            // user cannot see as a tag (R68 "align the N definitions" lesson).
-            const norm = item.replace(/^#/, "").trim();
-            if (norm !== "" && !/\s/.test(norm) && matches(norm)) {
-              fmChanged = true;
-              return xform(norm); // canonical, no leading `#`
+      } else {
+        // --- inline `#tag` edits: re-scan masked text with the indexer's TAG_RE ---
+        const fm = parseFrontmatter(content);
+        const withoutFm = fm ? " ".repeat(fm.to) + content.slice(fm.to) : content;
+        const masked = maskCodeRegions(withoutFm);
+        for (const m of masked.matchAll(TAG_RE)) {
+          const token = m[2];
+          if (!matches(token)) continue;
+          const hashPos = m.index! + m[1].length; // position of `#` (same in original — masking is same-length)
+          edits.push({ from: hashPos, to: hashPos + 1 + token.length, insert: "#" + xform(token) });
+        }
+
+        // --- frontmatter `tags:` edit: rewrite the array value via the builder ---
+        if (fm) {
+          let fmKey: string | null = null;
+          for (const cand of ["tags", "tag"]) {
+            const k = Object.keys(fm.fields).find((kk) => kk.toLowerCase() === cand);
+            if (k !== undefined) {
+              fmKey = k;
+              break;
             }
-            return item;
-          });
-          if (fmChanged) {
-            // preserve scalar-vs-list arity where unambiguous (one value)
-            const value = Array.isArray(raw) || newList.length !== 1 ? newList : newList[0];
-            const fmEdit = buildSetProperty(content, fmKey, value);
-            if (fmEdit === null) {
-              throw new Error(`frontmatter "${fmKey}" rewrite failed to serialize`);
+          }
+          if (fmKey !== null) {
+            const raw = fm.fields[fmKey];
+            const list = asList(raw);
+            let fmChanged = false;
+            const newList = list.map((item) => {
+              // mirror parseNote's frontmatter-tag index predicate EXACTLY
+              // (metadata.ts: `replace(/^#/)` + drop empty/whitespace) so the
+              // rewrite set ⊆ the index set — never silently touch a token the
+              // user cannot see as a tag (R68 "align the N definitions" lesson).
+              const norm = item.replace(/^#/, "").trim();
+              if (norm !== "" && !/\s/.test(norm) && matches(norm)) {
+                fmChanged = true;
+                return xform(norm); // canonical, no leading `#`
+              }
+              return item;
+            });
+            if (fmChanged) {
+              // preserve scalar-vs-list arity where unambiguous (one value)
+              const value = Array.isArray(raw) || newList.length !== 1 ? newList : newList[0];
+              const fmEdit = buildSetProperty(content, fmKey, value);
+              if (fmEdit === null) {
+                throw new Error(`frontmatter "${fmKey}" rewrite failed to serialize`);
+              }
+              edits.push(fmEdit);
             }
-            edits.push(fmEdit);
           }
         }
       }
@@ -196,7 +204,7 @@ async function doRename(
 
       // post-rewrite assertion (mirror R16/R30): re-parse the result and prove a
       // pure rename — NEVER write otherwise.
-      const after = parseNote(path, rewritten);
+      const after = parseDocument(path, rewritten);
       if (after.tags.length !== before.tags.length) {
         throw new Error("post-rewrite: tag count changed (corruption)");
       }

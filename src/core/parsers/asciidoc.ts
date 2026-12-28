@@ -300,11 +300,10 @@ export function parseAsciiDoc(path: string, content: string): NoteMetadata {
     // ---------- 标签 ----------
     if (attr && attr[1].toLowerCase() === "tags") {
       const value = attr[2];
-      let searchFrom = lineStart + attr[0].indexOf(value);
+      let searchFrom = lineStart + attr[0].length - value.length;
       for (const raw of value.split(",")) {
         const tag = raw.trim();
-        if (!tag) continue;
-        tags.push({ tag, from: searchFrom });
+        if (tag) tags.push({ tag, from: searchFrom + raw.indexOf(tag) });
         searchFrom += raw.length + 1;
       }
     } else if (attr) {
