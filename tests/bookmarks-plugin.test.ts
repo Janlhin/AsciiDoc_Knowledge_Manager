@@ -168,15 +168,17 @@ describe("bookmarks plugin wiring (issue #70)", () => {
   });
 
   it("falls back to the search panel when the Bookmarks plugin is disabled", () => {
-    // persisted "bookmarks" resolves to the panel only while enabled
-    expect(resolveLeftPanel("bookmarks", null, true, false)).toBe("bookmarks");
-    expect(resolveLeftPanel("bookmarks", null, false, false)).toBe("search");
-    // explorer gating is unaffected by the bookmarks flag
+    // The shared left-panel resolver gates explorer/search; the shell maps a
+    // disabled bookmarks id to "search" before calling it (see App.tsx).
+    const app = read("../src/app/App.tsx");
+    expect(app).toContain('ws.leftPanel === "bookmarks" && !bookmarksEnabled');
+    expect(app).toContain('{bookmarksEnabled && (');
+    expect(resolveLeftPanel("search", null, false, true)).toBe("search");
+    // explorer gating stays independent of bookmarks
     expect(resolveLeftPanel("explorer", null, true, true)).toBe("explorer");
-    expect(resolveLeftPanel("explorer", null, true, false)).toBe("search");
-    expect(resolveLeftPanel("search", null, false, false)).toBe("search");
+    expect(resolveLeftPanel("explorer", null, false, true)).toBe("search");
     // a compat plugin-contributed panel wins over the persisted id
-    expect(resolveLeftPanel("bookmarks", "obsidian:view:recent", false, false)).toBe("compat");
+    expect(resolveLeftPanel("bookmarks", "obsidian:view:recent", false, true)).toBe("compat");
   });
 
   it("App.tsx no longer registers the bookmarks commands directly; the feature module owns them", () => {
