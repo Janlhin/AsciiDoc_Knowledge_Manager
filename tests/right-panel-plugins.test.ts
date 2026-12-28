@@ -271,6 +271,9 @@ describe("right-panel fallback resolver (issue #70)", () => {
   ];
   const enabledSet = new Set(pluginIds);
   const isEnabled = (id: string) => enabledSet.has(id);
+  // The four original #70 right-panel plugins; disabling them leaves the
+  // later-wired panels (footnotes / properties / calendar / ai) available.
+  const owned = ["backlinks", "outgoing-links", "outline", "tags"];
 
   beforeEach(() => {
     enabledSet.clear();
