@@ -542,6 +542,8 @@ export const en = {
   "graph.emptyHint": "Create a note and add [[wiki links]] to see connections.",
   "graph.disabledTitle": "Graph view disabled",
   "graph.disabledDesc": "Enable the graph plugin in Settings → Core plugins to open this view.",
+  "editor.disabledTitle": "Editor disabled",
+  "editor.disabledDesc": "Enable the editor plugin in Settings → Core plugins to edit notes.",
 
   // ---- editor ----
   "editor.noFile": "No file is open",
@@ -1124,6 +1126,8 @@ export const zh: Record<keyof typeof en, string> = {
   "graph.emptyHint": "新建笔记并添加 [[wiki 链接]] 即可看到关联。",
   "graph.disabledTitle": "图谱功能已停用",
   "graph.disabledDesc": "可在「设置 → 核心插件」中重新启用图谱后再查看。",
+  "editor.disabledTitle": "编辑器已停用",
+  "editor.disabledDesc": "可在「设置 → 核心插件」中启用编辑器插件后再编辑笔记。",
 
   // ---- editor ----
   "editor.noFile": "没有打开的文件",
