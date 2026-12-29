@@ -445,7 +445,7 @@ describe("sandbox RPC wiring", () => {
     expect(h.commands.list().find((c) => c.id === scopedId)).toBeUndefined();
   });
 
-  it("refuses command execution when the declared capability does not cover it", async () => {
+  it("refuses command registration when the declared capability does not cover it", async () => {
     const h = rpcHarness({ id: "iso-rpc-deny", name: "RPC Deny", permissions: ["vault.read"], sandbox: true });
     await h.manager.trustExternalFile(h.vault, "iso-rpc.js");
     const iframe = document.querySelector("iframe");
@@ -458,11 +458,16 @@ describe("sandbox RPC wiring", () => {
       name: "Write Cmd",
       requiredPermission: "vault.write",
     }, outgoing);
-    expect(registered[0]).toMatchObject({ ok: true, result: { id: "write-cmd" } });
-    expect(h.commands.execute(scopedId)).toBe(true);
+    expect(registered[0]).toMatchObject({
+      ok: false,
+      error: { name: "CapabilityDeniedError", message: expect.stringContaining("vault.write") },
+    });
+    expect(h.commands.list().find((c) => c.id === scopedId)).toBeUndefined();
+    expect(h.commands.execute(scopedId)).toBe(false);
     await new Promise((resolve) => setTimeout(resolve, 0));
-    // The host gate stops before any command.invoke reaches the guest.
+    // The host gate stops at registration: no command.invoke reaches the guest.
     expect(outgoing).toHaveLength(1); // only the commands.register response
+    expect(outgoing.some((e) => e.method === "command.invoke")).toBe(false);
     expect(h.modify).not.toHaveBeenCalled();
     expect(h.manager.getIssues().some((i) => /vault\.write/.test(i.message))).toBe(true);
   });
