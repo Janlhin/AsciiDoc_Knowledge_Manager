@@ -92,6 +92,7 @@ async function mount(reduced: boolean) {
     setTransform() {}, clearRect() { trace.straightSegments = 0; }, translate() {}, scale() {},
     beginPath() {}, closePath() {}, fill() {}, stroke() {}, setLineDash() {}, strokeRect() {}, fillRect() {},
     arc() {}, fillText() {}, moveTo() {}, lineTo() { trace.straightSegments += 1; },
+    quadraticCurveTo() { trace.straightSegments += 1; },
     measureText: (t: string) => ({ width: t.length * 6 }),
     strokeStyle: "", fillStyle: "", globalAlpha: 1, lineWidth: 1, font: "", textAlign: "", textBaseline: "",
   };

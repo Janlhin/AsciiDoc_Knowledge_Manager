@@ -282,6 +282,27 @@
   color: var(--text-normal);
 }
 
+/* #323: density preset buttons (compact / balanced / spacious) */
+.graph-preset-row {
+  display: flex;
+  gap: 6px;
+  margin: 2px 0 4px;
+}
+.graph-preset {
+  flex: 1;
+  padding: 4px 6px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.graph-preset:hover {
+  background: var(--bg-hover);
+  color: var(--text-normal);
+}
+
 /* R90: graph colour groups — each row = colour swatch + query + remove */
 .graph-group-row {
   display: flex;
