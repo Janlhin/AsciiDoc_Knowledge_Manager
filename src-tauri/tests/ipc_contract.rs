@@ -212,3 +212,75 @@ fn command_names_and_arguments_are_locked() {
         contract_line_count
     );
 }
+
+/// #118 (方案 B): the renderer may only depend on prefixes catalogued in
+/// `docs/IPC-ERROR-CONTRACT.adoc`. Pin the load-bearing prefixes here so a
+/// backend wording change cannot silently break a documented contract.
+#[test]
+fn error_prefix_dictionary_covers_contractual_prefixes() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let doc = std::fs::read_to_string(root.join("../docs/IPC-ERROR-CONTRACT.adoc"))
+        .expect("read docs/IPC-ERROR-CONTRACT.adoc");
+    let mut backend = String::new();
+    let mut files = Vec::new();
+    walk(&root.join("src"), &mut files);
+    for file in files {
+        backend.push_str(&std::fs::read_to_string(&file).expect("read Rust source"));
+    }
+
+    let prefixes = [
+        "no vault is open",
+        "vault state poisoned",
+        "security state",
+        "read security state",
+        "write security state",
+        "app data dir",
+        "mkdir app data",
+        "not found",
+        "permission denied",
+        "already exists",
+        "invalid input",
+        "invalid UTF-8",
+        "vault folder not found or not accessible",
+        "vault is not in the trusted vault list",
+        "cannot delete the vault root",
+        "cannot trash the vault root",
+        "export destination already exists",
+    ];
+    for prefix in prefixes {
+        assert!(
+            doc.contains(prefix),
+            "contractual prefix {prefix:?} is missing from docs/IPC-ERROR-CONTRACT.adoc"
+        );
+        assert!(
+            backend.contains(prefix),
+            "documented prefix {prefix:?} no longer exists in the Rust backend"
+        );
+    }
+}
+
+/// #118: `vault_boot` and `vault_current` must report state corruption as an
+/// explicit `CmdResult<Option<String>>` error, never as `Ok(None)`.
+#[test]
+fn vault_boot_and_current_have_explicit_error_signatures() {
+    let src = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("src/commands/vault_open.rs"),
+    )
+    .expect("read vault_open.rs");
+    assert!(
+        src.contains("pub(crate) fn vault_boot("),
+        "vault_boot moved; review this contract test"
+    );
+    assert!(
+        src.contains("pub(crate) fn vault_current(state: tauri::State<'_, VaultState>) -> CmdResult<Option<String>>"),
+        "vault_current must return CmdResult<Option<String>>"
+    );
+    assert!(
+        !src.contains(".ok()?"),
+        "vault_open.rs must not silently swallow lock errors via `.ok()?`"
+    );
+    assert!(
+        !src.contains("load_security_state(&app).ok()"),
+        "vault_boot must not swallow a corrupt trusted-vault file"
+    );
+}

@@ -1,0 +1,113 @@
+= IPC 命令错误契约（前缀字典）
+
+== 定位与适用范围
+
+Tauri 后端所有命令共用 `CmdResult<T> = Result<T, String>`（`src-tauri/src/store/mod.rs`）。命令失败时 Tauri IPC 以 `Err(String)` 拒绝 `invoke`，渲染层目前只能按错误消息的稳定前缀做语义分支。本文件是这一现行契约的**唯一字典**（issue #118 方案 B）：
+
+* 前端**只允许**依赖下表「稳定前缀」列中登记的字面量；文案其余部分（上下文、OS 说明、具体路径片段）随时可能变化，不得作为分支条件。
+* 新增稳定前缀或改变既有前缀，必须在同一 PR 更新本表，并通过 `src-tauri/tests/ipc_contract.rs` 的契约测试。
+* 内部状态损坏**必须**返回显式 `Err`，禁止用 `.ok()?` / `Option::None` 把故障伪装成「没有 vault」等业务状态。
+
+== 语义码与前缀字典
+
+「稳定前缀」列中 `<context>` 表示固定操作名或 vault 相对路径，`<path>` 表示 vault 相对路径；两者都不含本机绝对路径。
+
+[cols="1,2,2,2",options="header",]
+|===
+|语义码 |稳定前缀（可依赖） |典型来源 |前端建议处理
+
+|`not-open`
+|`no vault is open`
+|`VaultState::root`（`src-tauri/src/store/mod.rs`）
+|提示尚未打开库，引导选择或新建
+
+|`state-poisoned`
+|`vault state poisoned`
+|`VaultState::root` / `set` / `current`、`vault_boot`、`vault_current`
+|提示后端状态损坏、建议重启；**绝不能**当作「没有记住过 vault」
+
+|`state-corrupt`
+|`security state`、`read security state`、`write security state`、`app data dir`、`mkdir app data`
+|`store/security_state.rs`、`vault_boot`
+|提示信任链 / 应用数据损坏；不得静默重置 allowlist
+
+|`poisoned-other`
+|`vault mutation lock poisoned`、`backup targets poisoned`、`restore sessions poisoned`、`index lock poisoned`
+|`commands/vault.rs`、`store/mod.rs`、`commands/restore.rs`、`features/index/mod.rs`
+|提示内部锁中毒并中止当前操作
+
+|`not-found`
+|`not found`（通常形如 `<context>: not found`）
+|`io_error_message` / `io_error_category`（`src-tauri/src/security.rs`）
+|引导「新建」或提示目标不存在
+
+|`denied`
+|`permission denied`（通常形如 `<context>: permission denied`）
+|`io_error_message` / `io_error_category`
+|提示检查文件系统权限
+
+|`already-exists`
+|`already exists`、`target already exists:`、`export destination already exists`
+|`io_error_category`、`vault_rename`、`binary_export`
+|提示改名或走覆盖确认流程
+
+|`invalid-input`
+|`invalid input`、`illegal vault-relative path:`、`path escapes the open vault:`、`refusing symlink/junction in vault path:`
+|`io_error_category`、`security::resolve_under`
+|拒绝输入并提示路径非法
+
+|`invalid-utf8`
+|`invalid UTF-8`（形如 `read <path>: invalid UTF-8`）
+|`vault_read`（`src-tauri/src/commands/vault.rs`）
+|提示转换编码或改用二进制读取
+
+|`vault-root-invalid`
+|`vault folder not found or not accessible`、`vault folder is not a directory`
+|`canonical_vault_dir`（`src-tauri/src/commands/vault_open.rs`）
+|提示重新通过原生对话框选择库目录
+
+|`vault-untrusted`
+|`vault is not in the trusted vault list`
+|`vault_open_recent`
+|提示需经原生对话框重新授权该目录
+
+|`vault-root-guard`
+|`cannot delete the vault root`、`cannot trash the vault root`
+|`vault_delete_inner`、`vault_trash_inner`
+|禁止操作；仅展示提示
+
+|`dialog-cancelled`
+|`folder dialog returned an invalid path`、`save dialog returned an invalid path`
+|`export.rs`、`restore.rs`
+|提示对话框返回了非法路径（用户取消不是 `Err`，而是 `Ok(None)`）
+
+|`io-other`
+|`io error`、`is a directory`、`not a directory`
+|`io_error_category`
+|仅展示，不做业务分支
+
+|`internal`
+|以上之外的文案（HTTP / git / LLM / secret / index 特定错误）
+|各命令模块
+|仅展示原文，不分支
+|===
+
+== 状态损坏不再静默降级
+
+`vault_boot` 与 `vault_current` 过去把三类故障压成 `None`：
+
+. `vault_boot` 读取持久化信任链（`load_security_state`）失败 → 过去视作「没记住过 vault」；现在直接传播带 `security state` / `read security state` 前缀的显式 `Err`。
+. `vault_boot` 写入后端 `VaultState`（`state.set`）失败 → 过去经 `.ok()?` 变成 `None`；现在经 `?` 返回 `vault state poisoned`。
+. `vault_current` 锁定后端 `VaultState` 失败 → 过去经 `.ok()?` 变成 `None`；现在由 `VaultState::current()` 返回 `CmdResult<Option<String>>`，锁中毒返回 `vault state poisoned`，仅「确实未打开库」返回 `Ok(None)`。
+
+`boot_candidate` 对失效候选路径使用 `.ok()` 是**有意**的回退（CLI 参数失效时回退到已记住的路径），不属于上述静默吞错。
+
+== 安全约束（#190）
+
+* 跨 IPC 边界的错误串**禁止包含本机绝对路径**（用户目录名、盘符、UNC 路径或 `\\?\` 前缀）。
+* 文件系统错误统一走 `io_error_message(context, &e)`：原始 OS 错误只写本地 stderr 日志，消息只保留固定操作名或 vault 相对路径 + `io_error_category`。
+* 新增错误文案若拼接外部输入，只允许 vault 相对路径；不得把 `canonicalize()` 或 `app_data_dir()` 的绝对路径拼进 `Err`。
+
+== 后续演进（方案 A，记为技术债）
+
+本字典是低风险过渡方案，不解决「文案即契约」的根本问题。后续应先落地前端统一的 `invoke` 错误层，再把 `CmdResult<T>` 升级为 `Result<T, { code: ErrorCode, message: String }>`（`ErrorCode ∈ {not-found, denied, invalid-input, conflict, poisoned, internal}`），由前端按 `code` 分支、`message` 仅用于展示。该改动涉及全部命令与所有 catch 分支，需前后端同步发版，不在本 PR 范围内。

@@ -16,6 +16,7 @@
 |项目立项书 v2 |产品定位、P0 目标与能力分层 |link:project-charter-v2.adoc[project-charter-v2.adoc]
 |项目目标 |产品目标与能力边界说明 |link:PROJECT-GOALS.adoc[PROJECT-GOALS.adoc]
 |格式契约 |AsciiDoc 优先与 Obsidian 插件共处的格式契约 |link:format-contract.adoc[format-contract.adoc]
+|IPC 错误契约 |#118 命令错误前缀/语义码字典、状态损坏显式报错与绝对路径禁令 |link:IPC-ERROR-CONTRACT.adoc[IPC-ERROR-CONTRACT.adoc]
 |发版清单 |前置检查、版本号同步、构建命令、产物校验与 blocked 项 |link:release-checklist.adoc[release-checklist.adoc]
 |备份指南 |分盘 / 网络盘 ZIP 备份的使用与边界 |link:backup-guide.adoc[backup-guide.adoc]
 |远程仓库备份 |GitHub / GitLab / Hugging Face 三端私有仓库备份：建库、令牌、失败排查与不加密风险 |link:remote-repo-backup.adoc[remote-repo-backup.adoc]
