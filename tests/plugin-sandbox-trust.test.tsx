@@ -10,6 +10,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppContext } from "@app/AppContext";
 import { setLocale } from "@core/i18n";
+import { CommandRegistry } from "@core/commands";
 import { EventBus } from "@core/events";
 import {
   isSandboxManifest,
@@ -17,7 +18,12 @@ import {
   PluginManager,
   type AppHandle,
 } from "@core/plugins";
-import { SandboxHost, SANDBOX_MESSAGE_TYPE, type SandboxEnvelope } from "@core/pluginSandbox";
+import {
+  SandboxHost,
+  sandboxIdPrefix,
+  SANDBOX_MESSAGE_TYPE,
+  type SandboxEnvelope,
+} from "@core/pluginSandbox";
 import { Store } from "@core/store";
 import { MemoryVaultAdapter, Vault, type VaultAdapter } from "@core/vault";
 import { setPluginSafeMode } from "@core/pluginSafeMode";
@@ -66,19 +72,29 @@ function channelOf(iframe: HTMLIFrameElement): string {
   return JSON.parse(match[1]) as string;
 }
 
+/** Capture every envelope the host posts into the guest frame. */
+function captureGuestMessages(iframe: HTMLIFrameElement, sink: (e: SandboxEnvelope) => void): Window {
+  const child = iframe.contentWindow;
+  if (!child) throw new Error("iframe has no contentWindow");
+  vi.spyOn(child, "postMessage").mockImplementation(((data: unknown) => {
+    sink(data as SandboxEnvelope);
+  }) as typeof child.postMessage);
+  return child;
+}
+
 /** Dispatch a guest-originated request into the live host listener. */
 async function sendGuestRequest(
   iframe: HTMLIFrameElement,
   id: string,
   method: string,
   params?: unknown,
+  shared?: SandboxEnvelope[],
 ): Promise<SandboxEnvelope[]> {
-  const child = iframe.contentWindow;
-  if (!child) throw new Error("iframe has no contentWindow");
   const outgoing: SandboxEnvelope[] = [];
-  vi.spyOn(child, "postMessage").mockImplementation(((data: unknown) => {
-    outgoing.push(data as SandboxEnvelope);
-  }) as typeof child.postMessage);
+  const child = captureGuestMessages(iframe, (e) => {
+    outgoing.push(e);
+    shared?.push(e);
+  });
   const envelope: SandboxEnvelope = {
     type: SANDBOX_MESSAGE_TYPE,
     channel: channelOf(iframe),
@@ -328,6 +344,188 @@ describe("inbound sandbox flags cannot be forged", () => {
     expect(Object.hasOwn(frozen, "sandbox")).toBe(true); // frozen input is not mutated
     expect(manager.list().map((e) => e.sandboxed)).toEqual([false, false]);
     expect(document.querySelectorAll("iframe")).toHaveLength(0);
+  });
+});
+
+describe("sandbox RPC wiring", () => {
+  function rpcHarness(manifest: Record<string, unknown>) {
+    const file = { name: "iso-rpc.js", content: sandboxScript(manifest) };
+    const adapter = new MemoryVaultAdapter();
+    adapter.setVaultPath("C:/test-vault");
+    adapter.listPluginFiles = async () => [file];
+    const vault = new Vault(adapter as VaultAdapter, new EventBus());
+    const read = vi.spyOn(vault, "read").mockImplementation(async (path) => `content:${path}`);
+    const modify = vi.spyOn(vault, "modify").mockResolvedValue(undefined);
+    const getFiles = vi.fn(() =>
+      [{ path: "a.adoc" }, { path: "notes/b.md" }] as unknown as ReturnType<Vault["getFiles"]>,
+    );
+    vi.spyOn(vault, "getFiles").mockImplementation(getFiles);
+    const commands = new CommandRegistry();
+    const events = new EventBus();
+    const app = {
+      vault,
+      metadata: {},
+      events,
+      workspace: {},
+      documents: {},
+      commands,
+    } as unknown as Omit<AppHandle, "ui">;
+    return {
+      manager: new PluginManager(app),
+      vault,
+      commands,
+      events,
+      read,
+      modify,
+      getFiles,
+      prefix: sandboxIdPrefix(String(manifest.id)),
+    };
+  }
+
+  function guestOutgoing(iframe: HTMLIFrameElement) {
+    const outgoing: SandboxEnvelope[] = [];
+    const child = captureGuestMessages(iframe, (e) => outgoing.push(e));
+    return { child, outgoing };
+  }
+
+  function replyToGuest(
+    child: Window,
+    iframe: HTMLIFrameElement,
+    id: string,
+    ok: boolean,
+    result?: unknown,
+    error?: { name: string; message: string },
+  ) {
+    const envelope: SandboxEnvelope = {
+      type: SANDBOX_MESSAGE_TYPE,
+      channel: channelOf(iframe),
+      id,
+      direction: "response",
+      ok,
+      result,
+      error,
+    };
+    window.dispatchEvent(new MessageEvent("message", { origin: "null", source: child, data: envelope }));
+  }
+
+  it("registers, executes and unregisters commands through the host capability gate", async () => {
+    const h = rpcHarness({ id: "iso-rpc", name: "RPC", permissions: ["vault.read"], sandbox: true });
+    await h.manager.trustExternalFile(h.vault, "iso-rpc.js");
+    const iframe = document.querySelector("iframe");
+    if (!iframe) throw new Error("missing iframe");
+    const { child, outgoing } = guestOutgoing(iframe);
+    const scopedId = `${h.prefix}greet`;
+
+    const registered = await sendGuestRequest(iframe, "g:1", "commands.register", {
+      id: "greet",
+      name: "Greet",
+      requiredPermission: "vault.read",
+    }, outgoing);
+    expect(registered[0]).toMatchObject({ ok: true, result: { id: "greet" } });
+    expect(h.commands.list().find((c) => c.id === scopedId)).toMatchObject({
+      id: scopedId,
+      name: "Greet",
+    });
+    expect(outgoing).toHaveLength(1);
+
+    // Host command execution maps back to the guest-local id via invokeGuestCommand.
+    expect(h.commands.execute(scopedId)).toBe(true);
+    const invoke = outgoing.find((e) => e.method === "command.invoke");
+    expect(invoke).toMatchObject({
+      direction: "request",
+      method: "command.invoke",
+      params: { id: "greet" },
+    });
+    replyToGuest(child, iframe, String(invoke?.id ?? ""), true, { ok: 1 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(h.manager.getIssues()).toEqual([]);
+
+    const unregistered = await sendGuestRequest(iframe, "g:2", "commands.unregister", { id: "greet" }, outgoing);
+    expect(unregistered[0]).toMatchObject({ ok: true });
+    expect(h.commands.list().find((c) => c.id === scopedId)).toBeUndefined();
+  });
+
+  it("refuses command execution when the declared capability does not cover it", async () => {
+    const h = rpcHarness({ id: "iso-rpc-deny", name: "RPC Deny", permissions: ["vault.read"], sandbox: true });
+    await h.manager.trustExternalFile(h.vault, "iso-rpc.js");
+    const iframe = document.querySelector("iframe");
+    if (!iframe) throw new Error("missing iframe");
+    const { outgoing } = guestOutgoing(iframe);
+    const scopedId = `${h.prefix}write-cmd`;
+
+    const registered = await sendGuestRequest(iframe, "g:1", "commands.register", {
+      id: "write-cmd",
+      name: "Write Cmd",
+      requiredPermission: "vault.write",
+    }, outgoing);
+    expect(registered[0]).toMatchObject({ ok: true, result: { id: "write-cmd" } });
+    expect(h.commands.execute(scopedId)).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // The host gate stops before any command.invoke reaches the guest.
+    expect(outgoing).toHaveLength(1); // only the commands.register response
+    expect(h.modify).not.toHaveBeenCalled();
+    expect(h.manager.getIssues().some((i) => /vault\.write/.test(i.message))).toBe(true);
+  });
+
+  it("wires status bar, read-only file list and whitelisted events with full teardown", async () => {
+    const h = rpcHarness({ id: "iso-rpc-ui", name: "RPC UI", permissions: ["vault.read"], sandbox: true });
+    await h.manager.trustExternalFile(h.vault, "iso-rpc.js");
+    const iframe = document.querySelector("iframe");
+    if (!iframe) throw new Error("missing iframe");
+    const { outgoing } = guestOutgoing(iframe);
+
+    await sendGuestRequest(iframe, "g:1", "statusBar.setText", { id: "hint", text: "ready" }, outgoing);
+    expect(h.manager.statusBarItems.get().get(`${h.prefix}hint`)).toBe("ready");
+
+    const listed = await sendGuestRequest(iframe, "g:2", "vault.listFiles", undefined, outgoing);
+    expect(listed[0]).toMatchObject({ ok: true, result: ["a.adoc", "notes/b.md"] });
+    expect(h.getFiles).toHaveBeenCalledTimes(1);
+
+    const blocked = await sendGuestRequest(iframe, "g:3", "events.subscribe", { event: "document:changed" }, outgoing);
+    expect(blocked[0]).toMatchObject({ ok: false, error: { name: "SandboxProtocolError" } });
+
+    const subscribed = await sendGuestRequest(iframe, "g:4", "events.subscribe", { event: "file:modified" }, outgoing);
+    expect(subscribed[0]).toMatchObject({ ok: true, result: { id: "s:1", event: "file:modified" } });
+    const before = outgoing.length;
+    h.events.emit("file:modified", { path: "a.adoc" });
+    expect(outgoing.slice(before)).toMatchObject([
+      { direction: "event", params: { subscriptionId: "s:1", payload: { path: "a.adoc" } } },
+    ]);
+
+    // Non-cloneable payloads never cross into the frame.
+    const dropped = outgoing.length;
+    h.events.emit("file:modified", { path: "a.adoc", fn: () => "leak" } as never);
+    expect(outgoing).toHaveLength(dropped);
+
+    await sendGuestRequest(iframe, "g:5", "commands.register", { id: "ping", name: "Ping" }, outgoing);
+    expect(h.commands.list().some((c) => c.id === `${h.prefix}ping`)).toBe(true);
+
+    h.manager.disable("iso-rpc-ui");
+    expect(h.commands.list().some((c) => c.id.startsWith(h.prefix))).toBe(false);
+    expect([...h.manager.statusBarItems.get().keys()].some((k) => k.startsWith(h.prefix))).toBe(false);
+    const afterTeardown = outgoing.length;
+    h.events.emit("file:modified", { path: "b.adoc" });
+    expect(outgoing).toHaveLength(afterTeardown);
+  });
+
+  it("ignores unrelated postMessage traffic and preserves genuine capability denials", async () => {
+    const h = rpcHarness({ id: "iso-rpc-noise", name: "RPC Noise", permissions: ["vault.read"], sandbox: true });
+    await h.manager.trustExternalFile(h.vault, "iso-rpc.js");
+    const iframe = document.querySelector("iframe");
+    if (!iframe) throw new Error("missing iframe");
+
+    window.postMessage({ unrelated: true }, "*");
+    window.dispatchEvent(new MessageEvent("message", { origin: "https://example.test", data: { hello: 1 } }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(h.manager.getIssues()).toEqual([]);
+
+    await sendGuestRequest(iframe, "g:1", "vault.write", { path: "a.adoc", content: "x" });
+    const denial = h.manager.getIssues().find((i) => /vault\.write/.test(i.message));
+    expect(denial).toBeDefined();
+    window.postMessage({ unrelated: true }, "*");
+    window.dispatchEvent(new MessageEvent("message", { origin: "https://example.test", data: { hello: 1 } }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(h.manager.getIssues().map((i) => i.message)).toEqual([denial!.message]);
   });
 });
 

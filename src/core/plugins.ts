@@ -21,10 +21,21 @@ import {
   type HttpRequestParams,
 } from "./net";
 import {
+  assertStructuredCloneable,
+  isAllowedSandboxEvent,
   SandboxHost,
   SandboxProtocolError,
+  sandboxIdPrefix,
   type SandboxCoreServices,
 } from "./pluginSandbox";
+
+/** Rejection reasons that indicate a real protocol issue, not unrelated traffic. */
+const SANDBOX_OBSERVABLE_REJECTIONS: ReadonlySet<string> = new Set([
+  "origin",
+  "payload",
+  "direction",
+  "event-payload",
+]);
 
 /**
  * Geode plugin API — the extensibility surface, modelled on Obsidian's.
@@ -732,26 +743,137 @@ export class PluginManager {
     this.revision.update((n) => n + 1);
   }
 
-  /** Surface rejected iframe messages on the same observable issue channel. */
+  /**
+   * Surface a real sandbox protocol rejection without overwriting a genuine
+   * capability denial. Unrelated `postMessage` traffic only produces the
+   * `"source"` / `"channel"` / `"not-started"` reasons and is ignored.
+   */
   private recordSandboxRejected(record: PluginRecord, reason: string): void {
+    if (!SANDBOX_OBSERVABLE_REJECTIONS.has(reason)) return;
+    if (record.lastError !== undefined) return;
     record.lastError = `sandbox message rejected: ${reason}`;
     console.warn(`[plugins] ${record.plugin.id} ${record.lastError}`);
     this.revision.update((n) => n + 1);
   }
 
-  /** Create the isolated host for one enabled record; never leak a previous one. */
+  private recordSandboxError(record: PluginRecord, err: unknown): void {
+    record.lastError = err instanceof Error ? err.message : String(err);
+    console.error(`[plugins] ${record.plugin.id} ${record.lastError}`);
+    this.revision.update((n) => n + 1);
+  }
+
+  /**
+   * Create the isolated host for one enabled record; never leak a previous one.
+   * Only narrow functions cross into the host: command/status-bar proxies use
+   * the instance-scoped ids supplied by the host, vault file listing is a plain
+   * string array, and event delivery is restricted to whitelisted cloneable data.
+   */
   private startSandbox(record: PluginRecord): void {
     const sandbox = record.sandbox;
     if (!sandbox) return;
     sandbox.host?.dispose();
     sandbox.host = undefined;
+
+    const prefix = sandboxIdPrefix(record.plugin.id);
+    const hostRef: { current?: SandboxHost } = {};
+    const contributions = new Map<string, () => void>();
+    let eventSeq = 0;
+    const track = (key: string, dispose: () => void) => {
+      contributions.get(key)?.();
+      contributions.set(key, dispose);
+    };
+    const release = (key: string) => {
+      const dispose = contributions.get(key);
+      if (!dispose) return;
+      contributions.delete(key);
+      dispose();
+    };
+    record.disposers.push(() => {
+      for (const dispose of contributions.values()) {
+        try {
+          dispose();
+        } catch (err) {
+          console.error(`[plugins] ${record.plugin.id} sandbox disposer threw`, err);
+        }
+      }
+      contributions.clear();
+    });
+
+    const localIdOf = (scopedId: string): string =>
+      scopedId.startsWith(prefix) ? scopedId.slice(prefix.length) : "";
+
+    const services: Partial<SandboxCoreServices> = {
+      registerCommand: (scopedId, meta) => {
+        const localId = localIdOf(scopedId);
+        if (localId === "") {
+          throw new SandboxProtocolError("sandbox command id is outside this instance namespace");
+        }
+        if (this.app.commands.list().some((cmd) => cmd.id === scopedId)) {
+          throw new SandboxProtocolError(`sandbox command "${localId}" is already registered`);
+        }
+        const remove = this.app.commands.register({
+          id: scopedId,
+          name: meta.name,
+          callback: () => {
+            const host = hostRef.current;
+            if (!host) return;
+            void host.invokeGuestCommand(localId).catch((err) => {
+              if (err instanceof CapabilityDeniedError) return; // already surfaced via onDenied
+              this.recordSandboxError(record, err);
+            });
+          },
+        });
+        const key = `cmd:${scopedId}`;
+        track(key, remove);
+        return () => release(key);
+      },
+      unregisterCommand: (scopedId) => {
+        release(`cmd:${scopedId}`);
+        this.app.commands.removeById(scopedId);
+      },
+      setStatusBarItem: (scopedId, text) => {
+        // `scopedId` already carries the sandbox namespace; do not prefix again.
+        const cur = this.statusBarItems.get();
+        if (cur.get(scopedId) !== text) {
+          this.statusBarItems.update((m) => new Map(m).set(scopedId, text));
+        }
+        track(`status:${scopedId}`, () => this.removeItem(scopedId));
+      },
+      removeStatusBarItem: (scopedId) => {
+        release(`status:${scopedId}`);
+        this.removeItem(scopedId);
+      },
+      listVaultFiles: () =>
+        typeof this.app.vault.getFiles === "function"
+          ? this.app.vault.getFiles().map((f) => f.path)
+          : [],
+      subscribeEvent: (event, handler) => {
+        if (!isAllowedSandboxEvent(event)) {
+          throw new SandboxProtocolError(`unknown sandbox event "${event}"`);
+        }
+        const unsubscribe = this.app.events.on(event as EventName, (payload) => {
+          try {
+            assertStructuredCloneable(payload);
+            handler(payload);
+          } catch (err) {
+            console.warn(`[plugins] ${record.plugin.id} dropped non-cloneable event payload`, err);
+          }
+        });
+        const key = `event:${event}:${++eventSeq}`;
+        track(key, unsubscribe);
+        return () => release(key);
+      },
+    };
+
     const host = this.loadSandboxedExternal(
       { ...sandbox.file, permissions: record.normalizedPermissions ?? [] },
       {
+        services,
         onDenied: (err) => this.recordCapabilityDenied(record, err),
         onRejected: (reason) => this.recordSandboxRejected(record, reason),
       },
     );
+    hostRef.current = host;
     host.iframe.hidden = true;
     host.iframe.style.display = "none";
     sandbox.host = host;
@@ -857,27 +979,23 @@ export class PluginManager {
   }
 
   /**
-   * R166 (B1): permanently uninstall an Obsidian community plugin — tear down the
-   * runtime, drop it from community-plugins.json, then delete its on-disk folder.
-   * Scoped to source==="obsidian" (id === manifest id === folder name); builtin is
-   * packaged and external (.geode dev scripts) has no id→file map (deferred).
-   * DATA-SAFETY: deletes ONLY `.obsidian/plugins/<id>` (never a user .md). The id
-   * is manifest-derived (half-trusted) → validate it is a single safe path segment
-   * (the Rust backend has safe_join, but the Memory adapter does not).
+   * Tear down and remove an installed plugin:
+   * - isolated `.geode/plugins` scripts stop their iframe runtime and keep the
+   *   disabled flag via the normal persistence path (source files stay on disk);
+   * - Obsidian community plugins additionally drop their enabled entry from
+   *   community-plugins.json and delete `.obsidian/plugins/<dir>`.
+   * Built-in plugins and in-process `.geode` dev scripts are unaffected.
+   * DATA-SAFETY: for community plugins the folder name is validated as a single
+   * safe path segment (the Rust backend has safe_join, the Memory adapter does not).
    */
   async uninstall(id: string): Promise<void> {
     const record = this.records.get(id);
     if (!record) return;
     if (record.sandbox) {
       // Isolated `.geode/plugins` scripts have no id→file map: stop the iframe
-      // runtime, drop the record and keep the plugin disabled on future loads.
-      try {
-        const map = this.loadEnabledSet();
-        map[id] = false;
-        localStorage.setItem(ENABLED_KEY, JSON.stringify(map));
-      } catch {
-        /* ignore */
-      }
+      // runtime, drop the record and persist disabled through the record hook.
+      record.enabled = false;
+      this.persistRecord(record);
       this.removeRecord(id);
       return;
     }
@@ -1147,7 +1265,7 @@ export class PluginManager {
     options: Pick<
       ConstructorParameters<typeof SandboxHost>[0],
       "mount" | "messageWindow" | "onDenied" | "onRejected"
-    > = {},
+    > & { services?: Partial<SandboxCoreServices> } = {},
   ): SandboxHost {
     const parsed = parsePluginPermissions(file);
     if (parsed.issues.length > 0) {
@@ -1155,6 +1273,7 @@ export class PluginManager {
         `[plugins] ${file.name} invalid permissions: ${parsed.issues.map((i) => i.message).join("; ")} — treated as undeclared`,
       );
     }
+    const { services: extraServices, ...hostOptions } = options;
     const services: SandboxCoreServices = {
       readVaultFile: (path) => this.app.vault.read(path),
       writeVaultFile: (path, content) => this.app.vault.modify(path, content),
@@ -1166,13 +1285,14 @@ export class PluginManager {
         }
         await clipboard.writeText(text);
       },
+      ...extraServices,
     };
     const host = new SandboxHost({
       pluginId: typeof file.id === "string" && file.id.length > 0 ? file.id : file.name,
       declaredPermissions: parsed.permissions,
       services,
       pluginSource: file.content,
-      ...options,
+      ...hostOptions,
     });
     host.start();
     return host;
