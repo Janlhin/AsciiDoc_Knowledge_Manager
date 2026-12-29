@@ -66,6 +66,8 @@ export interface FolderRef {
   source: string;
   /** Folder key owning the source note. */
   sourceFolder: string;
+  /** Raw target as written in the source note (for edge-detail display). */
+  rawTarget: string;
   /** Resolved target note path, or null when the target is not an indexed note. */
   target: string | null;
   /** Folder key (or pseudo bucket id) owning the target side. */
@@ -287,6 +289,7 @@ export function buildFolderGraph(
     refs.push({
       source: entry.sourcePath,
       sourceFolder: sourceKey,
+      rawTarget: entry.target,
       target: resolvedId,
       targetFolder: targetFolderKey(entry, resolvedId),
       status: entry.status,
@@ -302,13 +305,34 @@ export interface FolderVisibility {
   visibleDocs: ReadonlySet<string>;
   /** Hidden folder → nearest visible ancestor (for depth-cap roll-up). */
   rollup: ReadonlyMap<string, string>;
+  /** Effective root of this view ("" = whole vault, else the focused folder). */
+  focusRoot: string;
 }
 
 export interface SelectVisibleOptions {
-  /** Folders the user folded; their whole subtree is hidden (root never folds). */
+  /** Folders the user folded; their whole subtree is hidden (focus root never folds). */
   collapsed: ReadonlySet<string>;
-  /** Max folder depth shown (root = 0, top-level folders = 1). */
+  /** Max folder depth shown, relative to `focusRoot` (root = 0, top-level = 1). */
   depthCap: number;
+  /** Show only this folder's subtree as the graph root (default: whole vault). */
+  focusRoot?: string;
+  /** Hide the unattributable pseudo bucket even when it carries references. */
+  hidePseudo?: boolean;
+  /** Hide folders with no notes anywhere in their subtree (except the focus root). */
+  hideEmptyFolders?: boolean;
+}
+
+/** True when `key` is `root` itself or lives inside `root`'s folder subtree. */
+export function isInFolderSubtree(key: string, root: string): boolean {
+  if (key === PSEUDO_FOLDER_ID) return false;
+  if (root === ROOT_FOLDER_ID || root === PSEUDO_FOLDER_ID) return true;
+  return key === root || key.startsWith(root + "/");
+}
+
+function resolveFocusRoot(graph: FolderGraph, raw: string | undefined): string {
+  if (!raw || raw === PSEUDO_FOLDER_ID) return ROOT_FOLDER_ID;
+  const f = graph.folders.get(raw);
+  return f && !f.pseudo ? raw : ROOT_FOLDER_ID;
 }
 
 /**
@@ -316,50 +340,83 @@ export interface SelectVisibleOptions {
  *
  * - an unfolded folder shows its direct docs and its direct child folders;
  * - a folded folder draws only itself — its child folders and docs are hidden;
- * - folders deeper than `depthCap` are not descended into;
- * - the pseudo bucket appears only when it actually carries an edge;
+ * - folders deeper than `depthCap` (relative to `focusRoot`) are not descended into;
+ * - `focusRoot` restricts the view to one directory's subtree;
+ * - the pseudo bucket appears only when it actually carries an edge and isn't filtered;
+ * - `hideEmptyFolders` drops directories that hold no notes in their subtree;
  * - a hidden folder's references roll up to its nearest visible ancestor so the
- *   folded view never silently drops a cross-folder count.
+ *   folded view never silently drops a cross-folder count; with `focusRoot`,
+ *   everything outside the subtree rolls up to that root.
  */
 export function selectVisible(
   graph: FolderGraph,
   opts: SelectVisibleOptions,
 ): FolderVisibility {
   const { collapsed, depthCap } = opts;
+  const start = resolveFocusRoot(graph, opts.focusRoot);
+  const startDepth = graph.folders.get(start)?.depth ?? 0;
   const visibleFolders = new Set<string>();
-  const queue: string[] = [ROOT_FOLDER_ID];
+  const queue: string[] = [start];
 
   while (queue.length > 0) {
     const id = queue.shift() as string;
     const folder = graph.folders.get(id);
     if (!folder || visibleFolders.has(id)) continue;
     visibleFolders.add(id);
-    if (id !== ROOT_FOLDER_ID && collapsed.has(id)) continue;
-    if (folder.depth >= depthCap) continue; // children would exceed the cap
+    if (id !== start && collapsed.has(id)) continue;
+    if (folder.depth - startDepth >= depthCap) continue; // children would exceed the cap
     for (const child of folder.childFolders) queue.push(child);
   }
 
   // The pseudo bucket is a special terminal node: it joins the visible set only
-  // when some edge actually points into or out of it.
-  const pseudoActive = graph.refs.some((r) => r.targetFolder === graph.pseudoId);
+  // when some reference originating inside the current subtree points into it.
+  const pseudoActive =
+    !opts.hidePseudo &&
+    graph.refs.some(
+      (r) =>
+        r.targetFolder === graph.pseudoId &&
+        (start === ROOT_FOLDER_ID || isInFolderSubtree(r.sourceFolder, start)),
+    );
   if (pseudoActive) visibleFolders.add(graph.pseudoId);
+
+  if (opts.hideEmptyFolders) {
+    const subtreeDocs = new Map<string, number>();
+    for (const d of graph.docs.values()) {
+      let cur: string | null = d.folder;
+      let guard = 0;
+      while (cur !== null && guard < 64) {
+        subtreeDocs.set(cur, (subtreeDocs.get(cur) ?? 0) + 1);
+        cur = graph.folders.get(cur)?.parent ?? null;
+        guard += 1;
+      }
+    }
+    for (const id of [...visibleFolders]) {
+      if (id === start || id === graph.pseudoId) continue;
+      if ((subtreeDocs.get(id) ?? 0) === 0) visibleFolders.delete(id);
+    }
+  }
 
   const visibleDocs = new Set<string>();
   for (const id of visibleFolders) {
     const folder = graph.folders.get(id);
     if (!folder) continue;
-    if (id !== ROOT_FOLDER_ID && collapsed.has(id)) continue;
+    if (id !== start && collapsed.has(id)) continue;
     for (const doc of folder.docs) visibleDocs.add(doc);
   }
 
   // Nearest visible ancestor roll-up for every folder (visible folders map to
-  // themselves; the pseudo bucket maps to itself when active). If the walk
-  // exhausts the guard or lands on another hidden ancestor, fall back to the
-  // root so an edge never stays pinned to an invisible endpoint.
+  // themselves; the pseudo bucket maps to itself when active). With a focused
+  // root, out-of-subtree folders roll directly to that root so boundary links
+  // remain visible. If the walk exhausts the guard or lands on an invisible
+  // ancestor, fall back to the effective root.
   const rollup = new Map<string, string>();
   for (const id of graph.folders.keys()) {
     if (visibleFolders.has(id)) {
       rollup.set(id, id);
+      continue;
+    }
+    if (start !== ROOT_FOLDER_ID && !isInFolderSubtree(id, start)) {
+      rollup.set(id, start);
       continue;
     }
     let cur: string | null = id;
@@ -368,16 +425,47 @@ export function selectVisible(
       cur = graph.folders.get(cur)?.parent ?? null;
       guard += 1;
     }
-    rollup.set(id, cur !== null && visibleFolders.has(cur) ? cur : ROOT_FOLDER_ID);
+    rollup.set(id, cur !== null && visibleFolders.has(cur) ? cur : start);
   }
 
-  return { visibleFolders, visibleDocs, rollup };
+  return { visibleFolders, visibleDocs, rollup, focusRoot: start };
 }
 
 /** One end of a representative edge: a visible doc, or a visible folder node. */
 export type FolderEndpoint =
   | { kind: "doc"; id: string }
   | { kind: "folder"; key: string };
+
+/** Exact-status counts folded into one representative edge. */
+export interface FolderStatusCounts {
+  resolved: number;
+  "anchor-missing": number;
+  broken: number;
+  unresolved: number;
+}
+
+/** One folded reference, preserved so a tooltip can explain an aggregate edge. */
+export interface RepresentativeRef {
+  source: string;
+  /** Raw target as written in the note. */
+  target: string;
+  /** Resolved target note path, when available. */
+  resolvedTarget: string | null;
+  status: FolderStatus;
+}
+
+/** Three-state class counts for legend/tooltip display (effective = resolved + anchor-missing). */
+export function threeStateCounts(c: FolderStatusCounts): {
+  effective: number;
+  broken: number;
+  unresolved: number;
+} {
+  return {
+    effective: c.resolved + c["anchor-missing"],
+    broken: c.broken,
+    unresolved: c.unresolved,
+  };
+}
 
 /** An edge between the nodes a user can actually see, de-duplicated by pair. */
 export interface RepresentativeEdge {
@@ -388,10 +476,21 @@ export interface RepresentativeEdge {
   count: number;
   /** Both ends are the same visible folder (a folded same-folder reference). */
   internal: boolean;
+  /** Exact status breakdown; sums to `count`. */
+  statusCounts: FolderStatusCounts;
+  /** Every folded reference behind `count`, in graph.refs order. */
+  refs: RepresentativeRef[];
 }
 
 const endpointKey = (ep: FolderEndpoint): string =>
   ep.kind === "doc" ? `doc\u0000${ep.id}` : `folder\u0000${ep.key}`;
+
+const emptyCounts = (): FolderStatusCounts => ({
+  resolved: 0,
+  "anchor-missing": 0,
+  broken: 0,
+  unresolved: 0,
+});
 
 /**
  * Collapse every raw reference onto its visible representative:
@@ -401,20 +500,31 @@ const endpointKey = (ep: FolderEndpoint): string =>
  * - folder → folder when both sides are folded;
  * - a reference that starts and ends in the same folded folder is `internal`
  *   (drawn as a loop on that folder node, and only when the internal toggle is on);
- * - a note pointing at itself counts as a same-folder reference, not a self-loop.
+ * - a note pointing at itself counts as a same-folder reference, not a self-loop;
+ * - references routed to a hidden pseudo bucket are dropped with that bucket.
  *
  * Each reference contributes exactly once, so an aggregated folder edge and a
- * doc-level edge can never describe the same link twice.
+ * doc-level edge can never describe the same link twice. Every edge keeps the
+ * exact status breakdown and the folded source → target references.
  */
 export function buildRepresentativeEdges(
   graph: FolderGraph,
   visibility: FolderVisibility,
   opts: { showInternal: boolean },
 ): RepresentativeEdge[] {
-  const roll = (key: string): string => visibility.rollup.get(key) ?? ROOT_FOLDER_ID;
+  const start = visibility.focusRoot || ROOT_FOLDER_ID;
+  const roll = (key: string): string => visibility.rollup.get(key) ?? start;
   const map = new Map<string, RepresentativeEdge>();
 
-  const push = (source: FolderEndpoint, target: FolderEndpoint, status: FolderStatus) => {
+  const detail = (ref: FolderRef): RepresentativeRef => ({
+    source: ref.source,
+    target: ref.rawTarget,
+    resolvedTarget: ref.target,
+    status: ref.status,
+  });
+
+  const push = (source: FolderEndpoint, target: FolderEndpoint, ref: FolderRef) => {
+    const status = ref.status;
     const internal =
       source.kind === "folder" &&
       target.kind === "folder" &&
@@ -425,9 +535,21 @@ export function buildRepresentativeEdges(
     const existing = map.get(key);
     if (existing) {
       existing.count += 1;
+      existing.statusCounts[status] += 1;
+      existing.refs.push(detail(ref));
       return;
     }
-    map.set(key, { source, target, status, count: 1, internal });
+    const statusCounts = emptyCounts();
+    statusCounts[status] = 1;
+    map.set(key, {
+      source,
+      target,
+      status,
+      count: 1,
+      internal,
+      statusCounts,
+      refs: [detail(ref)],
+    });
   };
 
   const docEndpoint = (docId: string, folderKey: string): FolderEndpoint =>
@@ -436,22 +558,93 @@ export function buildRepresentativeEdges(
       : { kind: "folder", key: roll(folderKey) };
 
   for (const ref of graph.refs) {
+    // A hidden pseudo bucket takes its references with it — never re-attribute
+    // unattributable targets to the vault root or the focused directory.
+    if (ref.targetFolder === graph.pseudoId && !visibility.visibleFolders.has(graph.pseudoId)) {
+      continue;
+    }
     const source = docEndpoint(ref.source, ref.sourceFolder);
     // Compare normalized paths: the report path and the resolved note id can
     // differ in casing or separators, and a self-reference must stay a loop.
     if (ref.target !== null && normalizePath(ref.target) === normalizePath(ref.source)) {
       const key = roll(ref.sourceFolder);
-      push({ kind: "folder", key }, { kind: "folder", key }, ref.status);
+      push({ kind: "folder", key }, { kind: "folder", key }, ref);
       continue;
     }
     const target: FolderEndpoint =
       ref.target !== null
         ? docEndpoint(ref.target, ref.targetFolder)
         : { kind: "folder", key: roll(ref.targetFolder) };
-    push(source, target, ref.status);
+    push(source, target, ref);
   }
 
   return [...map.values()];
+}
+
+/**
+ * Expanded folder set for "expand to depth N": every folder with relative
+ * depth 1..N is unfolded, so its direct docs appear (and level N+1 folder
+ * nodes become visible when the depth cap allows). Depth 0 (collapse all)
+ * returns an empty set.
+ */
+export function expandToDepth(
+  graph: FolderGraph,
+  depth: number,
+  focusRoot = ROOT_FOLDER_ID,
+): Set<string> {
+  const start = resolveFocusRoot(graph, focusRoot);
+  const startDepth = graph.folders.get(start)?.depth ?? 0;
+  const out = new Set<string>();
+  if (depth <= 0) return out;
+  for (const f of graph.folders.values()) {
+    if (f.pseudo || f.id === ROOT_FOLDER_ID) continue;
+    if (!isInFolderSubtree(f.id, start)) continue;
+    if (f.depth - startDepth <= depth) out.add(f.id);
+  }
+  return out;
+}
+
+/** Deepest folder level inside `focusRoot`'s subtree, relative to that root. */
+export function maxFolderDepth(graph: FolderGraph, focusRoot = ROOT_FOLDER_ID): number {
+  const start = resolveFocusRoot(graph, focusRoot);
+  const startDepth = graph.folders.get(start)?.depth ?? 0;
+  let max = 0;
+  for (const f of graph.folders.values()) {
+    if (f.pseudo || !isInFolderSubtree(f.id, start)) continue;
+    max = Math.max(max, f.depth - startDepth);
+  }
+  return max;
+}
+
+/** Breadcrumb segments from the synthetic root down to `key`. */
+export function folderPathSegments(
+  graph: FolderGraph,
+  key: string,
+): { id: string; label: string }[] {
+  const out: { id: string; label: string }[] = [];
+  let cur: string | null = key === PSEUDO_FOLDER_ID ? null : key;
+  let guard = 0;
+  while (cur !== null && guard < 64) {
+    const f = graph.folders.get(cur);
+    if (!f) break;
+    out.unshift({ id: f.id, label: f.label });
+    cur = f.parent;
+    guard += 1;
+  }
+  return out.length > 0 ? out : [{ id: ROOT_FOLDER_ID, label: "Root" }];
+}
+
+/** Folder keys whose normalized path or label matches a directory-path query. */
+export function matchingFolders(graph: FolderGraph, query: string): Set<string> {
+  const text = query.trim().toLowerCase();
+  const norm = normalizePath(query);
+  const out = new Set<string>();
+  if (!text) return out;
+  for (const f of graph.folders.values()) {
+    if (f.pseudo || f.id === ROOT_FOLDER_ID) continue;
+    if ((norm && f.id.includes(norm)) || f.label.toLowerCase().includes(text)) out.add(f.id);
+  }
+  return out;
 }
 
 /** Stroke dash pattern for an aggregated edge, decided from its reference status. */

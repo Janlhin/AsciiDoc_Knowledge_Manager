@@ -14,9 +14,19 @@ describe("graph prefs backward compatibility", () => {
     expect(p.folderInternal).toBe(true);
   });
 
-  it("clamps folderDepth to the 1–3 range", () => {
+  it("clamps folderDepth to the 1–8 range (#271 widens the old 1–3 cap)", () => {
     expect(parseGraphPrefs(JSON.stringify({ folderDepth: 0 })).folderDepth).toBe(1);
     expect(parseGraphPrefs(JSON.stringify({ folderDepth: -2 })).folderDepth).toBe(1);
-    expect(parseGraphPrefs(JSON.stringify({ folderDepth: 9 })).folderDepth).toBe(3);
+    expect(parseGraphPrefs(JSON.stringify({ folderDepth: 9 })).folderDepth).toBe(8);
+    expect(parseGraphPrefs(JSON.stringify({ folderDepth: 4 })).folderDepth).toBe(4);
+  });
+
+  it("defaults folderHideEmpty on and folderHidePseudo off for backward compatibility", () => {
+    const old = parseGraphPrefs(JSON.stringify({ mode: "folder" }));
+    expect(old.folderHideEmpty).toBe(true);
+    expect(old.folderHidePseudo).toBe(false);
+    const custom = parseGraphPrefs(JSON.stringify({ folderHideEmpty: false, folderHidePseudo: true }));
+    expect(custom.folderHideEmpty).toBe(false);
+    expect(custom.folderHidePseudo).toBe(true);
   });
 });

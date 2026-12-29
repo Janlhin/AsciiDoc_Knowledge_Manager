@@ -16,7 +16,7 @@ import {
 } from "d3-force";
 import { useApp } from "@app/AppContext";
 import { Icon } from "@app/icons";
-import { useI18n } from "@core/i18n";
+import { useI18n, type I18nKey } from "@core/i18n";
 import { useStore } from "@core/store";
 import { excludedRaw, isExcluded } from "@core/excludedFiles";
 import type { GraphEdge, GraphNode } from "@core/types";
@@ -28,6 +28,7 @@ import {
   circleTargetRadius,
   DEFAULT_PREFS,
   formatSliderValue,
+  FOLDER_DEPTH_MAX,
   GRAPH_RANGES,
   loadPrefs,
   localEdges,
@@ -45,7 +46,12 @@ import { isGraphEnabled } from "./graphEnabled";
 import {
   buildFolderGraph,
   buildRepresentativeEdges,
+  expandToDepth,
+  folderPathSegments,
+  matchingFolders,
+  maxFolderDepth,
   selectVisible,
+  threeStateCounts,
   PSEUDO_FOLDER_ID,
   ROOT_FOLDER_ID,
   edgeStyleForStatus,
@@ -53,7 +59,10 @@ import {
   type FolderEndpoint,
   type FolderGraph,
   type FolderStatus,
+  type FolderStatusCounts,
   type FolderVisibility,
+  type RepresentativeEdge,
+  type RepresentativeRef,
 } from "./folderGraph";
 import "./graph.scss";
 
@@ -82,6 +91,8 @@ interface SimNode extends SimulationNodeDatum, GraphNode {
   expanded?: boolean;
   /** Folder-mode: unattributable-target pseudo bucket (not openable, no docs). */
   pseudo?: boolean;
+  /** Folder-mode: deterministic directory band colour (folder ring / doc tint). */
+  band?: string;
 }
 
 interface SimLink extends SimulationLinkDatum<SimNode> {
@@ -97,6 +108,65 @@ interface SimLink extends SimulationLinkDatum<SimNode> {
   status?: FolderStatus;
   /** Folder-mode: references folded into this aggregated edge. */
   count?: number;
+  /** Folder-mode: full status breakdown + folded refs for the edge tooltip. */
+  detail?: RepresentativeEdge;
+}
+
+/** Content of the representative-edge hover tooltip. */
+interface EdgeTip {
+  key: string;
+  sx: number;
+  sy: number;
+  source: string;
+  target: string;
+  count: number;
+  statusCounts: FolderStatusCounts;
+  refs: RepresentativeRef[];
+}
+
+/** Right-click menu target (a folder node or a doc, mapped to its folder). */
+interface ContextMenuTarget {
+  sx: number;
+  sy: number;
+  folderId: string;
+  label: string;
+  isFolder: boolean;
+}
+
+const STATUS_LABEL_KEY: Record<FolderStatus, I18nKey> = {
+  resolved: "graph.statusResolved",
+  "anchor-missing": "graph.statusAnchorMissing",
+  broken: "graph.statusBroken",
+  unresolved: "graph.statusUnresolved",
+};
+
+/** Graph-space point → segment distance, for representative-edge hover picking. */
+function distanceToSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len2 = dx * dx + dy * dy;
+  if (len2 === 0) return Math.hypot(px - ax, py - ay);
+  const u = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2));
+  return Math.hypot(px - (ax + u * dx), py - (ay + u * dy));
+}
+
+/** Nearest visible representative edge under a graph point (within slop). */
+function pickEdge(s: GraphState, gx: number, gy: number): SimLink | null {
+  const slop = 7 / s.transform.k;
+  let best: SimLink | null = null;
+  let bestDist = slop;
+  for (const l of s.links) {
+    if (l.linkKind === "member" || l.linkKind === "internal") continue;
+    const a = l.source;
+    const b = l.target;
+    if (typeof a !== "object" || typeof b !== "object") continue;
+    const d = distanceToSegment(gx, gy, a.x ?? 0, a.y ?? 0, b.x ?? 0, b.y ?? 0);
+    if (d <= bestDist) {
+      bestDist = d;
+      best = l;
+    }
+  }
+  return best;
 }
 
 /** One node sliding in (expand) or out (collapse) during a 240 ms LOD transition. */
@@ -184,6 +254,13 @@ interface GraphState {
   selectedFolder: SimNode | null;
   /** Folder-mode: folders the user unfolded (root is always unfolded). */
   expanded: Set<string>;
+  /** Folder-mode: directory whose subtree is shown ("" = whole vault). */
+  focusRoot: string;
+  /** Folder-mode: directory-path search query and matched folder keys. */
+  searchQuery: string;
+  matchedFolders: ReadonlySet<string>;
+  /** Folder-mode: representative edge currently hovered (highlight on draw). */
+  hoveredEdge: SimLink | null;
   /** Folder-mode: running expand/collapse position transition (null when idle). */
   tween: TweenState | null;
   /** Folder-mode: pre-sampling node total + whether the render budget capped it. */
@@ -265,6 +342,18 @@ function hashString(s: string): number {
 
 const PHI = (1 + Math.sqrt(5)) / 2;
 const GOLDEN_ANGLE = Math.PI * 2 / (PHI * PHI);
+
+/**
+ * #271: deterministic directory colour band. All folders under the same
+ * top-level directory share a hue (lightness shifts slightly with depth), so
+ * members of a directory visually cohere without heavy compound-node boxes.
+ */
+function folderBandColor(folderId: string, depth = 1): string {
+  const top = folderId === ROOT_FOLDER_ID ? "root" : folderId.split("/")[0] || "root";
+  const hue = hashString(top) % 360;
+  const light = Math.max(48, 64 - Math.min(4, Math.max(0, depth)) * 3);
+  return `hsl(${hue} 58% ${light}%)`;
+}
 
 /** Stash a perf number on window.__geodePerf (dev/bench inspection only). */
 function perfMark(key: string, value: number): void {
@@ -373,6 +462,9 @@ export function GraphView() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [prefs, setPrefs] = useState<GraphPrefs>(loadPrefs);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [edgeTip, setEdgeTip] = useState<EdgeTip | null>(null);
+  const [contextMenu, setContextMenu] = useState<ContextMenuTarget | null>(null);
   const [info, setInfo] = useState({
     nodes: 0,
     edges: 0,
@@ -380,6 +472,9 @@ export function GraphView() {
     capped: false,
     localEmpty: false,
     brokenEdges: 0,
+    folderMaxDepth: 1,
+    breadcrumb: [{ id: ROOT_FOLDER_ID, label: "Root" }] as { id: string; label: string }[],
+    searchMatches: 0,
   });
   const firstBuild = useRef(true);
   /** user panned / zoomed / pressed fit on the current layout — suppresses its auto-fit */
@@ -426,6 +521,10 @@ export function GraphView() {
     visibility: null,
     selectedFolder: null,
     expanded: new Set<string>(),
+    focusRoot: ROOT_FOLDER_ID,
+    searchQuery: "",
+    matchedFolders: new Set<string>(),
+    hoveredEdge: null,
     tween: null,
     totalNodes: 0,
     capped: false,
@@ -489,6 +588,7 @@ export function GraphView() {
       if (link.linkKind === "member") continue;
 
       const lit = hovered !== null && (a.id === hovered.id || b.id === hovered.id);
+      const edgeHot = s.hoveredEdge === link;
       const status = link.status ?? "resolved";
       const style = edgeStyleForStatus(status);
       const count = link.count ?? 1;
@@ -517,17 +617,17 @@ export function GraphView() {
 
       // aggregated edges (folder↔folder and doc↔folder) scale width with count
       const aggregated = link.linkKind === "folder" || link.linkKind === "doc-folder";
-      const width = aggregated
-        ? (disp.linkThickness * (1 + Math.min(2, Math.log10(count + 1)))) / t.k
-        : (lit ? disp.linkThickness * 1.6 : disp.linkThickness) / t.k;
-      ctx.strokeStyle = lit
+      const width = (aggregated
+        ? disp.linkThickness * (1 + Math.min(2, Math.log10(count + 1)))
+        : lit ? disp.linkThickness * 1.6 : disp.linkThickness) * (edgeHot ? 1.5 : 1) / t.k;
+      ctx.strokeStyle = lit || edgeHot
         ? p.accent
         : style.tone === "broken"
           ? p.broken
           : style.tone === "unresolved"
             ? p.unresolved
             : p.borderStrong;
-      ctx.globalAlpha = lit ? 0.85 : aggregated ? 0.7 : dimAlpha;
+      ctx.globalAlpha = lit || edgeHot ? 0.95 : aggregated ? 0.7 : dimAlpha;
       ctx.lineWidth = width;
       // Broken edges render dashed in the broken palette colour; unresolved edges
       // render dotted in the unresolved colour; resolved / anchor-missing edges keep
@@ -587,9 +687,11 @@ export function GraphView() {
           ? p.tag
           : n.id.startsWith(ATTACHMENT_PREFIX)
             ? p.attachment
-            : groups.length
-              ? nodeGroupColor(n, groups, p.accent)
-              : p.accent;
+            : s.prefs.mode === "folder" && groups.length === 0 && n.folderId
+              ? folderBandColor(n.folderId)
+              : groups.length
+                ? nodeGroupColor(n, groups, p.accent)
+                : p.accent;
         let b = colorBatches.get(color);
         if (!b) {
           b = { normal: new Path2D(), dim: new Path2D() };
@@ -649,9 +751,9 @@ export function GraphView() {
       ctx.stroke();
     }
 
-    // folder-mode folder nodes: an ordinary circle + doc-count + expand badge.
-    // No container box: folders are graph nodes and their children are siblings
-    // in the same force layout.
+    // #271: folder-mode nodes = directory colour band + `docs / subdirs` badge.
+    // No container box: folders are graph nodes; the band colour + clustering
+    // force make each directory's members cohere in the same force layout.
     for (const n of s.nodes) {
       const x = n.x ?? 0;
       const y = n.y ?? 0;
@@ -660,6 +762,7 @@ export function GraphView() {
       const r = folderRadius(n, disp.nodeSize);
       const hover = hovered?.id === n.id;
       const selected = s.selectedFolder?.id === n.id;
+      const matched = s.matchedFolders.has(n.folderId ?? "");
       ctx.globalAlpha = 1;
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
@@ -673,9 +776,16 @@ export function GraphView() {
         ctx.stroke();
         ctx.setLineDash([]);
       } else {
-        ctx.strokeStyle = hover || selected ? p.accent : p.borderStrong;
-        ctx.lineWidth = (hover || selected ? 2 : 1.4) / t.k;
+        ctx.strokeStyle = hover || selected || matched ? p.accent : n.band ?? p.borderStrong;
+        ctx.lineWidth = (hover || selected || matched ? 2.6 : 2) / t.k;
         ctx.stroke();
+        if (matched) {
+          ctx.beginPath();
+          ctx.arc(x, y, r + 4 / t.k, 0, Math.PI * 2);
+          ctx.strokeStyle = p.accent;
+          ctx.lineWidth = 1.2 / t.k;
+          ctx.stroke();
+        }
         // doc count inside the node (folders that hold notes only)
         const count = n.docCount ?? 0;
         if (count > 0 && r >= 9 * disp.nodeSize) {
@@ -708,12 +818,29 @@ export function GraphView() {
         }
         ctx.stroke();
       }
-      // folder label rides under the node, like every other graph node
+      // folder label + `docCount / childFolders` badge
       ctx.font = `${10 / t.k}px "Segoe UI", system-ui, sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "top";
-      ctx.fillStyle = hover || selected ? p.text : p.textMuted;
+      ctx.fillStyle = hover || selected || matched ? p.text : p.textMuted;
       ctx.fillText(n.label, x, y + r + 3 / t.k);
+      if (!n.pseudo) {
+        const badge = `${n.docCount ?? 0} / ${n.childCount ?? 0}`;
+        ctx.font = `${9 / t.k}px "Segoe UI", system-ui, sans-serif`;
+        const bw = ctx.measureText(badge).width + 8 / t.k;
+        const bh = 13 / t.k;
+        const by = y + r + 16 / t.k;
+        ctx.fillStyle = p.bgPanel;
+        ctx.globalAlpha = 0.92;
+        ctx.fillRect(x - bw / 2, by, bw, bh);
+        ctx.strokeStyle = n.band ?? p.borderStrong;
+        ctx.lineWidth = 0.8 / t.k;
+        ctx.strokeRect(x - bw / 2, by, bw, bh);
+        ctx.globalAlpha = 1;
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = hover || selected || matched ? p.text : p.textMuted;
+        ctx.fillText(badge, x, by + bh / 2);
+      }
     }
 
     // transition ghosts: nodes sliding back into their parent folder on collapse
@@ -1101,7 +1228,16 @@ export function GraphView() {
         if (key === ROOT_FOLDER_ID) continue;
         if (!s.expanded.has(key)) collapsed.add(key);
       }
-      const visibility = selectVisible(folderGraph, { collapsed, depthCap: prefs.folderDepth });
+      const visibility = selectVisible(folderGraph, {
+        collapsed,
+        depthCap: prefs.folderDepth,
+        focusRoot: s.focusRoot,
+        hidePseudo: prefs.folderHidePseudo,
+        hideEmptyFolders: prefs.folderHideEmpty,
+      });
+      s.focusRoot = visibility.focusRoot;
+      s.matchedFolders = matchingFolders(folderGraph, s.searchQuery);
+      const focusDepth = folderGraph.folders.get(visibility.focusRoot)?.depth ?? 0;
 
       const prev = new Map(s.nodes.map((n) => [n.id, n]));
       const nodes: SimNode[] = [];
@@ -1122,8 +1258,9 @@ export function GraphView() {
         };
         node.docCount = f.pseudo ? 0 : f.docCount;
         node.childCount = f.pseudo ? 0 : f.childFolders.length;
-        node.expanded = f.pseudo ? false : f.id === ROOT_FOLDER_ID || s.expanded.has(f.id);
+        node.expanded = f.pseudo ? false : f.id === visibility.focusRoot || s.expanded.has(f.id);
         node.pseudo = f.pseudo;
+        node.band = folderBandColor(f.id, f.depth - focusDepth);
         nodes.push(node);
         folderNode.set(f.id, node);
       }
@@ -1165,6 +1302,7 @@ export function GraphView() {
         node.degree = d.degree;
         node.nodeKind = "doc"; // a node reused from global / local mode has no kind yet
         node.folderId = d.folder;
+        node.band = folderBandColor(d.folder, 1);
         nodes.push(node);
       }
       const nodeById = new Map(nodes.map((n) => [n.id, n]));
@@ -1201,6 +1339,7 @@ export function GraphView() {
           linkKind: edgeKind,
           status: e.status,
           count: e.count,
+          detail: e,
           kind: e.status === "broken" ? "broken" : undefined,
         });
       }
@@ -1280,6 +1419,7 @@ export function GraphView() {
       s.folderGraph = folderGraph;
       s.visibility = visibility;
       s.anchorNode = null;
+      s.hoveredEdge = null;
       if (s.hovered && !nodes.includes(s.hovered)) s.hovered = null;
       // Match by folder key: global / local mode drops folder nodes, so coming back
       // creates new node objects for the same folders.
@@ -1307,6 +1447,30 @@ export function GraphView() {
                 : nodeRadius(d, s.prefs.display.nodeSize) + 5,
             ),
           )
+          // #271: directory cohesion — docs and child folder hubs pull gently
+          // toward their owning folder so the colour bands settle as visible clusters.
+          .force("folderCluster", (a: number) => {
+            const k = 0.05 * a;
+            for (const n of nodes) {
+              if (n.nodeKind !== "doc" || !n.folderId) continue;
+              const hub = folderNode.get(n.folderId);
+              if (!hub) continue;
+              const dx = (hub.x ?? 0) - (n.x ?? 0);
+              const dy = (hub.y ?? 0) - (n.y ?? 0);
+              n.vx = (n.vx ?? 0) + dx * k;
+              n.vy = (n.vy ?? 0) + dy * k;
+              hub.vx = (hub.vx ?? 0) - dx * k * 0.04;
+              hub.vy = (hub.vy ?? 0) - dy * k * 0.04;
+            }
+            for (const [key, fn] of folderNode) {
+              const parent = folderGraph.folders.get(key)?.parent;
+              if (parent === null || parent === undefined) continue;
+              const ph = folderNode.get(parent);
+              if (!ph) continue;
+              fn.vx = (fn.vx ?? 0) + ((ph.x ?? 0) - (fn.x ?? 0)) * k * 0.35;
+              fn.vy = (fn.vy ?? 0) + ((ph.y ?? 0) - (fn.y ?? 0)) * k * 0.35;
+            }
+          })
           .alpha(alpha)
           .alphaDecay(0.03);
         sim.on("tick", requestDraw);
@@ -1336,6 +1500,9 @@ export function GraphView() {
         capped,
         localEmpty: false,
         brokenEdges,
+        folderMaxDepth: Math.min(FOLDER_DEPTH_MAX, Math.max(1, maxFolderDepth(folderGraph, s.focusRoot))),
+        breadcrumb: folderPathSegments(folderGraph, s.focusRoot),
+        searchMatches: s.matchedFolders.size,
       });
       if (tween) {
         // hold the layout still, slide the children out of / back into the hub,
@@ -1451,7 +1618,17 @@ export function GraphView() {
     s.sim = sim;
     s.anchorNode = anchorId !== null ? nodes.find((n) => n.id === anchorId) ?? null : null;
     if (s.hovered && !nodes.includes(s.hovered)) s.hovered = null;
-    setInfo({ nodes: nodes.length, edges: links.length, totalNodes, capped, localEmpty, brokenEdges });
+    setInfo({
+      nodes: nodes.length,
+      edges: links.length,
+      totalNodes,
+      capped,
+      localEmpty,
+      brokenEdges,
+      folderMaxDepth: 1,
+      breadcrumb: [{ id: ROOT_FOLDER_ID, label: "Root" }],
+      searchMatches: 0,
+    });
     // re-anchor gets its single auto-fit at settle (armed at rebuild start),
     // avoiding the pre-fit → settle-fit double jump (#256).
     requestDraw();
@@ -1469,6 +1646,8 @@ export function GraphView() {
     prefs.neighborLinks,
     prefs.folderDepth,
     prefs.folderInternal,
+    prefs.folderHideEmpty,
+    prefs.folderHidePseudo,
     prefs.showAll,
     prefs.filters.orphans,
     prefs.filters.existingOnly,
@@ -1554,13 +1733,81 @@ export function GraphView() {
     [requestDraw],
   );
 
-  /** Double-click a folder: reveal its doc list in the explorer tree. */
+  /** Reveal a folder in the explorer tree (right-click menu entry). */
+  const revealFolderById = useCallback(
+    (folderId: string) => {
+      if (!folderId || folderId === PSEUDO_FOLDER_ID) return;
+      app.workspace.requestRevealInExplorer(folderId);
+    },
+    [app],
+  );
+
+  /** Compatibility helper for the node-based reveal path. */
   const revealFolder = useCallback(
     (node: SimNode) => {
       if (node.pseudo) return; // pseudo bucket is not an on-disk directory
-      if (node.folderId) app.workspace.requestRevealInExplorer(node.folderId);
+      if (node.folderId) revealFolderById(node.folderId);
     },
-    [app],
+    [revealFolderById],
+  );
+
+  /** #271: double-click a folder → enter its directory subgraph; breadcrumb returns. */
+  const focusFolder = useCallback(
+    (folderId: string) => {
+      const s = stateRef.current;
+      if (folderId === ROOT_FOLDER_ID) {
+        s.focusRoot = ROOT_FOLDER_ID;
+      } else {
+        const g = s.folderGraph;
+        if (!g || !folderId || folderId === PSEUDO_FOLDER_ID || !g.folders.has(folderId)) return;
+        s.focusRoot = folderId;
+      }
+      s.expanded = new Set();
+      s.selectedFolder = null;
+      s.searchQuery = "";
+      s.matchedFolders = new Set();
+      setSearchQuery("");
+      setContextMenu(null);
+      setEdgeTip(null);
+      pendingTweenRef.current = { folderKey: s.focusRoot };
+      // rebuild() arms the single settle auto-fit (#256 / #272 parity).
+      rebuild();
+    },
+    [rebuild],
+  );
+
+  /** #271: toolbar hierarchy controls — collapse all / expand to depth N / expand all. */
+  const setFolderDepth = useCallback(
+    (depth: number) => {
+      const s = stateRef.current;
+      const g = s.folderGraph;
+      const d = Math.max(1, Math.min(FOLDER_DEPTH_MAX, depth));
+      if (g) s.expanded = expandToDepth(g, d, s.focusRoot);
+      pendingTweenRef.current = { folderKey: s.focusRoot };
+      if (prefs.folderDepth === d) rebuild();
+      else setPrefs((p) => ({ ...p, folderDepth: d }));
+    },
+    [prefs.folderDepth, rebuild],
+  );
+
+  const collapseAllFolders = useCallback(() => {
+    const s = stateRef.current;
+    s.expanded = new Set();
+    pendingTweenRef.current = { folderKey: s.focusRoot };
+    setContextMenu(null);
+    rebuild();
+  }, [rebuild]);
+
+  const setFolderSearch = useCallback(
+    (q: string) => {
+      const s = stateRef.current;
+      s.searchQuery = q;
+      s.matchedFolders = s.folderGraph ? matchingFolders(s.folderGraph, q) : new Set();
+      setSearchQuery(q);
+      setInfo((prev) => ({ ...prev, searchMatches: s.matchedFolders.size }));
+      requestDraw();
+    },
+    [requestDraw],
   );
 
   // R99 probe: route a click to a node by id (canvas has no DOM nodes to click in E2E),
@@ -1578,14 +1825,20 @@ export function GraphView() {
     };
   }, [openNode]);
 
-  // Folder-mode probe: read the LOD folder/doc set + selection, and toggle a
-  // folder's collapse state by id (canvas has no DOM folders to click in tests).
+  // Folder-mode probe: read the LOD folder/doc set + selection, and drive the
+  // hierarchy/navigation controls by id (canvas has no DOM folders in tests).
   useEffect(() => {
     const g = globalThis as unknown as {
       __geodeFolderGraph?: () => Record<string, unknown> | null;
       __geodeFolderToggle?: (folderId: string) => void;
       __geodeFolderSelect?: (folderId: string) => void;
       __geodeFolderReveal?: (folderId: string) => void;
+      __geodeFolderFocus?: (folderId: string) => void;
+      __geodeFolderCollapseAll?: () => void;
+      __geodeFolderExpandAll?: () => void;
+      __geodeFolderExpandTo?: (depth: number) => void;
+      __geodeFolderSearch?: (query: string) => void;
+      __geodeFolderContextMenu?: (folderId: string) => void;
     };
     g.__geodeFolderGraph = () => {
       const s = stateRef.current;
@@ -1601,6 +1854,9 @@ export function GraphView() {
           pseudo: !!n.pseudo,
           expanded: !!n.expanded,
           docCount: n.docCount ?? 0,
+          childCount: n.childCount ?? 0,
+          badge: isFolder && !n.pseudo ? `${n.docCount ?? 0} / ${n.childCount ?? 0}` : null,
+          band: n.band ?? null,
           x: n.x ?? 0,
           y: n.y ?? 0,
           r: isFolder ? folderRadius(n, nodeSize) : nodeRadius(n, nodeSize),
@@ -1616,6 +1872,8 @@ export function GraphView() {
         status: l.status ?? "resolved",
         linkKind: l.linkKind ?? "doc",
         count: l.count ?? 1,
+        statusCounts: l.detail?.statusCounts ?? null,
+        refs: l.detail?.refs ?? null,
       }));
       return {
         mode: prefs.mode,
@@ -1623,6 +1881,10 @@ export function GraphView() {
         docs: [...s.visibility.visibleDocs],
         selected: s.selectedFolder?.folderId ?? null,
         expanded: [...s.expanded],
+        focusRoot: s.focusRoot,
+        breadcrumb: folderPathSegments(s.folderGraph, s.focusRoot),
+        searchQuery: s.searchQuery,
+        matched: [...s.matchedFolders],
         tweening: s.tween !== null,
         rendered: s.nodes.length,
         totalNodes: s.totalNodes,
@@ -1657,14 +1919,48 @@ export function GraphView() {
     g.__geodeFolderReveal = (folderId: string) => {
       const node = stateRef.current.nodes.find((n) => n.folderId === folderId);
       if (node) revealFolder(node);
+      else revealFolderById(folderId);
+    };
+    g.__geodeFolderFocus = (folderId: string) => focusFolder(folderId);
+    g.__geodeFolderCollapseAll = () => collapseAllFolders();
+    g.__geodeFolderExpandAll = () => setFolderDepth(FOLDER_DEPTH_MAX);
+    g.__geodeFolderExpandTo = (depth: number) => setFolderDepth(depth);
+    g.__geodeFolderSearch = (query: string) => setFolderSearch(query);
+    g.__geodeFolderContextMenu = (folderId: string) => {
+      const node = stateRef.current.nodes.find((n) => n.folderId === folderId);
+      if (node && !node.pseudo) {
+        setContextMenu({
+          sx: 0,
+          sy: 0,
+          folderId,
+          label: node.label,
+          isFolder: node.nodeKind === "folder",
+        });
+      }
     };
     return () => {
       delete g.__geodeFolderGraph;
       delete g.__geodeFolderToggle;
       delete g.__geodeFolderSelect;
       delete g.__geodeFolderReveal;
+      delete g.__geodeFolderFocus;
+      delete g.__geodeFolderCollapseAll;
+      delete g.__geodeFolderExpandAll;
+      delete g.__geodeFolderExpandTo;
+      delete g.__geodeFolderSearch;
+      delete g.__geodeFolderContextMenu;
     };
-  }, [prefs.mode, toggleFolder, selectFolder, revealFolder]);
+  }, [
+    prefs.mode,
+    toggleFolder,
+    selectFolder,
+    revealFolder,
+    revealFolderById,
+    focusFolder,
+    collapseAllFolders,
+    setFolderDepth,
+    setFolderSearch,
+  ]);
 
   // R276 probe: read-only layout metrics for the E2E aspect-ratio / radius assertions.
   useEffect(() => {
@@ -1753,8 +2049,41 @@ export function GraphView() {
       return [e.clientX - rect.left, e.clientY - rect.top];
     };
 
+    /** Hover detail for a representative edge (tooltip + canvas highlight). */
+    const updateEdgeTip = (hit: SimLink | null, sx: number, sy: number) => {
+      const s = stateRef.current;
+      if (s.hoveredEdge !== hit) {
+        s.hoveredEdge = hit;
+        requestDraw();
+      }
+      if (!hit || !hit.detail) {
+        setEdgeTip((prev) => (prev === null ? prev : null));
+        return;
+      }
+      const d = hit.detail;
+      const a = hit.source;
+      const b = hit.target;
+      if (typeof a !== "object" || typeof b !== "object") return;
+      const key = `${a.id}\u0000${b.id}\u0000${hit.status}\u0000${hit.count}`;
+      setEdgeTip((prev) =>
+        prev && prev.key === key && Math.abs(prev.sx - sx) < 6 && Math.abs(prev.sy - sy) < 6
+          ? prev
+          : {
+              key,
+              sx,
+              sy,
+              source: a.label,
+              target: b.label,
+              count: d.count,
+              statusCounts: d.statusCounts,
+              refs: d.refs,
+            },
+      );
+    };
+
     const onPointerDown = (e: PointerEvent) => {
       if (e.button !== 0) return;
+      setContextMenu(null);
       const s = stateRef.current;
       const [sx, sy] = localPoint(e);
       const [gx, gy] = toGraph(s.transform, sx, sy);
@@ -1827,6 +2156,9 @@ export function GraphView() {
         s.hovered = node;
         requestDraw();
       }
+      // representative-edge tooltip (folder mode only, when not over a node)
+      const hit = !node && s.prefs.mode === "folder" ? pickEdge(s, gx, gy) : null;
+      updateEdgeTip(hit, sx, sy);
     };
 
     const onPointerUp = (e: PointerEvent) => {
@@ -1868,6 +2200,7 @@ export function GraphView() {
         s.hovered = null;
         requestDraw();
       }
+      updateEdgeTip(null, 0, 0);
     };
 
     const onWheel = (e: WheelEvent) => {
@@ -1893,12 +2226,36 @@ export function GraphView() {
       const [sx, sy] = localPoint(e);
       const [gx, gy] = toGraph(s.transform, sx, sy);
       const node = pickNode(s, gx, gy);
-      // double-click on a folder node reveals the folder in the explorer; the
-      // +/− badge owns its own hit area and must not trigger this path; the
-      // pseudo bucket has no directory to reveal.
-      if (node?.nodeKind === "folder" && !node.pseudo && !hitToggle(node, gx, gy, s.transform.k, s.prefs.display.nodeSize)) {
-        revealFolder(node);
+      // #271: double-click a folder enters that directory's subgraph; the +/−
+      // badge owns its own hit area and the pseudo bucket has no directory.
+      if (
+        node?.nodeKind === "folder" &&
+        !node.pseudo &&
+        node.folderId &&
+        !hitToggle(node, gx, gy, s.transform.k, s.prefs.display.nodeSize)
+      ) {
+        focusFolder(node.folderId);
       }
+    };
+
+    const onContextMenu = (e: MouseEvent) => {
+      const s = stateRef.current;
+      if (s.prefs.mode !== "folder") return;
+      const [sx, sy] = localPoint(e);
+      const [gx, gy] = toGraph(s.transform, sx, sy);
+      const node = pickNode(s, gx, gy) ?? pickToggle(s, gx, gy);
+      if (!node) return;
+      const folderId = node.folderId;
+      if (!folderId || folderId === PSEUDO_FOLDER_ID) return;
+      e.preventDefault();
+      setEdgeTip(null);
+      setContextMenu({
+        sx,
+        sy,
+        folderId,
+        label: node.label,
+        isFolder: node.nodeKind === "folder",
+      });
     };
 
     canvas.addEventListener("pointerdown", onPointerDown);
@@ -1908,6 +2265,7 @@ export function GraphView() {
     canvas.addEventListener("pointerleave", onPointerLeave);
     canvas.addEventListener("wheel", onWheel, { passive: false });
     canvas.addEventListener("dblclick", onDblClick);
+    canvas.addEventListener("contextmenu", onContextMenu);
     return () => {
       canvas.removeEventListener("pointerdown", onPointerDown);
       canvas.removeEventListener("pointermove", onPointerMove);
@@ -1916,8 +2274,24 @@ export function GraphView() {
       canvas.removeEventListener("pointerleave", onPointerLeave);
       canvas.removeEventListener("wheel", onWheel);
       canvas.removeEventListener("dblclick", onDblClick);
+      canvas.removeEventListener("contextmenu", onContextMenu);
     };
-  }, [cancelCameraTween, requestDraw, openNode, selectFolder, revealFolder, toggleFolder]);
+  }, [cancelCameraTween, requestDraw, openNode, selectFolder, revealFolder, toggleFolder, focusFolder]);
+
+  // dismiss the folder right-click menu on Escape or a click elsewhere
+  useEffect(() => {
+    if (!contextMenu) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setContextMenu(null);
+    };
+    const onClick = () => setContextMenu(null);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("click", onClick);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("click", onClick);
+    };
+  }, [contextMenu]);
 
   /* ---------- render ---------- */
 
@@ -2039,18 +2413,50 @@ export function GraphView() {
           </select>
         )}
         {prefs.mode === "folder" && (
-          <select
-            className="graph-depth-select"
-            data-testid="graph-folder-depth"
-            value={prefs.folderDepth}
-            onChange={(e) => setPrefs((p) => ({ ...p, folderDepth: Number(e.target.value) }))}
-          >
-            {[1, 2, 3].map((n) => (
-              <option key={n} value={n}>
-                {t("graph.depthLevel", { n: String(n) })}
-              </option>
-            ))}
-          </select>
+          <>
+            <select
+              className="graph-depth-select"
+              data-testid="graph-folder-depth"
+              title={t("graph.folderExpandTo", { n: String(prefs.folderDepth) })}
+              value={prefs.folderDepth <= 5 ? prefs.folderDepth : info.folderMaxDepth}
+              onChange={(e) => setFolderDepth(Number(e.target.value))}
+            >
+              {[1, 2, 3, 4, 5].map((n) => (
+                <option key={n} value={n}>
+                  {t("graph.folderExpandTo", { n: String(n) })}
+                </option>
+              ))}
+              {info.folderMaxDepth > 5 && (
+                <option value={info.folderMaxDepth}>{t("graph.folderExpandAll")}</option>
+              )}
+            </select>
+            <button
+              type="button"
+              className="graph-fit-btn"
+              data-testid="graph-folder-collapse-all"
+              onClick={() => collapseAllFolders()}
+            >
+              {t("graph.folderCollapseAll")}
+            </button>
+            <button
+              type="button"
+              className="graph-fit-btn"
+              data-testid="graph-folder-expand-all"
+              onClick={() => setFolderDepth(info.folderMaxDepth)}
+            >
+              {t("graph.folderExpandAll")}
+            </button>
+            <input
+              type="search"
+              className="graph-folder-search"
+              data-testid="graph-folder-search"
+              value={searchQuery}
+              placeholder={t("graph.folderSearchPlaceholder")}
+              aria-label={t("graph.folderSearchPlaceholder")}
+              spellCheck={false}
+              onChange={(e) => setFolderSearch(e.target.value)}
+            />
+          </>
         )}
         <button
           type="button"
@@ -2083,6 +2489,22 @@ export function GraphView() {
           <Icon name="settings" size={15} />
         </button>
       </div>
+      {prefs.mode === "folder" && info.breadcrumb.length > 1 && (
+        <div className="graph-breadcrumb" data-testid="graph-folder-breadcrumb">
+          {info.breadcrumb.map((seg, i) => (
+            <span className="graph-breadcrumb-seg" key={seg.id || "root"}>
+              {i > 0 && <span className="graph-breadcrumb-sep">/</span>}
+              <button
+                type="button"
+                data-testid={`graph-breadcrumb-${i}`}
+                onClick={() => focusFolder(seg.id)}
+              >
+                {seg.id === ROOT_FOLDER_ID ? t("graph.folderRoot") : seg.label}
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
       {settingsOpen && (
         <div className="graph-settings-panel" data-testid="graph-settings">
           <div className="graph-settings-group">{t("graph.forces")}</div>
@@ -2165,6 +2587,24 @@ export function GraphView() {
                   onChange={(e) => setPrefs((p) => ({ ...p, folderInternal: e.target.checked }))}
                 />
                 <span>{t("graph.folderInternal")}</span>
+              </label>
+              <label className="graph-toggle">
+                <input
+                  type="checkbox"
+                  data-testid="graph-folder-hide-empty"
+                  checked={prefs.folderHideEmpty}
+                  onChange={(e) => setPrefs((p) => ({ ...p, folderHideEmpty: e.target.checked }))}
+                />
+                <span>{t("graph.folderHideEmpty")}</span>
+              </label>
+              <label className="graph-toggle">
+                <input
+                  type="checkbox"
+                  data-testid="graph-folder-hide-pseudo"
+                  checked={prefs.folderHidePseudo}
+                  onChange={(e) => setPrefs((p) => ({ ...p, folderHidePseudo: e.target.checked }))}
+                />
+                <span>{t("graph.folderHidePseudo")}</span>
               </label>
             </>
           )}
@@ -2255,14 +2695,37 @@ export function GraphView() {
               count: fmt(info.edges),
             })}
           </span>
-          {info.brokenEdges > 0 && (
-            <>
+          {prefs.mode === "folder" ? (
+            <span className="graph-legend-states" data-testid="graph-legend-states">
               <span className="graph-legend-sep">·</span>
+              <span className="graph-legend-resolved">
+                <span className="graph-legend-resolved-line" />
+                {t("graph.legendResolved")}
+              </span>
               <span className="graph-legend-broken" data-testid="graph-legend-broken">
                 <span className="graph-legend-broken-line" />
                 {t("graph.legendBroken")}
               </span>
-            </>
+              <span className="graph-legend-unresolved">
+                <span className="graph-legend-unresolved-line" />
+                {t("graph.legendUnresolved")}
+              </span>
+            </span>
+          ) : (
+            info.brokenEdges > 0 && (
+              <>
+                <span className="graph-legend-sep">·</span>
+                <span className="graph-legend-broken" data-testid="graph-legend-broken">
+                  <span className="graph-legend-broken-line" />
+                  {t("graph.legendBroken")}
+                </span>
+              </>
+            )
+          )}
+          {prefs.mode === "folder" && info.searchMatches > 0 && (
+            <span className="graph-legend-sep" data-testid="graph-search-matches">
+              {t("graph.folderSearchMatches", { count: fmt(info.searchMatches) })}
+            </span>
           )}
           {info.totalNodes > RENDER_CAP && (
             <button
@@ -2291,6 +2754,72 @@ export function GraphView() {
             <div className="graph-empty-title">{t("graph.emptyTitle")}</div>
             <div className="graph-empty-hint">{t("graph.emptyHint")}</div>
           </div>
+        </div>
+      )}
+      {edgeTip && (
+        <div
+          className="graph-edge-tip"
+          data-testid="graph-edge-tip"
+          style={{
+            left: Math.max(8, Math.min(edgeTip.sx + 14, (containerRef.current?.clientWidth ?? 640) - 286)),
+            top: Math.max(8, Math.min(edgeTip.sy + 14, (containerRef.current?.clientHeight ?? 480) - 190)),
+          }}
+        >
+          <div className="graph-edge-tip-title">
+            {edgeTip.source} → {edgeTip.target}
+          </div>
+          <div className="graph-edge-tip-count">
+            {t("graph.edgeFolded", { count: fmt(edgeTip.count) })}
+          </div>
+          <div className="graph-edge-tip-states">
+            {(() => {
+              const c = threeStateCounts(edgeTip.statusCounts);
+              return (
+                <>
+                  {c.effective > 0 && <span>{t("graph.edgeEffective", { count: c.effective })}</span>}
+                  {c.broken > 0 && <span>{t("graph.edgeBroken", { count: c.broken })}</span>}
+                  {c.unresolved > 0 && <span>{t("graph.edgeUnresolved", { count: c.unresolved })}</span>}
+                </>
+              );
+            })()}
+          </div>
+          <ul className="graph-edge-tip-refs">
+            {edgeTip.refs.slice(0, 8).map((r, i) => (
+              <li key={i}>
+                {r.source} → {r.resolvedTarget ?? r.target} ({t(STATUS_LABEL_KEY[r.status])})
+              </li>
+            ))}
+            {edgeTip.refs.length > 8 && (
+              <li>{t("graph.edgeMore", { count: edgeTip.refs.length - 8 })}</li>
+            )}
+          </ul>
+        </div>
+      )}
+      {contextMenu && (
+        <div
+          className="graph-context-menu"
+          data-testid="graph-context-menu"
+          style={{
+            left: Math.max(4, Math.min(contextMenu.sx, (containerRef.current?.clientWidth ?? 640) - 180)),
+            top: Math.max(4, Math.min(contextMenu.sy, (containerRef.current?.clientHeight ?? 480) - 90)),
+          }}
+        >
+          {contextMenu.isFolder && (
+            <button
+              type="button"
+              data-testid="graph-folder-enter"
+              onClick={() => focusFolder(contextMenu.folderId)}
+            >
+              {t("graph.folderEnter")}
+            </button>
+          )}
+          <button
+            type="button"
+            data-testid="graph-folder-reveal"
+            onClick={() => revealFolderById(contextMenu.folderId)}
+          >
+            {t("graph.folderReveal")}
+          </button>
         </div>
       )}
     </div>

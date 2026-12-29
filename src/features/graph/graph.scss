@@ -320,3 +320,172 @@
   background: var(--bg-hover);
   color: var(--text-normal);
 }
+
+/* #271: folder-mode hierarchy, search, breadcrumbs, legend and edge details */
+.graph-folder-search {
+  width: 150px;
+  padding: 3px 7px;
+  font-size: 11.5px;
+  color: var(--text-normal);
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.graph-folder-search:focus {
+  outline: 1px solid var(--accent);
+}
+
+.graph-breadcrumb {
+  position: absolute;
+  top: 42px;
+  left: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 8px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  user-select: none;
+  z-index: 4;
+}
+
+.graph-breadcrumb-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.graph-breadcrumb button {
+  padding: 1px 4px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.graph-breadcrumb button:hover {
+  color: var(--text-normal);
+  background: var(--bg-hover);
+}
+
+.graph-breadcrumb-sep {
+  color: var(--text-faint);
+}
+
+.graph-legend-states {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.graph-legend-resolved,
+.graph-legend-unresolved {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.graph-legend-resolved {
+  color: var(--text-muted);
+}
+
+.graph-legend-resolved-line {
+  width: 18px;
+  height: 0;
+  border-top: 1.5px solid var(--border-strong, #666);
+}
+
+.graph-legend-unresolved {
+  color: var(--link-unresolved, #8b7cf680);
+}
+
+.graph-legend-unresolved-line {
+  width: 18px;
+  height: 0;
+  border-top: 1.5px dotted var(--link-unresolved, #8b7cf680);
+}
+
+.graph-edge-tip {
+  position: absolute;
+  z-index: 6;
+  width: 272px;
+  max-height: 210px;
+  overflow: hidden;
+  padding: 7px 9px;
+  font-size: 11px;
+  color: var(--text-normal);
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: var(--shadow-modal);
+  pointer-events: none;
+  user-select: none;
+}
+
+.graph-edge-tip-title {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.graph-edge-tip-count {
+  margin-top: 2px;
+  color: var(--text-muted);
+}
+
+.graph-edge-tip-states {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+  color: var(--text-muted);
+}
+
+.graph-edge-tip-refs {
+  margin: 5px 0 0;
+  padding-left: 14px;
+  color: var(--text-faint);
+  line-height: 1.45;
+}
+
+.graph-edge-tip-refs li {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.graph-context-menu {
+  position: absolute;
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  min-width: 168px;
+  padding: 4px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: var(--shadow-modal);
+}
+
+.graph-context-menu button {
+  padding: 5px 8px;
+  font-size: 11.5px;
+  text-align: left;
+  color: var(--text-normal);
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.graph-context-menu button:hover {
+  background: var(--bg-hover);
+}
