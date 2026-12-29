@@ -78,7 +78,11 @@ uniform float u_t;
 void main() {
   vec2 worldPos = mix(a_from, a_to, u_t);
   vec2 screen = (worldPos - uCamera.xy) * uCamera.z + uViewport * 0.5;
-  vec2 clip = screen / uViewport * 2.0 - 1.0;
+  // Same clip-space convention as NODE_VERTEX_SRC: screen y grows downward while
+  // clip-space y grows upward, so Y must be flipped exactly like the node shader.
+  // Missing this flip drew every edge vertically mirrored around the viewport
+  // centre, so lines looked detached from their node discs and labels.
+  vec2 clip = (screen / uViewport * 2.0 - 1.0) * vec2(1.0, -1.0);
   gl_Position = vec4(clip, 0.0, 1.0);
 }
 `;

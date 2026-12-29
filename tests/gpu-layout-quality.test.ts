@@ -20,7 +20,7 @@ import { createLayout } from "@features/graph/gpu/layout";
 import { LAYOUT_DEFAULTS, type GpuGraph } from "@features/graph/gpu/types";
 import { fitBounds } from "@features/graph/gpu/camera";
 import { nodeRadius } from "@features/graph/gpu/geometry";
-import { NODE_VERTEX_SRC } from "@features/graph/gpu/shaders";
+import { EDGE_VERTEX_SRC, NODE_VERTEX_SRC } from "@features/graph/gpu/shaders";
 import { RepulsionKernel } from "@features/graph/gpu/layout/repulsion";
 import { EPS2 } from "@features/graph/gpu/layout/forces";
 import type { PoolInMessage, PoolOutMessage } from "@features/graph/gpu/layout/protocol";
@@ -181,6 +181,17 @@ describe("GPU layout kernel correctness and spread (#272 superseded)", () => {
     // Screen radius of a world-space disc must be r * k, so zooming scales the disc
     // together with its centre (and matches Canvas2D GraphView).
     expect(NODE_VERTEX_SRC).toMatch(/a_radius\s*\*\s*uCamera\.z|uCamera\.z\s*\*\s*a_radius/);
+  });
+
+  it("edge vertex shader flips clip Y like the node shader (edges stay attached to nodes)", () => {
+    // world→screen has y down, clip space has y up. NODE_VERTEX_SRC multiplies by
+    // vec2(1, -1); if EDGE_VERTEX_SRC does not, every edge is drawn mirrored around
+    // the viewport centre and visibly detached from its node discs and labels.
+    const flip = /\*\s*vec2\(\s*1\.0\s*,\s*-1\.0\s*\)/;
+    expect(NODE_VERTEX_SRC).toMatch(flip);
+    expect(EDGE_VERTEX_SRC).toMatch(flip);
+    expect(EDGE_VERTEX_SRC).toContain("(worldPos - uCamera.xy) * uCamera.z + uViewport * 0.5");
+    expect(NODE_VERTEX_SRC).toContain("(worldPos - uCamera.xy) * uCamera.z + uViewport * 0.5");
   });
 
   it("pool workers apply cross-shard near-field repulsion to nearby nodes in different shards", async () => {
