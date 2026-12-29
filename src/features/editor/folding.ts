@@ -32,7 +32,7 @@ import {
 import { type EditorState, type Extension, Prec } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { foldHeading } from "@core/appearance";
-import { isAsciiDocPath } from "@core/asciidoctorPreview";
+import { formatOfPath } from "@core/parsers/indexable";
 import { editorPathFacet } from "@core/editorContext";
 import { initialAdocBlockState, scanAsciiDocLine } from "./asciidocLanguage";
 
@@ -334,6 +334,138 @@ export function adocFoldService(foldHeadingOn: boolean): Extension {
   );
 }
 
+/* ---------------- optional RST / Djot heading folding (#266) ---------------- */
+
+const RST_ADORNMENTS = new Set(["=", "-", "~", "^", '"', "'", "`", ":", ".", "_", "*", "+", "#"]);
+const DJOT_HEADING = /^(={1,6})\s+(.+)$/;
+
+interface RstDjotHeadingMarker {
+  line: number;
+  level: number;
+  from: number;
+  to: number;
+}
+
+function rstAdornment(line: string, titleLen: number): string | null {
+  const trimmed = line.trim();
+  if (trimmed.length < 2 || trimmed.length < titleLen) return null;
+  const ch = trimmed[0];
+  if (!RST_ADORNMENTS.has(ch)) return null;
+  for (let i = 1; i < trimmed.length; i += 1) {
+    if (trimmed[i] !== ch) return null;
+  }
+  return ch;
+}
+
+/** Pure heading collection for `.rst` (adornment under/overlines) and `.djot`
+ *  (`= ...` headings). Each marker's `line` is the fold point (0-based). */
+export function collectRstDjotHeadings(source: string, fmt: "rst" | "djot"): RstDjotHeadingMarker[] {
+  const lines = source.split("\n");
+  const headings: RstDjotHeadingMarker[] = [];
+  const levels = new Map<string, number>();
+  const levelOf = (ch: string): number => {
+    let level = levels.get(ch);
+    if (level === undefined) {
+      level = Math.min(6, levels.size + 1);
+      levels.set(ch, level);
+    }
+    return level;
+  };
+  const lineStart = (idx: number): number => {
+    let at = 0;
+    for (let i = 0; i < idx; i += 1) at += lines[i].length + 1;
+    return at;
+  };
+  const lineEnd = (idx: number): number => lineStart(idx) + lines[idx].length;
+
+  if (fmt === "djot") {
+    for (let i = 0; i < lines.length; i += 1) {
+      const m = DJOT_HEADING.exec(lines[i]);
+      if (m) headings.push({ line: i, level: m[1].length, from: lineStart(i), to: lineEnd(i) });
+    }
+    return headings;
+  }
+  for (let i = 0; i < lines.length; i += 1) {
+    const text = lines[i];
+    const chOver = rstAdornment(text, 0);
+    if (chOver && i + 2 < lines.length) {
+      const title = lines[i + 1].trim();
+      if (title && rstAdornment(lines[i + 2], title.length) === chOver) {
+        headings.push({ line: i + 1, level: levelOf(chOver), from: lineStart(i + 1), to: lineEnd(i + 1) });
+        i += 2;
+        continue;
+      }
+    }
+    if (chOver !== null || text.trim() === "" || text.startsWith(".. ")) continue;
+    const under = i + 1 < lines.length ? rstAdornment(lines[i + 1], text.trim().length) : null;
+    if (under) {
+      headings.push({ line: i, level: levelOf(under), from: lineStart(i), to: lineEnd(i) });
+      i += 1;
+    }
+  }
+  return headings;
+}
+
+/** Pure section fold range for RST / Djot (mirrors `foldAdocSection`). */
+export function foldRstDjotSection(
+  source: string,
+  targetLine: number,
+  fmt: "rst" | "djot",
+  foldHeadingOn = true,
+): FoldRange {
+  if (!foldHeadingOn || targetLine < 0) return null;
+  const headings = collectRstDjotHeadings(source, fmt);
+  const target = headings.find((h) => h.line === targetLine);
+  if (!target) return null;
+  let to = source.length;
+  for (const h of headings) {
+    if (h.line > target.line && h.level <= target.level) {
+      to = prevLineEnd(source, h.from);
+      break;
+    }
+  }
+  if (to <= target.to) return null;
+  return { from: target.to, to };
+}
+
+const rstDjotHeadingCache = new WeakMap<object, RstDjotHeadingMarker[]>();
+
+/** CM adapter over `foldRstDjotSection`. */
+export function rstDjotFoldRange(
+  state: EditorState,
+  lineStart: number,
+  _lineEnd: number,
+  fmt: "rst" | "djot",
+  foldHeadingOn = true,
+): FoldRange {
+  if (!foldHeadingOn) return null;
+  const lineNo = state.doc.lineAt(lineStart).number - 1;
+  const doc = state.doc;
+  let headings = rstDjotHeadingCache.get(doc);
+  if (!headings) {
+    headings = collectRstDjotHeadings(doc.toString(), fmt);
+    rstDjotHeadingCache.set(doc, headings);
+  }
+  const target = headings.find((h) => h.line === lineNo);
+  if (!target) return null;
+  let to = doc.length;
+  for (const h of headings) {
+    if (h.line > target.line && h.level <= target.level) {
+      to = doc.lineAt(doc.line(h.line + 1).from - 1).to;
+      break;
+    }
+  }
+  if (to <= target.to) return null;
+  return { from: target.to, to };
+}
+
+/** foldService for `.rst` / `.djot` views. */
+export function rstDjotFoldService(fmt: "rst" | "djot", foldHeadingOn: boolean): Extension {
+  return Prec.high(
+    foldService.of((state, from, to) => rstDjotFoldRange(state, from, to, fmt, foldHeadingOn)),
+  );
+}
+
 /** Gutter marker: a CSS chevron; `.is-folded` stays visible without hover. */
 function foldMarker(open: boolean): HTMLElement {
   const el = document.createElement("span");
@@ -398,11 +530,15 @@ export function foldAllInView(view: EditorView): void {
   ensureSyntaxTree(state, state.doc.length, 500);
   // R156: fold-all respects the Fold heading setting too
   const headingOn = foldHeading.get();
-  // T-071: adoc views fold via the scanner-based adoc service; markdown keeps the
-  // frozen Lezer-tree path untouched.
-  const isAdoc = isAsciiDocPath(state.facet(editorPathFacet)());
-  const rangeOf = (lineStart: number, lineEnd: number): FoldRange =>
-    isAdoc ? adocFoldRange(state, lineStart, lineEnd, headingOn) : markdownFoldRange(state, lineStart, lineEnd, headingOn);
+  // T-071: adoc views fold via the scanner-based adoc service; RST/Djot use the
+  // scanner-based optional-format service; markdown keeps the frozen Lezer-tree
+  // path untouched.
+  const fmt = formatOfPath(state.facet(editorPathFacet)());
+  const rangeOf = (lineStart: number, lineEnd: number): FoldRange => {
+    if (fmt === "adoc") return adocFoldRange(state, lineStart, lineEnd, headingOn);
+    if (fmt === "rst" || fmt === "djot") return rstDjotFoldRange(state, lineStart, lineEnd, fmt, headingOn);
+    return markdownFoldRange(state, lineStart, lineEnd, headingOn);
+  };
   const folded = foldedRanges(state);
   const effects = [];
   for (let pos = 0; pos < state.doc.length; ) {

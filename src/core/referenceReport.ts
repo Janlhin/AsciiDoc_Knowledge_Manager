@@ -24,7 +24,7 @@ import {
   type DocIndex,
 } from "./docsAsCode";
 import type { AntoraIndex } from "./antora";
-import { extensionOf } from "./parsers/indexable";
+import { formatOfPath } from "./parsers/indexable";
 import { stripHeadingText } from "./metadata";
 import {
   classifyReferenceStatus,
@@ -35,7 +35,7 @@ import {
 import type { LinkRef, LinkRefStatus, NoteMetadata } from "./types";
 
 /** Document formats the panel can filter by. txt never produces outgoing links. */
-export type RefFormat = "md" | "adoc" | "txt";
+export type RefFormat = "md" | "adoc" | "txt" | "rst" | "djot";
 
 export interface ReferenceEntry {
   /** Source vault-relative path. */
@@ -93,8 +93,7 @@ function isExternalOrAnchor(target: string): boolean {
 }
 
 function formatOf(path: string): RefFormat {
-  const ext = extensionOf(path);
-  return ext === "adoc" ? "adoc" : ext === "txt" ? "txt" : "md";
+  return formatOfPath(path);
 }
 
 /** Split a raw target into its path part and trailing anchor, if any. */
@@ -130,6 +129,10 @@ function anchorExists(target: ReferenceReportNote, anchor: string): boolean {
   const explicit = new Set<string>();
   for (const m of target.content.matchAll(ADOC_BLOCK_ANCHOR)) explicit.add(m[1].trim().toLowerCase());
   for (const m of target.content.matchAll(ADOC_ATTR_ANCHOR)) explicit.add(m[1].trim().toLowerCase());
+  // Optional RST / Djot exact block anchors (`.. _id:`, `{#id}`, `:id=...`).
+  for (const a of target.meta.anchors ?? []) {
+    if (!a.conditional && a.exact) explicit.add(a.id.toLowerCase());
+  }
   return explicit.has(wanted);
 }
 
@@ -152,7 +155,7 @@ function excerptAt(content: string, from: number): string {
 }
 
 const EMPTY_STATUS: Record<LinkRefStatus, number> = { resolved: 0, broken: 0, "anchor-missing": 0, unresolved: 0 };
-const EMPTY_FORMAT: Record<RefFormat, number> = { md: 0, adoc: 0, txt: 0 };
+const EMPTY_FORMAT: Record<RefFormat, number> = { md: 0, adoc: 0, txt: 0, rst: 0, djot: 0 };
 const EMPTY_REASON: Record<RefStatusReason, number> = {
   missing: 0,
   ambiguous: 0,

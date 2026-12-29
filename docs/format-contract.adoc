@@ -112,6 +112,7 @@ Obsidian 插件按下列假定的集合编写。兼容层目前「部分照做�
 . *链接语义*：`.adoc` 内的 `\xref:` / `\<<>>` / `link:` / `include::` 由 AsciiDoc 解析器解释，文档头属性别名参与求值；`.md` 内的 `\[[wikilink]]` / `[text](href)` 由 Markdown 解析器解释。`src/core/metadata.ts:224-237` 统一的是*元数据结构*，不是*语法*。
 . *路径语义*：`\xref:` 相对当前文件优先、库根兜底；`include::` 严格相对当前文件；Antora 资源 ID 需要索引才能判定；越界 include 判为「未解析」而不是「断链」。
 . *状态语义*：三态不可混同：`resolved` = 目标在索引内；`broken` = 路径解析完成但文件不存在；`unresolved` = 语法层无法判定（未定义属性、动态目标、include 越界）。插件不得把 `unresolved` 当成 `broken` 并自动建文件。
+. *可选格式边界（#266）*：`.rst` / `.djot` 是用户可选格式，默认格式始终为 `.adoc`；两者共用 `NoteMetadata` 结构，但各自拥有确定性最小解析器与真实 HTML 渲染，不得交给 `markdown-it` / Asciidoctor.js 伪装解析，也不得套用 Markdown 语法辅助；其引用同样遵循上述三态语义。
 . *写入语义*：核心对插件写入只做路径安全校验，不做格式校验；因此「插件写出的内容是否仍是合法 AsciiDoc/Markdown」必须由适配层在写前判定，判不了就拒绝。
 
 [[read-adoc]]

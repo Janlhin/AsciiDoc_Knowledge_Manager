@@ -55,6 +55,8 @@ import { hydrateCodeCopy } from "./codeCopy";
 import { runMarkdownPostProcessors } from "./markdownPostProcess";
 import { renderPreview, toggleTaskOnLine } from "./preview";
 import { isAsciiDocPath, renderAsciiDocPreview } from "@core/asciidoctorPreview";
+import { formatOfPath } from "@core/parsers/indexable";
+import { isRstDjotPath, renderRstDjotPreview } from "@core/rstDjotPreview";
 import { localizeAdocImages } from "@core/adocImages";
 import type { IncludeWarning } from "@core/includeExpand";
 import { IncludeWarningBar } from "./IncludeWarningBar";
@@ -64,7 +66,7 @@ import {
   toggleAdocChecklistLine,
 } from "@core/adocChecklist";
 import { restrictAdocPassthrough } from "@core/security";
-import { adocFoldService, markdownFoldService } from "./folding";
+import { adocFoldService, markdownFoldService, rstDjotFoldService } from "./folding";
 import { PropertiesPanel } from "./PropertiesPanel";
 import { BacklinksInDocument } from "./BacklinksInDocument";
 import { openWikilink } from "./wikilinks";
@@ -599,7 +601,7 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
           foldServiceCompartment,
           compatExtensionCompartment,
           languageCompartment,
-          isAdoc: isAsciiDocPath(handle.path),
+          format: formatOfPath(handle.path),
           // R22: portal target for the live-mode PropertiesPanel
           propertiesHost: propertiesHostRef.current ?? undefined,
         }),
@@ -779,10 +781,16 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
     const view = viewRef.current;
     const compartment = foldServiceCompartmentRef.current;
     if (!view || !compartment) return;
-    // T-071: `.adoc` uses the scanner-based adoc fold service; `.md` keeps the markdown one.
-    // reconfiguring the foldService also forces the gutter to re-query → chevrons refresh.
-    const adoc = handleRef.current ? isAsciiDocPath(handleRef.current.path) : false;
-    view.dispatch({ effects: compartment.reconfigure(adoc ? adocFoldService(foldHeadingOn) : markdownFoldService(foldHeadingOn)) });
+    // T-071 / #266: `.adoc` and `.rst` / `.djot` use scanner-based fold services;
+    // `.md` keeps the markdown one. Reconfiguring also refreshes gutter chevrons.
+    const fmt = handleRef.current ? formatOfPath(handleRef.current.path) : "md";
+    const service =
+      fmt === "adoc"
+        ? adocFoldService(foldHeadingOn)
+        : fmt === "rst" || fmt === "djot"
+          ? rstDjotFoldService(fmt, foldHeadingOn)
+          : markdownFoldService(foldHeadingOn);
+    view.dispatch({ effects: compartment.reconfigure(service) });
   }, [foldHeadingOn]);
 
   /* ---------- indentation preference → CM compartment (R92) ---------- */
@@ -1024,6 +1032,15 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
       }
       if (adocResult) return adocResult.html;
       return `<div class="adoc-render-loading">${esc(t("editor.adocRendering"))}</div>`;
+    }
+    // #266: optional RST / Djot use their own deterministic parser + sanitized
+    // HTML renderer; never routed to markdown-it.
+    if (isRstDjotPath(handle.path)) {
+      return renderRstDjotPreview(
+        handle.getText(),
+        handle.path,
+        (target) => app.metadata.resolveMarkdownLink(target, handle.path),
+      );
     }
     return renderPreview(
       handle.getText(),

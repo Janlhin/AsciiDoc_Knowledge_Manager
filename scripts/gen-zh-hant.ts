@@ -29,7 +29,9 @@ import * as dictBookmarks from "../src/core/i18n/dict.bookmarks.ts";
 import * as dictPanels from "../src/core/i18n/dict.panels.ts";
 import * as dictQuery from "../src/core/i18n/dict.query.ts";
 import * as dictReaderTts from "../src/core/i18n/dict.readerTts.ts";
+import * as dictRstDjot from "../src/core/i18n/dict.rstDjot.ts";
 import * as dictSlides from "../src/core/i18n/dict.slides.ts";
+import * as dictSyntaxGuide from "../src/core/i18n/dict.syntaxGuide.ts";
 import * as dictViews from "../src/core/i18n/dict.views.ts";
 
 /** Curated ADKM Traditional Chinese UI terminology (region-neutral TW/HK). */
@@ -4074,6 +4076,8 @@ const FRAGMENTS = [
   dictQuery,
   dictReaderTts,
   dictBlockRef,
+  dictSyntaxGuide,
+  dictRstDjot,
 ] as const;
 
 /** Regenerate `src/core/i18n/dict.zhHant.ts` from the merged `zh` fragments. */
