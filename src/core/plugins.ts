@@ -85,12 +85,6 @@ export interface GeodePlugin {
    */
   permissions?: PluginPermission[];
   /**
-   * Opt-in isolated execution: the plugin runs in the iframe host with only
-   * the structured-clone capability bridge; no host-realm globals are handed
-   * to it. Only a strict `true` activates this path for external files.
-   */
-  sandbox?: boolean;
-  /**
    * ADR-0007: core services this plugin requires before `onload` runs.
    * Optional. The manager checks each declared service against the registry;
    * a missing one keeps the plugin disabled and records a `PluginIssue`.
@@ -312,6 +306,27 @@ function isGeodePlugin(value: unknown): value is GeodePlugin {
   );
 }
 
+/**
+ * Strip any inbound `sandbox` flag from a plugin object. Execution location is
+ * decided solely by the manager's own `PluginRecord.sandbox` descriptor, never
+ * by a field supplied by a user script or a compatibility wrapper.
+ */
+function stripInboundSandboxFlag(plugin: GeodePlugin): GeodePlugin {
+  if (!Object.hasOwn(plugin, "sandbox")) return plugin;
+  try {
+    if (delete (plugin as { sandbox?: unknown }).sandbox) return plugin;
+  } catch {
+    /* fall through to a prototype-preserving copy */
+  }
+  const clean = Object.create(Object.getPrototypeOf(plugin)) as GeodePlugin;
+  for (const key of Reflect.ownKeys(plugin)) {
+    if (key === "sandbox") continue;
+    const descriptor = Object.getOwnPropertyDescriptor(plugin, key);
+    if (descriptor) Object.defineProperty(clean, key, descriptor);
+  }
+  return clean;
+}
+
 /** Resolve a plugin's display name (R10: names may be locale-aware thunks). */
 export function getPluginName(p: GeodePlugin): string {
   return typeof p.name === "function" ? p.name() : p.name;
@@ -517,12 +532,13 @@ export class PluginManager {
     source: PluginSource = "builtin",
     opts?: RegisterOptions,
   ): Promise<void> {
-    if (this.records.has(plugin.id)) {
-      console.warn(`[plugins] duplicate plugin id: ${plugin.id}`);
+    const safePlugin = stripInboundSandboxFlag(plugin);
+    if (this.records.has(safePlugin.id)) {
+      console.warn(`[plugins] duplicate plugin id: ${safePlugin.id}`);
       return;
     }
     const record: PluginRecord = {
-      plugin,
+      plugin: safePlugin,
       enabled: false,
       source,
       options: opts,
@@ -1093,7 +1109,6 @@ export class PluginManager {
       // Keep the raw declaration so runLoad normalizes it through the parser
       // and records any invalid/unknown entries on the issue surface.
       permissions: manifest.permissions as PluginPermission[] | undefined,
-      sandbox: true,
       // The iframe bootstrap executes `content`; no host-realm onload runs.
       onload: () => {},
     };
@@ -1230,11 +1245,18 @@ export class PluginManager {
     return () => this.settingsSections.update((arr) => arr.filter((x) => x.id !== section.id));
   }
 
-  list(): Array<{ plugin: GeodePlugin; enabled: boolean; source: PluginSource }> {
+  list(): Array<{
+    plugin: GeodePlugin;
+    enabled: boolean;
+    source: PluginSource;
+    /** Derived from the manager's isolated host descriptor, never from plugin fields. */
+    sandboxed: boolean;
+  }> {
     return [...this.records.values()].map((r) => ({
       plugin: r.plugin,
       enabled: r.enabled,
       source: r.source,
+      sandboxed: r.sandbox !== undefined,
     }));
   }
 

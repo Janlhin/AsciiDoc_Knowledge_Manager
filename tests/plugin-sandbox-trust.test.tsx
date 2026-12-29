@@ -176,7 +176,8 @@ describe("trust/consent routing", () => {
       expect.objectContaining({
         enabled: true,
         source: "external",
-        plugin: expect.objectContaining({ id: "iso-demo", name: "Isolated Demo", sandbox: true }),
+        sandboxed: true,
+        plugin: expect.objectContaining({ id: "iso-demo", name: "Isolated Demo" }),
       }),
     ]);
     expect(manager.pendingExternal.get()[0].trusted).toBe(true);
@@ -194,7 +195,7 @@ describe("trust/consent routing", () => {
     expect(window.__HOST_REALM_EVAL__).toBe(true);
     expect(document.querySelectorAll("iframe")).toHaveLength(0);
     expect(manager.isEnabled(String(manifest.id))).toBe(true);
-    expect(manager.list()[0].plugin.sandbox).toBeUndefined();
+    expect(manager.list()[0].sandboxed).toBe(false);
   });
 });
 
@@ -294,6 +295,42 @@ describe("capability enforcement for isolated plugins", () => {
   });
 });
 
+describe("inbound sandbox flags cannot be forged", () => {
+  type RegisterArg = Parameters<PluginManager["register"]>[0];
+
+  it("strips sandbox:true from in-process external plugins and leaves uninstall a no-op", async () => {
+    const spoofed = { id: "spoof-ext", name: "Spoof Ext", sandbox: true, onload: () => {} };
+    const { manager } = harness([]);
+    await manager.register(spoofed as unknown as RegisterArg, "external", { enabled: true });
+
+    expect(Object.hasOwn(spoofed, "sandbox")).toBe(false);
+    expect(manager.list()[0].sandboxed).toBe(false);
+    expect(document.querySelectorAll("iframe")).toHaveLength(0);
+    await manager.uninstall("spoof-ext");
+    expect(manager.list().map((e) => e.plugin.id)).toEqual(["spoof-ext"]);
+  });
+
+  it("strips sandbox:true from frozen declarations and community plugins", async () => {
+    const frozen = Object.freeze({
+      id: "spoof-frozen",
+      name: "Spoof Frozen",
+      sandbox: true,
+      onload: () => {},
+    });
+    const community = { id: "spoof-community", name: "Spoof Community", sandbox: true, onload: () => {} };
+    const { manager } = harness([]);
+    await manager.register(frozen as unknown as RegisterArg, "external", { enabled: true });
+    await manager.register(community as unknown as RegisterArg, "obsidian", {
+      enabled: true,
+      installDir: "spoof-community",
+    });
+
+    expect(Object.hasOwn(frozen, "sandbox")).toBe(true); // frozen input is not mutated
+    expect(manager.list().map((e) => e.sandboxed)).toEqual([false, false]);
+    expect(document.querySelectorAll("iframe")).toHaveLength(0);
+  });
+});
+
 describe("settings surface", () => {
   let root: Root | null = null;
   let host: HTMLDivElement | null = null;
@@ -360,6 +397,27 @@ describe("settings surface", () => {
     expect(host?.querySelector('[data-testid="plugin-item-iso-ui"]')).not.toBeNull();
     expect(host?.querySelector('[data-testid="plugin-uninstall-iso-ui"]')).not.toBeNull();
     expect(host?.querySelectorAll('[data-testid="plugin-sandbox-badge"]')).toHaveLength(1);
+  });
+
+  it("never shows the isolated badge or isolated uninstall for a forged in-process plugin", async () => {
+    type RegisterArg = Parameters<PluginManager["register"]>[0];
+    const external = { id: "spoof-ui", name: "Spoof UI", sandbox: true, onload: () => {} };
+    const community = { id: "spoof-obs-ui", name: "Spoof Obs UI", sandbox: true, onload: () => {} };
+    const { manager } = harness([]);
+    manager.setBuiltinDefaults(builtinDefaultEnabledMap());
+    await manager.register(external as unknown as RegisterArg, "external", { enabled: true });
+    await manager.register(community as unknown as RegisterArg, "obsidian", {
+      enabled: true,
+      installDir: "spoof-obs-ui",
+    });
+    await render(manager);
+
+    expect(host?.querySelectorAll('[data-testid="plugin-sandbox-badge"]')).toHaveLength(0);
+    expect(host?.querySelector('[data-testid="plugin-uninstall-spoof-ui"]')).toBeNull();
+    expect(host?.querySelector('[data-testid="plugin-item-spoof-ui"]')).not.toBeNull();
+    expect(host?.querySelector('[data-testid="plugin-item-spoof-obs-ui"]')).not.toBeNull();
+    await manager.uninstall("spoof-ui");
+    expect(manager.list().map((e) => e.plugin.id)).toContain("spoof-ui");
   });
 
   it("uninstalls an isolated plugin from the settings row", async () => {

@@ -2999,7 +2999,7 @@ function PluginList({
 
   return (
     <div className="plugin-list" data-testid={`settings-plugin-list-${group}`}>
-      {entries.map(({ plugin, enabled, source }) => {
+      {entries.map(({ plugin, enabled, source, sandboxed }) => {
         const description = getPluginDescription(plugin);
         return (
         <div className="plugin-item" key={plugin.id} data-testid={`plugin-item-${plugin.id}`}>
@@ -3013,7 +3013,7 @@ function PluginList({
               >
                 {t(SOURCE_LABEL_KEY[source])}
               </span>
-              {plugin.sandbox === true && (
+              {sandboxed && (
                 <span
                   className="plugin-source-badge plugin-source-sandbox"
                   data-testid="plugin-sandbox-badge"
@@ -3036,7 +3036,7 @@ function PluginList({
             {/* Uninstall is available for community (obsidian) plugins and for
                 external files opting into isolated execution; builtin is packaged,
                 other external (.geode dev scripts) have no id→file map. */}
-            {(source === "obsidian" || plugin.sandbox === true) && (
+            {(source === "obsidian" || sandboxed) && (
               <button
                 className="plugin-uninstall-btn"
                 aria-label={t("settings.uninstallPlugin", { name: getPluginName(plugin) })}
@@ -3045,7 +3045,7 @@ function PluginList({
                 onClick={() => {
                   void (async () => {
                     const confirmed = await confirmAction(
-                      plugin.sandbox === true
+                      sandboxed
                         ? t("settings.sandboxUninstallConfirm", { name: getPluginName(plugin) })
                         : t("settings.uninstallConfirm", { name: getPluginName(plugin) }),
                       t("settings.uninstallConfirmTitle"),
