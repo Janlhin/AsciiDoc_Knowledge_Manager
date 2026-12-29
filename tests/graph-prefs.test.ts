@@ -113,3 +113,38 @@ describe("#324 P1: applyGraphFilters three-state + degree filters", () => {
     expect(r.edges.map((e) => edgeKey(e.source, e.target))).toEqual([edgeKey("a", "b")]);
   });
 });
+
+describe("#324 P3: time / clusters / insights prefs backward compatibility", () => {
+  it("an old persisted blob defaults time off, clusters off, insights expanded", () => {
+    const old = parseGraphPrefs(JSON.stringify({ mode: "global" }));
+    expect(old.time).toEqual({ mode: "off", recentDays: 30 });
+    expect(old.clusters).toEqual({ enabled: false });
+    expect(old.insights).toEqual({ collapsed: false, topN: 10 });
+  });
+
+  it("invalid time mode falls back to off; recentDays clamps to 1–365", () => {
+    const weird = parseGraphPrefs(
+      JSON.stringify({ time: { mode: "radar", recentDays: -4 } }),
+    );
+    expect(weird.time.mode).toBe("off");
+    expect(weird.time.recentDays).toBe(1);
+    const huge = parseGraphPrefs(JSON.stringify({ time: { recentDays: 9999 } }));
+    expect(huge.time.recentDays).toBe(365);
+  });
+
+  it("clusters enabled coerces truthy, insights topN clamps to 5–50", () => {
+    const ok = parseGraphPrefs(
+      JSON.stringify({ clusters: { enabled: true }, insights: { collapsed: true, topN: 3 } }),
+    );
+    expect(ok.clusters.enabled).toBe(true);
+    expect(ok.insights.collapsed).toBe(true);
+    expect(ok.insights.topN).toBe(5);
+    const big = parseGraphPrefs(JSON.stringify({ insights: { topN: 500 } }));
+    expect(big.insights.topN).toBe(50);
+  });
+
+  it("keeps a valid time mode + days window", () => {
+    const ok = parseGraphPrefs(JSON.stringify({ time: { mode: "filter", recentDays: 90 } }));
+    expect(ok.time).toEqual({ mode: "filter", recentDays: 90 });
+  });
+});
