@@ -41,6 +41,22 @@ export function stripDocExtension(path: string): string {
   return isIndexable(path) ? path.slice(0, path.lastIndexOf(".")) : path;
 }
 
-/** 链接解析时按优先级尝试的扩展名：保持 md/adoc 的既有优先级，再试 rst/djot，最后 txt。
- *  同名无后缀链接仍由 `MetadataIndex.resolveLink` 的「同格式优先」规则先筛选。 */
-export const RESOLVE_EXTENSIONS = [".md", ".adoc", ".rst", ".djot", ".txt"] as const;
+/** Extension probe order for extension-less links: AsciiDoc first, then the
+ *  other optional formats, then Markdown and plain text. The referrer's own
+ *  format is probed before this list by `resolveExtensionOrder`. */
+export const RESOLVE_EXTENSIONS = [".adoc", ".rst", ".djot", ".md", ".txt"] as const;
+
+/** Extension probe order for an extension-less link written in `fromPath`. */
+export function resolveExtensionOrder(fromPath: string): readonly string[] {
+  const ext = extensionOf(fromPath);
+  const own = isIndexable(fromPath) ? `.${ext}` : "";
+  return own ? [own, ...RESOLVE_EXTENSIONS.filter((item) => item !== own)] : RESOLVE_EXTENSIONS;
+}
+
+/** Preference rank of a candidate path (lower wins): referrer format →
+ *  `.adoc` → `.rst`/`.djot` → `.md` → `.txt`. */
+export function formatPreferenceRank(path: string, fromPath: string): number {
+  const order = resolveExtensionOrder(fromPath);
+  const idx = order.indexOf(`.${extensionOf(path)}`);
+  return idx === -1 ? order.length : idx;
+}

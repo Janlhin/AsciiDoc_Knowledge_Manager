@@ -16,7 +16,13 @@ import type {
 import type { Vault } from "./vault";
 import { EventBus } from "./events";
 import { Store } from "./store";
-import { RESOLVE_EXTENSIONS, extensionOf, formatOfPath, isIndexable, stripDocExtension } from "./parsers/indexable";
+import {
+  formatOfPath,
+  formatPreferenceRank,
+  isIndexable,
+  resolveExtensionOrder,
+  stripDocExtension,
+} from "./parsers/indexable";
 import { parseAsciiDoc } from "./parsers/asciidoc";
 import { parsePlainText } from "./parsers/plaintext";
 import { parseRst } from "./parsers/rst";
@@ -766,11 +772,10 @@ export class MetadataIndex {
    *  - else basename match (case-insensitive); prefer file in same folder
    * Returns the resolved vault path or null (unresolved link).
    *
-   * ADKM: an explicit `.adoc` / `.md` suffix is honoured before the
-   * extension-less fallbacks, so `xref:a/Note.adoc[]` never lands on a
-   * same-named `a/Note.md`. Every extension-less probe still tries `.md`
-   * first (RESOLVE_EXTENSIONS), which is what keeps the Markdown-only
-   * graphs byte-identical to before adoc support existed.
+   * ADKM: an explicit suffix is honoured before extension-less fallbacks, so
+   * `xref:a/Note.adoc[]` never lands on a same-named `a/Note.md`. Extension-less
+   * probes prefer the referrer's own format, then `.adoc` → `.rst` / `.djot` →
+   * `.md` → `.txt` (`resolveExtensionOrder`), never defaulting to `.md`.
    */
   resolveLink(target: string, fromPath: string): string | null {
     const raw = target.trim();
@@ -778,40 +783,40 @@ export class MetadataIndex {
     if (!clean) return null;
     const explicitExt = clean !== raw;
     const hasDir = clean.includes("/");
+    const order = resolveExtensionOrder(fromPath);
     if (hasDir) {
       if (explicitExt) {
         const exact = this.lowerPathToPath.get(raw.toLowerCase());
         if (exact) return exact;
       }
-      for (const ext of RESOLVE_EXTENSIONS) {
+      for (const ext of order) {
         const exact = this.lowerPathToPath.get((clean + ext).toLowerCase());
         if (exact) return exact;
       }
     }
     const byName = this.nameToPaths.get(clean.split("/").pop()!.toLowerCase());
     if (!byName || byName.size === 0) return null;
-    // An explicit suffix disambiguates same-named files in different formats;
-    // without one, prefer the referrer's own format (a .md note links to .md
-    // first, an .adoc note to .adoc) so merely adding an adoc file can never
-    // re-point an existing Markdown link at a different target.
+    // An explicit suffix disambiguates same-named files in different formats.
+    // Without one, rank by the referrer's format first, then the AsciiDoc-first
+    // order, with same-folder and lexicographic ties broken deterministically.
     const explicitSuffix = explicitExt ? raw.slice(raw.lastIndexOf(".")).toLowerCase() : "";
     let pool = [...byName];
     if (explicitSuffix) {
       const sameExt = pool.filter((p) => p.toLowerCase().endsWith(explicitSuffix));
       if (sameExt.length > 0) pool = sameExt;
-    } else {
-      const referrerSuffix = `.${extensionOf(fromPath)}`;
-      const sameFormat = pool.filter((p) => p.toLowerCase().endsWith(referrerSuffix));
-      if (sameFormat.length > 0) pool = sameFormat;
     }
-    const candidates = new Set(pool);
-    if (candidates.size === 1) return [...candidates][0];
+    if (pool.length === 1) return pool[0];
     const fromFolder = fromPath.includes("/") ? fromPath.slice(0, fromPath.lastIndexOf("/")) : "";
-    const sameFolder = [...candidates].find((p) => {
-      const folder = p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "";
-      return folder === fromFolder;
+    const folderOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
+    pool.sort((a, b) => {
+      const rankDiff = formatPreferenceRank(a, fromPath) - formatPreferenceRank(b, fromPath);
+      if (rankDiff !== 0) return rankDiff;
+      const folderA = folderOf(a) === fromFolder ? 0 : 1;
+      const folderB = folderOf(b) === fromFolder ? 0 : 1;
+      if (folderA !== folderB) return folderA - folderB;
+      return a < b ? -1 : a > b ? 1 : 0;
     });
-    return sameFolder ?? [...candidates].sort()[0];
+    return pool[0] ?? null;
   }
 
   /**
@@ -877,7 +882,7 @@ export class MetadataIndex {
     const stripped = href.trim().split("#")[0].split("?")[0];
     if (stripped.startsWith("/") || stripped.startsWith("./") || stripped.startsWith("../")) {
       const base = stripDocExtension(p);
-      for (const ext of RESOLVE_EXTENSIONS) {
+      for (const ext of resolveExtensionOrder(fromPath)) {
         const exact = this.lowerPathToPath.get((base + ext).toLowerCase());
         if (exact) return exact;
       }

@@ -24,8 +24,8 @@
 |议题 |ADKM 实际行为 |证据
 
 |可索引格式
-|`.md` / `.adoc` / `.txt` 同库同索引；`stripDocExtension` 对三者去后缀，解析优先级 `.md` → `.adoc` → `.txt`
-|`src/core/parsers/indexable.ts:8-31`
+|`.adoc` / `.rst` / `.djot` / `.md` / `.txt` 同库同索引；`stripDocExtension` 对这五种格式去后缀；无后缀链接解析顺序为来源文件同格式 → `.adoc` → `.rst` / `.djot` → `.md` → `.txt`
+|`src/core/parsers/indexable.ts:8-62`、`src/core/metadata.ts:763-816`
 
 |统一抽象
 |`parseDocument` 按扩展名分派，产出同一种 `NoteMetadata`；图谱/反链/搜索/兼容层只看这个抽象
@@ -48,12 +48,12 @@
 |`src/compat/obsidian/files.ts:153-166`、`src/compat/obsidian/vault.ts:262-304`
 
 |短路径解析
-|`getFirstLinkpathDest` 直接委托核心 `resolveLink`：显式后缀优先；无后缀先试 `.md`，再按来源格式偏好消除同名歧义
-|`src/compat/obsidian/metadata.ts:544-550`、`src/core/metadata.ts:755-801`
+|`getFirstLinkpathDest` 直接委托核心 `resolveLink`：显式后缀优先；无后缀按来源文件同格式 → `.adoc` → `.rst` / `.djot` → `.md` → `.txt` 顺序探测并消除同名歧义
+|`src/compat/obsidian/metadata.ts:544-550`、`src/core/metadata.ts:763-816`
 
 |已记录的偏差
-|`getMarkdownFiles()` 只返回 `extension === "md"`；`fileToLinktext` 只省略 `.md`；`metadataCache` 的 changed/resolve 只对 `.md` 触发；`openLinkText` 找不到目标时会创建 `.md`
-|`src/compat/obsidian/vault.ts:232-234`、`src/compat/obsidian/metadata.ts:552-560`、`src/compat/obsidian/context.ts:50,80-115`、`src/compat/obsidian/workspace.ts:560-581`
+|`getMarkdownFiles()` 只返回 `extension === "md"`；`fileToLinktext` 只省略 `.md`；`metadataCache` 的 changed/resolve 只对 `.md` 触发
+|`src/compat/obsidian/vault.ts:232-234`、`src/compat/obsidian/metadata.ts:552-560`、`src/compat/obsidian/context.ts:50,80-115`
 |===
 
 == 2. 插件视角的隐含契约表
@@ -76,7 +76,7 @@ Obsidian 插件按下列假定的集合编写。兼容层目前「部分照做�
 
 |\[[wikilink]] 与短路径后缀链接
 |`getFirstLinkpathDest("Note", sourcePath)`、`\[[Note#Heading\|Alias]]`
-|核心解析器可解析到 `.adoc`；但 `fileToLinktext` 对 `.adoc` 不省略后缀，`openLinkText` 兜底创建 `.md`
+|核心解析器可解析到 `.adoc`；但 `fileToLinktext` 对 `.adoc` 不省略后缀，`openLinkText` 对不存在的目标只提示、不自动建文件
 |*需适配*；见 <<short-links>>
 
 |Frontmatter 是文件头 YAML
@@ -108,7 +108,7 @@ Obsidian 插件按下列假定的集合编写。兼容层目前「部分照做�
 [[adkm-contract]]
 == 3. ADKM 的真实契约（规范性）
 
-. *文件身份*：库内路径就是插件看到的路径，扩展名原样暴露。`.adoc` 是 AsciiDoc 源文件，`.md` 是 Markdown 源文件，`.txt` 是无结构文本；三者共用索引，但*不是同一种语法*。
+. *文件身份*：库内路径就是插件看到的路径，扩展名原样暴露。`.adoc` 是 AsciiDoc 源文件，`.md` 是 Markdown 源文件，`.txt` 是无结构文本；`.rst` / `.djot` 是可选格式；它们共用索引，但*不是同一种语法*。
 . *链接语义*：`.adoc` 内的 `\xref:` / `\<<>>` / `link:` / `include::` 由 AsciiDoc 解析器解释，文档头属性别名参与求值；`.md` 内的 `\[[wikilink]]` / `[text](href)` 由 Markdown 解析器解释。`src/core/metadata.ts:224-237` 统一的是*元数据结构*，不是*语法*。
 . *路径语义*：`\xref:` 相对当前文件优先、库根兜底；`include::` 严格相对当前文件；Antora 资源 ID 需要索引才能判定；越界 include 判为「未解析」而不是「断链」。
 . *状态语义*：三态不可混同：`resolved` = 目标在索引内；`broken` = 路径解析完成但文件不存在；`unresolved` = 语法层无法判定（未定义属性、动态目标、include 越界）。插件不得把 `unresolved` 当成 `broken` 并自动建文件。
@@ -136,16 +136,16 @@ Obsidian 插件按下列假定的集合编写。兼容层目前「部分照做�
 
 [[short-links]]
 |短路径链接解析
-|插件调用 `getFirstLinkpathDest("Note", src)` 时沿用核心 `resolveLink`：显式 `.adoc` 后缀优先；无后缀先试 `.md` 再 `.adoc`；同名时优先来源文件同格式。`.adoc` 文中的 `\xref:` 走 `resolveXref`（相对→库根），`include::` 走 `resolveInclude`（严格相对，无 basename 猜测）
-|`src/core/metadata.ts:755-801`、`src/core/docsAsCode.ts:185-252`
+|插件调用 `getFirstLinkpathDest("Note", src)` 时沿用核心 `resolveLink`：显式后缀优先；无后缀优先来源文件同格式，再按 `.adoc` → `.rst` / `.djot` → `.md` → `.txt` 顺序探测；同名候选按同一格式优先级排序，同级优先同目录，最后按路径字典序。`.adoc` 文中的 `\xref:` 走 `resolveXref`（相对→库根），`include::` 走 `resolveInclude`（严格相对，无 basename 猜测）
+|`src/core/metadata.ts:763-816`、`src/core/docsAsCode.ts:185-252`
 
 |链接生成
 |指向 `.adoc` 的链接必须带完整 `.adoc` 后缀；只有 `.md` 可省略后缀。`fileToLinktext` 的 `.md` 专用省略规则对 `.adoc` 不得推广
 |`src/compat/obsidian/metadata.ts:552-560`
 
 |自动转换
-|插件*不得*因链接未解析就自动创建 `.md`（`openLinkText` 现有兜底属于待修缺口）；格式转换只能由用户显式发起的迁移流程完成。插件创建笔记时使用的扩展名必须与其声明的目标格式一致，且创建后内容必须以该格式书写
-|`src/compat/obsidian/workspace.ts:560-581` 目前会创建 `<bareLink>.md`
+|插件*不得*因链接未解析就自动创建任何文件，也不得把 `.adoc` 链接改写成 `.md`；`openLinkText` 遇到不存在目标时仅给出可见提示并返回，不自动建文件。格式转换只能由用户显式发起的迁移流程完成。插件显式新建笔记时使用的扩展名必须与其声明的目标格式一致，且创建后内容必须以该格式书写
+|`src/compat/obsidian/workspace.ts:547-587`；显式新建走 `src/compat/obsidian/vault.ts:262-304`，不经过未解析链接兜底
 
 [[write-gate]]
 |写入准入
@@ -190,7 +190,7 @@ Obsidian 插件按下列假定的集合编写。兼容层目前「部分照做�
 . *契约定义不等于放行写入*：在 #74 交付写入闸门之前，社区插件只允许只读加载用于验证；不得启用会写 vault 的社区插件。
 . 不得把 `.adoc` 伪装成 `.md`（扩展名、路径、链接文本均不伪装）。
 . 不得用 Markdown 解析器/transform 改写 `.adoc`，不得跨格式 rename 而不走显式转换。
-. 不得让插件在链接未解析时自动创建 `.md`（含 `workspace.openLinkText` 的兜底创建）。
+. 不得让插件在链接未解析时自动创建任何文件，也不得把 `.adoc` 链接改写成 `.md`（含 `workspace.openLinkText` 路径）。
 . 插件不得删除 `.adoc` 源文件（它可能是其它文件的 include/xref 目标）；删除走宿主文件管理器。
 . 不得把未定义属性、条件包含、include 越界产生的「未解析」当作「断链」处理。
 . 不得绕过 `assertSafeRelPath` 或 `.obsidian/` 的 config IO 边界。
@@ -198,7 +198,7 @@ Obsidian 插件按下列假定的集合编写。兼容层目前「部分照做�
 == 7. 验收标准
 
 . 本文落地，xref:PROJECT-GOALS.adoc[项目目标] 实施顺序表将 #73 标为「契约已定义」。xref:../README.adoc[README] 与 xref:../MANIFEST.adoc[MANIFEST] 的目标定位已补齐对本文的引用，作为 issue #73 的验收项；真实插件在混合格式库上的读写验证仍待后续任务完成。
-. #74 适配层按 <<write-gate>> 实现写入准入，并按 <<short-links>> 修正链接生成与自动建文件兜底；`getMarkdownFiles()` 与事件补偿按 <<adkm-contract>>、<<events>> 有明确行为。
+. #74 适配层按 <<write-gate>> 实现写入准入，并按 <<short-links>> 提供链接生成与未解析目标不建文件的行为；`getMarkdownFiles()` 与事件补偿按 <<adkm-contract>>、<<events>> 有明确行为。
 . 至少一个真实 Obsidian 插件在含 `.adoc` 的混合 vault 上完成读/写验证，不损坏 `.adoc` 内容、不产生幽灵 `.md`、不把未解析引用写成断链。
 . `npx tsx scripts/verify-doc-links.ts` 无死链；`npm run verify` 全绿。
 . 拒绝路径必须可被用户观察到（loader 报告或可见错误），不允许静默跳过写入。
@@ -206,7 +206,7 @@ Obsidian 插件按下列假定的集合编写。兼容层目前「部分照做�
 [[events]]
 == 8. 未决问题（留给 #74 或后续 ADR）
 
-. *事件补偿（#74 已定）*：补发。`src/compat/obsidian/context.ts` 现在对所有 `isIndexable(path)`（`.md` / `.adoc` / `.txt`）的 create/modify 都进 `pendingChanged`，在既有 `metadata:updated` 里每文件触发一次 `changed` + `resolve`；不新增额外的 `resolved` 触发（loader 启动时已有一次），避免逐 revision 重复广播。
+. *事件补偿（#74 已定）*：补发。`src/compat/obsidian/context.ts` 现在对所有 `isIndexable(path)`（`.md` / `.adoc` / `.rst` / `.djot` / `.txt`）的 create/modify 都进 `pendingChanged`，在既有 `metadata:updated` 里每文件触发一次 `changed` + `resolve`；不新增额外的 `resolved` 触发（loader 启动时已有一次），避免逐 revision 重复广播。
 . *只读投影 API*：是否需要 `adoc → markdown` 的有损视图？若做，锚点（`<<id>>` ↔ `#heading`）、属性别名与 include 的映射规则需单独定义；本契约只规定「不隐式投影」。
 . *条件包含求值*：索引阶段是否求值 `ifdef::`？当前明确不求值，三态中的相关「未解析」只能按保守规则归类；求值会改变索引结果，需新 ADR。
 . *Antora 资源 ID*：`component:module:page.adoc` 与 `partial$` 在插件 linktext 中没有对应物，需要决定是否暴露宿主特有 API。
