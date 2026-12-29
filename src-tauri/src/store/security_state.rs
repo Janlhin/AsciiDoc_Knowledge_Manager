@@ -27,6 +27,11 @@ pub(crate) struct SecurityState {
     /// renderer-supplied old setting can be re-approved without another pick.
     #[serde(default)]
     pub(crate) backup_dirs: Vec<String>,
+    /// Plugins the user confirmed in a native dialog. Identifiers are opaque
+    /// strings supplied by the caller (file name or `name@hash`); the backend
+    /// only compares and deduplicates them, never parses a hash.
+    #[serde(default)]
+    pub(crate) approved_plugins: Vec<String>,
 }
 
 pub(crate) fn security_state_path(app: &tauri::AppHandle) -> CmdResult<PathBuf> {
@@ -103,18 +108,34 @@ mod tests {
         assert!(empty.current.is_none());
         assert!(empty.allowlist.is_empty());
         assert!(empty.llm_hosts.is_empty());
+        assert!(empty.approved_plugins.is_empty());
 
         let state = SecurityState {
             current: Some("C:/v".into()),
             allowlist: vec!["C:/v".into()],
             llm_hosts: vec!["127.0.0.1".into()],
             backup_dirs: vec!["D:/bk".into()],
+            approved_plugins: vec!["a.js".into(), "b.js@deadbeef".into()],
         };
         save_security_state_at(&path, &state).unwrap();
         let back = load_security_state_at(&path).unwrap();
         assert_eq!(back.current.as_deref(), Some("C:/v"));
         assert_eq!(back.allowlist, vec!["C:/v".to_string()]);
         assert_eq!(back.llm_hosts, vec!["127.0.0.1".to_string()]);
+        assert_eq!(
+            back.approved_plugins,
+            vec!["a.js".to_string(), "b.js@deadbeef".to_string()]
+        );
+    }
+
+    #[test]
+    fn legacy_state_without_approved_plugins_defaults_to_empty() {
+        let s = Scratch::new("state-legacy");
+        let path = s.path("security-state.json");
+        fs::write(&path, b"{\"current\":\"C:/v\",\"allowlist\":[\"C:/v\"]}").unwrap();
+        let state = load_security_state_at(&path).unwrap();
+        assert_eq!(state.current.as_deref(), Some("C:/v"));
+        assert!(state.approved_plugins.is_empty());
     }
 
     #[test]
