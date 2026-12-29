@@ -36,16 +36,20 @@ pub(crate) fn remember_root(app: &tauri::AppHandle, root: &Path) -> CmdResult<()
 pub(crate) fn vault_boot(
     app: tauri::AppHandle,
     state: tauri::State<'_, VaultState>,
-) -> Option<String> {
+) -> CmdResult<Option<String>> {
     let cli = std::env::args().nth(1);
-    let saved = load_security_state(&app).ok().and_then(|s| s.current);
-    let candidate = boot_candidate(cli.as_deref(), saved.as_deref())?;
+    // A corrupt trusted-vault file is an explicit error, never "no saved vault" (#118).
+    let saved = load_security_state(&app)?.current;
+    let Some(candidate) = boot_candidate(cli.as_deref(), saved.as_deref()) else {
+        return Ok(None);
+    };
     if cli.is_some() {
         let _ = remember_root(&app, &candidate);
     }
     let path = candidate.to_string_lossy().into_owned();
-    state.set(candidate).ok()?;
-    Some(path)
+    // A poisoned state lock must surface as an error instead of `None` (#118).
+    state.set(candidate)?;
+    Ok(Some(path))
 }
 
 /// Pick the vault root to boot: the CLI argument first (it is trusted input and
@@ -108,13 +112,8 @@ pub(crate) fn vault_open_recent(
 }
 
 #[tauri::command(async)]
-pub(crate) fn vault_current(state: tauri::State<'_, VaultState>) -> Option<String> {
-    state
-        .0
-        .lock()
-        .ok()?
-        .clone()
-        .map(|p| p.to_string_lossy().into_owned())
+pub(crate) fn vault_current(state: tauri::State<'_, VaultState>) -> CmdResult<Option<String>> {
+    state.current()
 }
 
 /// Boot root selection: the CLI argument is trusted input, the persisted root is
@@ -147,5 +146,13 @@ mod boot_tests {
     fn nothing_usable_yields_none() {
         assert!(boot_candidate(Some("Z:/nope"), Some("Z:/also-nope")).is_none());
         assert!(boot_candidate(None, None).is_none());
+    }
+
+    #[test]
+    fn command_signatures_return_explicit_cmd_result() {
+        // Compile-time pin: neither command may degrade state corruption to `None`.
+        let _: fn(tauri::AppHandle, tauri::State<'_, VaultState>) -> CmdResult<Option<String>> =
+            vault_boot;
+        let _: fn(tauri::State<'_, VaultState>) -> CmdResult<Option<String>> = vault_current;
     }
 }

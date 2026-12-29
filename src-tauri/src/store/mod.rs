@@ -22,7 +22,13 @@ use crate::security::resolve_under;
 
 /// Every command returns this. Kept as a plain `String` error on purpose: the
 /// renderer matches on the prefix, so the type must not change here.
+/// Stable prefixes are catalogued in `docs/IPC-ERROR-CONTRACT.adoc` (#118).
 pub(crate) type CmdResult<T> = Result<T, String>;
+
+/// Documented prefix for a poisoned backend state lock.
+pub(crate) const ERR_VAULT_STATE_POISONED: &str = "vault state poisoned";
+/// Documented prefix for commands that require an open vault.
+pub(crate) const ERR_NO_VAULT_OPEN: &str = "no vault is open";
 
 /// Serialises vault mutations that check-then-act on the filesystem (create,
 /// mkdir, rename, delete, trash), so two commands from this app cannot
@@ -47,19 +53,31 @@ pub(crate) struct LlmCancels(pub(crate) Mutex<HashMap<String, Arc<AtomicBool>>>)
 pub(crate) struct VaultState(pub(crate) Mutex<Option<PathBuf>>);
 
 impl VaultState {
+    /// Current canonical root, or `Ok(None)` when no vault is open. A poisoned
+    /// lock is an explicit `Err` so `vault_current` never disguises state
+    /// corruption as "no vault open" (#118).
+    pub(crate) fn current(&self) -> CmdResult<Option<String>> {
+        Ok(self
+            .0
+            .lock()
+            .map_err(|_| ERR_VAULT_STATE_POISONED.to_string())?
+            .clone()
+            .map(|p| p.to_string_lossy().into_owned()))
+    }
+
     pub(crate) fn root(&self) -> CmdResult<PathBuf> {
         self.0
             .lock()
-            .map_err(|_| "vault state poisoned".to_string())?
+            .map_err(|_| ERR_VAULT_STATE_POISONED.to_string())?
             .clone()
-            .ok_or_else(|| "no vault is open".to_string())
+            .ok_or_else(|| ERR_NO_VAULT_OPEN.to_string())
     }
 
     pub(crate) fn set(&self, root: PathBuf) -> CmdResult<()> {
         *self
             .0
             .lock()
-            .map_err(|_| "vault state poisoned".to_string())? = Some(root);
+            .map_err(|_| ERR_VAULT_STATE_POISONED.to_string())? = Some(root);
         Ok(())
     }
 
@@ -179,5 +197,54 @@ mod backup_targets_tests {
 
         assert!(store.resolve(&oldest.unwrap()).is_err());
         assert_eq!(store.0.lock().unwrap().len(), MAX_BACKUP_TARGETS);
+    }
+}
+
+#[cfg(test)]
+mod vault_state_tests {
+    use super::*;
+
+    /// Poison the state mutex the same way a panic in a command would.
+    fn poisoned() -> std::sync::Arc<VaultState> {
+        let state = std::sync::Arc::new(VaultState::default());
+        let shared = std::sync::Arc::clone(&state);
+        let _ = std::thread::spawn(move || {
+            let _guard = shared.0.lock().unwrap();
+            panic!("simulate command panic while holding vault state");
+        })
+        .join();
+        state
+    }
+
+    #[test]
+    fn current_distinguishes_no_vault_from_open_vault() {
+        let state = VaultState::default();
+        assert_eq!(state.current().unwrap(), None);
+        assert_eq!(state.root().unwrap_err(), ERR_NO_VAULT_OPEN);
+
+        state.set(PathBuf::from("C:\\vaults\\demo")).unwrap();
+        assert_eq!(
+            state.current().unwrap().as_deref(),
+            Some("C:\\vaults\\demo")
+        );
+    }
+
+    #[test]
+    fn poisoned_state_returns_explicit_error_never_none() {
+        let state = poisoned();
+        assert_eq!(
+            state.current().unwrap_err(),
+            ERR_VAULT_STATE_POISONED,
+            "a poisoned lock must not be disguised as `Ok(None)`"
+        );
+        assert_eq!(state.root().unwrap_err(), ERR_VAULT_STATE_POISONED);
+        assert_eq!(
+            state.set(PathBuf::from("C:\\vaults\\demo")).unwrap_err(),
+            ERR_VAULT_STATE_POISONED
+        );
+        assert!(
+            !state.current().unwrap_err().contains("C:\\"),
+            "error strings must never carry local absolute paths (#190)"
+        );
     }
 }

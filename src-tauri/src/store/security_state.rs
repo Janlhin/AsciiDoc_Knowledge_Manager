@@ -10,11 +10,13 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use tauri::Manager;
 
+use crate::security::io_error_message;
+
 use super::CmdResult;
 
 /// Persisted backend-side vault trust: the canonical current root plus the
 /// canonical roots the user has actually chosen in a native dialog.
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub(crate) struct SecurityState {
     pub(crate) current: Option<String>,
     pub(crate) allowlist: Vec<String>,
@@ -28,11 +30,11 @@ pub(crate) struct SecurityState {
 }
 
 pub(crate) fn security_state_path(app: &tauri::AppHandle) -> CmdResult<PathBuf> {
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("app_data_dir: {e}"))?;
-    fs::create_dir_all(&dir).map_err(|e| format!("mkdir app data: {e}"))?;
+    let dir = app.path().app_data_dir().map_err(|e| {
+        eprintln!("[security state] app data dir: {e}");
+        "app data dir: unavailable".to_string()
+    })?;
+    fs::create_dir_all(&dir).map_err(|e| io_error_message("mkdir app data", &e))?;
     Ok(dir.join("security-state.json"))
 }
 
@@ -78,13 +80,14 @@ pub(crate) fn load_security_state_at(path: &Path) -> CmdResult<SecurityState> {
     match fs::read_to_string(path) {
         Ok(s) => serde_json::from_str(&s).map_err(|e| format!("security state: {e}")),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(SecurityState::default()),
-        Err(e) => Err(format!("read security state: {e}")),
+        Err(e) => Err(io_error_message("read security state", &e)),
     }
 }
 
 pub(crate) fn save_security_state_at(path: &Path, state: &SecurityState) -> CmdResult<()> {
     let json = serde_json::to_string_pretty(state).map_err(|e| format!("security state: {e}"))?;
-    super::write_atomic(path, json.as_bytes()).map_err(|e| format!("write security state: {e}"))
+    super::write_atomic(path, json.as_bytes())
+        .map_err(|e| io_error_message("write security state", &e))
 }
 
 #[cfg(test)]
@@ -122,6 +125,37 @@ mod tests {
         assert!(
             load_security_state_at(&path).is_err(),
             "a truncated file must not look like a fresh install"
+        );
+    }
+
+    #[test]
+    fn io_errors_keep_stable_prefix_without_local_absolute_path() {
+        let s = Scratch::new("state-path-free");
+        let path = s.path("security-state.json");
+        // A directory at the state file's path fails to read on every platform.
+        fs::create_dir(&path).unwrap();
+        let err = load_security_state_at(&path).unwrap_err();
+        assert!(err.starts_with("read security state:"), "prefix: {err}");
+        assert!(
+            !err.contains(s.0.to_string_lossy().as_ref()),
+            "wire error leaked local path: {err}"
+        );
+        assert!(
+            !err.contains("\\\\?\\"),
+            "wire error leaked verbatim path: {err}"
+        );
+
+        let blocked = s.path("blocked");
+        fs::write(&blocked, b"not a dir").unwrap();
+        let err = save_security_state_at(
+            &blocked.join("security-state.json"),
+            &SecurityState::default(),
+        )
+        .unwrap_err();
+        assert!(err.starts_with("write security state:"), "prefix: {err}");
+        assert!(
+            !err.contains(s.0.to_string_lossy().as_ref()),
+            "wire error leaked local path: {err}"
         );
     }
 
