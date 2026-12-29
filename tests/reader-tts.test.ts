@@ -331,4 +331,27 @@ describe("ReaderTtsController", () => {
     expect(ctl.getSnapshot().status).toBe("idle");
     expect(host.spoken.length).toBe(spokenBefore);
   });
+
+  it("reads a selection queue with the same language detection and voice pick", () => {
+    const host = new FakeHost([
+      voice("en1", "en-US", "Sara", true),
+      voice("zh1", "zh-CN", "Xiaoxiao"),
+    ]);
+    const ctl = new ReaderTtsController(host);
+    ctl.setBlocks(["English head.", "这是选中的第一段。", "这是选中的第二段。", "English tail."]);
+    ctl.play(1);
+    expect(host.spoken[0].text).toBe("这是选中的第一段。");
+    expect(host.spoken[0].lang).toBe("zh-CN");
+    expect(host.spoken[0].voiceURI).toBe("zh1");
+
+    // Re-selecting mid-read cancels the old queue and starts from the new one.
+    ctl.setBlocks(["New selection."]);
+    ctl.play(0);
+    expect(host.cancelled).toBeGreaterThan(0);
+    expect(host.spoken[host.spoken.length - 1].text).toBe("New selection.");
+    expect(host.spoken[host.spoken.length - 1].voiceURI).toBe("en1");
+
+    host.endCurrent();
+    expect(ctl.getSnapshot().status).toBe("ended");
+  });
 });

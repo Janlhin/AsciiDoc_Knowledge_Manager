@@ -6,43 +6,13 @@ import {
   createWebSpeechHost,
   type ReaderTtsSnapshot,
 } from "@core/tts/readerTts";
+import {
+  READ_SELECTION_EVENT,
+  extractReadingBlocks,
+  extractSelectionBlocks,
+} from "@core/tts/readerSelection";
 import { Icon } from "@app/icons";
 import "./readerTts.scss";
-
-/** Block-level elements that carry readable prose in the rendered reading view. */
-const BLOCK_SELECTOR =
-  "h1,h2,h3,h4,h5,h6,p,li,blockquote,td,th,figcaption,.callout-title";
-
-/** Controls, code, metadata panels and embedded cards are not read aloud. */
-const SKIP_SELECTOR =
-  "pre, code, .properties-panel, .embedded-backlinks, .geode-embed-note, .geode-embed, .tag-pill, .geode-heading-folded";
-
-/** Read each text node once. A parent can resume after a nested list, so
- *  collect consecutive runs in DOM order rather than one string per element. */
-function extractReadingBlocks(root: HTMLElement | null): string[] {
-  if (root === null) return [];
-  const blocks: string[] = [];
-  const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  let owner: Element | null = null;
-  let text = "";
-  function flush() {
-    const prose = text.replace(/\s+/g, " ").trim();
-    if (prose !== "") blocks.push(prose);
-    text = "";
-  }
-  while (walker.nextNode() !== null) {
-    const node = walker.currentNode;
-    const block = node.parentElement?.closest(BLOCK_SELECTOR);
-    if (!block || block === root || !root.contains(block) || block.closest(SKIP_SELECTOR)) continue;
-    if (block !== owner) {
-      flush();
-      owner = block;
-    }
-    text += node.textContent ?? "";
-  }
-  flush();
-  return blocks;
-}
 
 /** Scroll position as a 0→1 fraction of the scrollable range. */
 function scrollFraction(scroller: HTMLElement | null): number {
@@ -50,6 +20,10 @@ function scrollFraction(scroller: HTMLElement | null): number {
   const max = scroller.scrollHeight - scroller.clientHeight;
   if (max <= 0) return 0;
   return scroller.scrollTop / max;
+}
+
+function sameBlocks(a: string[], b: string[] | null): boolean {
+  return b !== null && a.length === b.length && a.every((block, i) => block === b[i]);
 }
 
 interface ReaderTtsBarProps {
@@ -81,6 +55,11 @@ export function ReaderTtsBar({ scrollerRef, contentRef, docPath, contentKey }: R
   /** Last captured prose — compared so an unrelated preview re-render that
    *  leaves the prose identical does not reset a running read. */
   const blocksRef = useRef<string[] | null>(null);
+  /** True while the active queue came from a selection instead of the document. */
+  const selectionModeRef = useRef(false);
+  /** Selection blocks behind the active queue, used to distinguish a pause
+   *  resume from a fresh selection made while paused. */
+  const activeSelectionRef = useRef<string[] | null>(null);
 
   useEffect(() => {
     const ctl = controllerRef.current!;
@@ -91,6 +70,8 @@ export function ReaderTtsBar({ scrollerRef, contentRef, docPath, contentKey }: R
      view / closing the tab). */
   useEffect(() => {
     blocksRef.current = null;
+    selectionModeRef.current = false;
+    activeSelectionRef.current = null;
     return () => controllerRef.current!.stop();
   }, [docPath]);
 
@@ -104,9 +85,62 @@ export function ReaderTtsBar({ scrollerRef, contentRef, docPath, contentKey }: R
     const same =
       prev !== null && prev.length === next.length && next.every((b, i) => b === prev[i]);
     if (same) return;
+    selectionModeRef.current = false;
+    activeSelectionRef.current = null;
     blocksRef.current = next;
     ctl.setBlocks(next);
   }, [docPath, contentKey, contentRef]);
+
+  /** Replace the queue with the selection and start reading it from the head.
+   *  setBlocks() cancels any in-flight full-document or older selection queue. */
+  const startSelection = (blocks: string[]): boolean => {
+    if (blocks.length === 0) return false;
+    const ctl = controllerRef.current!;
+    const same = selectionModeRef.current && sameBlocks(blocks, activeSelectionRef.current);
+    if (same && ctl.getSnapshot().status === "paused") {
+      ctl.play();
+      return true;
+    }
+    selectionModeRef.current = true;
+    activeSelectionRef.current = blocks;
+    ctl.setBlocks(blocks);
+    ctl.play(0);
+    return true;
+  };
+
+  const currentSelectionBlocks = () =>
+    extractSelectionBlocks(
+      contentRef.current,
+      contentRef.current?.ownerDocument.getSelection() ?? null,
+    );
+
+  /* Reading a selection is tied to the selection's lifetime: collapsing or
+     clearing it stops playback and restores the full-document queue. */
+  useEffect(() => {
+    const doc = contentRef.current?.ownerDocument;
+    if (doc === undefined) return;
+    const onSelectionChange = () => {
+      if (currentSelectionBlocks().length > 0) return;
+      if (!selectionModeRef.current) return;
+      selectionModeRef.current = false;
+      activeSelectionRef.current = null;
+      controllerRef.current!.setBlocks(blocksRef.current ?? []);
+    };
+    doc.addEventListener("selectionchange", onSelectionChange);
+    return () => doc.removeEventListener("selectionchange", onSelectionChange);
+  }, [contentRef, docPath]);
+
+  /* Reading-view context menu ("Read selection") delegates to the bar. */
+  useEffect(() => {
+    const root = contentRef.current;
+    if (root === null) return;
+    const onRequest = (event: Event) => {
+      const detail = (event as CustomEvent<string[] | undefined>).detail;
+      startSelection(Array.isArray(detail) && detail.length > 0 ? detail : currentSelectionBlocks());
+    };
+    root.addEventListener(READ_SELECTION_EVENT, onRequest);
+    return () => root.removeEventListener(READ_SELECTION_EVENT, onRequest);
+  }, [contentRef, docPath, contentKey]);
 
   useEffect(() => {
     const ctl = controllerRef.current!;
@@ -120,10 +154,20 @@ export function ReaderTtsBar({ scrollerRef, contentRef, docPath, contentKey }: R
   const handlePlayPause = () => {
     const ctl = controllerRef.current!;
     if (!ctl.getSnapshot().supported) return;
+    const selected = currentSelectionBlocks();
+    // A newly drawn selection while reading (full document or an older
+    // selection) cancels the active queue and starts from the new selection.
+    if (selected.length > 0 && !sameBlocks(selected, activeSelectionRef.current)) {
+      startSelection(selected);
+      return;
+    }
     if (ctl.getSnapshot().status === "speaking") {
       ctl.pause();
       return;
     }
+    if (startSelection(selected)) return;
+    selectionModeRef.current = false;
+    activeSelectionRef.current = null;
     reloadBlocks();
     const fresh = ctl.getSnapshot();
     if (fresh.chunkCount === 0) return;
@@ -158,6 +202,7 @@ export function ReaderTtsBar({ scrollerRef, contentRef, docPath, contentKey }: R
         className="reader-tts-btn"
         type="button"
         data-testid="reader-tts-play"
+        onMouseDown={(e) => e.preventDefault()}
         onClick={handlePlayPause}
         disabled={!snap.supported}
         title={playLabel}
