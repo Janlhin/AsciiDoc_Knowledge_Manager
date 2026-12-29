@@ -54,7 +54,7 @@ import {
 } from "./camera";
 import { selectLabels } from "./lod";
 import { placeLabels, type LabelCandidate } from "./labelLayout";
-import { GpuGraphRenderer } from "./renderer";
+import { GpuGraphRenderer, type VisualTier } from "./renderer";
 import { MotionController, prefersReducedMotion } from "./motion";
 import {
   buildBlockLayout,
@@ -214,6 +214,19 @@ function readBenchOptions(): LayoutClientOptions | undefined {
   return opts;
 }
 
+/**
+ * Optional visual intensity override (`gpuVisual=off|S|A|B|C`). Without it the
+ * renderer follows the capability grade reported by the layout handle.
+ */
+function readVisualOverride(): VisualTier | null {
+  if (typeof window === "undefined") return null;
+  const value = new URLSearchParams(window.location.search).get("gpuVisual");
+  if (value === "off" || value === "S" || value === "A" || value === "B" || value === "C") {
+    return value;
+  }
+  return null;
+}
+
 /** HUD snapshot refreshed on the HUD cadence, not per frame. */
 interface HudInfo {
   workers: number;
@@ -291,6 +304,10 @@ export function GpuGraphView() {
   const [hudFps, setHudFps] = useState(0);
   const [hud, setHud] = useState<HudInfo>(EMPTY_HUD);
   const [retryTick, setRetryTick] = useState(0);
+  const visualOverrideRef = useRef<VisualTier | null>(readVisualOverride());
+  const [visualTier, setVisualTier] = useState<VisualTier>(visualOverrideRef.current ?? "A");
+  const visualTierRef = useRef<VisualTier>(visualTier);
+  visualTierRef.current = visualTier;
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -573,8 +590,21 @@ export function GpuGraphView() {
 
   /* ---------- reduced-motion live switch ---------- */
 
+  const applyVisualTier = useCallback((cpuTier: string) => {
+    const grade: VisualTier =
+      cpuTier === "S" || cpuTier === "A" || cpuTier === "B" || cpuTier === "C" ? cpuTier : "C";
+    const next = visualOverrideRef.current ?? grade;
+    if (next !== visualTierRef.current) {
+      visualTierRef.current = next;
+      setVisualTier(next);
+      dirtyRef.current = true;
+    }
+    rendererRef.current?.setVisualTier?.(next);
+  }, []);
+
   useEffect(() => {
     motionRef.current?.setReducedMotion(reducedMotion, performance.now());
+    rendererRef.current?.setReducedMotion?.(reducedMotion);
     // The switch snaps (or releases) the interpolation: repaint the frame.
     dirtyRef.current = true;
   }, [reducedMotion]);
@@ -718,6 +748,8 @@ export function GpuGraphView() {
     if (handleRef.current) renderer.setLayout(handleRef.current.layout);
     renderer.setCamera(cameraRef.current);
     renderer.setSelection(selectionRef.current);
+    renderer.setVisualTier?.(visualTierRef.current);
+    renderer.setReducedMotion?.(reducedMotionRef.current);
     measure();
     setStatus("ready");
     return () => {
@@ -1032,7 +1064,12 @@ export function GpuGraphView() {
         // skips `render()` and `drawLabels()` instead of redrawing the same
         // picture every rAF (F-03).
         const motionActive = !!motion && !motion.settled(now);
-        const needsRender = dirtyRef.current || motionActive;
+        // Animated shader effects keep the frame alive only while the tab is
+        // visible and the active grade enables them; lower grades stay idle.
+        const visualActive =
+          renderer.visualAnimated === true &&
+          (typeof document === "undefined" || document.visibilityState !== "hidden");
+        const needsRender = dirtyRef.current || motionActive || visualActive;
 
         if (needsRender) {
           dirtyRef.current = false;
@@ -1093,6 +1130,7 @@ export function GpuGraphView() {
               queueDepth: 0,
               droppedTicks: 0,
             };
+            applyVisualTier(stats.tier);
             const visibleCount = visible ? visibleNodeCount(visible) : graphData.nodes.length;
             const visibleEdgeCountNow = visibleEdgeSet
               ? visibleEdgeCount(visibleEdgeSet.normal) + visibleEdgeCount(visibleEdgeSet.broken)
@@ -1337,6 +1375,7 @@ export function GpuGraphView() {
       className="gpu-graph-view"
       data-gpu-graph-view={status}
       data-gpu-graph-nodes={counts.nodes}
+      data-gpu-visual-tier={visualTier}
     >
       {status === "fallback" && (
         <div className="gpu-fallback-banner" role="alert" data-testid="gpu-fallback-banner">
