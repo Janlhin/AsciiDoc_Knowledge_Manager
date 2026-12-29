@@ -22,6 +22,7 @@ import {
   type AuditIssue,
   type AuditSeverity,
 } from "../docAudit";
+import type { Locale } from "../i18n";
 import type { ChatMessage } from "./types";
 
 /** Same cap as the AI panel context — ~3k tokens of CJK/English. */
@@ -63,7 +64,7 @@ export interface ProofreadInput {
   content: string;
   /** Deterministic T-046 findings for the same note (context, not to be repeated). */
   findings?: readonly AuditIssue[];
-  locale?: "en" | "zh";
+  locale?: Locale;
   config?: Partial<AuditConfig>;
   maxChars?: number;
 }
@@ -167,7 +168,7 @@ function systemPromptEn(cfg: AuditConfig, findings: readonly AuditIssue[]): stri
  * the caller learns about it through `truncated` (the panel says so).
  */
 export function buildProofreadPrompt(input: ProofreadInput): ProofreadPrompt {
-  const zh = (input.locale ?? "zh") === "zh";
+  const zh = (input.locale ?? "zh") !== "en";
   const cfg: AuditConfig = mergeAuditConfig(input.config);
   const maxChars = input.maxChars ?? PROOFREAD_MAX_CHARS;
   const truncated = input.content.length > maxChars;
