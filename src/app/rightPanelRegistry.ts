@@ -20,6 +20,7 @@ export const RIGHT_PANEL_PLUGIN: Readonly<Record<string, string>> = {
   calendar: "calendar",
   ai: "ai",
   "syntax-guide": "syntax-guide",
+  tts: "reader-tts",
 };
 
 /** Deterministic fallback order when the persisted panel belongs to a disabled plugin. */
@@ -33,6 +34,8 @@ export const RIGHT_PANEL_FALLBACK_ORDER: readonly string[] = [
   "fileproperties",
   "calendar",
   "ai",
+  // Read-aloud panel: opt-in, never picked as an automatic fallback.
+  "tts",
   // #265: opt-in panel, listed last so it is never picked as an automatic fallback.
   "syntax-guide",
 ];
@@ -49,6 +52,7 @@ export const KNOWN_BUILTIN_PANELS: ReadonlySet<string> = new Set([
   "ai",
   "backlinks",
   "syntax-guide",
+  "tts",
 ]);
 
 /** Is this panel owned by one of the #70 right-panel plugins? */

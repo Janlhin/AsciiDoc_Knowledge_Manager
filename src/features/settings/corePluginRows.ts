@@ -233,6 +233,7 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     descKey: "settings.corePlugin.readerTtsDesc",
     defaultEnabled: true,
     pluginId: "reader-tts",
+    settingsSection: "sidebar",
   },
   {
     id: "attachment",

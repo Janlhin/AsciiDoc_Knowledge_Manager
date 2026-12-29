@@ -59,6 +59,9 @@ import { FilePropertiesPanel } from "@features/editor/FilePropertiesPanel";
 import { TagsPanel } from "@features/tags";
 import { CalendarPanel } from "@features/calendar";
 import { SyntaxGuidePanel } from "@features/syntaxGuide/SyntaxGuidePanel";
+import { ReaderTtsPanel } from "@features/readerTts/ReaderTtsPanel";
+import { READER_TTS_PLUGIN_ID } from "@features/readerTts/readerTtsEnabled";
+import { readerTtsSession } from "@core/tts/readerTtsSession";
 import { CommandPalette } from "@features/palette/CommandPalette";
 import { QuickSwitcher } from "@features/palette/QuickSwitcher";
 import { TemplateSelector } from "@features/palette/TemplateSelector";
@@ -153,7 +156,7 @@ export function App() {
   const sidebarPanels = useStore(app.plugins.sidebarPanels);
   /* #70: re-render the right-sidebar tabs/body and ribbon/empty-state graph
      entries when a plugin is toggled. */
-  useStore(app.plugins.revision);
+  const pluginRevision = useStore(app.plugins.revision);
   const graphAvailable = isGraphEnabled(app.plugins);
   /* R94: Obsidian "Show ribbon" — hide the left primary nav (settings stay reachable
      via Ctrl+, / the command palette) */
@@ -197,6 +200,10 @@ export function App() {
     rightPanels,
     (id) => app.plugins.isEnabled(id),
   );
+  /* Disabling the read-aloud plugin stops any in-flight speech immediately. */
+  useEffect(() => {
+    readerTtsSession.setEnabled(app.plugins.isEnabled(READER_TTS_PLUGIN_ID));
+  }, [pluginRevision, app]);
 
   /* tab drag state shared by every TabBar / pane drop overlay */
   const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
@@ -961,6 +968,15 @@ export function App() {
               onClick={() => app.workspace.setRightPanel("syntax-guide")}
             />
           )}
+          {rightPanelAvailable("tts") && (
+            <RibbonButton
+              icon="volume"
+              title={t("app.ribbonTts")}
+              testid="ribbon-tts"
+              active={ws.rightSidebarOpen && effectiveRight === "tts"}
+              onClick={() => app.workspace.setRightPanel("tts")}
+            />
+          )}
           {/* plugin-contributed sidebar panels (compat registerView): one selector button each */}
           {leftPanels.map((p) => (
             <button
@@ -1154,6 +1170,18 @@ export function App() {
                   <Icon name="help-circle" size={15} />
                 </button>
               )}
+              {rightPanelAvailable("tts") && (
+                <button
+                  role="tab"
+                  aria-selected={effectiveRight === "tts"}
+                  className={`right-tab${effectiveRight === "tts" ? " is-active" : ""}`}
+                  title={t("app.tabTts")}
+                  data-testid="right-tab-tts"
+                  onClick={() => app.workspace.setRightPanel("tts")}
+                >
+                  <Icon name="volume" size={15} />
+                </button>
+              )}
               {/* plugin-contributed sidebar panels (compat registerView): one tab each */}
               {rightPanels.map((p) => (
                 <button
@@ -1192,6 +1220,8 @@ export function App() {
                 <BacklinksPanel />
               ) : effectiveRight === "syntax-guide" ? (
                 <SyntaxGuidePanel />
+              ) : effectiveRight === "tts" ? (
+                <ReaderTtsPanel />
               ) : (
                 <div className="right-panel-disabled" data-testid="right-panel-disabled">
                   {t("app.rightPanelDisabled")}

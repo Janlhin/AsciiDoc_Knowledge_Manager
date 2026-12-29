@@ -1,21 +1,15 @@
-/* Reading-view read-aloud toolbar (#206). Compact sticky pill pinned to the top
-   of the reading scroller: controls and status stay together instead of a
-   full-width empty strip with the status pushed to the far right. */
+/* Right-sidebar TTS panel controls. No sticky floating pill in the reading
+   body: play/stop/status stay grouped on one row, settings stack underneath. */
 
 .reader-tts-bar {
-  position: sticky;
-  top: 8px;
-  z-index: 1;
   display: flex;
-  align-items: center;
   flex-wrap: wrap;
+  align-items: center;
   gap: 10px;
   width: fit-content;
-  max-width: calc(100% - 24px);
-  margin: 8px auto;
-  padding: 6px 12px;
+  max-width: 100%;
+  padding: 8px 4px;
   background: var(--bg-panel);
-  border: 1px solid var(--border);
   border-radius: 8px;
   font-size: 13px;
   color: var(--text-muted);
@@ -41,17 +35,39 @@
   cursor: default;
 }
 
+.reader-tts-action {
+  flex: 1 1 100%;
+  padding: 5px 10px;
+  font-size: 13px;
+  color: var(--text-normal);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.reader-tts-action:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+.reader-tts-action:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .reader-tts-field {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-shrink: 0;
+  flex: 1 1 100%;
+  justify-content: space-between;
 }
 
 .reader-tts-field input[type="range"] {
   -webkit-appearance: none;
   appearance: none;
-  width: 90px;
+  flex: 1;
+  width: auto;
   height: 4px;
   padding: 0;
   border: none;
@@ -86,7 +102,8 @@
 .reader-tts-field select {
   -webkit-appearance: none;
   appearance: none;
-  max-width: 220px;
+  flex: 1;
+  min-width: 0;
   padding: 4px 28px 4px 10px;
   font-size: 13px;
   color: var(--text-normal);
@@ -112,6 +129,19 @@
 .reader-tts-field select:disabled {
   opacity: 0.45;
   cursor: default;
+}
+
+.reader-tts-value {
+  min-width: 3em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.reader-tts-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 100%;
 }
 
 .reader-tts-status {

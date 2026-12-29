@@ -2,11 +2,11 @@
 /**
  * Issue #70 — the reading-view read-aloud bar is a real builtin plugin.
  *
- * The feature contributes no palette command / hotkey / persisted store, so
- * its wiring is: one CORE_PLUGIN_ROWS entry, one BUILTIN_PLUGINS record, and an
- * EditorPane gate that mounts the bar only while the plugin is enabled.
- * Disabling mid-speech unmounts the bar; the bar's own controller dispose()
- * cancels the in-flight utterance, leaving no dangling speech synthesis.
+ * The feature contributes one palette command (`app:show-tts`), one
+ * CORE_PLUGIN_ROWS entry, one BUILTIN_PLUGINS record, and a right-sidebar panel
+ * backed by the shared session. Disabling mid-speech hides the panel entry;
+ * the session's stop() cancels the in-flight utterance, leaving no dangling
+ * speech synthesis.
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -38,17 +38,18 @@ const read = (p: string) => readFileSync(fileURLToPath(new URL(p, import.meta.ur
 
 function harness() {
   const commands = new CommandRegistry();
+  const workspace = { setRightPanel: vi.fn() };
   const app = {
     vault: {},
     metadata: {},
     events: { on: () => () => {} },
     documents: {},
     commands,
-    workspace: {},
+    workspace,
   } as unknown as Omit<AppHandle, "ui">;
   const manager = new PluginManager(app);
   manager.setBuiltinDefaults(builtinDefaultEnabledMap());
-  return { manager, commands };
+  return { manager, commands, workspace };
 }
 
 beforeEach(() => {
@@ -65,25 +66,27 @@ describe("reader-tts plugin wiring (issue #70)", () => {
     expect(getPluginDescription(readerTtsPlugin)).not.toBe("settings.corePlugin.readerTtsDesc");
   });
 
-  it("follows the manager's enabled flag and registers no command contribution", async () => {
+  it("follows the manager's enabled flag and registers app:show-tts only while enabled", async () => {
     const h = harness();
     await h.manager.register(readerTtsPlugin, "builtin", { enabled: false });
     expect(h.manager.isEnabled(READER_TTS_PLUGIN_ID)).toBe(false);
-    expect(h.commands.list()).toHaveLength(0);
+    expect(h.commands.list().filter((c) => c.id === "app:show-tts")).toHaveLength(0);
 
     await h.manager.enable(READER_TTS_PLUGIN_ID);
     expect(h.manager.isEnabled(READER_TTS_PLUGIN_ID)).toBe(true);
-    // The feature contributes no commands: nothing should appear on the palette.
-    expect(h.commands.list()).toHaveLength(0);
+    const commands = h.commands.list().filter((c) => c.id === "app:show-tts");
+    expect(commands).toHaveLength(1);
+    commands[0].callback();
+    expect(h.workspace.setRightPanel).toHaveBeenCalledWith("tts");
 
     h.manager.disable(READER_TTS_PLUGIN_ID);
     expect(h.manager.isEnabled(READER_TTS_PLUGIN_ID)).toBe(false);
-    expect(h.commands.list()).toHaveLength(0);
+    expect(h.commands.list().filter((c) => c.id === "app:show-tts")).toHaveLength(0);
 
-    // Re-enable must not duplicate or resurrect any registration.
+    // Re-enable must not duplicate any registration.
     await h.manager.enable(READER_TTS_PLUGIN_ID);
     expect(h.manager.isEnabled(READER_TTS_PLUGIN_ID)).toBe(true);
-    expect(h.commands.list()).toHaveLength(0);
+    expect(h.commands.list().filter((c) => c.id === "app:show-tts")).toHaveLength(1);
   });
 
   it("resetToDefaults() restores defaultEnabled=true", async () => {
@@ -112,14 +115,20 @@ describe("reader-tts plugin wiring (issue #70)", () => {
     expect(t("settings.corePlugin.readerTtsDesc")).not.toBe("settings.corePlugin.readerTtsDesc");
   });
 
-  it("keeps the id in one feature module; the shell does not register a TTS command", () => {
+  it("keeps the id in one feature module and registers the TTS panel in the shell", () => {
     const app = read("../src/app/App.tsx");
-    expect(app).not.toContain(READER_TTS_PLUGIN_ID);
+    expect(app).toContain("READER_TTS_PLUGIN_ID");
+    expect(app).toContain('rightPanelAvailable("tts")');
+    expect(app).toContain('effectiveRight === "tts"');
+    expect(app).toContain("readerTtsSession.setEnabled(");
     const feature = read("../src/features/readerTts/readerTtsEnabled.ts");
     expect(feature).toContain(`"${READER_TTS_PLUGIN_ID}"`);
+    const commands = read("../src/features/readerTts/readerTtsCommands.ts");
+    expect(commands).toContain('id: "app:show-tts"');
     const pane = read("../src/features/editor/EditorPane.tsx");
     expect(pane).toContain("isReaderTtsEnabled(app.plugins)");
-    expect(pane).toContain("readerTtsEnabled && (");
+    expect(pane).toContain("readerTtsSession.attach(");
+    expect(pane).not.toContain("<ReaderTtsBar");
   });
 });
 

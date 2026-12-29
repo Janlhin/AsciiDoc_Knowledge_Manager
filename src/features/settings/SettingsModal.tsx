@@ -2674,6 +2674,7 @@ const RIGHT_PANEL_LABEL_KEY: Readonly<Record<string, I18nKey>> = {
   calendar: "app.tabCalendar",
   ai: "app.tabAi",
   "syntax-guide": "app.tabSyntaxGuide",
+  tts: "app.tabTts",
 };
 
 /** One row per owning plugin in the consolidated panel list. */
@@ -2687,6 +2688,7 @@ const RIGHT_PANEL_PLUGIN_LABEL_KEY: Readonly<Record<string, I18nKey>> = {
   calendar: "app.tabCalendar",
   ai: "app.tabAi",
   "syntax-guide": "app.tabSyntaxGuide",
+  "reader-tts": "app.tabTts",
 };
 
 /** Dedicated sidebar section: master show/hide toggle, default panel picker
