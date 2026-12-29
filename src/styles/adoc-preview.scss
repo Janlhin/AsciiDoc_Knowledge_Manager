@@ -147,7 +147,8 @@
     display: table;
   }
 
-  /* Admonition（Asciidoctor 用 table 布局） */
+  /* Admonition（Asciidoctor 用 table 布局；不设 icons 属性时 td.icon 输出
+     <div class="title">…</div>，配合 CSS 圆形徽章提供离线可见的图标与标签） */
   .admonitionblock {
     margin: 0 0 1.2em;
     border-left: 3px solid var(--accent);
@@ -163,15 +164,32 @@
       }
     }
     td.icon {
-      width: 3.2em;
+      width: 1%;
       padding: 0.7em 0.4em 0.7em 0.9em;
       color: var(--accent);
       font-weight: 700;
       white-space: nowrap;
+      vertical-align: top;
       .title {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.45em;
         font-size: 0.78em;
         text-transform: uppercase;
         letter-spacing: 0.04em;
+        &::before {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          width: 1.6em;
+          height: 1.6em;
+          border: 1.5px solid currentColor;
+          border-radius: 50%;
+          font-size: 0.95em;
+          font-weight: 700;
+          line-height: 1;
+          flex: none;
+        }
       }
     }
     td.content {
@@ -180,16 +198,52 @@
         margin-bottom: 0;
       }
     }
-    &.warning,
+    &.important {
+      border-left-color: var(--accent-hover);
+      td.icon {
+        color: var(--accent-hover);
+        .title::before {
+          content: "!";
+        }
+      }
+    }
+    &.note {
+      border-left-color: rgb(var(--callout-note));
+      td.icon {
+        color: rgb(var(--callout-note));
+        .title::before {
+          content: "i";
+          font-family: Georgia, serif;
+          font-style: italic;
+        }
+      }
+    }
+    &.warning {
+      border-left-color: rgb(var(--callout-warning));
+      td.icon {
+        color: rgb(var(--callout-warning));
+        .title::before {
+          content: "!";
+        }
+      }
+    }
     &.caution {
       border-left-color: var(--danger);
       td.icon {
         color: var(--danger);
+        .title::before {
+          content: "!";
+        }
       }
     }
-    &.tip,
-    &.important {
-      border-left-color: var(--accent-hover);
+    &.tip {
+      border-left-color: rgb(var(--callout-tip));
+      td.icon {
+        color: rgb(var(--callout-tip));
+        .title::before {
+          content: "✓";
+        }
+      }
     }
   }
 
@@ -226,6 +280,28 @@
       color: var(--text-muted);
       font-size: 0.85em;
       margin-top: 0.4em;
+    }
+  }
+
+  /* CSP 不放行外链图片（img-src 'self' data: blob:）：用可读占位替代破图图标 */
+  .adoc-remote-image-placeholder {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45em;
+    max-width: 100%;
+    padding: 0.3em 0.65em;
+    border: 1px dashed var(--border-strong);
+    border-radius: 6px;
+    background: var(--bg-panel-alt);
+    color: var(--text-muted);
+    font-size: 0.85em;
+    line-height: 1.4;
+    .adoc-remote-image-alt {
+      color: var(--text-normal);
+      font-weight: 600;
+    }
+    .adoc-remote-image-note {
+      opacity: 0.8;
     }
   }
 

@@ -6,6 +6,8 @@
  * converts source strings off-thread. Link localisation and sanitisation stay on
  * the caller side (they are cheap string passes over the returned fragment).
  */
+import { buildAdocAttributes } from "./asciidoctorAttributes";
+
 interface ConversionRequest {
   id: number;
   source: string;
@@ -63,11 +65,11 @@ ctx.onmessage = (event) => {
         // secure disables include:: and file-reading attributes
         safe: "secure",
         ...(baseDir !== undefined ? { base_dir: baseDir } : {}),
+        // `icons` is deliberately absent: @asciidoctor/core 4.3.0 emits
+        // `<div class="title">` text labels only when the attribute is unset,
+        // and the app ships no Font Awesome CSS/font. See asciidoctorAttributes.ts.
         attributes: {
-          showtitle: "true",
-          outfilesuffix: ".adoc",
-          icons: "font",
-          sectanchors: "false",
+          ...buildAdocAttributes(),
           ...(options?.attributes ?? {}),
         },
       });

@@ -4,6 +4,12 @@ import { workerPool } from "./workers/workerPool";
 import { expandIncludes, type IncludeWarning } from "./includeExpand";
 import { restrictAdocPassthrough } from "./adocPassthrough";
 import { restrictAdocPassthrough as restrictPassthroughSetting } from "./security";
+import {
+  buildAdocAttributes,
+  resolveAdocCaptionLocale,
+  type AdocCaptionLocale,
+} from "./asciidoctorAttributes";
+import { locale } from "./i18n";
 // Re-exported so export/print callers can pass the current setting explicitly.
 export { restrictPassthroughSetting };
 
@@ -31,16 +37,6 @@ export { restrictPassthroughSetting };
  * dynamic import so previews still work.
  */
 
-/** Shared Asciidoctor convert attributes for both the preview and the export
- *  pipeline. `icons: font` renders admonition icons as glyphs (no icon image
- *  fetch); `outfilesuffix` keeps cross-reference links in `.adoc` form. */
-const BASE_ATTRIBUTES: Record<string, string> = {
-  showtitle: "true",
-  outfilesuffix: ".adoc",
-  icons: "font",
-  sectanchors: "false",
-};
-
 /** Extra convert options the caller may supply (additive over the defaults). */
 export interface AdocConvertOptions {
   attributes?: Record<string, string>;
@@ -48,8 +44,9 @@ export interface AdocConvertOptions {
 
 async function convertInWorker(
   source: string,
-  options?: AdocConvertOptions,
-  baseDir?: string,
+  options: AdocConvertOptions | undefined,
+  baseDir: string | undefined,
+  attributes: Record<string, string>,
 ): Promise<string> {
   return workerPool.submit<string>({
     spec: {
@@ -58,7 +55,7 @@ async function convertInWorker(
       create: () =>
         new Worker(new URL("./asciidoctor.worker.ts", import.meta.url), { type: "module" }),
     },
-    payload: { source, options: options ?? {}, baseDir },
+    payload: { source, options: { attributes }, baseDir },
     priority: "visible",
     // The dedupe key carries the expansion context: the same source expanded
     // from a different file must never reuse the other file's fragment.
@@ -76,8 +73,9 @@ async function convertInWorker(
 
 async function convertInPage(
   source: string,
-  options?: AdocConvertOptions,
-  baseDir?: string,
+  options: AdocConvertOptions | undefined,
+  baseDir: string | undefined,
+  attributes: Record<string, string>,
 ): Promise<string> {
   const mod = (await import("@asciidoctor/core")) as unknown as {
     convert(source: string, options?: Record<string, unknown>): Promise<string> | string;
@@ -88,7 +86,7 @@ async function convertInPage(
     // Vault-relative base dir so relative image/resource paths resolve against
     // the including file rather than the webview root.
     ...(baseDir !== undefined ? { base_dir: baseDir } : {}),
-    attributes: { ...BASE_ATTRIBUTES, ...(options?.attributes ?? {}) },
+    attributes: { ...attributes, ...(options?.attributes ?? {}) },
   }));
 }
 
@@ -112,6 +110,40 @@ async function convertInPage(
  *  prior permissive posture so existing vaults render unchanged. */
 export interface SanitizeOptions {
   restrict?: boolean;
+  /** Replace CSP-blocked remote `<img src="https://…">` with a readable
+   *  placeholder instead of a browser broken-image glyph (default true).
+   *  Export passes false so standalone HTML can still load remote images. */
+  degradeRemoteImages?: boolean;
+  /** Notice text shown inside the remote-image placeholder. */
+  remoteImageNotice?: string;
+}
+
+/** `img-src 'self' data: blob:` in src-tauri/tauri.conf.json blocks every
+ *  remote image (http:, https:, protocol-relative //). */
+const CSP_BLOCKED_IMAGE_SRC_RE = /^(?:https?:)?\/\//i;
+
+/**
+ * Replace remote images that CSP will block with an inert `<span>` carrying
+ * the alt text plus a short notice. A `<span>` never triggers a network
+ * request or a native broken-image icon; local and `data:` images are untouched.
+ */
+function degradeRemoteImages(doc: Document, notice: string): void {
+  for (const img of Array.from(doc.body.querySelectorAll<HTMLImageElement>("img[src]"))) {
+    const src = (img.getAttribute("src") ?? "").trim();
+    if (!CSP_BLOCKED_IMAGE_SRC_RE.test(src)) continue;
+    const placeholder = doc.createElement("span");
+    placeholder.className = "adoc-remote-image-placeholder";
+    placeholder.setAttribute("data-testid", "adoc-remote-image-placeholder");
+    placeholder.setAttribute("data-remote-src", src);
+    const alt = doc.createElement("span");
+    alt.className = "adoc-remote-image-alt";
+    alt.textContent = img.getAttribute("alt")?.trim() || "image";
+    const note = doc.createElement("span");
+    note.className = "adoc-remote-image-note";
+    note.textContent = notice;
+    placeholder.append(alt, note);
+    img.replaceWith(placeholder);
+  }
 }
 
 /**
@@ -140,6 +172,12 @@ export function sanitizeAsciiDocHtml(html: string, options: SanitizeOptions = {}
     else anchor.removeAttribute("data-subpath");
     anchor.setAttribute("href", "#");
   }
+  if (options.degradeRemoteImages !== false) {
+    const notice =
+      options.remoteImageNotice ??
+      (locale.get() === "zh" ? "外链图片未加载" : "External image not loaded");
+    degradeRemoteImages(doc, notice);
+  }
   return doc.body.innerHTML;
 }
 
@@ -167,6 +205,10 @@ export interface AsciiDocPreviewOptions {
   /** A11: neutralize raw-HTML passthrough before conversion and tighten the
    *  post-render allowlist. Default OFF (prior permissive posture). */
   restrict?: boolean;
+  /** Override the admonition caption locale; defaults to the current UI locale. */
+  captionLocale?: AdocCaptionLocale;
+  /** Degrade CSP-blocked remote images into placeholders (default true). */
+  degradeRemoteImages?: boolean;
 }
 
 let lastKey: string | null = null;
@@ -180,13 +222,14 @@ export async function renderAsciiDocPreview(
   source: string,
   options: AsciiDocPreviewOptions = {},
 ): Promise<AsciiDocPreviewResult> {
-  return renderAsciiDoc(source, options, true);
+  return renderAsciiDoc(source, options, true, options.degradeRemoteImages ?? true);
 }
 
 async function renderAsciiDoc(
   source: string,
   options: AsciiDocPreviewOptions,
   checklistControls: boolean,
+  degradeRemoteImages = true,
 ): Promise<AsciiDocPreviewResult> {
   // A6: pre-expand resolvable includes before the source reaches the converter.
   // Unresolved / rejected includes keep their original line and warn back.
@@ -220,15 +263,21 @@ async function renderAsciiDoc(
     expanded = restrictAdocPassthrough(expanded);
   }
 
+  const captionLocale =
+    options.captionLocale ?? resolveAdocCaptionLocale(locale.get());
+  const attributes = buildAdocAttributes(captionLocale);
+
   // Cache key carries the expansion context: source text, source path and the
   // vault path set. Without the path two different files could share one
-  // fragment and show each other's partial content.
+  // fragment and show each other's partial content. Locale changes must also
+  // invalidate the cached fragment because it affects admonition captions.
   const cacheKey = JSON.stringify({
     source: expanded,
     path: options.path ?? null,
     files: (options.files ?? []).slice().sort(),
     warnings: warnings.length,
     restrict: options.restrict === true,
+    captionLocale,
   });
 
   if (checklistControls && !options.skipCache && cacheKey === lastKey && lastHtml !== null) {
@@ -238,14 +287,17 @@ async function renderAsciiDoc(
   let raw: string;
   try {
     raw = options.forceInPage
-      ? await convertInPage(expanded, undefined, options.path)
-      : await convertInWorker(expanded, undefined, options.path);
+      ? await convertInPage(expanded, undefined, options.path, attributes)
+      : await convertInWorker(expanded, undefined, options.path, attributes);
   } catch {
     // Worker creation/module load can fail in restricted webviews; the preview
     // must still render (with the old thread profile) rather than show an error.
-    raw = await convertInPage(expanded, undefined, options.path);
+    raw = await convertInPage(expanded, undefined, options.path, attributes);
   }
-  const html = sanitizeAsciiDocHtml(raw, { restrict: options.restrict === true });
+  const html = sanitizeAsciiDocHtml(raw, {
+    restrict: options.restrict === true,
+    degradeRemoteImages,
+  });
   if (checklistControls && !options.skipCache) {
     lastKey = cacheKey;
     lastHtml = html;
@@ -268,11 +320,14 @@ export async function renderAsciiDocForExport(
   // the caller overrides it explicitly. It reuses the same converter +
   // sanitize pipeline as the preview (no second sanitizer).
   const restrict = options.restrict ?? restrictPassthroughSetting.get();
-  const result = await renderAsciiDoc(source, {
-    skipCache: true,
-    ...options,
-    restrict,
-  }, false);
+  // Export produces a standalone HTML file (no WebView CSP), so keep remote
+  // image URLs intact there; only the in-app preview degrades them.
+  const result = await renderAsciiDoc(
+    source,
+    { skipCache: true, ...options, restrict },
+    false,
+    false,
+  );
   return result.html;
 }
 
