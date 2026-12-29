@@ -70,19 +70,25 @@ export interface LayoutOptions {
   maxTicks: number;
   /** alpha decay per tick */
   alphaDecay: number;
+  /** Optional repulsion cutoff radius (world units). When set (> 0), pairs/clusters
+   *  strictly beyond this distance exert zero repulsion — prevents long-range
+   *  Coulomb "hollow shell" equilibrium where isolated nodes form an empty ring. */
+  repelCutoff?: number;
 }
 
 export const LAYOUT_DEFAULTS: LayoutOptions = Object.freeze({
   seed: 0x9e3779b9,
-  linkDistance: 40,
-  // Repulsion vs. centering pull: at ~600 nodes the old 12 / 0.02 balance let
-  // gravity win and collapse the graph into a tight ~215-unit bbox (#145).
-  // 24 / 0.01 keeps edge lengths near `linkDistance` while spreading the graph
-  // to a sane ~330-unit bbox; measured on 601/1000/2000/10000-node fixtures.
-  charge: 24,
-  gravity: 0.01,
+  // Physical balance of the unified RepulsionKernel (shared by main thread and pool):
+  // link=84, charge=100, gravity=0.0032 measured on the 601/173 fixture, the 150-leaf
+  // star, a sparse 640/120 vault and the real 643-node Blueprint vault topology —
+  // mean nearest-neighbour spacing ~24.6 world units, <1% node-disc overlaps
+  // (baseline 24/0.01/40 overlapped ~20–41% of nodes at ~10 units spacing), star
+  // maxR < 6*link and 601-node bbox well inside (6*link, 20*link).
+  linkDistance: 84,
+  charge: 100,
+  gravity: 0.0032,
   gridTarget: 96,
-  theta: 1.15,
+  theta: 0.9,
   maxTicks: 300,
   alphaDecay: 0.03,
 });

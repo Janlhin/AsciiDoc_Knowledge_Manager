@@ -283,7 +283,7 @@ export function GpuGraphView() {
 
   const reducedMotion = usePrefersReducedMotion();
 
-  const [prefs, setPrefs] = useState<GraphPrefs>(loadPrefs);
+  const [prefs, setPrefs] = useState<GraphPrefs>(() => { const initial = loadPrefs(); return initial.mode === "local" ? initial : { ...initial, mode: "global" }; });
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<Status>("checking");
   const [fallbackReason, setFallbackReason] = useState<string | null>(null);
@@ -324,6 +324,9 @@ export function GpuGraphView() {
    */
   const dirtyRef = useRef(true);
   const interactedRef = useRef(false);
+  /** one-shot programmatic auto-fit armed per rebuilt layout; never sets interactedRef. */
+  const autoFitRef = useRef(true);
+  const fitToCameraRef = useRef<(() => boolean) | null>(null);
   const firstBuildRef = useRef(true);
   const rafRef = useRef(0);
   /** pending `webglcontextrestored` watchdog */
@@ -474,6 +477,10 @@ export function GpuGraphView() {
     handleRef.current = handle;
     pickTickRef.current = 0;
     settledRef.current = false;
+    // Each rebuilt graph gets one fresh settle auto-fit; user wheel/pan/fit before
+    // settle still overrides it via interactedRef. Programmatic fit never burns it.
+    autoFitRef.current = true;
+    interactedRef.current = false;
 
     const count = displayGraph.nodes.length;
     const targets = handle.targets ?? {
@@ -596,8 +603,11 @@ export function GpuGraphView() {
     const canvas = canvasRef.current;
     if (!container || !canvas) return;
     const rect = container.getBoundingClientRect();
-    const w = Math.max(1, rect.width);
-    const h = Math.max(1, rect.height);
+    // Ignore degenerate 0×0 / hidden container rects: never poison sizeRef to 1×1
+    // (which would clamp fitBounds to MIN_K and fit to a bogus viewport).
+    if (rect.width < 2 || rect.height < 2) return;
+    const w = rect.width;
+    const h = rect.height;
     const dpr = window.devicePixelRatio || 1;
     sizeRef.current = { width: w, height: h, dpr };
     const pxW = Math.round(w * dpr);
@@ -621,6 +631,11 @@ export function GpuGraphView() {
       // the label overlay lost its backing store too: flag a repaint frame.
       dirtyRef.current = true;
       renderer?.render();
+    }
+    // If the layout already settled while the container was hidden/unmeasured,
+    // fit once a real viewport size becomes available.
+    if (settledRef.current && !interactedRef.current && autoFitRef.current) {
+      fitToCameraRef.current?.();
     }
   }, []);
 
@@ -742,7 +757,7 @@ export function GpuGraphView() {
     let hit = renderer?.pick(sx, sy) ?? -1;
     if (hit >= 0) return hit;
     const world = screenToWorld(cameraRef.current, sizeRef.current, sx, sy);
-    return pickRef.current?.pickAt(world.x, world.y, 6) ?? -1;
+    return pickRef.current?.pickAt(world.x, world.y, Math.max(6, 6 / Math.max(cameraRef.current.k, 0.05))) ?? -1;
   };
 
   const openNode = (index: number) => {
@@ -751,14 +766,28 @@ export function GpuGraphView() {
     app.workspace.openFile(node.id);
   };
 
-  const fitView = useCallback(() => {
+  /** Programmatic settle fit: applies once per armed layout WITHOUT marking user interaction. */
+  const fitToCamera = useCallback((): boolean => {
     const layout = handleRef.current?.layout ?? null;
-    if (!layout) return;
+    if (!layout) return false;
+    if (sizeRef.current.width < 2 || sizeRef.current.height < 2) return false;
     cameraRef.current = fitBounds(layout.bounds(), sizeRef.current, FIT_PADDING);
-    interactedRef.current = true;
-    // A refit moves the camera: the pending frame must redraw.
+    autoFitRef.current = false;
     dirtyRef.current = true;
+    return true;
   }, []);
+
+  useEffect(() => {
+    fitToCameraRef.current = fitToCamera;
+  }, [fitToCamera]);
+
+  /** Explicit user fit (toolbar button / double-click): fit and mark this layout user-owned. */
+  const fitView = useCallback(() => {
+    fitToCamera();
+    interactedRef.current = true;
+    autoFitRef.current = false;
+    dirtyRef.current = true;
+  }, [fitToCamera]);
 
   /* ---------- interaction listeners ---------- */
 
@@ -804,7 +833,11 @@ export function GpuGraphView() {
         const dx = sx - d.startSX;
         const dy = sy - d.startSY;
         if (d.kind === "node") {
-          if (Math.abs(dx) > CLICK_SLOP || Math.abs(dy) > CLICK_SLOP) d.moved = true;
+          if (Math.abs(dx) > CLICK_SLOP || Math.abs(dy) > CLICK_SLOP) {
+            d.moved = true;
+            interactedRef.current = true;
+            autoFitRef.current = false;
+          }
           // request a 1–2 hop neighbourhood relayout once per drag (#20 pool).
           if (d.moved && !d.woke) {
             d.woke = true;
@@ -819,6 +852,7 @@ export function GpuGraphView() {
           if (Math.abs(dx) > CLICK_SLOP || Math.abs(dy) > CLICK_SLOP) d.moved = true;
           cameraRef.current = panBy(d.origin, dx, dy);
           interactedRef.current = true;
+          autoFitRef.current = false;
         } else {
           const w0 = screenToWorld(cameraRef.current, sizeRef.current, d.startSX, d.startSY);
           const w1 = screenToWorld(cameraRef.current, sizeRef.current, sx, sy);
@@ -876,6 +910,7 @@ export function GpuGraphView() {
       next.k = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, next.k));
       cameraRef.current = next;
       interactedRef.current = true;
+      autoFitRef.current = false;
       // Zoom moves the camera: wake the idle loop.
       dirtyRef.current = true;
     };
@@ -999,6 +1034,7 @@ export function GpuGraphView() {
   useEffect(() => {
     let cancelled = false;
     let prev = performance.now();
+    let prevMotionActive = false;
 
     const loop = () => {
       if (cancelled) return;
@@ -1019,7 +1055,10 @@ export function GpuGraphView() {
           // #68/#77: the settled bbox is neither centered at the origin nor 1:1
           // with the viewport. Bbox-fit once here, matching GraphView's first
           // settle, unless the user already panned/zoomed/fit manually.
-          if (!interactedRef.current) fitView();
+          if (!interactedRef.current && autoFitRef.current) {
+            if (sizeRef.current.width < 2 || sizeRef.current.height < 2) measure();
+            fitToCamera();
+          }
           // The final settled frame must be drawn even if the motion layer was
           // already at rest when the settle fired.
           dirtyRef.current = true;
@@ -1032,6 +1071,15 @@ export function GpuGraphView() {
         // skips `render()` and `drawLabels()` instead of redrawing the same
         // picture every rAF (F-03).
         const motionActive = !!motion && !motion.settled(now);
+        if (prevMotionActive && !motionActive && settledRef.current) {
+          // Interpolation has just finished gliding onto the final targets: refresh
+          // block-cull bounds and the pick index on the exact final display
+          // positions (settle-time refresh above reads the initial rewind frame).
+          refreshCullBounds(handle);
+          rebuildPick(handle, displayGraphRef.current);
+          dirtyRef.current = true;
+        }
+        prevMotionActive = motionActive;
         const needsRender = dirtyRef.current || motionActive;
 
         if (needsRender) {
@@ -1315,6 +1363,45 @@ export function GpuGraphView() {
       benchRewindRef.current = null;
     };
   }, [rebuildPick]);
+
+  // Read-only E2E probe (mirrors GraphView's __geodeGraphCamera / __geodeFolderGraph):
+  // reports current display-interpolated positions and camera without mutating state.
+  useEffect(() => {
+    const g = globalThis as unknown as {
+      __geodeGpuGraph?: () => Record<string, unknown> | null;
+    };
+    g.__geodeGpuGraph = () => {
+      const handle = handleRef.current;
+      if (!handle || status === "fallback") return null;
+      const motion = motionRef.current;
+      const now = performance.now();
+      const count = displayGraphRef.current.nodes.length;
+      const xs = new Float32Array(count);
+      const ys = new Float32Array(count);
+      if (motion && motion.count === count) {
+        motion.snapshotDisplay(now, xs, ys);
+      } else {
+        for (let i = 0; i < count; i++) {
+          xs[i] = handle.layout.x[i];
+          ys[i] = handle.layout.y[i];
+        }
+      }
+      return {
+        status,
+        mode: prefsRef.current.mode,
+        settled: settledRef.current,
+        interacted: interactedRef.current,
+        camera: { ...cameraRef.current },
+        size: { width: sizeRef.current.width, height: sizeRef.current.height },
+        nodeSize: prefsRef.current.display.nodeSize,
+        nodes: displayGraphRef.current.nodes.map((n, i) => ({ id: n.id, degree: n.degree, x: xs[i], y: ys[i] })),
+        edges: displayGraphRef.current.edges.map((e) => ({ source: e.source, target: e.target, broken: e.broken })),
+      };
+    };
+    return () => {
+      delete g.__geodeGpuGraph;
+    };
+  }, [status]);
 
   /* ---------- render ---------- */
 

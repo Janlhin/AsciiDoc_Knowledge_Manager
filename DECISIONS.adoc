@@ -1031,3 +1031,39 @@
 ** **发布渠道**：正式渠道（GitHub Releases、更新清单 `latest.json`）与公告文案仍未拍板，维持 blocked；本 PR 只完成版本号与文档账收口，不推送安装包、不写 `latest.json`。干净 VM 安装 / 升级 / 卸载验证同样移出 1.0.0 版本范围，在 `docs/release-checklist.adoc`「Blocked」单独跟踪。
 * *验证方式*：五处版本号文本核对、`cargo check --locked`（`src-tauri/`）、`npm run verify`、`npm run typecheck`、`npm run typecheck:scripts`、`npm test -- --run`，以及 `npm run tauri build -- --no-bundle` 复核 exe 字节数——2026-12-29 本机实测 `adkm.exe` 12,119,552 字节（11.56 MiB，SHA256 `D5BC09FF759168F1A1B6BC147280E5A5041F0715D4AB93918D1964D33F79741E`），已写入 `README.adoc`。注意 npm 12 下 `npm run tauri build --no-bundle` 会把 `--no-bundle` 当 npm 自身标志报 `EUNKNOWNCONFIG`，须用 `--` 分隔符传给 tauri CLI；signed 打包仍按 D-047 blocked。
 * *复审条件*：签名私钥与环境就位、发布渠道与公告文案确定后，按 `docs/release-checklist.adoc` C 节执行 signed 构建并另立发布决策；若 1.0.0 合并前并行 PR 批次带来新默认行为，以 D-059 为准同步 CHANGELOG。
+
+== D-061 关系图谱断链源头与文件夹视图一致、连续口径（#322；修订 ADR-0005 至 1.1.0）
+
+* *日期*：2026-12-30
+* *背景*：#322 报告文件夹模式「红虚线断链主导、连线展开/折叠断连、视觉混乱」。定量核查发现主因不在画线颜色或力滑块，而在上游数据与边生命周期：
+** `buildReferenceReport` 把 `link-macro` 也送进只按 xref 语义查路径的 `resolveXref`（不解码 `%20`、不查兄弟目录裸文件名、无 Antora 描述符时也走非 Antora 相对/根候选），且在 `docResolution` 非空时完全丢弃 `env.resolveByKind`；同时 `classifyReferenceStatus` 的 `docResolution` 分支优先于 `resolvedPath`。真实库只读测量（`C:/Users/Janlhin/Desktop/Blueprint`，仅读取未写库）显示报告 433 条引用中 `broken` 高达 269 条（62%），其中 256 条实际能被 `resolveByKind` 正常打开；`Readme.adoc` 的 `link:` 引用 66 条中 64 条被误判为断链。
+** `getGraph()` 把指向真实存在目录的 `link:10%20Standard/` 当成缺失笔记，生成 `unresolved:` 幽灵节点和 `kind:"broken"` 边。
+** 文件夹代表边按 `(source, target, status)` 建键，同端点对不同状态叠画多条边（红虚线压在实线上）；父文件夹在递归 `ensureFolder` 时拿叶笔记完整路径算 label，导致外层父目录显示成内层子目录名。
+** 文件夹展开/折叠补间（240 ms）期间 `startSim()` 被推迟到补间结束才执行，而 `links` 用字符串 `source/target`，`draw()` 跳过字符串端点边——补间全程所有代表边不可见；`reduced-motion` 下这段空窗也照样存在。`rebuild()` 每次因后台 `report` / 索引 `rev` 刷新都重置 `interactedRef=false`、`autoFitRef=true`，用户手动滚轮/拖拽视角在引用校验后台完成时被自动适应覆盖。
+* *决策*：
+** *报告解析与产品打开一致*：`link-macro` 以 `env.resolveByKind` 为权威文件解析；`xref` / `xref-short` 先 `resolveXref`（内部已对候选路径做 `decodeURIComponent`），未命中而 `resolveByKind` 能打开真实文件时不判 `broken`；`include::` 保持 `resolveInclude` 构建语义与无裸文件名回退；三态分类函数与 A5 锚点门控不动（同步修订 `docs/technical-decisions/ADR-0005-reference-status-boundary.adoc` 至 1.1.0）。
+** *目录目标不产幽灵笔记*：`getGraph()` 对 `resolveByKind` 为空但经 `normalizeMdHref` 归一后 `vault.folderExists` 为真的链接按 R101 附件同款逻辑跳过建幽灵节点；`folderGraph` 的 `normalizePath` 同步做百分号解码，末尾带 `/` 且指向真实文件夹的链接归属到该文件夹而非 Root。
+** *一端点对一代表边*：`buildRepresentativeEdges` 归并键去掉 `status`，合并 `count` / `statusCounts` / `refs`，主 `status` 按 `resolved > anchor-missing > unresolved > broken` 取值；完整三态计数保留在 `statusCounts`，图例显示有效/断链/未解析计数汇总。
+** *连线持续与视角主权*：文件夹代表边与 member 弹簧边直接持 `SimNode` 对象引用，首帧与补间全程可画；自环 `internal` 边只画圆弧、不进 `forceLink`；`startTween` 尊重 `prefers-reduced-motion`（直接落位并立即启动仿真）。相机自动适应仅在新相机作用域（切换视图模式或更换局部锚点）重新武装；后台报告刷新、索引 `rev` 更新与折叠展开不再覆盖用户已交互的相机。文件夹内单篇笔记半径与空心目录环分离（小圆点 vs 色带空心环），去掉圆内重复计数（保留下方 `docs / childDirs` 徽章），并修正祖先目录 label。
+* *验证方式*：
+** 合成 fixture 红转绿单测/组件测试：`tests/reference-adoc-link-routing.test.ts`、`tests/folder-edge-consolidation.test.ts`、`tests/folder-edge-persistence-view.test.tsx`；相关既有套件（`folder-graph`、`folder-graph-view`、`reference-check`、`docs-as-code`、`antora`、`cpu-graph-fit-ease`）全部通过，`npm run typecheck` 通过。
+** 真实库只读复测（未修改库内任何文件）：报告 `broken` 由 269 降为 13、`resolved` 由 150 升为 406（`unresolved` 14 保持 A5/属性契约），`Readme.adoc` 报告项由 64 条断链降为 4 条断链（56 条有效）；图谱幽灵节点由 10 降为 6；默认折叠视图 17 条非自环代表边中 16 条 `resolved`、1 条 `broken`。
+** 真实浏览器 GUI（Chrome + Vite dev，独立临时 profile 与 `MemoryVaultAdapter` 合成库，未触碰用户 Tauri 配置目录）：文件夹模式图例显示三态计数、24 条可见代表边对应 24 个唯一端点对；`全部折叠` 240 ms 补间内 8/8 个采样窗口均有长连线段绘制；用户滚轮缩放（`k=2.4241`）后触发后台引用报告刷新（`report` 对象已替换），相机 `k` 保持 `2.4241`（比值 1.00000）。
+* *复审条件*：若未来 Antora 仓库根映射引入新的非文件 `xref` 资源（如跨组件 page family id 由 `resolveByKind` 无法识别），应先在 `docsAsCode.ts` 扩展统一解析入口并同步更新 ADR-0005，而不是在报告层绕过产品解析器。
+
+== D-062 GPU 图谱统一力内核、多 worker 对称性与世界空间缩放口径（#68 / #145 / #272 复盘）
+
+* *日期*：2026-12-30
+* *背景*：GPU 视图在用户实机（4 workers、SAB on）上出现环壳畸变、长直线断链尖刺、缩放不随内容适应。PR #272 初版/后续提交试图靠调 `fitBounds` 或把 `MAX_K` / `MAX_ZOOM` 从 6 提到 24 解决，被标 Draft / `do-not-merge` / `blocked`（后被 `integration/all-prs` revert）。深度排查确认其根因链：
+** PR #272 后续提交 `37cc4c8` 声称在真实 `Blueprint` 库跑出 `41×41` bbox 故提 `MAX_K` 至 24，但其会话记录中的临时诊断脚本 `tests/tmp-gpu-fit-diag.test.ts` 实际从未读取 `Blueprint`，而是手搓 `makeSparseGraph(645, 204)`：节点对象漏传 `degree` 使 `mass = degree + 1` 为 `NaN`，边端点传字符串（契约要求数字索引）使 `Int32Array` 全转为 `0`（所有边退化为 `0→0` 自环），`NaN` 力触发积分守卫清零斥力与弹簧力、只剩向原点重力，在 `DAMPING=0.9` 下收敛出 `≈41×41` 的假象——既不对应真实力模型，也不对应真实库。
+** 多 worker 力模型破损（真实 HUD 即 `workers 4 · SAB on`）：`pool-worker.ts` 的近场网格只装本 shard 节点（跨 shard 近邻斥力为 0），远场把其它 shard 压成单个质心巨点且不算本 shard 远场；弹簧只对源端施力、同 shard 目标端完全收不到反作用力（`edgeByShard` 按 source shard 分组 + 分片聚类使多数边为同 shard 边），自环边还产生非零净自推力。实测合成稀疏图上平均最近邻仅 `≈5.1` 或分布严重偏心，单线程旧内核在真实图上平均最近邻也仅 `≈9.6`（节点重叠）。
+** 单线程 `layout.ts` 与几何/着色器缺陷：四叉树子象限中心写成父角点偏移 `±half` 而非子中心 `±half/2`；叶满达深度上限时静默丢点；`bounds()` 返回积分前缓存值（比当前坐标滞后一拍）；`NODE_VERTEX_SRC` 把声明为 `world-space` 的 `a_radius` 当屏幕像素直接加，圆盘不随相机缩放（与 `PickIndex` 和 Canvas2D 不一致）。
+** 相机生命周期：程序自动 `fitView()` 内部把 `interactedRef` 置 `true`，首次 settle 自动适应后便永久「烧掉」交互标志且重建布局 effect 从不重置，后续切模式/过滤/搜索重建的新图不再 auto-fit；`sizeRef` 接受 `0×0` 退化容器（存成 `1×1` 把 `fitBounds` 夹到 `MIN_K`）；settle 时块剔除包围盒与拾取索引读的是动画 rewind 初值，插值滑向终值后不再刷新。
+* *决策*：
+** *统一力内核*：新增 `src/features/graph/gpu/layout/repulsion.ts`（纯 TS、零依赖、预分配数组热循环零闭包分配的 Barnes–Hut 四叉树），单线程 `layout.ts` 与每个池 worker 对同一不可变快照调用同一内核计算同一节点 `i`（固定子序 0→3 遍历，`!inside && side² < theta²·d²` 才聚合，保证树划分精确无重无漏、跨 shard 近邻有真实点对点斥力）。`pool-worker.ts` 弹簧对两端同时施加等大反向力（同 shard 直接加减入本 worker 数组、跨 shard 走 `remote` 数组），跳过 `s === t` 自环。
+** *物理尺度按密度与间距标定*：`LAYOUT_DEFAULTS` 收敛为 `linkDistance=84, charge=100, gravity=0.0032, theta=0.9`（在 601/173、150 叶星形、稀疏 640/120 与真实 643 节点拓扑上平均最近邻 `≈24.6`、圆盘重叠 `<1%`，既有 `side`/`maxR`/`stdR` 边界测试全过）。
+** *几何与相机契约*：`bounds()` 实时由当前坐标计算；着色器 `offset = a_corner * a_radius * uCamera.z` 恢复世界空间半径随缩放一致缩放；CPU 拾取回退容差按相机 `k` 换算屏幕像素容差。程序 settle 自动适应拆为独立的 `fitToCamera`（不置 `interactedRef`，由 `autoFitRef` 保证每个新布局只自动 fit 一次），显式用户 fit（按钮/双击）才标 `interactedRef=true`；布局重建时重置 `autoFitRef=true, interactedRef=false`，用户滚轮/拖拽/平移后置 `false`；退化 `0×0` 容器不写入 `sizeRef`；`motion` 插值结束完成瞬间再刷新一次块剔除包围盒与拾取索引。新增只读 E2E 探针 `__geodeGpuGraph` 供视图级采样。
+* *验证方式*：
+** 新增回归测试 `tests/gpu-layout-quality.test.ts`（积分后 `bounds()` 实时、着色器 `a_radius` 乘 `uCamera.z`、跨 shard 近场斥力方向正确、4-shard 池与单线程在 640/120 稀疏图上平均最近邻与重叠率一致且 `<0.1` 相对差）与 `tests/gpu-camera-autofit.test.tsx`（重建后 settle 重新 auto-fit、程序 fit 不烧掉交互标志、用户 wheel 抑制 auto-fit）全部先红后绿通过；既有 `gpu-graph-layout.test.ts`（含 10k 确定性两轮 300 tick、100k 单 tick 采样中位 `≈265–269 ms < 1000 ms`）及全部 GPU 相关测试通过。
+** 真实浏览器 GUI（Chrome、WebGL2 `status: ready` 未回退、COOP/COEP 下 `crossOriginIsolated=true`、HUD `workers 4 · SAB on`）：在只读复制到浏览器内存的真实 644 节点拓扑上，4-shard SAB 池收敛后平均最近邻 `24.7`（单线程同图 `24.77`）、圆盘重叠 `0.3%`（单线程 `0%`）、内外圈密度比 `1.7`（无空心壳）、相机 `k=0.659` 等于理论贴合值 `0.659`，池与单线程点对距离 Pearson 相关系数 `0.986`；布局 tick 中位帧时 `≈3.6 ms`。
+* *复审条件*：PR #272 仍为 `main` 上的 Draft（`do-not-merge`）；本口径若合入 `integration/all-prs` 后被 cherry-pick / 移植到 `main`，应明确关闭或取代 #272，避免 `MAX_K=24` 的参数补丁回流。若后续引入 WASM 力内核（`LAYOUT_DEFAULTS` 有 `wasm` 标志位），WASM 内核必须与 `repulsion.ts` 保持同一 BH 划分与积分契约，并跑同一组对拍测试。

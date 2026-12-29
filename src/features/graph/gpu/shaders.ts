@@ -37,7 +37,10 @@ out float v_pickId;
 void main() {
   vec2 worldPos = mix(a_from, a_to, u_t);
   vec2 screen = (worldPos - uCamera.xy) * uCamera.z + uViewport * 0.5;
-  vec2 offset = a_corner * a_radius;
+  // a_radius is world-space (matches types.ts contract, picking and Canvas2D):
+  // convert to CSS px by the same camera scale k used for positions so zooming
+  // scales nodes together with their positions instead of inflating overlaps.
+  vec2 offset = a_corner * a_radius * uCamera.z;
   vec2 clip = ((screen + offset) / uViewport * 2.0 - 1.0) * vec2(1.0, -1.0);
   gl_Position = vec4(clip, 0.0, 1.0);
   v_local = a_corner;
