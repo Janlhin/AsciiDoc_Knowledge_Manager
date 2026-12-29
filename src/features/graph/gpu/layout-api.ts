@@ -42,6 +42,8 @@ export interface LayoutTargets {
   readonly x: Float32Array;
   readonly y: Float32Array;
   readonly version: number;
+  /** true while this tick came from a narrowed `wake()` neighbourhood pass. */
+  readonly localWake?: boolean;
 }
 
 /**

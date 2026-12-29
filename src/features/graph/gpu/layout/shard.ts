@@ -160,8 +160,8 @@ export function buildAdjacency(graph: GpuGraph): Adjacency {
 
 /**
  * BFS `hops` from the seed indices. Returns a sorted, de-duplicated index
- * array. `hops = 1` is the shipped default; 2 hops are more natural but cost
- * more, and stay configurable here for the follow-up.
+ * array. `hops = 2` is the shipped default for `wake()` local relayout; the
+ * hop count remains configurable here.
  */
 export function localNeighborhood(
   adj: Adjacency,
@@ -212,28 +212,41 @@ export function shardSummaries(
   y: Float32Array,
   mass: Float32Array,
 ): ShardSummary {
+  return fillShardSummaries(plan, x, y, mass, {
+    comX: new Float32Array(plan.shardCount),
+    comY: new Float32Array(plan.shardCount),
+    mass: new Float32Array(plan.shardCount),
+    count: new Int32Array(plan.shardCount),
+  });
+}
+
+/** Allocation-free summary refresh into caller-owned buffers. */
+export function fillShardSummaries(
+  plan: ShardPlan,
+  x: Float32Array,
+  y: Float32Array,
+  mass: Float32Array,
+  out: ShardSummary,
+): ShardSummary {
   const k = plan.shardCount;
-  const comX = new Float32Array(k);
-  const comY = new Float32Array(k);
-  const m = new Float32Array(k);
-  const count = new Int32Array(k);
   for (let s = 0; s < k; s++) {
     let mx = 0;
     let my = 0;
     let total = 0;
+    out.count[s] = 0;
     for (let i = plan.shardStart[s]; i < plan.shardStart[s + 1]; i++) {
       const node = plan.shardNodes[i];
       const mi = mass[node];
       mx += x[node] * mi;
       my += y[node] * mi;
       total += mi;
-      count[s]++;
+      out.count[s]++;
     }
-    m[s] = total;
+    out.mass[s] = total;
     if (total > 0) {
-      comX[s] = mx / total;
-      comY[s] = my / total;
+      out.comX[s] = mx / total;
+      out.comY[s] = my / total;
     }
   }
-  return { comX, comY, mass: m, count };
+  return out;
 }
