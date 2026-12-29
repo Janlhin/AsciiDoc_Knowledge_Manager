@@ -43,7 +43,7 @@
     "test:e2e": "node tests/e2e/run.mjs --port=9222",
     "lint": "oxlint src scripts tests",
     "lint:styles": "stylelint \"src/**/*.scss\"",
-    "verify": "npm run lint && npm run lint:styles && npm run typecheck && npm run typecheck:scripts && npm run verify:commands && npm run verify:doc-links && npm run verify:format-libs && npm run verify:json-schemas && npm test && npm run test:coverage && npm run build",
+    "verify": "npm run lint && npm run lint:styles && npm run typecheck && npm run typecheck:scripts && npm run verify:commands && npm run verify:doc-links && npm run verify:format-libs && npm run verify:json-schemas && npm run verify:import-boundaries && npm run verify:coverage-ratchet && npm test && npm run test:coverage && npm run build",
     "bench:graph-scale": "node scripts/graph-scale-bench.ts",
     "profile:hotspots": "node scripts/profile-hotspots.ts",
     "profile:bigfile": "node scripts/profile-bigfile.ts",
@@ -56,6 +56,8 @@
     "verify:doc-links": "node scripts/verify-doc-links.ts",
     "verify:format-libs": "node scripts/verify-format-libs.ts",
     "verify:json-schemas": "node scripts/verify-json-schemas.ts",
+    "verify:import-boundaries": "node scripts/verify-import-boundaries.ts",
+    "verify:coverage-ratchet": "node scripts/verify-coverage-ratchet.ts",
     "security:audit": "npm audit --omit=dev --audit-level=high --registry=https://registry.npmjs.org"
   },
   "lint-staged": {
