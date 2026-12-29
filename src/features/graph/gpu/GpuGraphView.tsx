@@ -81,8 +81,10 @@ import type {
 } from "./types";
 import "./gpu-graph.scss";
 
+// Keep in sync with camera.ts MIN_K/MAX_K (#272); literals avoid breaking
+// tests that partially mock the camera module.
 const MIN_ZOOM = 0.15;
-const MAX_ZOOM = 6;
+const MAX_ZOOM = 24;
 const FIT_PADDING = 40;
 const CLICK_SLOP = 4;
 const MAX_LABELS = 64;

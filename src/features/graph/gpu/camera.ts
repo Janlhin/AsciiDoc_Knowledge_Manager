@@ -10,9 +10,13 @@
  */
 import type { CameraState, WorldBounds } from "./types";
 
-/** zoom clamp, matching the ordinary GraphView range. */
-const MIN_K = 0.15;
-const MAX_K = 6;
+/** zoom clamp. MAX_K is deliberately above GraphView's manual-zoom limit:
+ *  real vaults (640 nodes / ~110 links) settle into a compact ~41-unit world
+ *  bbox, so filling a 540px-tall viewport needs k ≈ 11; the old MAX_K = 6
+ *  clamped auto-fit and left the graph shrunk into a small cluster with large
+ *  empty margins (#272, #145). */
+export const MIN_K = 0.15;
+export const MAX_K = 24;
 
 function clampK(k: number): number {
   return Math.min(MAX_K, Math.max(MIN_K, k));
