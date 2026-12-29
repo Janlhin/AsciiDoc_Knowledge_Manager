@@ -1,6 +1,13 @@
 //! Backend entry point: build the Tauri app, hand it the state the commands
 //! share, and register the command surface. Everything else lives in a module.
 
+// Release builds must be a Windows GUI subsystem binary. Without this crate
+// attribute, Windows allocates a console window for `adkm.exe` on launch and
+// `eprintln!` startup diagnostics ("[geode] window: shown ...") appear in it
+// (#263). Keep debug builds as console so `cargo test` / dev debugging still
+// see stderr; child processes are independently silenced via `process::silent_command`.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod binary_export;
 mod cloud;
 mod commands;
