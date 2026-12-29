@@ -13,6 +13,8 @@ import {
 import type { NewTabMode } from "@core/appearance";
 import { resolveAttachmentDeletion } from "@core/attachmentDeletion";
 import { resolveNewNoteExtension } from "@core/newNote";
+import { isEditableTextPath } from "@core/attachments";
+import { heavyLoadMode } from "@core/heavyLoad";
 import { MIN_PANE_FRACTION, findTabLeaf, isFilelessSingletonView } from "@core/workspace";
 import { getCommandName } from "@core/commands";
 import { startSearchIndex } from "@core/indexer";
@@ -35,6 +37,7 @@ import { isGraphEnabled } from "@features/graph/graphEnabled";
 import { AttachmentView } from "@features/attachment/AttachmentView";
 import { AttachmentDisabledPlaceholder } from "@features/attachment/AttachmentDisabledPlaceholder";
 import { isAttachmentEnabled } from "@features/attachment/attachmentEnabled";
+import { formatPreviewer } from "@features/attachment/formatPreview";
 import {
   DOC_AUDIT_PLUGIN_ID,
   BILINGUAL_ALIGN_PLUGIN_ID,
@@ -1529,6 +1532,67 @@ function PaneResizer({
   );
 }
 
+/**
+ * #267 / #268: editable text formats with a structured preview (csv / tsv /
+ * ass / ssa / srt / vtt) open in the editor by default (R105 denylist). In
+ * reading mode we render their registered FORMAT_PREVIEWERS entry with an
+ * explicit "Source / Preview" toggle so source editing stays intact with zero
+ * regression, while `heavyLoadMode === "onDemand"` still gates the load.
+ */
+function StructuredTextPreviewView({ tab }: { tab: TabState }) {
+  const app = useApp();
+  const t = useI18n();
+  const loadMode = useStore(heavyLoadMode);
+  const [armed, setArmed] = useState(loadMode !== "onDemand");
+
+  useEffect(() => {
+    setArmed(loadMode !== "onDemand");
+  }, [loadMode, tab.filePath]);
+
+  const entry = tab.filePath ? formatPreviewer(tab.filePath) : null;
+  if (entry === null || tab.filePath === null) return null;
+  const Preview = entry.Component;
+
+  return (
+    <div
+      className="structured-text-preview"
+      data-testid="structured-text-preview"
+      data-format={entry.label}
+    >
+      <div className="structured-text-preview-header">
+        <span className="structured-text-preview-title">{tab.title}</span>
+        <span className="structured-text-preview-label">{entry.label}</span>
+        <button
+          type="button"
+          className="editor-mode-btn structured-text-source-btn"
+          data-testid="structured-source-toggle"
+          title={t("attachment.previewSource")}
+          onClick={() => app.workspace.setTabMode(tab.id, "source")}
+        >
+          {t("attachment.previewSource")}
+        </button>
+      </div>
+      <div className="structured-text-preview-body">
+        {armed ? (
+          <Preview path={tab.filePath} />
+        ) : (
+          <div className="attachment-placeholder" data-testid="attachment-pdf-gated">
+            <span className="attachment-meta">{t("attachment.heavyOnDemand")}</span>
+            <button
+              type="button"
+              className="attachment-pdf-load"
+              data-testid="attachment-pdf-load"
+              onClick={() => setArmed(true)}
+            >
+              {t("attachment.pdfLoad")}
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function PaneLeafView({ leaf }: { leaf: PaneLeaf }) {
   const app = useApp();
   const ws = useStore(app.workspace.state);
@@ -1600,6 +1664,13 @@ function PaneLeafView({ leaf }: { leaf: PaneLeaf }) {
     ) : tab.viewType === "attachment" ? (
       attachmentAvailable ? (
         <AttachmentView key={tab.id} tab={tab} />
+      ) : (
+        <AttachmentDisabledPlaceholder />
+      )
+    ) : tab.viewType === "markdown" && tab.mode === "preview" && tab.filePath !== null &&
+      isEditableTextPath(tab.filePath) && formatPreviewer(tab.filePath) !== null ? (
+      attachmentAvailable ? (
+        <StructuredTextPreviewView key={tab.id} tab={tab} />
       ) : (
         <AttachmentDisabledPlaceholder />
       )

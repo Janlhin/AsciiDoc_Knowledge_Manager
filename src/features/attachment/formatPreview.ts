@@ -35,6 +35,9 @@ import { EpubPreview } from "./EpubPreview";
 import { Fb2Preview } from "./Fb2Preview";
 import { CbzPreview } from "./CbzPreview";
 import { MobiPreview } from "./MobiPreview";
+import { SubtitlePreview } from "./SubtitlePreview";
+import { CsvPreview } from "./CsvPreview";
+import { OdtPreview } from "./OdtPreview";
 
 export interface FormatPreviewerEntry {
   /** human-readable label (e.g. for the toolbar / status) */
@@ -68,6 +71,18 @@ export const FORMAT_PREVIEWERS: Record<string, FormatPreviewerEntry> = {
   azw3: { label: "Kindle", Component: MobiPreview },
   kf8: { label: "Kindle", Component: MobiPreview },
   prc: { label: "Kindle", Component: MobiPreview },
+  // Subtitles (#267) — ASS/SSA/SRT/VTT timeline + whitelisted style subset.
+  // ass/ssa/srt/vtt are editable text in the editor; in reading view the shell
+  // in App.tsx renders this entry with a "Source / Preview" switch.
+  ass: { label: "Subtitle", Component: SubtitlePreview },
+  ssa: { label: "Subtitle", Component: SubtitlePreview },
+  srt: { label: "Subtitle", Component: SubtitlePreview },
+  vtt: { label: "Subtitle", Component: SubtitlePreview },
+  // CSV / TSV (#268) — read-only RFC 4180 grid; source stays editable.
+  csv: { label: "CSV", Component: CsvPreview },
+  tsv: { label: "TSV", Component: CsvPreview },
+  // ODT (#268) — read-only OpenDocument Text.
+  odt: { label: "OpenDocument Text", Component: OdtPreview },
 };
 
 /** Look up a previewer entry by a vault path's extension (lowercased). */

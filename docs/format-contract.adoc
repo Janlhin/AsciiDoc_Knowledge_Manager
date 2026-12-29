@@ -211,3 +211,12 @@ Obsidian 插件按下列假定的集合编写。兼容层目前「部分照做�
 . *Antora 资源 ID*：`component:module:page.adoc` 与 `partial$` 在插件 linktext 中没有对应物，需要决定是否暴露宿主特有 API。
 . *写入闸门落点（#74 已定）*：放在 compat shim（`src/compat/obsidian/write-gate.ts` + `vault.ts`），不进 core `Vault`，宿主功能不受影响。残留风险：插件是未沙箱化的本地 JS，可经 `app.vault._geode` 或 Tauri IPC 绕过；本闸门只保证通过 Obsidian 兼容 API 的写入符合契约，不是安全边界。
 . *验收插件选择*：选哪个真实 Obsidian 插件做混合 vault 读写验证（需覆盖 `getMarkdownFiles()` / `modify` / 链接解析三条路径）。
+
+[[l4-attachment-preview]]
+== 9. L4 附件预览边界（#267 / #268）
+
+附件只读预览通过 `src/features/attachment/formatPreview.ts` 的 `FORMAT_PREVIEWERS` 注册表扩展，不改变上文关于文档索引、图谱、三态引用校验与「新笔记默认 `.adoc`」的契约：
+
+* 字幕（`#267`）：`ass` / `ssa` / `srt` / `vtt` 加入 `EDITABLE_TEXT_EXTS` 以便源码编辑；预览统一解析为时间轴 + 白名单样式子集，复杂 ASS 特效降级为静态样式；不进入 `INDEXABLE_EXTENSIONS` / `RESOLVE_EXTENSIONS`。上限 10,000 条 / 5 MB。
+* 表格与文本文档（`#268`）：`csv` / `tsv` 以 RFC 4180 在 worker 中解析并用只读网格展示（保留源码编辑，不写回 `.xlsx`）；`odt` 用 `jszip` + `DOMParser` 只读渲染 `content.xml` 的文本/表格，禁止 `innerHTML`，忽略内嵌图片；ODS / ODP 不在本期范围。
+* 所有预览对白/单元/段落一律纯文本渲染，样式经白名单校验；编辑模式阅读视图提供「源码 / 预览」切换，`heavyLoadMode === "onDemand"` 时按需加载。
