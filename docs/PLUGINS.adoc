@@ -100,7 +100,7 @@ geode.registerPlugin({
 });
 ----
 
-- A non-array `permissions` value or an unknown entry is normalized through the parser: recorded as a permissions issue under Settings → Plugins and treated as undeclared. An external plugin that omits `permissions` loads with an empty effective capability set.
+- A non-array `permissions` value or an unknown entry is normalized through the parser: recorded as a permissions issue under Settings → Plugins and treated as undeclared. An external plugin that omits `permissions` (or declares `[]`) still loads with an empty effective capability set; the loader logs a warning and Settings → Plugins shows a localized notice stating that restricted capabilities will be denied.
 - The seam covers the managed `AppHandle` surface only. Two internal channels are not gated in this slice and are documented as known gaps in ADR-0008:
   - `app.services.get("vault")` returns the raw core singleton from the ADR-0007 registry (not the gated Proxy); writes reached through it bypass this seam.
   - `app.vault.adapter` reaches adapter write methods directly, bypassing the Proxy.

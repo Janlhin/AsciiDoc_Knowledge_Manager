@@ -340,6 +340,8 @@ export const en = {
   "settings.pluginConsentBody":
     "Allow “{name}” from {source} to load? Declared permissions: {permissions}. Community plugins run with full access to this vault.",
   "settings.pluginNoDeclaredPermissions": "none declared",
+  "settings.pluginUndeclaredPermissions":
+    "{name} does not declare permissions; restricted capabilities will be denied.",
   "settings.resetCorePlugins": "Reset official plugins to defaults",
   "settings.pluginResetConfirmTitle": "Reset official plugins",
   "settings.pluginResetConfirm":
@@ -996,6 +998,7 @@ export const zh: Record<keyof typeof en, string> = {
   "settings.pluginConsentBody":
     "允许来自 {source} 的「{name}」加载？声明的权限：{permissions}。社区插件可完整访问当前仓库。",
   "settings.pluginNoDeclaredPermissions": "未声明",
+  "settings.pluginUndeclaredPermissions": "{name} 未声明 permissions，受限能力将被拒绝。",
   "settings.resetCorePlugins": "重置官方插件为默认",
   "settings.pluginResetConfirmTitle": "重置官方插件",
   "settings.pluginResetConfirm": "将所有官方插件恢复到默认启用状态？不会删除笔记、外部插件或 Obsidian 兼容插件。",

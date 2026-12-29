@@ -34,6 +34,7 @@ vi.mock("@core/net", () => ({ httpRequest: mocks.httpRequest }));
 afterEach(() => {
   localStorage.clear();
   mocks.httpRequest.mockClear();
+  vi.restoreAllMocks();
 });
 
 function makeVault() {
@@ -354,5 +355,62 @@ describe("manager: external plugin seam", () => {
     expect(note!.plugin).toBe(frozen);
     expect(note!.source).toBe("external");
     expect(note!.message).toContain("not writable");
+  });
+});
+
+describe("manager: load-time notice for empty permissions declarations", () => {
+  it.each([
+    ["omitted", undefined],
+    ["empty array", []],
+  ])("allows an external plugin with %s permissions, warns, and denies restricted calls", async (_label, permissions) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { manager, vault } = makeHarness();
+    let storedHandle: AppHandle | undefined;
+    const onload = vi.fn(async (handle: AppHandle) => {
+      storedHandle = handle;
+    });
+
+    const plugin = permissions === undefined
+      ? { id: "ext-legacy", name: "Ext Legacy", onload }
+      : { id: "ext-legacy", name: "Ext Legacy", permissions, onload };
+    await manager.register(plugin, "external", { enabled: false });
+    await manager.enable("ext-legacy");
+
+    // Migration-period policy: loaded, empty effective set, no backend side effect.
+    expect(manager.isEnabled("ext-legacy")).toBe(true);
+    // An empty declaration is a load-time notice, not a plugin failure.
+    expect(manager.getIssues()).toHaveLength(0);
+    await expect(storedHandle!.vault.modify("a.md", "x")).rejects.toThrow(CapabilityDeniedError);
+    expect(vault.modify).not.toHaveBeenCalled();
+
+    const loadWarning = warn.mock.calls
+      .map((args) => String(args[0]))
+      .find((msg) => msg.includes("ext-legacy"));
+    expect(loadWarning).toContain("does not declare permissions");
+    expect(loadWarning).toContain("restricted capabilities will be denied");
+    expect(manager.getUndeclaredPermissionIds()).toEqual(["ext-legacy"]);
+    // Only the denied call produces an issue.
+    expect(manager.getIssues()).toHaveLength(1);
+    expect(manager.getIssues()[0].message).toContain("vault.write");
+  });
+
+  it("emits no empty-declaration notice for declared or built-in plugins", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { manager } = makeHarness();
+    await manager.register(
+      { id: "ext-declared", name: "Ext Declared", permissions: ["network"], onload: () => {} },
+      "external",
+      { enabled: true },
+    );
+    await manager.register(
+      { id: "built-legacy", name: "Built Legacy", onload: () => {} },
+      "builtin",
+      { enabled: true },
+    );
+
+    expect(manager.getUndeclaredPermissionIds()).toEqual([]);
+    expect(
+      warn.mock.calls.some((args) => String(args[0]).includes("does not declare permissions")),
+    ).toBe(false);
   });
 });

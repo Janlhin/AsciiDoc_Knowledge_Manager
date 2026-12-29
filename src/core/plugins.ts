@@ -200,6 +200,9 @@ interface PluginRecord {
    *  an external declaration cannot be written back (frozen / read-only), so
    *  the gate falls back to undeclared instead of trusting the raw property. */
   normalizedPermissions?: readonly PluginPermission[];
+  /** External record loaded with an empty permissions declaration: allowed to
+   *  load with an empty effective set, with an explicit load-time notice. */
+  undeclaredPermissions?: boolean;
   /** Lifecycle latch: the in-flight `onload` attempt. A second `enable()` while
    *  a load is pending joins this promise instead of running onload again. */
   loading?: Promise<void>;
@@ -523,6 +526,16 @@ export class PluginManager {
         record.permissionNote = `invalid permissions: ${notes.join("; ")} — treated as undeclared`;
         console.warn(`[plugins] ${id} ${record.permissionNote}`);
       }
+      // Empty declaration (omitted or []): keep the migration-period allow
+      // policy with an empty effective set, and make the restriction explicit
+      // at load time in the load log and on the settings page.
+      const undeclared = notes.length === 0 && parsedPerms.permissions.length === 0;
+      record.undeclaredPermissions = undeclared;
+      if (undeclared) {
+        console.warn(
+          `[plugins] ${id} does not declare permissions; restricted capabilities will be denied`,
+        );
+      }
     }
     try {
       await record.plugin.onload(this.makeHandle(record));
@@ -667,6 +680,15 @@ export class PluginManager {
       }
       return issues;
     });
+  }
+
+  /** Ids of external plugins loaded without a `permissions` declaration.
+   *  They stay enabled with an empty effective capability set; the settings
+   *  page renders a localized restriction notice for each of them. */
+  getUndeclaredPermissionIds(): string[] {
+    return [...this.records.values()]
+      .filter((r) => r.undeclaredPermissions)
+      .map((r) => r.plugin.id);
   }
 
   /** Persist one record's enabled flag — external hook wins over localStorage. */
