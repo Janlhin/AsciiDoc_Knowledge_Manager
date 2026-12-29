@@ -228,4 +228,19 @@ describe("gpu graph fit — 645-node two-component viewport coverage", () => {
     const { x, y, bounds } = await settlePoolWorkers(graph, 4);
     assertFillsViewport(x, y, bounds);
   });
+
+  it("does not clamp auto-fit on compact real-vault bboxes (#272)", () => {
+    // A real 640-node / 110-link vault settles into a ~41-unit world bbox;
+    // the old MAX_K = 6 left a ~246px cluster in a 1080x540 viewport.
+    const b = { minX: -20.6, minY: -19.8, maxX: 20.6, maxY: 20.7 };
+    const cam = fitBounds(b, VIEWPORT, 40);
+    expect(cam.k).toBeGreaterThan(6);
+    expect(cam.k).toBeCloseTo((VIEWPORT.height - 80) / (b.maxY - b.minY), 5);
+    const left = worldToScreen(cam, VIEWPORT, b.minX, b.minY);
+    const right = worldToScreen(cam, VIEWPORT, b.maxX, b.maxY);
+    // The limiting dimension fills the padded viewport height (~100%).
+    expect(right.y - left.y).toBeCloseTo(VIEWPORT.height - 80, 5);
+    expect(left.x).toBeGreaterThanOrEqual(40 - 1e-6);
+    expect(right.x).toBeLessThanOrEqual(VIEWPORT.width - 40 + 1e-6);
+  });
 });
