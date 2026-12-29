@@ -6,7 +6,7 @@
  * HTTP transport that answers "is this repository private?", and nothing else.
  * Kept out of `gitBackup.ts` so its unit tests never touch Tauri.
  */
-import { base64ToBytes, httpRequest } from "./net";
+import { base64ToBytes, httpRequest } from "../net";
 import type { GitExecResult, GitProbe, GitRunner, RepoApi, RemoteKind } from "./gitBackup";
 
 /** A prepared repository, as reported by `git_backup_prepare`. */

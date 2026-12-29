@@ -74,7 +74,7 @@ import {
   getWorkspaceLayout,
   listWorkspaceNames,
 } from "@core/workspaces";
-import { initSnapshots, recordSnapshot, listSnapshots, restoreSnapshot } from "@core/snapshots";
+import { initSnapshots, recordSnapshot, listSnapshots, restoreSnapshot } from "@core/backup/snapshots";
 import { backupSettings, pickBackupDir, resolveBackupDir, runBackup, tauriBackupIO } from "@core/backup";
 import { applyAppearanceSettings, setReadableLineLength, setSpellcheckEnabled, setAccentColor, sanitizeFontFamily, setInterfaceFont, setTextFont, setMonospaceFont, setDefaultNewTabMode, setTabIndentSize, setIndentUsingTabs, tabIndentSize, indentUsingTabs, setShowInlineTitle, setShowRibbon, showInlineTitle, showRibbon, setShowTabTitleBar, setShowStatusBar, showTabTitleBar, showStatusBar } from "@core/appearance";
 import { EditorSelection, EditorState } from "@codemirror/state";

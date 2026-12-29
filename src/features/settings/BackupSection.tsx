@@ -29,8 +29,8 @@ import {
   tauriRestoreIO,
   type BackupDirGrant,
 } from "@core/backup";
-import { evaluateSchedule, type BackupSchedule } from "@core/backupSchedule";
-import { generateRecoveryCode } from "@core/backupCrypto";
+import { evaluateSchedule, type BackupSchedule } from "@core/backup/backupSchedule";
+import { generateRecoveryCode } from "@core/backup/backupCrypto";
 import { confirmAction } from "@core/confirm";
 import {
   checkRemote,
@@ -48,8 +48,8 @@ import {
   type RemoteKind,
   type RemoteRunResult,
   type RemoteSettings,
-} from "@core/gitBackup";
-import { tauriGitRunner, tauriRepoApi } from "@core/gitBackupTauri";
+} from "@core/backup/gitBackup";
+import { tauriGitRunner, tauriRepoApi } from "@core/backup/gitBackupTauri";
 import { useI18n, type I18nKey } from "@core/i18n";
 import { secretDelete, secretGet, secretSet } from "@core/llm/secrets";
 import { clearBackupRunAll, peekBackupRunAll } from "@core/settingsNav";
