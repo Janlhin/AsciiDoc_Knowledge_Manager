@@ -48,11 +48,12 @@ const ADMONITION_CAPTIONS: Record<AdocCaptionLocale, Record<string, string>> = {
   },
 };
 
-/** Narrow the app's `"en" | "zh"` UI locale to a caption locale. */
+/** Narrow the app's UI locale (`Locale` incl. `zh-Hant`) to a caption locale. */
 export function resolveAdocCaptionLocale(
-  uiLocale: "en" | "zh",
+  uiLocale: "en" | "zh" | "zh-Hant",
   navigatorLanguage?: string,
 ): AdocCaptionLocale {
+  if (uiLocale === "zh-Hant") return "zh-Hant";
   if (uiLocale !== "zh") return "en";
   const lang = (
     navigatorLanguage ??
