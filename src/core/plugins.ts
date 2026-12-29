@@ -296,6 +296,11 @@ export function hashPluginContent(content: string): string {
 
 const pluginHash = hashPluginContent;
 
+/** Identity shared by the renderer trust record and the backend approval list. */
+function externalTrustId(name: string, hash: string): string {
+  return `${name}@${hash}`;
+}
+
 function readTrustMap(): Record<string, string[]> {
   try {
     const parsed: unknown = JSON.parse(localStorage.getItem(TRUST_KEY) ?? "{}");
@@ -770,15 +775,45 @@ export class PluginManager {
       return;
     }
     const root = vault.adapter.getVaultPath() ?? "";
-    const pending: PendingExternalPlugin[] = files.map((file) => ({
+    const entries = files.map((file) => ({ file, hash: pluginHash(file.content) }));
+    const pending: PendingExternalPlugin[] = entries.map(({ file, hash }) => ({
       name: file.name,
-      hash: pluginHash(file.content),
-      trusted: this.isTrusted(root, file.name, pluginHash(file.content)),
+      hash,
+      trusted: this.isTrusted(root, file.name, hash),
     }));
     this.pendingExternal.set(pending);
-    for (const file of files) {
-      const hash = pluginHash(file.content);
-      if (!this.isTrusted(root, file.name, hash)) continue;
+    const trusted = entries.filter(({ file, hash }) =>
+      this.isTrusted(root, file.name, hash),
+    );
+    if (trusted.length === 0) return;
+
+    // A renderer-side trust record is not a backend approval: confirm the same
+    // `name@hash` identities against the persisted allowlist before evaluation so
+    // a forged localStorage entry cannot bypass the native trust gate.
+    if (isTauri()) {
+      const ids = new Set(
+        trusted.map(({ file, hash }) => externalTrustId(file.name, hash)),
+      );
+      let approved = false;
+      try {
+        const { invoke } = await import("@tauri-apps/api/core");
+        approved = await invoke<boolean>("plugin_trust_prompt", {
+          names: [...ids],
+        });
+      } catch (err) {
+        console.error("[plugins] plugin_trust_prompt failed", err);
+      }
+      if (!approved) {
+        this.pendingExternal.update((list) =>
+          list.map((p) =>
+            ids.has(externalTrustId(p.name, p.hash)) ? { ...p, trusted: false } : p,
+          ),
+        );
+        return;
+      }
+    }
+
+    for (const { file } of trusted) {
       try {
         await this.evaluateExternalFile(file, root, false);
       } catch (err) {
@@ -796,7 +831,9 @@ export class PluginManager {
     const hash = pluginHash(file.content);
     if (isTauri()) {
       const { invoke } = await import("@tauri-apps/api/core");
-      const ok = await invoke<boolean>("plugin_trust_prompt", { names: [name] });
+      const ok = await invoke<boolean>("plugin_trust_prompt", {
+        names: [externalTrustId(name, hash)],
+      });
       if (!ok) return;
     }
     this.recordTrust(root, name, hash);
@@ -811,7 +848,7 @@ export class PluginManager {
   }
 
   private isTrusted(root: string, name: string, hash: string): boolean {
-    return this.hasTrustRecord(root, `${name}@${hash}`);
+    return this.hasTrustRecord(root, externalTrustId(name, hash));
   }
 
   private rememberTrust(root: string, key: string): void {
@@ -825,7 +862,7 @@ export class PluginManager {
   }
 
   private recordTrust(root: string, name: string, hash: string): void {
-    this.rememberTrust(root, `${name}@${hash}`);
+    this.rememberTrust(root, externalTrustId(name, hash));
   }
 
   /**
