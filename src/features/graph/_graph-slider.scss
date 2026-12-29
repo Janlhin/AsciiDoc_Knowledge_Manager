@@ -1,0 +1,68 @@
+/* Shared graph range slider styling (#274).
+   Custom track/thumb whose fill stops exactly at the thumb centre, removing the
+   unfilled stub that native `accent-color` range inputs leave on the right.
+   `--slider-fill` is the thumb-centre percentage (0..100) set by the views. */
+
+$graph-slider-thumb: 14px;
+$graph-slider-track: 4px;
+$graph-slider-fill-stop: calc(
+  #{$graph-slider-thumb} / 2 + (100% - #{$graph-slider-thumb}) * var(--slider-fill, 0) / 100
+);
+
+.graph-slider-value,
+.gpu-slider-value {
+  min-width: 2.2em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-normal);
+  text-align: right;
+  user-select: none;
+}
+
+@mixin graph-slider-range($accent, $accent-hover) {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: $graph-slider-track;
+  padding: 0;
+  border: none;
+  border-radius: 2px;
+  background: linear-gradient(
+    to right,
+    #{$accent} 0 $graph-slider-fill-stop,
+    var(--border-strong) $graph-slider-fill-stop 100%
+  );
+  cursor: pointer;
+  outline: none;
+
+  &::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: $graph-slider-thumb;
+    height: $graph-slider-thumb;
+    border-radius: 50%;
+    background: #{$accent};
+    border: none;
+  }
+
+  &::-webkit-slider-thumb:hover {
+    background: #{$accent-hover};
+  }
+
+  &::-moz-range-track,
+  &::-moz-range-progress {
+    background: transparent;
+    border: none;
+  }
+
+  &::-moz-range-thumb {
+    width: $graph-slider-thumb;
+    height: $graph-slider-thumb;
+    border-radius: 50%;
+    background: #{$accent};
+    border: none;
+  }
+
+  &::-moz-range-thumb:hover {
+    background: #{$accent-hover};
+  }
+}

@@ -80,6 +80,19 @@ export const GRAPH_RANGES = {
   labelThreshold: { min: 0.3, max: 2, step: 0.1 },
 } as const;
 
+/** Thumb-centre fill percentage (0..100) for the custom graph range track (#274). */
+export function sliderFillPercent(value: number, range: { min: number; max: number }): string {
+  if (range.max <= range.min) return "0";
+  const pct = ((value - range.min) / (range.max - range.min)) * 100;
+  return String(Math.min(100, Math.max(0, pct)));
+}
+
+/** Display a slider value at the precision implied by its step, without float noise (#274). */
+export function formatSliderValue(value: number, step: number): string {
+  const decimals = (String(step).split(".")[1] ?? "").length;
+  return value.toFixed(decimals);
+}
+
 // frozen (incl. nested) so the parse/reset paths that hand back DEFAULT_PREFS by
 // reference can never be mutated into corrupting the defaults (review nit).
 export const DEFAULT_PREFS: GraphPrefs = Object.freeze({

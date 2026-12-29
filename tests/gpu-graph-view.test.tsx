@@ -424,6 +424,7 @@ describe("gpu-graph node size slider", () => {
     expect(input!.max).toBe("3");
     expect(input!.step).toBe("0.1");
     expect(input!.value).toBe("1");
+    expect(input!.style.getPropertyValue("--slider-fill")).toBe("20");
     expect(host.querySelector('[data-testid="gpu-node-size-value"]')?.textContent).toBe("1.0");
   });
 
@@ -438,6 +439,7 @@ describe("gpu-graph node size slider", () => {
 
     const { loadPrefs } = await import("../src/features/graph/graphPrefs.ts");
     expect(loadPrefs().display.nodeSize).toBe(2);
+    expect(input.style.getPropertyValue("--slider-fill")).toBe("60");
     expect(host.querySelector('[data-testid="gpu-node-size-value"]')?.textContent).toBe("2.0");
     expect(nodeScaleSpy).toContain(2);
   });

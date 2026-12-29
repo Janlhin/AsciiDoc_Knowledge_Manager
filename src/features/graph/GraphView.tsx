@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   forceCenter,
   forceCollide,
@@ -27,12 +27,14 @@ import {
   buildTagGraph,
   circleTargetRadius,
   DEFAULT_PREFS,
+  formatSliderValue,
   GRAPH_RANGES,
   loadPrefs,
   localEdges,
   localSubgraph,
   nodeGroupColor,
   savePrefs,
+  sliderFillPercent,
   TAG_PREFIX,
   type GraphForces,
   type GraphGroup,
@@ -1861,7 +1863,12 @@ export function GraphView() {
     onChange: (v: number) => void,
   ) => (
     <label className="graph-slider">
-      <span className="graph-slider-label">{t(labelKey)}</span>
+      <span className="graph-slider-row">
+        <span className="graph-slider-label">{t(labelKey)}</span>
+        <span className="graph-slider-value" data-testid={`${testid}-value`}>
+          {formatSliderValue(value, range.step)}
+        </span>
+      </span>
       <input
         type="range"
         data-testid={testid}
@@ -1869,6 +1876,7 @@ export function GraphView() {
         max={range.max}
         step={range.step}
         value={value}
+        style={{ "--slider-fill": sliderFillPercent(value, range) } as CSSProperties}
         onChange={(e) => onChange(Number(e.target.value))}
       />
     </label>
