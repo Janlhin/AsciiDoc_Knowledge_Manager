@@ -35,6 +35,7 @@
     "build": "tsc --noEmit && vp build && node scripts/check-worker-assets.mjs",
     "preview": "vp preview",
     "tauri": "tauri",
+    "tauri:fast": "pwsh -NoProfile -File scripts/tauri-fast.ps1",
     "prepare": "husky || true",
     "typecheck": "tsc --noEmit",
     "typecheck:scripts": "tsc -p scripts/tsconfig.json",
