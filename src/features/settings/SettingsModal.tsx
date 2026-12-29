@@ -85,6 +85,8 @@ import {
   attachmentDeleteMode,
   setAttachmentDeleteMode,
   type AttachmentDeleteMode,
+  adocXrefOpenMode,
+  setAdocXrefOpenMode,
   extractTemplatePath,
   setExtractTemplatePath,
 } from "@core/appearance";
@@ -1355,6 +1357,7 @@ function FilesAndLinksSection() {
   const attachMode = useStore(attachmentDeleteMode);
   const useMdLinks = useStore(linkUseMarkdown);
   const linkPath = useStore(linkPathFormat);
+  const xrefMode = useStore(adocXrefOpenMode);
   /* R89: default location for new notes */
   const newNoteLoc = useStore(newNoteLocation);
   const newNoteFolderVal = useStore(newNoteFolder);
@@ -1479,6 +1482,24 @@ function FilesAndLinksSection() {
       )}
 
       <h3 className="settings-subheader" data-testid="settings-subheader-links">{t("settings.subheaderLinks")}</h3>
+
+      {/* Issue #273: cross-file AsciiDoc xref default open mode (new window vs same-window overwrite). */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.adocXrefOpenMode")}</div>
+          <div className="setting-desc">{t("settings.adocXrefOpenModeDesc")}</div>
+        </div>
+        <select
+          className="settings-select"
+          data-testid="settings-adoc-xref-open-mode"
+          value={xrefMode}
+          aria-label={t("settings.adocXrefOpenMode")}
+          onChange={(e) => setAdocXrefOpenMode(e.target.value === "same-window" ? "same-window" : "new-window")}
+        >
+          <option value="new-window">{t("settings.adocXrefNewWindow")}</option>
+          <option value="same-window">{t("settings.adocXrefSameWindow")}</option>
+        </select>
+      </div>
 
       <div className="setting-item">
         <div className="setting-info">

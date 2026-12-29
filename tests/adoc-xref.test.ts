@@ -8,8 +8,25 @@ import { describe, expect, it, vi } from "vitest";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import type { GeodeApp } from "@app/AppContext";
+import { adocXrefOpenMode, setAdocXrefOpenMode } from "@core/appearance";
+import { adocWindowLabel, buildAdocOpenUrl, type AdocWindowHost } from "@core/adocWindow";
 import { adocXrefExtensions, openAdocXref } from "@features/editor/adocXref";
 import { findXrefAt } from "@features/editor/asciidocLanguage";
+
+function makeWindowHost(existing: string | null = null): AdocWindowHost & {
+  getWindow: ReturnType<typeof vi.fn>;
+  createWindow: ReturnType<typeof vi.fn>;
+  emitReveal: ReturnType<typeof vi.fn>;
+  setFocus: ReturnType<typeof vi.fn>;
+} {
+  const setFocus = vi.fn(async () => {});
+  return {
+    setFocus,
+    getWindow: vi.fn(async (label: string) => (label === existing ? { setFocus } : null)),
+    createWindow: vi.fn(async () => {}),
+    emitReveal: vi.fn(async () => {}),
+  };
+}
 
 function makeApp(opts: {
   disk?: string;
@@ -48,7 +65,7 @@ describe("adoc xref — local anchors and decorations", () => {
     expect(read).not.toHaveBeenCalled();
   });
 
-  it("keeps explicit cross-file navigation", async () => {
+  it("keeps explicit cross-file navigation in same-window mode", async () => {
     const source = "= Doc\n\n[[intro]]\n\nxref:other.adoc#intro[Other]\n";
     const { app, reveal, openFile, resolveSubpath } = makeApp({
       resolve: (target) => (target === "other.adoc" ? "other.adoc" : null),
@@ -58,7 +75,7 @@ describe("adoc xref — local anchors and decorations", () => {
     expect(ref?.target).toBe("other.adoc");
     expect(ref?.subpath).toBe("intro");
 
-    const outcome = await openAdocXref(app, ref!, "doc.adoc", source);
+    const outcome = await openAdocXref(app, ref!, "doc.adoc", source, { openMode: "same-window" });
     expect(outcome).toBe("opened");
     expect(openFile).toHaveBeenCalledWith("other.adoc");
     expect(resolveSubpath).toHaveBeenCalledWith("other.adoc", "intro");
@@ -104,5 +121,91 @@ describe("adoc xref — local anchors and decorations", () => {
     expect(outcome).toBe("opened");
     expect(reveal).toHaveBeenCalledWith("doc.adoc", at, at);
     expect(read).not.toHaveBeenCalled();
+  });
+
+  it("defaults to a dedicated window for cross-file xrefs", async () => {
+    const source = "xref:other.adoc#intro[Other]\n";
+    const { app, openFile, reveal } = makeApp({
+      resolve: (target) => (target === "other.adoc" ? "other.adoc" : null),
+    });
+    const host = makeWindowHost();
+    const ref = findXrefAt(source, 0, 10);
+
+    expect(adocXrefOpenMode.get()).toBe("new-window");
+    expect(await openAdocXref(app, ref!, "doc.adoc", source, { windowHost: host })).toBe("opened");
+    expect(openFile).not.toHaveBeenCalled();
+    expect(reveal).not.toHaveBeenCalled();
+    expect(host.createWindow).toHaveBeenCalledTimes(1);
+    const [label, options] = host.createWindow.mock.calls[0];
+    expect(label).toBe(adocWindowLabel("other.adoc"));
+    expect(options.url).toBe(buildAdocOpenUrl("other.adoc", "intro"));
+  });
+
+  it("persists the setting and switches back to same-window overwrite", async () => {
+    const source = "xref:other.adoc[Other]\n";
+    const { app, openFile } = makeApp({
+      resolve: (target) => (target === "other.adoc" ? "other.adoc" : null),
+    });
+    const host = makeWindowHost();
+    const ref = findXrefAt(source, 0, 10);
+    try {
+      setAdocXrefOpenMode("same-window");
+      expect(localStorage.getItem("geode.adocXrefOpenMode")).toBe("same-window");
+      expect(await openAdocXref(app, ref!, "doc.adoc", source, { windowHost: host })).toBe("opened");
+      expect(openFile).toHaveBeenCalledWith("other.adoc");
+      expect(host.createWindow).not.toHaveBeenCalled();
+    } finally {
+      setAdocXrefOpenMode("new-window");
+    }
+  });
+
+  it("does not open a window for same-document anchors", async () => {
+    const source = "= Doc\n\n[[intro]]\n\nxref:#intro[Intro]\n";
+    const { app, openFile, reveal } = makeApp({ disk: source });
+    const host = makeWindowHost();
+    const ref = findXrefAt("xref:#intro[Intro]", 0, 8);
+    expect(await openAdocXref(app, ref!, "doc.adoc", source, { windowHost: host })).toBe("opened");
+    expect(host.createWindow).not.toHaveBeenCalled();
+    expect(openFile).not.toHaveBeenCalled();
+    expect(reveal).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not open an empty window for an unresolved target", async () => {
+    const source = "xref:missing.adoc[Missing]\n";
+    const { app, openFile } = makeApp();
+    const host = makeWindowHost();
+    const ref = findXrefAt(source, 0, 10);
+    expect(await openAdocXref(app, ref!, "doc.adoc", source, { windowHost: host })).toBe("unresolved");
+    expect(host.createWindow).not.toHaveBeenCalled();
+    expect(openFile).not.toHaveBeenCalled();
+    document.querySelector("[data-testid='adoc-xref-notice']")?.remove();
+  });
+
+  it("falls back to same-window overwrite when the window host fails", async () => {
+    const source = "xref:other.adoc[Other]\n";
+    const { app, openFile } = makeApp({
+      resolve: (target) => (target === "other.adoc" ? "other.adoc" : null),
+    });
+    const host = makeWindowHost();
+    host.createWindow.mockRejectedValue(new Error("no window"));
+    expect(await openAdocXref(app, findXrefAt(source, 0, 10)!, "doc.adoc", source, {
+      windowHost: host,
+    })).toBe("opened");
+    expect(openFile).toHaveBeenCalledWith("other.adoc");
+  });
+
+  it("reuses the existing window for a deduplicated target", async () => {
+    const source = "xref:other.adoc#intro[Other]\n";
+    const { app, openFile } = makeApp({
+      resolve: (target) => (target === "other.adoc" ? "other.adoc" : null),
+    });
+    const host = makeWindowHost(adocWindowLabel("other.adoc"));
+    expect(await openAdocXref(app, findXrefAt(source, 0, 10)!, "doc.adoc", source, {
+      windowHost: host,
+    })).toBe("opened");
+    expect(host.createWindow).not.toHaveBeenCalled();
+    expect(host.setFocus).toHaveBeenCalledTimes(1);
+    expect(host.emitReveal).toHaveBeenCalledWith(adocWindowLabel("other.adoc"), "other.adoc", "intro");
+    expect(openFile).not.toHaveBeenCalled();
   });
 });
