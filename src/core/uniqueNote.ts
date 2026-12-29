@@ -1,5 +1,6 @@
 import moment from "moment/min/moment-with-locales";
 import { Store } from "./store";
+import { resolveNewNoteExtension } from "./newNote";
 import { expandTemplate } from "./templates";
 import type { Vault } from "./vault";
 import type { Workspace } from "./workspace";
@@ -125,7 +126,7 @@ export async function createUniqueNote(vault: Vault, workspace: Workspace, date:
   // the second trigger gets "X 1.md" instead of silently re-opening "X.md". Bail only on a
   // genuine failure (path stays missing), and cap attempts as a runaway backstop.
   for (let attempt = 0; attempt < 50; attempt++) {
-    const path = vault.uniquePath(folder, base);
+    const path = vault.uniquePath(folder, base, resolveNewNoteExtension());
     try {
       await vault.create(path, body);
       workspace.openFile(path);

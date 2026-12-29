@@ -9,6 +9,7 @@ import { MoveToModal } from "./MoveToModal";
 import { explorerSort, setExplorerSort, detectAllExtensions, deleteConfirm, attachmentDeleteMode } from "@core/appearance";
 import { resolveAttachmentDeletion } from "@core/attachmentDeletion";
 import { setAttachmentFolder } from "@core/attachments";
+import { resolveNewNoteExtension } from "@core/newNote";
 import { excludedRaw, isExcluded } from "@core/excludedFiles";
 import { useStore } from "@core/store";
 import { useI18n } from "@core/i18n";
@@ -416,7 +417,7 @@ export function Explorer() {
 
   const newNote = async (folder?: string) => {
     const dest = folder ?? targetFolder();
-    const path = app.vault.uniquePath(dest, "Untitled");
+    const path = app.vault.uniquePath(dest, "Untitled", resolveNewNoteExtension());
     try {
       await app.vault.create(path);
     } catch (err) {

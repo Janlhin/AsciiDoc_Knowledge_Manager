@@ -13,9 +13,12 @@ import { Store } from "./store";
 import { parentPath, type Vault } from "./vault";
 
 export type NewNoteLocation = "root" | "current" | "folder";
+/** #258: configurable default format for newly created notes. Default ".md". */
+export type NewNoteFormat = ".md" | ".adoc";
 
 const LOCATION_KEY = "geode.newNoteLocation";
 const FOLDER_KEY = "geode.newNoteFolder";
+const FORMAT_KEY = "geode.newNoteFormat";
 
 function readLocation(): NewNoteLocation {
   try {
@@ -32,6 +35,14 @@ function readFolder(): string {
     return "";
   }
 }
+function readFormat(): NewNoteFormat {
+  try {
+    const v = localStorage.getItem(FORMAT_KEY);
+    return v === ".md" || v === ".adoc" ? v : ".md";
+  } catch {
+    return ".md";
+  }
+}
 function persist(key: string, value: string): void {
   try {
     if (value) localStorage.setItem(key, value);
@@ -43,6 +54,7 @@ function persist(key: string, value: string): void {
 
 export const newNoteLocation = new Store<NewNoteLocation>(readLocation());
 export const newNoteFolder = new Store<string>(readFolder());
+export const newNoteFormat = new Store<NewNoteFormat>(readFormat());
 
 export function setNewNoteLocation(loc: NewNoteLocation): void {
   newNoteLocation.set(loc);
@@ -51,6 +63,15 @@ export function setNewNoteLocation(loc: NewNoteLocation): void {
 export function setNewNoteFolder(folder: string): void {
   newNoteFolder.set(folder);
   persist(FOLDER_KEY, folder.trim());
+}
+export function setNewNoteFormat(format: NewNoteFormat): void {
+  newNoteFormat.set(format);
+  persist(FORMAT_KEY, format);
+}
+
+/** Extension (without leading dot) for `Vault.uniquePath`; invalid values fall back to "md". */
+export function resolveNewNoteExtension(): "md" | "adoc" {
+  return newNoteFormat.get() === ".adoc" ? "adoc" : "md";
 }
 
 /** The folder a brand-new note should go in, per the setting. Pure (reads Stores
@@ -87,7 +108,7 @@ export async function createNewNote(
       /* folder already exists — fine */
     }
   }
-  const path = vault.uniquePath(folder, name);
+  const path = vault.uniquePath(folder, name, resolveNewNoteExtension());
   await vault.create(path, content);
   return path;
 }
