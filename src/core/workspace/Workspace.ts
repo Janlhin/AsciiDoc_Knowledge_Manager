@@ -1,6 +1,6 @@
 import type { SplitDirection, TabState, ViewMode, WorkspaceState } from "../types";
 import { basename, stripExtension } from "../vault";
-import { defaultNewTabMode, focusNewTab } from "../appearance";
+import { focusNewTab, resolveDefaultNewTabMode } from "../appearance";
 import { isAttachmentPath } from "../attachments";
 import {
   clampIndex,
@@ -94,9 +94,9 @@ export class Workspace extends WorkspaceBase {
         id: newTabId(),
         viewType: vt,
         filePath: path,
-        // R88: new tabs open in the user's default mode (Obsidian's "Default view
-        // for new tabs" + "Default editing mode"); default "live" = prior behaviour
-        mode: defaultNewTabMode.get(),
+        // Out-of-box mode is format-aware: AsciiDoc starts in source mode and
+        // never enters Markdown Live Preview; an explicit preference wins.
+        mode: resolveDefaultNewTabMode(path),
         title: stripExtension(basename(path)),
       };
       if (opts.focus ?? focusNewTab.get()) {

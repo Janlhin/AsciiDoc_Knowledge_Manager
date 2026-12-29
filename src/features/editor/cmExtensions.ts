@@ -66,6 +66,19 @@ import { openWikilink, wikilinkTarget } from "./wikilinks";
 import { asciiDocLanguageSupport } from "./asciidocLanguage";
 import { adocXrefExtensions } from "./adocXref";
 import { adocChecklistWidgetExtensions } from "./adocChecklistWidget";
+import {
+  adocAssistExtensions,
+  adocCompletionSource,
+  adocSmartListExtension,
+} from "./asciiDocAssists";
+
+/** Markdown syntax assists (live preview decorations, emphasis wrap, list
+ *  continuation and hidden reference marks) apply only to Markdown/plain text.
+ *  Other formats get their own syntax assists or plain editing. */
+export function markdownAssistFormat(format: DocFormat): boolean {
+  return format === "md" || format === "txt";
+}
+
 
 /** Dispatched when the metadata index changes so wikilink resolution re-runs. */
 export const refreshWikilinks = StateEffect.define<null>();
@@ -540,13 +553,17 @@ export function editorModeExtensions(
   getPath: () => string,
   mode: "live" | "source",
   hideMarks = true,
+  format: DocFormat = "md",
 ): Extension {
+  // Markdown Live Preview walks the Markdown syntax tree; never apply it to
+  // AsciiDoc or the optional formats. Such views edit raw source in place.
+  const markdownLive = mode === "live" && markdownAssistFormat(format);
   return [
-    // R260: expose live-preview mode to the obsidian editorLivePreviewField StateField.
+    // Expose live-preview mode to the obsidian editorLivePreviewField StateField.
     // Lives here (inside the mode compartment) so every live↔source reconfigure — all
     // three EditorPane sites route through editorModeExtensions — re-provides it for free.
-    editorLivePreviewModeFacet.of(mode === "live"),
-    mode === "live" ? livePreview(app, getPath, hideMarks) : [],
+    editorLivePreviewModeFacet.of(markdownLive),
+    markdownLive ? livePreview(app, getPath, hideMarks) : [],
   ];
 }
 
@@ -654,6 +671,8 @@ export function buildEditorExtensions(opts: {
   markdownWrapCompartment: Compartment;
   /** R232: owned by EditorPane — smartLists toggle reconfigures it in place */
   smartListCompartment: Compartment;
+  /** owned by EditorPane — AsciiDoc typing assists reconfigure it in place */
+  adocAssistCompartment: Compartment;
   /** R253: owned by EditorPane — vimMode toggle reconfigures it in place */
   vimCompartment: Compartment;
   /** R156: owned by EditorPane — the foldHeading toggle reconfigures it in place */
@@ -668,10 +687,11 @@ export function buildEditorExtensions(opts: {
   /** stable container for the React PropertiesPanel portal (R22) */
   propertiesHost?: HTMLElement;
 }): Extension[] {
-  const { app, getPath, mode, modeCompartment, lineNumberCompartment, indentCompartment, closeBracketsCompartment, markdownWrapCompartment, smartListCompartment, vimCompartment, foldServiceCompartment, compatExtensionCompartment, languageCompartment, format } =
+  const { app, getPath, mode, modeCompartment, lineNumberCompartment, indentCompartment, closeBracketsCompartment, markdownWrapCompartment, smartListCompartment, adocAssistCompartment, vimCompartment, foldServiceCompartment, compatExtensionCompartment, languageCompartment, format } =
     opts;
   const isAdoc = format === "adoc";
   const isRstDjot = format === "rst" || format === "djot";
+  const isMarkdownAssist = markdownAssistFormat(format);
   return [
     // R33 — route command hotkeys through the app command layer (R32) while the
     // editor is focused, at the HIGHEST precedence so it runs BEFORE CM's own
@@ -693,7 +713,15 @@ export function buildEditorExtensions(opts: {
     propertiesHostFacet.of(opts.propertiesHost ?? null),
     // R260: rename-safe path closure for the obsidian editorInfoField StateField (compat reads it)
     editorPathFacet.of(getPath),
-    modeCompartment.of(editorModeExtensions(app, getPath, mode, hideReferenceMarks.get())),
+    modeCompartment.of(
+      editorModeExtensions(
+        app,
+        getPath,
+        mode,
+        hideReferenceMarks.get() && isMarkdownAssist,
+        format,
+      ),
+    ),
     // R88: line-number gutter — empty when off; EditorPane reconfigures on toggle
     lineNumberCompartment.of(showLineNumbers.get() ? [lineNumbers()] : []),
     // R92: indentation (tab width + indent unit) — EditorPane reconfigures on setting change
@@ -717,10 +745,15 @@ export function buildEditorExtensions(opts: {
             ? djotLanguageSupport()
             : markdownSansHeaderFold(),
     ),
-    // R232: the markdownKeymap (list/quote continuation + dedent), gated by Obsidian's
-    // "Smart lists" toggle. Disabled for `.rst` / `.djot` — Markdown syntax assists
-    // must never be applied to optional formats (#266).
-    smartListCompartment.of(isRstDjot ? [] : smartListExtension(smartLists.get())),
+    // Smart-list behaviour is format-specific: Markdown keeps its bundled
+    // keymap, AsciiDoc uses list-marker continuation, other formats get none.
+    smartListCompartment.of(
+      isMarkdownAssist
+        ? smartListExtension(smartLists.get())
+        : isAdoc
+          ? adocSmartListExtension(smartLists.get())
+          : [],
+    ),
     syntaxHighlighting(mdHighlight),
     // R52 — markdown defines no comment tokens, so give the `editor:toggle-comment`
     // command (and CM's comment commands) Obsidian's `%%…%%` block comment. With no
@@ -766,9 +799,17 @@ export function buildEditorExtensions(opts: {
     // now lives in markdownWrapCompartment, gated by Obsidian's "Auto pair Markdown syntax" toggle.
     // `[` pairing coordinates with the wikilink `]]` completion via that source's
     // `sliceDoc(to,to+2)==="]]"` guard (no double `]]`).
-    markdownWrapCompartment.of(isRstDjot ? [] : markdownWrapExtension(autoPairMarkdown.get())),
+    markdownWrapCompartment.of(
+      isMarkdownAssist ? markdownWrapExtension(autoPairMarkdown.get()) : [],
+    ),
+    adocAssistCompartment.of(isAdoc ? adocAssistExtensions(autoPairMarkdown.get()) : []),
     autocompletion({
-      override: [wikilinkCompletionSource(app, getPath), slashCommandSource(app), tagCompletionSource(app)],
+      override: [
+        wikilinkCompletionSource(app, getPath),
+        slashCommandSource(app),
+        tagCompletionSource(app),
+        adocCompletionSource(app, getPath),
+      ],
       icons: false,
     }),
     wikilinkDecorations(app, getPath),
