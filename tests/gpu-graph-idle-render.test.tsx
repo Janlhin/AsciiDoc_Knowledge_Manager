@@ -152,6 +152,19 @@ beforeEach(async () => {
     rafCallbacks.delete(id);
   };
 
+  // Reduced motion on: fits snap (no camera tween), so the idle-render contract
+  // holds after settle without a transient glide waking the idle loop.
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    writable: true,
+    value: (query: string) => ({
+      query,
+      matches: true,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }),
+  });
+
   vi.doMock("@app/AppContext", () => ({ useApp: () => fakeApp }));
   vi.doMock("@core/i18n", () => ({ useI18n: () => (key: string) => key }));
   vi.doMock("@features/graph/GraphView", () => ({

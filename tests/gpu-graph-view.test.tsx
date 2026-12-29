@@ -415,9 +415,17 @@ describe("gpu-graph node size slider", () => {
     });
   }
 
+  /** Open the gear settings panel where the display sliders live. */
+  async function openSettings() {
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="gpu-settings"]')!.click();
+    });
+  }
+
   it("renders the slider with the shared range and the current value", async () => {
     localStorage.clear();
     await remountWithRenderer();
+    await openSettings();
     const input = host.querySelector<HTMLInputElement>('[data-testid="gpu-node-size"]');
     expect(input).not.toBeNull();
     expect(input!.min).toBe("0.5");
@@ -431,6 +439,7 @@ describe("gpu-graph node size slider", () => {
   it("persists through the existing prefs channel and pushes the scale to the renderer", async () => {
     localStorage.clear();
     await remountWithRenderer();
+    await openSettings();
     await flushRaf();
 
     const input = host.querySelector<HTMLInputElement>('[data-testid="gpu-node-size"]')!;
@@ -447,6 +456,7 @@ describe("gpu-graph node size slider", () => {
   it("does not tear the layout down when only the display size changes", async () => {
     localStorage.clear();
     await remountWithRenderer();
+    await openSettings();
     await flushRaf();
     const layoutsBefore = layoutSpy.create.mock.calls.length;
 
@@ -460,6 +470,7 @@ describe("gpu-graph node size slider", () => {
   it("keeps the value across a remount, the way a persisted pref does", async () => {
     localStorage.clear();
     await remountWithRenderer();
+    await openSettings();
     const input = host.querySelector<HTMLInputElement>('[data-testid="gpu-node-size"]')!;
     await setRange(input, "2.4");
 
@@ -470,6 +481,7 @@ describe("gpu-graph node size slider", () => {
     await act(async () => {
       root.render(createElement(GpuGraphViewComponent));
     });
+    await openSettings();
 
     const again = host.querySelector<HTMLInputElement>('[data-testid="gpu-node-size"]');
     expect(again?.value).toBe("2.4");

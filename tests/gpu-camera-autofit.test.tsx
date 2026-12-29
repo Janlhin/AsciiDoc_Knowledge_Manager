@@ -109,6 +109,19 @@ beforeEach(async () => {
     width: VIEWPORT.width, height: VIEWPORT.height, toJSON: () => ({}),
   } as DOMRect));
 
+  // Reduced motion on: programmatic settle fits snap to the target (no camera
+  // tween), which keeps this lifecycle test's one-frame camera assertions valid.
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    writable: true,
+    value: (query: string) => ({
+      query,
+      matches: true,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }),
+  });
+
   vi.doMock("@app/AppContext", () => ({ useApp: () => fakeApp }));
   vi.doMock("@core/i18n", () => ({ useI18n: () => (key: string) => key }));
   vi.doMock("@features/graph/GraphView", () => ({ GraphView: () => null }));

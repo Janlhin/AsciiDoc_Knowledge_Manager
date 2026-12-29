@@ -168,6 +168,11 @@ export class GpuGraphRenderer {
   private introAlpha = 1;
   /** Node radius multiplier from the display prefs; 1 = the base formula. */
   private nodeScale = 1;
+  /** Edge stroke width (CSS px, before zoom division), mirrors the CPU pref. */
+  private edgeThickness = 1;
+  /** Directional arrowhead pref. Glyphs are not yet drawn in the GL line pass;
+   *  the flag is stored so the view/prefs stay CPU-compatible (see PR notes). */
+  private arrows = false;
   private camera: CameraState = { x: 0, y: 0, k: 1 };
   private selection: RenderSelection = { ...EMPTY_SELECTION, boxed: [] };
   private palette: GraphPalette = { ...FALLBACK_PALETTE };
@@ -377,6 +382,22 @@ export class GpuGraphRenderer {
     return this.nodeScale;
   }
 
+  /** Edge stroke width from the display prefs. Clamped to the GL line-width range;
+   *  ANGLE/Desktop often aliases widths above 1 to 1, matching the CPU canvas. */
+  setLinkThickness(thickness: number): void {
+    this.edgeThickness = Number.isFinite(thickness) && thickness > 0 ? thickness : 1;
+  }
+
+  /** Directional arrowhead pref (persisted / CPU-compatible; glyph rendering TBD). */
+  setArrows(arrows: boolean): void {
+    this.arrows = arrows;
+  }
+
+  /** Whether the arrowhead pref is currently on (read back by tests). */
+  get arrowsOn(): boolean {
+    return this.arrows;
+  }
+
   resize(w: number, h: number, dpr: number): void {
     this.view = {
       w: Math.max(0, w),
@@ -516,6 +537,9 @@ export class GpuGraphRenderer {
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    if (typeof gl.lineWidth === "function") {
+      gl.lineWidth(Math.min(4, Math.max(1, this.edgeThickness)));
+    }
 
     const bg = hexToRgba(this.palette.bg);
     gl.clearColor(bg[0], bg[1], bg[2], 1);
