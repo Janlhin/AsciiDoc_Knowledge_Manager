@@ -81,10 +81,8 @@ import type {
 } from "./types";
 import "./gpu-graph.scss";
 
-// Keep in sync with camera.ts MIN_K/MAX_K (#272); literals avoid breaking
-// tests that partially mock the camera module.
 const MIN_ZOOM = 0.15;
-const MAX_ZOOM = 24;
+const MAX_ZOOM = 6;
 const FIT_PADDING = 40;
 const CLICK_SLOP = 4;
 const MAX_LABELS = 64;
@@ -325,16 +323,7 @@ export function GpuGraphView() {
    * frame 60 times a second.
    */
   const dirtyRef = useRef(true);
-  /** user panned / zoomed / pressed fit on the current layout */
   const interactedRef = useRef(false);
-  /**
-   * One-shot auto-fit armed for the current layout (#68/#145/#256). Re-armed on
-   * every graph rebuild so switching to global mode, toggling tag/attachment
-   * filters or a new index revision gets its own settle-time fit. A programmatic
-   * fit clears only this flag, never `interactedRef` (which would permanently
-   * suppress future fits after the very first settle).
-   */
-  const autoFitRef = useRef(true);
   const firstBuildRef = useRef(true);
   const rafRef = useRef(0);
   /** pending `webglcontextrestored` watchdog */
@@ -485,10 +474,6 @@ export function GpuGraphView() {
     handleRef.current = handle;
     pickTickRef.current = 0;
     settledRef.current = false;
-    // Fresh layout ⇒ fresh settled bounds: re-arm the one-shot auto-fit and
-    // forget any interaction with the previous graph's viewport.
-    autoFitRef.current = true;
-    interactedRef.current = false;
 
     const count = displayGraph.nodes.length;
     const targets = handle.targets ?? {
@@ -611,12 +596,8 @@ export function GpuGraphView() {
     const canvas = canvasRef.current;
     if (!container || !canvas) return;
     const rect = container.getBoundingClientRect();
-    // Ignore degenerate pre-layout rects (tab just created / pane mid-resize):
-    // a 1×1 viewport would make fitBounds clamp k to MIN_K and leave the graph
-    // shrunk to a speck even after the pane grows (cf. GraphView's R3 guard).
-    if (rect.width < 2 || rect.height < 2) return;
-    const w = rect.width;
-    const h = rect.height;
+    const w = Math.max(1, rect.width);
+    const h = Math.max(1, rect.height);
     const dpr = window.devicePixelRatio || 1;
     sizeRef.current = { width: w, height: h, dpr };
     const pxW = Math.round(w * dpr);
@@ -770,23 +751,14 @@ export function GpuGraphView() {
     app.workspace.openFile(node.id);
   };
 
-  /** Compute and apply the bbox fit; returns false when no usable viewport exists. */
-  const fitToCamera = useCallback((): boolean => {
+  const fitView = useCallback(() => {
     const layout = handleRef.current?.layout ?? null;
-    const { width, height } = sizeRef.current;
-    if (!layout || width < 2 || height < 2) return false;
+    if (!layout) return;
     cameraRef.current = fitBounds(layout.bounds(), sizeRef.current, FIT_PADDING);
+    interactedRef.current = true;
     // A refit moves the camera: the pending frame must redraw.
     dirtyRef.current = true;
-    return true;
   }, []);
-
-  /** Toolbar "reset view" / double-click: an explicit user fit owns the viewport. */
-  const fitView = useCallback(() => {
-    if (!fitToCamera()) return;
-    interactedRef.current = true;
-    autoFitRef.current = false;
-  }, [fitToCamera]);
 
   /* ---------- interaction listeners ---------- */
 
@@ -944,10 +916,6 @@ export function GpuGraphView() {
     const container = containerRef.current;
     if (!container) return;
     measure();
-    // A mount during tab/layout transitions can expose a <2px rect; the
-    // ResizeObserver may never fire again if the size afterwards stays the
-    // same, so re-measure on the next laid-out frame as well.
-    const raf = requestAnimationFrame(measure);
     let ro: ResizeObserver | null = null;
     if (typeof ResizeObserver !== "undefined") {
       ro = new ResizeObserver(measure);
@@ -955,7 +923,6 @@ export function GpuGraphView() {
     }
     window.addEventListener("resize", measure);
     return () => {
-      cancelAnimationFrame(raf);
       ro?.disconnect();
       window.removeEventListener("resize", measure);
     };
@@ -1049,14 +1016,10 @@ export function GpuGraphView() {
           // display-position pick index before the camera moves.
           refreshCullBounds(handle);
           rebuildPick(handle, displayGraphRef.current);
-          // #68/#77/#145/#256: the settled bbox is neither centered at the
-          // origin nor 1:1 with the viewport. Bbox-fit once per layout here,
-          // matching GraphView's first settle, unless the user already
-          // panned/zoomed/fit manually. Auto-fit never marks user interaction,
-          // so a rebuilt graph can fit again on its own settle.
-          if (autoFitRef.current && !interactedRef.current && fitToCamera()) {
-            autoFitRef.current = false;
-          }
+          // #68/#77: the settled bbox is neither centered at the origin nor 1:1
+          // with the viewport. Bbox-fit once here, matching GraphView's first
+          // settle, unless the user already panned/zoomed/fit manually.
+          if (!interactedRef.current) fitView();
           // The final settled frame must be drawn even if the motion layer was
           // already at rest when the settle fired.
           dirtyRef.current = true;

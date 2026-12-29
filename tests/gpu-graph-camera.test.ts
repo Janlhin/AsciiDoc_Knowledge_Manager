@@ -42,10 +42,9 @@ describe("gpu graph camera — coordinate transforms", () => {
     expect(back.y).toBeCloseTo(anchor.y, 10);
   });
 
-  it("zoom clamps into the [0.15, 24] band", () => {
+  it("zoom clamps into the [0.15, 6] band", () => {
     const cam = { x: 0, y: 0, k: 1 };
-    // #272: compact real-vault layouts need k > 6 to fill the viewport.
-    expect(zoomAtCursor(cam, 100, vp.width / 2, vp.height / 2, vp).k).toBe(24);
+    expect(zoomAtCursor(cam, 100, vp.width / 2, vp.height / 2, vp).k).toBe(6);
     expect(
       zoomAtCursor(cam, 0.001, vp.width / 2, vp.height / 2, vp).k,
     ).toBeCloseTo(0.15, 10);
