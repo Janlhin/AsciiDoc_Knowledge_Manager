@@ -26,7 +26,7 @@ import {
 } from "@core/obsidianUri";
 import { Store } from "@core/store";
 import { Explorer } from "@features/explorer/Explorer";
-import { extractDeepLinkUrls } from "@features/editor/appDeepLink";
+import { extractDeepLinkUrls, handleOsDeepLinkUrls } from "@features/editor/appDeepLink";
 import {
   handleAdkmUri,
   handleAppUri,
@@ -176,6 +176,22 @@ describe("inbound URI executor", () => {
     expect(await handleObsidianUri(app, "obsidian://new?file=../escape.md")).toBe(false);
     expect(created).toEqual(["Inbox.md"]);
   });
+
+  it("accepts only adkm:// on the OS inbound path and rejects obsidian://new and other write URIs", () => {
+    const { app, opened, created, searched } = makeApp(["docs/guide.adoc"]);
+    handleOsDeepLinkUrls(app, [
+      buildAdkmOpenUri("My Vault", "docs/guide.adoc"),
+      "obsidian://new?name=Injected",
+      "obsidian://new?file=docs%2Fevil.md&content=pwned",
+      "obsidian://open?file=docs/guide.adoc",
+      "obsidian://search?query=hello",
+      "adkm://new?file=created.adoc",
+      "https://example.com",
+    ]);
+    expect(opened).toEqual([{ path: "docs/guide.adoc" }]);
+    expect(created).toEqual([]);
+    expect(searched).toEqual([]);
+  });
 });
 
 describe("desktop protocol registration", () => {
@@ -193,9 +209,11 @@ describe("desktop protocol registration", () => {
     expect(conf.plugins?.["deep-link"]?.desktop?.schemes).toContain("adkm");
   });
 
-  it("wires the native plugin and grants its default permission", () => {
+  it("wires the native plugin and guards scheme registration behind an is_registered check", () => {
     expect(cargo).toContain('tauri-plugin-deep-link = "2"');
     expect(mainRs).toContain("tauri_plugin_deep_link::init()");
+    expect(mainRs).toContain("is_registered(ADKM_SCHEME)");
+    expect(mainRs).toContain("should_register_adkm_scheme");
     expect(mainRs).toContain("register_all()");
     expect(capabilities.permissions).toContain("deep-link:default");
   });
