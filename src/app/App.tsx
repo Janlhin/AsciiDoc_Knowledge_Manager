@@ -23,6 +23,7 @@ import { workerPool } from "@core/workers/workerPool";
 import type { PaneLeaf, PaneNode, PaneSplit, TabState } from "@core/types";
 import type { SidebarPanelContribution } from "@core/plugins";
 import { Icon } from "./icons";
+import { isUiMotionReduced, useFlipMotion } from "./useFlipMotion";
 import { resolveRightPanel, isPanelAvailable } from "./rightPanelRegistry";
 import { Explorer } from "@features/explorer/Explorer";
 import { resolveLeftPanel } from "@features/explorer/explorerPanel";
@@ -201,6 +202,31 @@ export function App() {
   /* tab drag state shared by every TabBar / pane drop overlay */
   const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
   const tabDrag = useMemo<TabDragState>(() => ({ draggingTabId, setDraggingTabId }), [draggingTabId]);
+
+  /* Compositor-only position transitions for tab/pane reorders and theme fade. */
+  const mainRef = useRef<HTMLElement>(null);
+  const appBodyRef = useRef<HTMLDivElement>(null);
+  const previousThemeRef = useRef(ws.theme);
+  useFlipMotion(mainRef);
+  useEffect(() => {
+    if (previousThemeRef.current === ws.theme) return;
+    previousThemeRef.current = ws.theme;
+    const el = appBodyRef.current;
+    if (!el || isUiMotionReduced()) return;
+    el.classList.remove("ui-theme-fade");
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        el.classList.add("ui-theme-fade");
+        el.addEventListener("animationend", () => el.classList.remove("ui-theme-fade"), { once: true });
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+      el.classList.remove("ui-theme-fade");
+    };
+  }, [ws.theme]);
 
   /* if the dragged tab vanishes mid-drag (e.g. its file was deleted), dragend never
      fires on the removed element — clear the state so the drop overlay unmounts */
@@ -901,7 +927,7 @@ export function App() {
       <CloudGuardBanner />
       {/* R20: appended "workspace*" classes mirror Obsidian's DOM so community
           theme CSS can target them — resident, additive only (contract) */}
-      <div className="app-body workspace">
+      <div ref={appBodyRef} className="app-body workspace">
         {/* ribbon (R94: hidden when showRibbon is off) */}
         {ribbonVisible && (
         <nav className="ribbon workspace-ribbon side-dock-ribbon mod-left" aria-label={t("app.ribbonAria")}>
@@ -1019,7 +1045,7 @@ export function App() {
         )}
 
         {/* main area: recursive pane tree */}
-        <main className="main workspace-split mod-vertical mod-root">
+        <main ref={mainRef} className="main workspace-split mod-vertical mod-root">
           <TabDragContext.Provider value={tabDrag}>
             <PaneTree node={ws.root} />
           </TabDragContext.Provider>
@@ -1463,6 +1489,7 @@ function PaneSplitView({ split }: { split: PaneSplit }) {
           {i > 0 && <PaneResizer split={split} index={i - 1} containerRef={containerRef} />}
           <div
             className="pane-split-child"
+            data-flip-id={`pane:${child.id}`}
             style={{ flexGrow: split.sizes[i] ?? 1, flexBasis: 0 }}
           >
             <PaneTree node={child} />
@@ -1517,7 +1544,9 @@ function PaneResizer({
       window.removeEventListener("mouseup", cleanup);
       window.removeEventListener("blur", cleanup);
       document.body.style.cursor = "";
+      delete document.body.dataset.motionDragging;
     };
+    document.body.dataset.motionDragging = "true";
     document.body.style.cursor = split.direction === "row" ? "col-resize" : "row-resize";
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", cleanup);
@@ -1895,6 +1924,7 @@ function TabBar({ leaf }: { leaf: PaneLeaf }) {
         <div
           key={tab.id}
           role="tab"
+          data-flip-id={`tab:${tab.id}`}
           aria-selected={tab.id === leaf.activeTabId}
           className={`tab${tab.id === leaf.activeTabId ? " is-active" : ""}${
             tab.pinned ? " is-pinned" : ""

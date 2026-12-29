@@ -821,7 +821,6 @@
   border-radius: 10px;
   background: var(--border-strong);
   position: relative;
-  transition: background 0.15s ease;
 }
 
 .settings-toggle:hover {
@@ -865,7 +864,7 @@
   height: 14px;
   border-radius: 50%;
   background: var(--text-on-accent);
-  transition: transform 0.15s ease;
+  transition: transform var(--ui-motion-duration-fast) var(--ui-motion-ease-spring);
 }
 
 .settings-toggle.is-on .settings-toggle-thumb {
@@ -1035,7 +1034,7 @@
   border-color: var(--accent);
   background: var(--accent-muted);
   color: var(--accent);
-  animation: hotkey-capture-pulse 1.2s ease-in-out infinite;
+  animation: hotkey-capture-pulse var(--ui-motion-duration-loop) var(--ui-motion-ease-standard) infinite;
 }
 
 @keyframes hotkey-capture-pulse {
@@ -1304,15 +1303,19 @@
 }
 
 .update-progress-fill {
+  width: 100%;
   height: 100%;
   border-radius: 2px;
   background: var(--accent);
-  transition: width 0.15s ease;
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform var(--ui-motion-duration-fast) var(--ui-motion-ease-standard);
 }
 
 .update-progress-fill.is-indeterminate {
   width: 40%;
-  animation: update-indeterminate 1.2s ease-in-out infinite;
+  transform: none;
+  animation: update-indeterminate var(--ui-motion-duration-loop) var(--ui-motion-ease-standard) infinite;
 }
 
 @keyframes update-indeterminate {
@@ -1468,4 +1471,31 @@
 
 .ai-status-info {
   color: var(--text-muted);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .settings-nav-item {
+    transition:
+      transform var(--ui-motion-duration-fast) var(--ui-motion-ease-standard),
+      opacity var(--ui-motion-duration-fast) var(--ui-motion-ease-standard);
+  }
+
+  .settings-nav-item.is-active {
+    transform: translate3d(2px, 0, 0);
+  }
+
+  .settings-content > section {
+    animation: ui-motion-fade-in var(--ui-motion-duration-normal) var(--ui-motion-ease-decelerate);
+  }
+
+  .settings-search-result {
+    transition:
+      transform var(--ui-motion-duration-fast) var(--ui-motion-ease-standard),
+      opacity var(--ui-motion-duration-fast) var(--ui-motion-ease-standard);
+  }
+
+  .settings-search-result:hover,
+  .settings-search-result.is-active {
+    transform: translate3d(2px, 0, 0);
+  }
 }
