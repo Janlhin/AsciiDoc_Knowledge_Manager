@@ -106,6 +106,7 @@ import {
   setNewNoteFolder,
   newNoteFormat,
   setNewNoteFormat,
+  coerceNewNoteFormat,
 } from "@core/newNote";
 import { uriLinksEnabled, setUriLinksEnabled } from "@core/obsidianUri";
 import {
@@ -1453,7 +1454,7 @@ function FilesAndLinksSection() {
         </div>
       )}
 
-      {/* #258: default format for new notes (.md / .adoc, default .md) */}
+      {/* Default format for new notes (.md / .adoc / .rst / .djot, default .md) */}
       <div className="setting-item">
         <div className="setting-info">
           <div className="setting-name">{t("settings.newNoteFormat")}</div>
@@ -1464,12 +1465,12 @@ function FilesAndLinksSection() {
           data-testid="settings-newnote-format"
           value={newNoteFmt}
           aria-label={t("settings.newNoteFormat")}
-          onChange={(e) =>
-            setNewNoteFormat(e.target.value === ".adoc" ? ".adoc" : ".md")
-          }
+          onChange={(e) => setNewNoteFormat(coerceNewNoteFormat(e.target.value))}
         >
           <option value=".md">{t("settings.newNoteFormatMd")}</option>
           <option value=".adoc">{t("settings.newNoteFormatAdoc")}</option>
+          <option value=".rst">{t("settings.newNoteFormatRst")}</option>
+          <option value=".djot">{t("settings.newNoteFormatDjot")}</option>
         </select>
       </div>
 

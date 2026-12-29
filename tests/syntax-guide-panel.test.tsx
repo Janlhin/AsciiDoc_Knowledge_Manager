@@ -28,7 +28,9 @@ import * as dictSyntaxGuide from "../src/core/i18n/dict.syntaxGuide";
 import {
   ASCIIDOC_ENTRIES,
   DIFFERENCE_ROWS,
+  DJOT_ENTRIES,
   MARKDOWN_ENTRIES,
+  RST_ENTRIES,
   defaultSyntaxTab,
   matchesDifferenceQuery,
   matchesSyntaxQuery,
@@ -141,6 +143,29 @@ describe("default tab follows active file extension", () => {
 
       await h.setPath(null);
       expect(h.host.querySelector('[data-testid="syntax-guide-tab-asciidoc"]')?.getAttribute("aria-selected")).toBe("true");
+    } finally {
+      await h.unmount();
+    }
+  });
+
+  it("opens RST / Djot tabs automatically and shows their comparison rows", async () => {
+    const h = mountApp("notes/guide.rst");
+    try {
+      await h.render();
+      expect(h.host.querySelector('[data-testid="syntax-guide-tab-rst"]')?.getAttribute("aria-selected")).toBe("true");
+      expect(h.host.querySelectorAll('[data-testid="syntax-guide-entry"]').length).toBe(RST_ENTRIES.length);
+
+      await h.setPath("notes/guide.djot");
+      expect(h.host.querySelector('[data-testid="syntax-guide-tab-djot"]')?.getAttribute("aria-selected")).toBe("true");
+      expect(h.host.querySelectorAll('[data-testid="syntax-guide-entry"]').length).toBe(DJOT_ENTRIES.length);
+
+      await h.click("syntax-guide-tab-differences");
+      const ids = [...h.host.querySelectorAll('[data-testid="syntax-guide-diff-row"]')].map(
+        (el) => el.getAttribute("data-row-id"),
+      );
+      expect(ids).toHaveLength(DIFFERENCE_ROWS.length);
+      expect(ids).toContain("diff-rst-heading");
+      expect(ids).toContain("diff-djot-heading");
     } finally {
       await h.unmount();
     }

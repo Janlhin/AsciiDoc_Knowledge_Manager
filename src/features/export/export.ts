@@ -17,6 +17,7 @@ import { t } from "@core/i18n";
 import { mimeForPath, renderMarkdownToHtml } from "@core/markdown";
 import { strictLineBreaks } from "@core/appearance";
 import { isAsciiDocPath, renderAsciiDocForExport } from "@core/asciidoctorPreview";
+import { isRstDjotPath, renderRstDjotPreview } from "@core/rstDjotPreview";
 import { joinVaultPath } from "@core/docsAsCode";
 import exportCss from "./export.scss?raw";
 import "./notice.scss";
@@ -100,10 +101,10 @@ async function inlineEmbeds(app: ExportDeps, notePath: string, bodyHtml: string)
 }
 
 /** "folder/Note.md" → "Note" — display title / suggested file basename.
- *  Strips both the Markdown and the AsciiDoc document extension. */
+ *  Strips any supported document extension. */
 export function noteTitle(path: string): string {
   const name = path.split("/").pop() ?? path;
-  return name.replace(/\.(md|adoc)$/i, "");
+  return name.replace(/\.(md|adoc|rst|djot)$/i, "");
 }
 
 /** External / inert image schemes that must never be resolved against the vault. */
@@ -203,7 +204,7 @@ ${disableTaskCheckboxes(bodyHtml)}
 
 /** Render the active note for export. Returns null when no file is active
  *  (commands are `available`-guarded, but a race is still possible). */
-async function renderActiveNote(
+export async function renderActiveNote(
   app: ExportDeps,
 ): Promise<{ title: string; bodyHtml: string } | null> {
   const path = app.workspace.getActiveFile();
@@ -213,7 +214,15 @@ async function renderActiveNote(
   // silently miss the latest edits
   const content = app.documents.get(path)?.getText() ?? (await app.vault.read(path));
   let bodyHtml: string;
-  if (isAsciiDocPath(path)) {
+  if (isRstDjotPath(path)) {
+    // Optional formats share their parser with the reading view, then go
+    // through the same read-only link neutralization as the other exports.
+    bodyHtml = stripAppLinks(
+      renderRstDjotPreview(content, path, (target) =>
+        app.metadata.resolveMarkdownLink(target, path),
+      ),
+    );
+  } else if (isAsciiDocPath(path)) {
     // A1: `.adoc` renders through the AsciiDoc pipeline (shared with the preview,
     // bypassing its cache), then local images are inlined and in-app links are
     // neutralized for the read-only exported document.

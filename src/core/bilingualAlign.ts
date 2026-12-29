@@ -15,7 +15,7 @@
  * impure step — reading notes off disk — then hands plain data here.
  */
 import { parseDocument, parseFrontmatter, fmField } from "./metadata";
-import { isAsciiDoc } from "./parsers/asciidoc";
+import { formatOfPath } from "./parsers/indexable";
 
 /** Known two-letter language tags (plus common region variants) that a `-xx`
  *  filename suffix is allowed to match. Kept small on purpose: a stem like
@@ -218,28 +218,38 @@ function countLines(content: string): number {
 export function digestDocument(input: DocInput): DocDigest {
   const { path, content } = input;
   const { stem, ext } = splitName(path);
-  const fm = parseFrontmatter(content)?.fields ?? {};
 
   let lang: string | null = null;
   let revnumber: string | null = null;
   let revSource: DocDigest["revSource"] = null;
 
-  if (isAsciiDoc(path)) {
-    const attrLang = adocAttribute(content, "lang");
-    if (attrLang !== null) lang = attrLang.toLowerCase();
-    const attrRev = adocAttribute(content, "revnumber");
-    if (attrRev !== null) { revnumber = attrRev; revSource = "attr"; }
-  } else {
-    const fmLang = frontmatterScalar(fm, "lang");
-    if (fmLang !== null) lang = fmLang.toLowerCase();
-    const fmRev = frontmatterScalar(fm, "revnumber") ?? frontmatterScalar(fm, "version");
-    if (fmRev !== null) { revnumber = fmRev; revSource = "frontmatter"; }
+  const format = formatOfPath(path);
+  switch (format) {
+    case "adoc": {
+      const attrLang = adocAttribute(content, "lang");
+      if (attrLang !== null) lang = attrLang.toLowerCase();
+      const attrRev = adocAttribute(content, "revnumber");
+      if (attrRev !== null) { revnumber = attrRev; revSource = "attr"; }
+      break;
+    }
+    case "md": {
+      const fm = parseFrontmatter(content)?.fields ?? {};
+      const fmLang = frontmatterScalar(fm, "lang");
+      if (fmLang !== null) lang = fmLang.toLowerCase();
+      const fmRev = frontmatterScalar(fm, "revnumber") ?? frontmatterScalar(fm, "version");
+      if (fmRev !== null) { revnumber = fmRev; revSource = "frontmatter"; }
+      break;
+    }
+    // `.rst` / `.djot` / `.txt` have no native lang/revnumber metadata in their
+    // parsers; never interpret their content as Markdown frontmatter.
+    default:
+      break;
   }
 
   // Frontmatter `lang:` is also a valid auxiliary marker for AsciiDoc files
   // that keep YAML frontmatter above the preamble.
-  if (lang === null) {
-    const fmLang = frontmatterScalar(fm, "lang");
+  if (format === "adoc" && lang === null) {
+    const fmLang = frontmatterScalar(parseFrontmatter(content)?.fields ?? {}, "lang");
     if (fmLang !== null) lang = fmLang.toLowerCase();
   }
 
