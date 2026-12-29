@@ -25,6 +25,12 @@ export const INTERPOLATION_MS = 160;
 /** First-open intro fade / scatter window, ms (hard cap 300ms). */
 export const INTRO_MS = 240;
 /**
+ * Folder fold / expand tween window, ms. When a folder node collapses or opens,
+ * its position, size and alpha cross-fade over this window; `prefers-reduced-motion`
+ * collapses the tween to an instant jump.
+ */
+export const FOLD_TWEEN_MS = 240;
+/**
  * Intro scatter factor: initial `from` position = target × this factor toward
  * the origin, so the cloud blooms out of the centre instead of popping in.
  */
@@ -51,6 +57,17 @@ export interface MotionOptions {
 export function easeOutCubic(t: number): number {
   const u = Math.min(1, Math.max(0, t));
   return 1 - Math.pow(1 - u, 3);
+}
+
+/**
+ * Fold/expand transition factor for the frame at `elapsedMs`. Returns 0..1 eased
+ * over {@link FOLD_TWEEN_MS}; under reduced motion it snaps straight to 1 (hard
+ * jump), matching the rest of the motion layer.
+ */
+export function foldTweenFactor(elapsedMs: number, reducedMotion: boolean): number {
+  if (reducedMotion) return 1;
+  const raw = clamp01(elapsedMs / FOLD_TWEEN_MS);
+  return easeOutCubic(raw);
 }
 
 function clamp01(v: number): number {
