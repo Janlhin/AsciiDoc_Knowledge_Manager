@@ -139,6 +139,21 @@
   border-top: 1.5px dashed var(--danger, #e06c75);
 }
 
+/* Issue #299: lightweight folder-edge computing / degraded status hint */
+.graph-folder-status {
+  position: absolute;
+  bottom: 12px;
+  right: 12px;
+  padding: 3px 10px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  pointer-events: none;
+  user-select: none;
+}
+
 .graph-empty {
   position: absolute;
   inset: 0;

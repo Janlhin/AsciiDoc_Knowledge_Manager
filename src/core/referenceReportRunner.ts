@@ -17,6 +17,11 @@ import type { Vault } from "./vault";
  *  in-flight result instead of launching a second vault scan. Session-only. */
 export const referenceReportRunning = new Store<boolean>(false);
 
+/** Metadata index revision the currently published report was computed against.
+ *  Lets consumers (e.g. folder-mode graph edges) detect a stale report after
+ *  notes/index changes without keeping a second copy of the report. -1 = none. */
+export const referenceReportRevision = new Store<number>(-1);
+
 /** Single-flight promise: set before the first await, cleared in `finally`. */
 let inFlight: Promise<ReferenceReport> | null = null;
 
@@ -93,6 +98,9 @@ export async function runReferenceCheck(deps: ReferenceCheckDeps): Promise<Refer
       files: allPaths,
       antora,
     });
+    // Publish the revision alongside the report so folder-mode consumers know
+    // whether the three-state edges still match the current index.
+    referenceReportRevision.set(metadata.revision.get());
     workspace.referenceReport.set(report);
     return report;
   })();

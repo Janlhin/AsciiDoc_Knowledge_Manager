@@ -1132,6 +1132,8 @@ export const zhHant = {
   "graph.folderRoot": "庫根目錄",
   "graph.folderEnter": "進入目錄子圖",
   "graph.folderReveal": "在資源管理器定位",
+  "graph.folderEdgesComputing": "正在計算資料夾連線…",
+  "graph.folderEdgesFallback": "引用校驗不可用，當前顯示近似連線",
   "graph.depthLevel": "深度 {n}",
   "graph.localLinks": "局部連結",
   "graph.localOutgoing": "出鏈",

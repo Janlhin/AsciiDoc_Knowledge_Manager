@@ -17,7 +17,7 @@
  * No I/O, no app singletons, no rendering — fully unit-testable off the Tauri
  * runtime.
  */
-import type { GraphNode, LinkRefStatus } from "@core/types";
+import type { GraphEdge, GraphNode, LinkRefStatus } from "@core/types";
 
 /** Re-exported so callers/tests name the status union from one place. */
 export type FolderStatus = LinkRefStatus;
@@ -58,6 +58,25 @@ export interface FolderNode {
   docCount: number;
   /** True for the unattributable-target pseudo bucket. */
   pseudo: boolean;
+}
+
+/**
+ * Neutral fallback entries derived from the metadata graph when the three-state
+ * reference report is not available yet (or its run failed). Unresolved targets
+ * already marked by the metadata graph stay `broken`; all other edges use the
+ * neutral `resolved` style until the precise report arrives and replaces them.
+ */
+export function entriesFromGraphEdges(edges: readonly GraphEdge[]): FolderEntry[] {
+  const out: FolderEntry[] = [];
+  for (const e of edges) {
+    if (!e.source || e.source.startsWith("unresolved:")) continue;
+    out.push({
+      sourcePath: e.source,
+      target: e.target,
+      status: e.kind === "broken" ? "broken" : "resolved",
+    });
+  }
+  return out;
 }
 
 /** One classified reference with both endpoints already attributed. */

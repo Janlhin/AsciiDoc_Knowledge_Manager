@@ -50,6 +50,7 @@ import {
   folderPathSegments,
   matchingFolders,
   maxFolderDepth,
+  entriesFromGraphEdges,
   selectVisible,
   threeStateCounts,
   PSEUDO_FOLDER_ID,
@@ -57,6 +58,7 @@ import {
   edgeStyleForStatus,
   type FolderDoc,
   type FolderEndpoint,
+  type FolderEntry,
   type FolderGraph,
   type FolderStatus,
   type FolderStatusCounts,
@@ -64,6 +66,7 @@ import {
   type RepresentativeEdge,
   type RepresentativeRef,
 } from "./folderGraph";
+import { useFolderEdgeSync } from "./folderEdgeSync";
 import "./graph.scss";
 
 /** Apply the current force prefs to a (possibly running) simulation in place. */
@@ -461,6 +464,14 @@ export function GraphView() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [prefs, setPrefs] = useState<GraphPrefs>(loadPrefs);
+  // Issue #299: auto-populate / refresh the report behind folder-mode edges;
+  // non-blocking hint while computing, degraded hint on failure.
+  const { computing: folderEdgesComputing, degraded: folderEdgesDegraded } = useFolderEdgeSync(
+    app,
+    prefs.mode,
+    rev,
+    report,
+  );
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [edgeTip, setEdgeTip] = useState<EdgeTip | null>(null);
@@ -1208,11 +1219,17 @@ export function GraphView() {
       for (const e of reportEntries) {
         kindByKey.set(`${e.path}\u0000${e.target}`, e.kind ?? "wikilink");
       }
-      const entries = reportEntries.map((e) => ({
-        sourcePath: e.path,
-        target: e.target,
-        status: e.status,
-      }));
+      // Issue #299: never silently draw zero strokes. Before the three-state
+      // report arrives (or if its run failed), fold neutral metadata-graph edges
+      // so folder mode shows representative edges on the very first frame;
+      // report arrival replaces them via the `report` dependency below.
+      const entries: FolderEntry[] = report
+        ? reportEntries.map((e) => ({
+            sourcePath: e.path,
+            target: e.target,
+            status: e.status,
+          }))
+        : entriesFromGraphEdges(exEdges);
       const folderGraph = buildFolderGraph(notesOnly, entries, {
         resolveTarget: (target, sourcePath) => {
           const kind = (kindByKey.get(`${sourcePath}\u0000${target}`) ??
@@ -2737,6 +2754,15 @@ export function GraphView() {
               {prefs.showAll ? t("graph.showTop", { cap: fmt(RENDER_CAP) }) : t("graph.showAll")}
             </button>
           )}
+        </div>
+      )}
+      {prefs.mode === "folder" && (folderEdgesComputing || folderEdgesDegraded) && (
+        <div
+          className="graph-folder-status"
+          role="status"
+          data-testid={folderEdgesComputing ? "graph-folder-computing" : "graph-folder-degraded"}
+        >
+          {t(folderEdgesComputing ? "graph.folderEdgesComputing" : "graph.folderEdgesFallback")}
         </div>
       )}
       {prefs.mode === "local" && info.localEmpty && (
