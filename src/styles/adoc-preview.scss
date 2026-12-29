@@ -151,27 +151,31 @@
      <i class="fa icon-*" title="<caption>">，参照 Koshlensky/asciidoc-live
      styles.css:398-406 用 CSS 显示 title 文案，零 Font Awesome 依赖；
      同时兼容不设 icons 时的 <div class="title">…</div>） */
+  /* 五类提示块独立配色（#304）：参照 Koshlensky/asciidoc-live 的彩色标题栏卡片，
+     保留 icons=font + CSS attr(title) 本地化标签，零 Font Awesome / 新依赖。 */
   .admonitionblock {
+    --adoc-adm-color: var(--accent-hover);
+    --adoc-adm-bg: color-mix(in srgb, var(--accent-hover) 8%, var(--bg-panel-alt));
     margin: 0 0 1.2em;
-    border-left: 3px solid var(--accent);
-    background: var(--bg-panel-alt);
-    border-radius: 0 6px 6px 0;
-    table {
+    border: 1px solid var(--adoc-adm-color);
+    border-radius: 6px;
+    overflow: hidden;
+    table,
+    tbody,
+    tr {
+      display: block;
       border: 0;
       margin: 0;
-      display: table;
-      th,
-      td {
-        border: 0;
-      }
+      padding: 0;
     }
     td.icon {
-      width: 1%;
-      padding: 0.7em 0.4em 0.7em 0.9em;
-      color: var(--accent);
+      display: block;
+      width: auto;
+      padding: 0.4em 0.9em;
+      background: var(--adoc-adm-color);
+      color: var(--text-on-accent);
       font-weight: 700;
       white-space: nowrap;
-      vertical-align: top;
       .title,
       i.fa[title] {
         display: inline-flex;
@@ -181,7 +185,7 @@
         font-style: normal;
         font-family: inherit;
         text-transform: uppercase;
-        letter-spacing: 0.04em;
+        letter-spacing: 0.08em;
         &::before {
           display: inline-flex;
           align-items: center;
@@ -204,61 +208,57 @@
       }
     }
     td.content {
-      padding: 0.7em 0.9em 0.7em 0.4em;
+      display: block;
+      padding: 0.75em 0.9em;
+      background: var(--adoc-adm-bg);
       > :last-child {
         margin-bottom: 0;
       }
     }
     &.important {
-      border-left-color: var(--accent-hover);
-      td.icon {
-        color: var(--accent-hover);
-        .title::before,
-        i.fa[title]::before {
-          content: "!";
-        }
+      --adoc-adm-color: rgb(var(--callout-failure));
+      --adoc-adm-bg: color-mix(in srgb, rgb(var(--callout-failure)) 8%, var(--bg-panel-alt));
+      .title::before,
+      i.fa[title]::before {
+        content: "!";
       }
     }
     &.note {
-      border-left-color: rgb(var(--callout-note));
-      td.icon {
-        color: rgb(var(--callout-note));
-        .title::before,
-        i.fa[title]::before {
-          content: "i";
-          font-family: Georgia, serif;
-          font-style: italic;
-        }
+      --adoc-adm-color: rgb(var(--callout-note));
+      --adoc-adm-bg: color-mix(in srgb, rgb(var(--callout-note)) 8%, var(--bg-panel-alt));
+      .title::before,
+      i.fa[title]::before {
+        content: "i";
+        font-family: Georgia, serif;
+        font-style: italic;
       }
     }
     &.warning {
-      border-left-color: rgb(var(--callout-warning));
-      td.icon {
-        color: rgb(var(--callout-warning));
-        .title::before,
-        i.fa[title]::before {
-          content: "!";
-        }
+      --adoc-adm-color: rgb(var(--callout-warning));
+      --adoc-adm-bg: color-mix(in srgb, rgb(var(--callout-warning)) 9%, var(--bg-panel-alt));
+      .title::before,
+      i.fa[title]::before {
+        content: "!";
       }
     }
     &.caution {
-      border-left-color: var(--danger);
-      td.icon {
-        color: var(--danger);
-        .title::before,
-        i.fa[title]::before {
-          content: "!";
-        }
+      --adoc-adm-color: color-mix(
+        in srgb,
+        rgb(var(--callout-warning)) 45%,
+        rgb(var(--callout-danger))
+      );
+      --adoc-adm-bg: color-mix(in srgb, rgb(var(--callout-danger)) 9%, var(--bg-panel-alt));
+      .title::before,
+      i.fa[title]::before {
+        content: "!";
       }
     }
     &.tip {
-      border-left-color: rgb(var(--callout-tip));
-      td.icon {
-        color: rgb(var(--callout-tip));
-        .title::before,
-        i.fa[title]::before {
-          content: "✓";
-        }
+      --adoc-adm-color: rgb(var(--callout-tip));
+      --adoc-adm-bg: color-mix(in srgb, rgb(var(--callout-tip)) 8%, var(--bg-panel-alt));
+      .title::before,
+      i.fa[title]::before {
+        content: "✓";
       }
     }
   }

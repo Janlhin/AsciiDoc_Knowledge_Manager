@@ -11,6 +11,8 @@
  * We verify the real user sample renders visible localized captions and that
  * CSP-blocked remote images degrade to a readable placeholder.
  */
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   renderAsciiDocForExport,
@@ -121,6 +123,20 @@ describe("issue #300 — admonition labels and icons", () => {
       skipCache: true,
     });
     expect(html).toContain('<i class="fa fa-check"></i>');
+  });
+
+  it("gives the five admonition types distinct colour palettes (#304)", () => {
+    const css = readFileSync(
+      fileURLToPath(new URL("../src/styles/adoc-preview.scss", import.meta.url)),
+      "utf8",
+    );
+    const types = ["important", "note", "warning", "caution", "tip"];
+    const colors = types.map((name) => {
+      const m = new RegExp(`&\\.${name}\\s*\\{[^}]*--adoc-adm-color:\\s*([^;]+);`).exec(css);
+      expect(m, `missing --adoc-adm-color for ${name}`).not.toBeNull();
+      return m![1].replace(/\s+/g, " ").trim();
+    });
+    expect(new Set(colors).size).toBe(types.length);
   });
 });
 
