@@ -53,8 +53,10 @@ import { t as tr } from "@core/i18n";
 import { autoPairBrackets, autoPairMarkdown, foldHeading, hideReferenceMarks, indentUsingTabs, showLineNumbers, smartLists, tabIndentSize, vimMode } from "@core/appearance";
 import { getEditorExtensions } from "@core/editorExtensions";
 import { linkPathFormat } from "@core/linkFormat";
+import type { DocFormat } from "@core/parsers/indexable";
 import { attachmentIngest } from "./attachments";
-import { adocFoldService, markdownFolding, markdownFoldService } from "./folding";
+import { adocFoldService, markdownFolding, markdownFoldService, rstDjotFoldService } from "./folding";
+import { djotLanguageSupport, rstLanguageSupport } from "./rstDjotLanguage";
 import { foldPersistence } from "./foldPersistence";
 import { livePreview, propertiesHostFacet } from "./livePreview";
 import { editorSearchPhrases } from "./searchCommands";
@@ -659,15 +661,17 @@ export function buildEditorExtensions(opts: {
   /** R115: owned by EditorPane — plugin-contributed CM6 extensions
    *  (Plugin.registerEditorExtension); editorExtensionsRevision reconfigures it */
   compatExtensionCompartment: Compartment;
-  /** T-067: owned by EditorPane — base language support compartment (Markdown / AsciiDoc) */
+  /** T-067 / #266: owned by EditorPane — base language support compartment */
   languageCompartment: Compartment;
-  /** T-067: true when the open file is `.adoc`; false keeps the Markdown stack untouched */
-  isAdoc: boolean;
+  /** T-067 / #266: format of the open file; drives language, folding and syntax assists */
+  format: DocFormat;
   /** stable container for the React PropertiesPanel portal (R22) */
   propertiesHost?: HTMLElement;
 }): Extension[] {
-  const { app, getPath, mode, modeCompartment, lineNumberCompartment, indentCompartment, closeBracketsCompartment, markdownWrapCompartment, smartListCompartment, vimCompartment, foldServiceCompartment, compatExtensionCompartment, languageCompartment, isAdoc } =
+  const { app, getPath, mode, modeCompartment, lineNumberCompartment, indentCompartment, closeBracketsCompartment, markdownWrapCompartment, smartListCompartment, vimCompartment, foldServiceCompartment, compatExtensionCompartment, languageCompartment, format } =
     opts;
+  const isAdoc = format === "adoc";
+  const isRstDjot = format === "rst" || format === "djot";
   return [
     // R33 — route command hotkeys through the app command layer (R32) while the
     // editor is focused, at the HIGHEST precedence so it runs BEFORE CM's own
@@ -700,15 +704,23 @@ export function buildEditorExtensions(opts: {
     // order-independent updateListener, so a plugin extension can't outrank either by placement.)
     compatExtensionCompartment.of(getEditorExtensions()),
     revealFlashField,
-    // T-067: file-type language routing. `.md` keeps the bundled lang-markdown
-    // support (header-fold service stripped as before); `.adoc` gets the
-    // hand-written StreamLanguage lexer. Lives in a compartment so the slice
-    // can be swapped without rebuilding the view.
-    languageCompartment.of(isAdoc ? asciiDocLanguageSupport() : markdownSansHeaderFold()),
+    // T-067 / #266: file-type language routing. `.md` keeps the bundled
+    // lang-markdown support (header-fold service stripped as before); `.adoc`,
+    // `.rst` and `.djot` get hand-written StreamLanguage lexers. Lives in a
+    // compartment so the slice can be swapped without rebuilding the view.
+    languageCompartment.of(
+      isAdoc
+        ? asciiDocLanguageSupport()
+        : format === "rst"
+          ? rstLanguageSupport()
+          : format === "djot"
+            ? djotLanguageSupport()
+            : markdownSansHeaderFold(),
+    ),
     // R232: the markdownKeymap (list/quote continuation + dedent), gated by Obsidian's
-    // "Smart lists" toggle. Re-added here at the position+Prec.high it had inside markdown()'s
-    // support (addKeymap:false above), so OFF→plain Enter/Backspace, ON→byte-identical to pre-R232.
-    smartListCompartment.of(smartListExtension(smartLists.get())),
+    // "Smart lists" toggle. Disabled for `.rst` / `.djot` — Markdown syntax assists
+    // must never be applied to optional formats (#266).
+    smartListCompartment.of(isRstDjot ? [] : smartListExtension(smartLists.get())),
     syntaxHighlighting(mdHighlight),
     // R52 — markdown defines no comment tokens, so give the `editor:toggle-comment`
     // command (and CM's comment commands) Obsidian's `%%…%%` block comment. With no
@@ -754,7 +766,7 @@ export function buildEditorExtensions(opts: {
     // now lives in markdownWrapCompartment, gated by Obsidian's "Auto pair Markdown syntax" toggle.
     // `[` pairing coordinates with the wikilink `]]` completion via that source's
     // `sliceDoc(to,to+2)==="]]"` guard (no double `]]`).
-    markdownWrapCompartment.of(markdownWrapExtension(autoPairMarkdown.get())),
+    markdownWrapCompartment.of(isRstDjot ? [] : markdownWrapExtension(autoPairMarkdown.get())),
     autocompletion({
       override: [wikilinkCompletionSource(app, getPath), slashCommandSource(app), tagCompletionSource(app)],
       icons: false,
@@ -773,8 +785,15 @@ export function buildEditorExtensions(opts: {
     markdownFolding(),
     // R156: the foldService (gated by Fold heading / Fold indent settings) — base list like
     // markdownFolding so it survives live↔source; EditorPane reconfigures it on toggle.
-    // T-071: `.adoc` installs the scanner-based adoc service; `.md` keeps the markdown one.
-    foldServiceCompartment.of(isAdoc ? adocFoldService(foldHeading.get()) : markdownFoldService(foldHeading.get())),
+    // T-071 / #266: `.adoc` installs the scanner-based adoc service, `.rst` /
+    // `.djot` their own scanner-based service, `.md` keeps the markdown one.
+    foldServiceCompartment.of(
+      isAdoc
+        ? adocFoldService(foldHeading.get())
+        : isRstDjot
+          ? rstDjotFoldService(format, foldHeading.get())
+          : markdownFoldService(foldHeading.get()),
+    ),
     // R29 — capture fold state to localStorage (base list like markdownFolding:
     // must survive live<->source reconfigures); restore happens in EditorPane
     foldPersistence(getPath),

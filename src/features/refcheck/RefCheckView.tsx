@@ -48,7 +48,7 @@ export function RefCheckView() {
   }, [flagged]);
 
   const formatCounts = useMemo(() => {
-    const counts: Record<RefFormat, number> = { md: 0, adoc: 0, txt: 0 };
+    const counts: Record<RefFormat, number> = { md: 0, adoc: 0, txt: 0, rst: 0, djot: 0 };
     for (const e of flagged) counts[formatOf(e.path)] += 1;
     return counts;
   }, [flagged]);
@@ -118,6 +118,8 @@ export function RefCheckView() {
           {formatChip("md", t("refcheck.format.md"), formatCounts.md)}
           {formatChip("adoc", t("refcheck.format.adoc"), formatCounts.adoc)}
           {formatChip("txt", t("refcheck.format.txt"), formatCounts.txt)}
+          {formatChip("rst", t("refcheck.format.rst"), formatCounts.rst)}
+          {formatChip("djot", t("refcheck.format.djot"), formatCounts.djot)}
         </div>
       )}
 
@@ -155,7 +157,10 @@ export function RefCheckView() {
 }
 
 function formatOf(path: string): RefFormat {
-  if (path.endsWith(".adoc")) return "adoc";
-  if (path.endsWith(".txt")) return "txt";
+  const lower = path.toLowerCase();
+  if (lower.endsWith(".adoc")) return "adoc";
+  if (lower.endsWith(".txt")) return "txt";
+  if (lower.endsWith(".rst")) return "rst";
+  if (lower.endsWith(".djot")) return "djot";
   return "md";
 }

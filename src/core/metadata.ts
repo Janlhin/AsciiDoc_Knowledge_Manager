@@ -16,9 +16,11 @@ import type {
 import type { Vault } from "./vault";
 import { EventBus } from "./events";
 import { Store } from "./store";
-import { RESOLVE_EXTENSIONS, extensionOf, isIndexable, stripDocExtension } from "./parsers/indexable";
-import { isAsciiDoc, parseAsciiDoc } from "./parsers/asciidoc";
+import { RESOLVE_EXTENSIONS, extensionOf, formatOfPath, isIndexable, stripDocExtension } from "./parsers/indexable";
+import { parseAsciiDoc } from "./parsers/asciidoc";
 import { parsePlainText } from "./parsers/plaintext";
+import { parseRst } from "./parsers/rst";
+import { parseDjot } from "./parsers/djot";
 
 const WIKILINK_RE = /\[\[([^\[\]\|#]+)(?:#([^\[\]\|]*))?(?:\|([^\[\]]*))?\]\]/g;
 /** Standard markdown inline link/image `[text](href)` / `![alt](href "title")`
@@ -229,11 +231,22 @@ export function parseFootnoteDefinitions(content: string): FootnoteRef[] {
  * format-blind — only this dispatch and the resolvers know about extensions.
  */
 export function parseDocument(path: string, content: string): NoteMetadata {
-  if (isAsciiDoc(path)) return parseAsciiDoc(path, content);
-  // `.txt` 是无结构纯文本：不跑 Markdown 扫描（否则首行 `#`、`[[…]]`、`#tag`
-  // 都会被误判成标题/链接/标签），只留正文长度供索引与搜索使用（T-068）。
-  if (extensionOf(path) === "txt") return parsePlainText(path, content);
-  return parseNote(path, content);
+  // Format dispatch table — optional RST/Djot never fall through to Markdown
+  // or AsciiDoc parsing (issue #266). `.adoc` stays the fixed default format.
+  switch (formatOfPath(path)) {
+    case "adoc":
+      return parseAsciiDoc(path, content);
+    case "rst":
+      return parseRst(path, content);
+    case "djot":
+      return parseDjot(path, content);
+    // `.txt` 是无结构纯文本：不跑 Markdown 扫描（否则首行 `#`、`[[…]]`、`#tag`
+    // 都会被误判成标题/链接/标签），只留正文长度供索引与搜索使用（T-068）。
+    case "txt":
+      return parsePlainText(path, content);
+    default:
+      return parseNote(path, content);
+  }
 }
 
 /** Parse one markdown document into metadata. Exported for tests/reuse. */

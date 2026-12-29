@@ -64,7 +64,7 @@ function makeReport() {
     ],
     filesScanned: NOTES.length,
     byStatus: { resolved: 2, broken: 1, unresolved: 1 },
-    byFormat: { md: 0, adoc: NOTES.length, txt: 0 },
+    byFormat: { md: 0, adoc: NOTES.length, txt: 0, rst: 0, djot: 0 },
   };
 }
 
@@ -105,7 +105,7 @@ async function mountGraph(
     entries,
     filesScanned: notes.length,
     byStatus: { resolved: 0, broken: 0, unresolved: 0 },
-    byFormat: { md: 0, adoc: notes.length, txt: 0 },
+    byFormat: { md: 0, adoc: notes.length, txt: 0, rst: 0, djot: 0 },
   });
 
   const fakeApp = {
