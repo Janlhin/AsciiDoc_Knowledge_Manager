@@ -21,6 +21,7 @@ import {
   SANDBOX_EVENT_WHITELIST,
   SANDBOX_MESSAGE_TYPE,
   isAllowedSandboxEvent,
+  sandboxIdPrefix,
   type SandboxCoreServices,
   type SandboxEnvelope,
   type SandboxHostOptions,
@@ -493,6 +494,8 @@ function startGuest(channel: string, timeoutMs = 30): GuestHarness {
 }
 
 describe("command, status bar and read-only vault RPC facade", () => {
+  const prefix = sandboxIdPrefix("third-party.note-tool");
+
   it("registers and unregisters commands through narrow callbacks only", async () => {
     const h = makeHost(["vault.read"]);
     await guestRequest(h, "g:1", "commands.register", {
@@ -501,27 +504,67 @@ describe("command, status bar and read-only vault RPC facade", () => {
       hotkey: "Mod+I",
       requiredPermission: "vault.read",
     });
-    expect(h.outgoing[0]).toMatchObject({ ok: true, result: { id: "note.info" } });
+    expect(h.outgoing[0]).toMatchObject({ ok: false, error: { name: "SandboxProtocolError" } });
+    expect(h.services.registerCommand).not.toHaveBeenCalled();
+
+    await guestRequest(h, "g:2", "commands.register", {
+      id: "note.info",
+      name: "Note info",
+      requiredPermission: "vault.read",
+    });
+    expect(h.outgoing[1]).toMatchObject({ ok: true, result: { id: "note.info" } });
     expect(h.services.registerCommand).toHaveBeenCalledTimes(1);
     const [id, meta] = h.services.registerCommand.mock.calls[0] as [string, Record<string, unknown>];
-    expect(id).toBe("note.info");
-    expect(meta).toEqual({ name: "Note info", hotkey: "Mod+I" });
+    expect(id).toBe(`${prefix}note.info`);
+    expect(h.host.scopeSandboxId("note.info")).toBe(`${prefix}note.info`);
+    expect(meta).toEqual({ name: "Note info" });
+    expect(Object.hasOwn(meta, "hotkey")).toBe(false);
     expect(Object.values(meta).every((v) => typeof v !== "function")).toBe(true);
     expect(h.denied).toHaveLength(0);
 
-    await guestRequest(h, "g:2", "commands.unregister", { id: "note.info" });
-    expect(h.outgoing[1]).toMatchObject({ ok: true, result: null });
+    await guestRequest(h, "g:3", "commands.unregister", { id: "note.info" });
+    expect(h.outgoing[2]).toMatchObject({ ok: true, result: null });
     expect(h.services.unregisterCommand).not.toHaveBeenCalled();
     await expect(h.host.invokeGuestCommand("note.info")).rejects.toThrow(SandboxProtocolError);
     h.host.dispose();
   });
 
-  it("falls back to unregisterCommand when registration returns no disposer", async () => {
+  it("namespaces every command and status bar id and rejects reserved prefixes", async () => {
+    const h = makeHost();
+    for (const [index, id] of ["sandbox:host:cmd", "SANDBOX:other:cmd", "bad..id", "x\ny"].entries()) {
+      await guestRequest(h, `g:${index + 1}`, "commands.register", { id, name: "Bad" });
+      expect(h.outgoing[index]).toMatchObject({ ok: false, error: { name: "SandboxProtocolError" } });
+    }
+    expect(h.services.registerCommand).not.toHaveBeenCalled();
+
+    await guestRequest(h, "g:5", "statusBar.setText", { id: "sandbox:host:status", text: "x" });
+    expect(h.outgoing[4]).toMatchObject({ ok: false, error: { name: "SandboxProtocolError" } });
+    expect(h.services.setStatusBarItem).not.toHaveBeenCalled();
+
+    await guestRequest(h, "g:6", "commands.register", { id: "note.info", name: "Note info" });
+    await guestRequest(h, "g:7", "commands.unregister", { id: `${prefix}note.info` });
+    expect(h.outgoing[6]).toMatchObject({ ok: false, error: { name: "SandboxProtocolError" } });
+    expect(h.services.registerCommand).toHaveBeenCalledTimes(1);
+
+    const other = new SandboxHost({
+      pluginId: "third-party:note-tool",
+      declaredPermissions: [],
+      services: makeServices(),
+      channel: "other-channel",
+    });
+    other.start();
+    expect(other.scopeSandboxId("note.info")).toBe("sandbox:third-party%3Anote-tool:note.info");
+    expect(other.scopeSandboxId("note.info")).not.toBe(h.host.scopeSandboxId("note.info"));
+    other.dispose();
+    h.host.dispose();
+  });
+
+  it("falls back to unregisterCommand with the scoped id when no disposer is returned", async () => {
     const h = makeHost();
     h.services.registerCommand.mockReturnValueOnce(undefined);
     await guestRequest(h, "g:1", "commands.register", { id: "plain", name: "Plain" });
     await guestRequest(h, "g:2", "commands.unregister", { id: "plain" });
-    expect(h.services.unregisterCommand).toHaveBeenCalledWith("plain");
+    expect(h.services.unregisterCommand).toHaveBeenCalledWith(`${prefix}plain`);
     h.host.dispose();
   });
 
@@ -613,18 +656,51 @@ describe("command, status bar and read-only vault RPC facade", () => {
   it("sets status bar text and removes tracked items on dispose", async () => {
     const h = makeHost();
     await guestRequest(h, "g:1", "statusBar.setText", { id: "counter", text: "3 notes" });
-    expect(h.services.setStatusBarItem).toHaveBeenCalledWith("counter", "3 notes");
+    expect(h.services.setStatusBarItem).toHaveBeenCalledWith(`${prefix}counter`, "3 notes");
     await guestRequest(h, "g:2", "statusBar.setText", { id: "counter", text: "4 notes" });
-    expect(h.services.setStatusBarItem).toHaveBeenLastCalledWith("counter", "4 notes");
+    expect(h.services.setStatusBarItem).toHaveBeenLastCalledWith(`${prefix}counter`, "4 notes");
     await guestRequest(h, "g:3", "statusBar.remove", { id: "counter" });
-    expect(h.services.removeStatusBarItem).toHaveBeenCalledWith("counter");
+    expect(h.services.removeStatusBarItem).toHaveBeenCalledWith(`${prefix}counter`);
     h.host.dispose();
     expect(h.services.removeStatusBarItem).toHaveBeenCalledTimes(1);
 
     const h2 = makeHost();
     await guestRequest(h2, "g:1", "statusBar.setText", { id: "counter", text: "3 notes" });
     h2.host.dispose();
-    expect(h2.services.removeStatusBarItem).toHaveBeenCalledWith("counter");
+    expect(h2.services.removeStatusBarItem).toHaveBeenCalledWith(`${prefix}counter`);
+  });
+
+  it("rejects out-of-vault and absolute paths before any vault service call", async () => {
+    const h = makeHost(["vault.read", "vault.write"]);
+    const badPaths = [
+      "/etc/passwd",
+      "../secret.adoc",
+      "notes/../../secret.adoc",
+      "C:\\secret.adoc",
+      "\\secret.adoc",
+      ".",
+      "..",
+      "notes/\u0000a.adoc",
+    ];
+    for (const [index, path] of badPaths.entries()) {
+      await guestRequest(h, `g:${index + 1}`, "vault.read", { path });
+      expect(h.outgoing[index]).toMatchObject({ ok: false, error: { name: "SandboxProtocolError" } });
+    }
+    const offset = badPaths.length;
+    for (const [index, path] of badPaths.entries()) {
+      await guestRequest(h, `g:${offset + index + 1}`, "vault.write", { path, content: "x" });
+      expect(h.outgoing[offset + index]).toMatchObject({
+        ok: false,
+        error: { name: "SandboxProtocolError" },
+      });
+    }
+    expect(h.services.readVaultFile).not.toHaveBeenCalled();
+    expect(h.services.writeVaultFile).not.toHaveBeenCalled();
+    expect(h.denied).toHaveLength(0);
+
+    await guestRequest(h, `g:${offset * 2 + 1}`, "vault.read", { path: "notes/a.adoc" });
+    expect(h.services.readVaultFile).toHaveBeenCalledWith("notes/a.adoc");
+    h.host.dispose();
   });
 
   it("serves a read-only string list gated by vault.read", async () => {
@@ -665,7 +741,7 @@ describe("command, status bar and read-only vault RPC facade", () => {
       h.host.dispose();
       await disposeAssertion;
       expect(disposerSpy).toHaveBeenCalledTimes(1);
-      expect(h.services.removeStatusBarItem).toHaveBeenCalledWith("s");
+      expect(h.services.removeStatusBarItem).toHaveBeenCalledWith(`${prefix}s`);
       expect(h.outgoing.at(-1)).toMatchObject({ method: "guest.dispose", direction: "request" });
     } finally {
       vi.useRealTimers();

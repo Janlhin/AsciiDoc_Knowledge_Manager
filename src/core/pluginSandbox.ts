@@ -86,7 +86,35 @@ export const SANDBOX_METHOD_CAPABILITIES: Readonly<
 /** Plain metadata for a command proxy registered by the guest. */
 export interface SandboxCommandMeta {
   name: string;
-  hotkey?: string;
+}
+
+/**
+ * Namespace prefix applied to every host-visible command and status bar id
+ * owned by one sandbox instance. `pluginId` is encoded so different plugin
+ * identities cannot collide on the separator character.
+ */
+export function sandboxIdPrefix(pluginId: string): string {
+  return `sandbox:${encodeURIComponent(pluginId)}:`;
+}
+
+/** Map a guest-local id into this instance's namespace. */
+function resolveSandboxId(prefix: string, id: string): string {
+  if (typeof id !== "string" || id === "" || id.trim() !== id) {
+    throw new SandboxProtocolError("sandbox id must be a non-empty string without surrounding whitespace");
+  }
+  if (/^sandbox:/i.test(id) || id.includes("..") || /[\u0000-\u001f]/.test(id)) {
+    throw new SandboxProtocolError("sandbox id contains a reserved prefix or unsafe characters");
+  }
+  return `${prefix}${id}`;
+}
+
+/** Reject absolute paths and parent-directory traversal before a vault call. */
+function assertVaultRelativePath(method: string, path: string): void {
+  if (path === "" || path === "." || path === ".." || path.startsWith("/") ||
+      path.startsWith("\\") || /^[A-Za-z]:[\\/]/.test(path) ||
+      path.split(/[\\/]/).includes("..") || /[\u0000-\u001f]/.test(path)) {
+    throw new SandboxProtocolError(`${method} requires a relative path inside the vault`);
+  }
 }
 
 /** Narrow, capability-scoped services the main thread opts into handing over. */
@@ -468,7 +496,6 @@ export function buildSandboxDocument(options: {
     }
     guestCommands[id] = handler;
     var payload = { id: id, name: (meta && typeof meta.name === "string" && meta.name) ? meta.name : id };
-    if (meta && typeof meta.hotkey === "string") payload.hotkey = meta.hotkey;
     if (meta && meta.requiredPermission !== undefined && meta.requiredPermission !== null) {
       payload.requiredPermission = meta.requiredPermission;
     }
@@ -545,6 +572,7 @@ export class SandboxHost {
   readonly iframe: HTMLIFrameElement;
   readonly channel: string;
   readonly effective: ReadonlySet<PluginPermission>;
+  readonly idPrefix: string;
 
   private readonly expectedOrigin: string;
   private readonly timeoutMs: number;
@@ -566,6 +594,7 @@ export class SandboxHost {
 
   constructor(private readonly options: SandboxHostOptions) {
     this.channel = options.channel ?? generateChannel();
+    this.idPrefix = sandboxIdPrefix(options.pluginId);
     this.expectedOrigin = options.expectedOrigin ?? "null";
     if (!isAllowedSandboxOrigin(this.expectedOrigin, this.expectedOrigin)) {
       throw new SandboxProtocolError("invalid expected sandbox origin");
@@ -684,10 +713,16 @@ export class SandboxHost {
     });
   }
 
+  /** Map a guest-local command or status bar id to its host-visible scoped id. */
+  scopeSandboxId(id: string): string {
+    return resolveSandboxId(this.idPrefix, id);
+  }
+
   /**
    * Execute a command registered by the guest on the host side. The capability
    * declared for the command is enforced here before any message enters the
-   * frame; undeclared capabilities never reach the guest handler.
+   * frame; undeclared capabilities never reach the guest handler. `id` is the
+   * guest-local id and is resolved into this instance's namespace.
    */
   async invokeGuestCommand(
     id: string,
@@ -695,7 +730,8 @@ export class SandboxHost {
     timeoutMs = this.timeoutMs,
   ): Promise<unknown> {
     if (this.disposed) throw new SandboxProtocolError("sandbox disposed");
-    const entry = this.registeredCommands.get(id);
+    const scopedId = this.scopeSandboxId(id);
+    const entry = this.registeredCommands.get(scopedId);
     if (!entry) throw new SandboxProtocolError(`unknown sandbox command "${id}"`);
     if (entry.requiredPermission !== null) this.gate.check(entry.requiredPermission);
     assertStructuredCloneable(params);
@@ -824,6 +860,7 @@ export class SandboxHost {
       if (typeof path !== "string" || path === "") {
         throw new SandboxProtocolError("vault.read requires a non-empty string path");
       }
+      assertVaultRelativePath("vault.read", path);
       return this.services.readVaultFile(path);
     }
     if (method === "vault.write") {
@@ -832,6 +869,7 @@ export class SandboxHost {
       if (typeof path !== "string" || path === "" || typeof content !== "string") {
         throw new SandboxProtocolError("vault.write requires string path and content");
       }
+      assertVaultRelativePath("vault.write", path);
       await this.services.writeVaultFile(path, content);
       return null;
     }
@@ -867,14 +905,14 @@ export class SandboxHost {
     if (method === "commands.register") {
       const id = obj?.["id"];
       const name = obj?.["name"];
-      const hotkey = obj?.["hotkey"];
       const requiredPermission = obj?.["requiredPermission"];
       if (typeof id !== "string" || id === "" || typeof name !== "string" || name === "") {
         throw new SandboxProtocolError("commands.register requires string id and name");
       }
-      if (hotkey !== undefined && typeof hotkey !== "string") {
-        throw new SandboxProtocolError("commands.register hotkey must be a string");
+      if (Object.hasOwn(obj as Record<string, unknown>, "hotkey")) {
+        throw new SandboxProtocolError("commands.register does not allow global hotkeys");
       }
+      const scopedId = this.scopeSandboxId(id);
       let capability: PluginPermission | null = null;
       if (requiredPermission !== undefined && requiredPermission !== null) {
         if (typeof requiredPermission !== "string" ||
@@ -886,12 +924,12 @@ export class SandboxHost {
       if (!this.services.registerCommand) {
         throw new SandboxProtocolError("command registration is unavailable");
       }
-      if (this.registeredCommands.has(id)) {
+      if (this.registeredCommands.has(scopedId)) {
         throw new SandboxProtocolError(`sandbox command "${id}" is already registered`);
       }
-      const meta: SandboxCommandMeta = hotkey === undefined ? { name } : { name, hotkey };
-      const disposer = this.services.registerCommand(id, meta);
-      this.registeredCommands.set(id, {
+      const meta: SandboxCommandMeta = { name };
+      const disposer = this.services.registerCommand(scopedId, meta);
+      this.registeredCommands.set(scopedId, {
         requiredPermission: capability,
         disposer: typeof disposer === "function" ? disposer : undefined,
       });
@@ -902,7 +940,7 @@ export class SandboxHost {
       if (typeof id !== "string" || id === "") {
         throw new SandboxProtocolError("commands.unregister requires a non-empty string id");
       }
-      this.unregisterCommand(id);
+      this.unregisterCommand(this.scopeSandboxId(id));
       return null;
     }
     if (method === "statusBar.setText") {
@@ -911,11 +949,12 @@ export class SandboxHost {
       if (typeof id !== "string" || id === "" || typeof text !== "string") {
         throw new SandboxProtocolError("statusBar.setText requires string id and text");
       }
+      const scopedId = this.scopeSandboxId(id);
       if (!this.services.setStatusBarItem) {
         throw new SandboxProtocolError("status bar is unavailable");
       }
-      this.services.setStatusBarItem(id, text);
-      this.statusBarIds.add(id);
+      this.services.setStatusBarItem(scopedId, text);
+      this.statusBarIds.add(scopedId);
       return null;
     }
     if (method === "statusBar.remove") {
@@ -923,8 +962,9 @@ export class SandboxHost {
       if (typeof id !== "string" || id === "") {
         throw new SandboxProtocolError("statusBar.remove requires a non-empty string id");
       }
-      this.statusBarIds.delete(id);
-      this.services.removeStatusBarItem?.(id);
+      const scopedId = this.scopeSandboxId(id);
+      this.statusBarIds.delete(scopedId);
+      this.services.removeStatusBarItem?.(scopedId);
       return null;
     }
     if (method === "events.subscribe") {
