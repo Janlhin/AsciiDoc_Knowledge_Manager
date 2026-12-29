@@ -72,7 +72,7 @@ import { SlidesOverlay } from "@features/slides";
 import { HoverPreview } from "@features/hover/HoverPreview";
 import { isTauri, basename } from "@core/vault";
 import { loadRecentVaults, pushRecentVault, removeRecentVault } from "@core/recentVaults";
-import { buildOpenUri } from "@core/obsidianUri";
+import { buildAdkmOpenUri } from "@core/obsidianUri";
 import { confirmAction } from "@core/confirm";
 import { updateSupported } from "@core/update";
 import {
@@ -454,18 +454,17 @@ export function App() {
           showCommandNotice(t("debugInfo.copied"));
         },
       }),
-      // R183 (G3 ui-only→done): "copy Obsidian URL" command on the active file
-      // (reuse buildOpenUri; pure read + clipboard, no vault write). The explorer
-      // copy-path commands live in the file-explorer plugin (Issue #70).
+      // Copy the active file's ADKM link (pure read + clipboard, no vault write).
+      // The explorer copy-path commands live in the file-explorer plugin.
       commands.register({
         id: "workspace:copy-url",
-        name: () => t("explorer.copyObsidianUrl"),
+        name: () => t("explorer.copyAdkmUrl"),
         available: () => workspace.getActiveFile() !== null,
         callback: () => {
           const path = workspace.getActiveFile();
           if (!path) return;
-          void navigator.clipboard.writeText(buildOpenUri(vault.vaultName, path)).catch(() => {});
-          showCommandNotice(t("explorer.copiedUrl"));
+          void navigator.clipboard.writeText(buildAdkmOpenUri(vault.vaultName, path)).catch(() => {});
+          showCommandNotice(t("explorer.copiedAdkmUrl"));
         },
       }),
       commands.register({

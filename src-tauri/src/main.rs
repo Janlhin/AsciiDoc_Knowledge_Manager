@@ -33,6 +33,7 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_deep_link::init())
         .manage(WatcherState(Mutex::new(None)))
         .manage(VaultState::default())
         .manage(BackupTargets::default())
@@ -43,6 +44,13 @@ fn main() {
         .setup(|app| {
             let state = app.state::<startup::WindowReadyState>().inner().clone();
             startup::spawn_fallback(app.handle().clone(), state);
+            // Register the configured adkm:// scheme for the current executable
+            // (installed or dev), so desktop OS links resolve to this app.
+            #[cfg(any(windows, target_os = "linux"))]
+            {
+                use tauri_plugin_deep_link::DeepLinkExt;
+                app.deep_link().register_all()?;
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

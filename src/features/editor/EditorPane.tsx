@@ -73,7 +73,8 @@ import { openWikilink } from "./wikilinks";
 import { ReaderTtsBar } from "@features/readerTts/ReaderTtsBar";
 import { isReaderTtsEnabled } from "@features/readerTts/readerTtsEnabled";
 import { extractSelectionBlocks, requestReadSelection } from "@core/tts/readerSelection";
-import { handleObsidianUri } from "./obsidianUriHandler";
+import { isAppUri } from "@core/obsidianUri";
+import { handleAppUri } from "./obsidianUriHandler";
 import { uriLinksEnabled } from "@core/obsidianUri";
 import "./editor.scss";
 
@@ -1320,13 +1321,13 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
           anchor.getAttribute("href") ??
           anchor.getAttributeNS("http://www.w3.org/1999/xlink", "href") ??
           "";
-        // R46/R275: obsidian:// links route in-app only when "Enable URI links" is
-        // ON (Files & Links → Advanced). When OFF, treat them like any other
+        // App URI links route in-app only when "Enable URI links" is ON
+        // (Files & Links → Advanced). When OFF, treat them like any other
         // non-HTTP anchor: preventDefault so the webview does not navigate.
-        if (/^obsidian:/i.test(href)) {
+        if (isAppUri(href)) {
           e.preventDefault();
           if (uriLinksEnabled.get()) {
-            void handleObsidianUri(app, href);
+            void handleAppUri(app, href);
           }
           return;
         }

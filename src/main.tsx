@@ -98,11 +98,12 @@ import { revealInSystem, openInDefaultApp } from "@core/reveal";
 import { mergeNotes } from "@core/noteMerge";
 import { resolveDropTarget, wouldCollide } from "@core/explorerMove";
 import { loadFoldInfo, saveFoldInfo, type FoldInfo } from "@core/foldStore";
-import { parseObsidianUri } from "@core/obsidianUri";
+import { parseAppUri } from "@core/obsidianUri";
 import { slashCandidates, slashTrigger } from "@features/editor/slashCommands";
 import { tagCandidates, tagTrigger } from "@features/editor/tagCompletion";
 import { installSearchProbe } from "@features/editor/searchCommands";
-import { handleObsidianUri } from "@features/editor/obsidianUriHandler";
+import { handleAppUri } from "@features/editor/obsidianUriHandler";
+import { installAppDeepLinkHandler } from "@features/editor/appDeepLink";
 import { markdownFoldRange } from "@features/editor/folding";
 import { findTableRanges } from "@features/editor/liveTables";
 import { findMermaidRanges } from "@features/editor/liveMermaid";
@@ -1409,18 +1410,17 @@ async function bootstrap() {
     __geodeReveal?: { revealInSystem: typeof revealInSystem; openInDefaultApp: typeof openInDefaultApp };
   }).__geodeReveal = { revealInSystem, openInDefaultApp };
 
-  // always-on obsidian:// URI probe (R46): `parse` is the PURE parser
-  // (core/obsidianUri) so browser/desktop E2E can assert the action mapping
-  // deterministically; `handle` drives the impure executor (open/create/search)
-  // through the app layer. Same pure-gate approach as __geodeFormat; assigned
-  // BEFORE loadExternal so an external plugin's onload can capture it.
+  // Always-on URI probe: `parse` is the PURE parser so browser/desktop E2E can
+  // assert the action mapping deterministically; `handle` drives the impure
+  // executor through the app layer. Assigned BEFORE loadExternal so an external
+  // plugin's onload can capture it.
   const uriHost = globalThis as typeof globalThis & {
     __geodeUri?: { parse: (uri: string) => unknown; handle: (uri: string) => void };
   };
   uriHost.__geodeUri = {
-    parse: (uri) => parseObsidianUri(uri),
+    parse: (uri) => parseAppUri(uri),
     handle: (uri) => {
-      void handleObsidianUri(app, uri);
+      void handleAppUri(app, uri);
     },
   };
 
@@ -1780,6 +1780,9 @@ async function bootstrap() {
         }),
       )
       .catch((err) => console.warn("[adoc-window] reveal listener failed", err));
+    void installAppDeepLinkHandler(app).catch((err) =>
+      console.warn("[deep-link] listener failed", err),
+    );
   }
 
   ReactDOM.createRoot(document.getElementById("root")!).render(

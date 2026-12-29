@@ -14,7 +14,7 @@ import { excludedRaw, isExcluded } from "@core/excludedFiles";
 import { useStore } from "@core/store";
 import { useI18n } from "@core/i18n";
 import { renameWithLinkUpdate } from "@core/linkRewrite";
-import { buildOpenUri } from "@core/obsidianUri";
+import { buildAdkmOpenUri } from "@core/obsidianUri";
 import { findActiveTab } from "@core/workspace";
 import { useApp } from "@app/AppContext";
 import { Icon } from "@app/icons";
@@ -553,15 +553,15 @@ export function Explorer() {
     showLinkUpdateNotice(t("explorer.copiedPath"));
   };
 
-  /** R179 (G4): copy the file's obsidian://open URL (Obsidian "复制 Obsidian 链接").
-   *  buildOpenUri strips .md so it round-trips via parseObsidianUri + resolveLink. */
-  const copyObsidianLink = async (node: VaultNode) => {
+  /** Copy the file's adkm://open URI. The full vault-relative path, including
+   *  its extension, round-trips back to the exact file when opened. */
+  const copyAdkmLink = async (node: VaultNode) => {
     try {
-      await navigator.clipboard.writeText(buildOpenUri(app.vault.vaultName, node.path));
+      await navigator.clipboard.writeText(buildAdkmOpenUri(app.vault.vaultName, node.path));
     } catch {
       /* clipboard unavailable (headless / denied) */
     }
-    showLinkUpdateNotice(t("explorer.copiedUrl"));
+    showLinkUpdateNotice(t("explorer.copiedAdkmUrl"));
   };
 
   /** R218 (G3 §6): reveal the file in the OS file manager / open it with the OS
@@ -1228,14 +1228,14 @@ export function Explorer() {
                       {t("explorer.copyPath")}
                     </button>
                     <button
-                      data-testid="explorerctx-copy-obsidian-url"
+                      data-testid="explorerctx-copy-adkm-url"
                       onClick={() => {
                         setMenu(null);
-                        void copyObsidianLink(node);
+                        void copyAdkmLink(node);
                       }}
                     >
                       <Icon name="link" size={14} />
-                      {t("explorer.copyObsidianUrl")}
+                      {t("explorer.copyAdkmUrl")}
                     </button>
                     {/* R218 (G3 §6): desktop-only OS-shell actions (hidden in browser). */}
                     {isTauri() && (
