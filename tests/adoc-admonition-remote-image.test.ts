@@ -12,7 +12,7 @@
  * CSP-blocked remote images degrade to a readable placeholder.
  */
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   renderAsciiDocForExport,
@@ -126,10 +126,7 @@ describe("issue #300 — admonition labels and icons", () => {
   });
 
   it("gives the five admonition types distinct colour palettes (#304)", () => {
-    const css = readFileSync(
-      fileURLToPath(new URL("../src/styles/adoc-preview.scss", import.meta.url)),
-      "utf8",
-    );
+    const css = readFileSync(resolve(process.cwd(), "src/styles/adoc-preview.scss"), "utf8");
     const types = ["important", "note", "warning", "caution", "tip"];
     const colors = types.map((name) => {
       const m = new RegExp(`&\\.${name}\\s*\\{[^}]*--adoc-adm-color:\\s*([^;]+);`).exec(css);
