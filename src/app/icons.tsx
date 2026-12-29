@@ -164,6 +164,8 @@ export function Icon({ name, size = 18, ...rest }: IconProps) {
       strokeWidth="2"
       strokeLinecap="round"
       strokeLinejoin="round"
+      shapeRendering="geometricPrecision"
+      focusable="false"
       aria-hidden="true"
       {...rest}
     >
