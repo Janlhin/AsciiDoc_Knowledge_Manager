@@ -1031,3 +1031,17 @@
 ** **发布渠道**：正式渠道（GitHub Releases、更新清单 `latest.json`）与公告文案仍未拍板，维持 blocked；本 PR 只完成版本号与文档账收口，不推送安装包、不写 `latest.json`。干净 VM 安装 / 升级 / 卸载验证同样移出 1.0.0 版本范围，在 `docs/release-checklist.adoc`「Blocked」单独跟踪。
 * *验证方式*：五处版本号文本核对、`cargo check --locked`（`src-tauri/`）、`npm run verify`、`npm run typecheck`、`npm run typecheck:scripts`、`npm test -- --run`，以及 `npm run tauri build -- --no-bundle` 复核 exe 字节数——2026-12-29 本机实测 `adkm.exe` 12,119,552 字节（11.56 MiB，SHA256 `D5BC09FF759168F1A1B6BC147280E5A5041F0715D4AB93918D1964D33F79741E`），已写入 `README.adoc`。注意 npm 12 下 `npm run tauri build --no-bundle` 会把 `--no-bundle` 当 npm 自身标志报 `EUNKNOWNCONFIG`，须用 `--` 分隔符传给 tauri CLI；signed 打包仍按 D-047 blocked。
 * *复审条件*：签名私钥与环境就位、发布渠道与公告文案确定后，按 `docs/release-checklist.adoc` C 节执行 signed 构建并另立发布决策；若 1.0.0 合并前并行 PR 批次带来新默认行为，以 D-059 为准同步 CHANGELOG。
+
+== D-061 AsciiDoc-first 运行期默认口径：内置默认 `.adoc`，用户可选其他格式（#264）
+
+* *日期*：2026-12-29
+* *背景*：ADKM 官方定位为「AsciiDoc 优先」（`docs/PROJECT-GOALS.adoc`），但运行期默认与语法辅助仍沿用 Markdown/Obsidian 口径；D-059 明确将「AsciiDoc-first 长期默认」留待 #264 单独裁决。维护者于 2026-12-29 正式拍板本口径，取代 D-059 中「另议」的暂缓状态。
+* *决策*：
+** **发布内置必须 AsciiDoc 为先**：全新安装、未改动任何设置时，新建笔记默认格式为 `.adoc`，所有默认口径（编辑模式、语法辅助、链接解析、外观默认）均偏向 AsciiDoc。
+** **用户可选其他格式**：设置中提供 `.adoc` / `.rst` / `.md` / `.djot` / `.txt` 五种新笔记默认格式，已显式保存的偏好一律优先，不覆盖老用户设置（延续 D-059「显式偏好优先、无迁移标记」）。
+** **默认笔记格式与新建**：`NewNoteFormat` 默认 `.adoc`，无效值回退 `.adoc`；`uniquePath` 默认扩展名同步为 `adoc`，全部新建入口统一经 `resolveNewNoteExtension()`。
+** **默认编辑模式与语法辅助**：`.adoc` 不使用 Markdown Live Preview 与 Markdown 专属辅助（`autoPairMarkdown` / `smartLists` / `hideReferenceMarks` / `markdownWrapHandler`），提供 AsciiDoc 属性行、xref、include、块定界与显式 `+` 换行辅助；`.md` 保持 CommonMark + GFM 与既有 Markdown 辅助；`.rst` / `.djot` 保持各自最小子集辅助，不互施 Markdown 语法。
+** **链接解析与兜底**：无后缀短路径按「来源同格式优先 → `.adoc` → 其它已启用格式 → `.md` → `.txt`」解析；未解析链接不再自动创建 `.md`，也不把 `.adoc` 引用改写成 `.md`。三态判定（`resolved` / `broken` / `unresolved`）语义不变。
+** **外观默认**：以已收敛的 #257（阅读预览隐藏行内标题）、#259（行号默认开启）、#260（可读行宽 70em）、#262（页面预览默认关闭）为 ADKM 自身默认集，不沿用 Obsidian 外观默认。
+* *验证方式*：按三批独立 PR 落地（批次 1 默认格式与五格式可选、批次 2 编辑模式与语法辅助门控、批次 3 链接解析与兜底），各批 `npm run verify` 全绿；验收要求新装默认口径与本条一致，`.adoc` 不被 Markdown 辅助或 `.md` 兜底改写，格式契约验收项全部通过。
+* *复审条件*：若用户反馈 `.adoc` 默认模式影响既有 Markdown 库手感，可在设置层扩展按库记忆的模式偏好，但不得改变「发布内置默认 AsciiDoc 为先」的产品口径；若新增文档格式，需同步本条格式集合与 `docs/format-contract.adoc`。
