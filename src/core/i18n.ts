@@ -7,6 +7,7 @@ import * as dictPanels from "./i18n/dict.panels";
 import * as dictQuery from "./i18n/dict.query";
 import * as dictReaderTts from "./i18n/dict.readerTts";
 import * as dictSlides from "./i18n/dict.slides";
+import * as dictSyntaxGuide from "./i18n/dict.syntaxGuide";
 import * as dictViews from "./i18n/dict.views";
 
 /**
@@ -39,6 +40,7 @@ const en = {
   ...dictQuery.en,
   ...dictReaderTts.en,
   ...dictBlockRef.en,
+  ...dictSyntaxGuide.en,
 };
 const zh: Record<string, string> = {
   ...dictApp.zh,
@@ -50,6 +52,7 @@ const zh: Record<string, string> = {
   ...dictQuery.zh,
   ...dictReaderTts.zh,
   ...dictBlockRef.zh,
+  ...dictSyntaxGuide.zh,
 };
 
 export type I18nKey = keyof typeof en;

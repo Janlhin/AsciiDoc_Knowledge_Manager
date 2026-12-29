@@ -54,6 +54,7 @@ import { FootnotesPanel } from "@features/footnotes";
 import { FilePropertiesPanel } from "@features/editor/FilePropertiesPanel";
 import { TagsPanel } from "@features/tags";
 import { CalendarPanel } from "@features/calendar";
+import { SyntaxGuidePanel } from "@features/syntaxGuide/SyntaxGuidePanel";
 import { CommandPalette } from "@features/palette/CommandPalette";
 import { QuickSwitcher } from "@features/palette/QuickSwitcher";
 import { TemplateSelector } from "@features/palette/TemplateSelector";
@@ -947,6 +948,15 @@ export function App() {
             title={t("app.ribbonPalette")}
             onClick={() => app.workspace.openModal("palette")}
           />
+          {rightPanelAvailable("syntax-guide") && (
+            <RibbonButton
+              icon="help-circle"
+              title={t("app.ribbonSyntaxGuide")}
+              testid="ribbon-syntax-guide"
+              active={ws.rightSidebarOpen && effectiveRight === "syntax-guide"}
+              onClick={() => app.workspace.setRightPanel("syntax-guide")}
+            />
+          )}
           {/* plugin-contributed sidebar panels (compat registerView): one selector button each */}
           {leftPanels.map((p) => (
             <button
@@ -1128,6 +1138,18 @@ export function App() {
                   <Icon name="sparkles" size={15} />
                 </button>
               )}
+              {rightPanelAvailable("syntax-guide") && (
+                <button
+                  role="tab"
+                  aria-selected={effectiveRight === "syntax-guide"}
+                  className={`right-tab${effectiveRight === "syntax-guide" ? " is-active" : ""}`}
+                  title={t("app.tabSyntaxGuide")}
+                  data-testid="right-tab-syntax-guide"
+                  onClick={() => app.workspace.setRightPanel("syntax-guide")}
+                >
+                  <Icon name="help-circle" size={15} />
+                </button>
+              )}
               {/* plugin-contributed sidebar panels (compat registerView): one tab each */}
               {rightPanels.map((p) => (
                 <button
@@ -1164,6 +1186,8 @@ export function App() {
                 <AiPanel />
               ) : effectiveRight === "backlinks" ? (
                 <BacklinksPanel />
+              ) : effectiveRight === "syntax-guide" ? (
+                <SyntaxGuidePanel />
               ) : (
                 <div className="right-panel-disabled" data-testid="right-panel-disabled">
                   {t("app.rightPanelDisabled")}
@@ -1367,12 +1391,19 @@ function SidebarPanelIcon({ panel }: { panel: SidebarPanelContribution }) {
   );
 }
 
-function RibbonButton(props: { icon: string; title: string; active?: boolean; onClick: () => void }) {
+function RibbonButton(props: {
+  icon: string;
+  title: string;
+  active?: boolean;
+  testid?: string;
+  onClick: () => void;
+}) {
   return (
     <button
       className={`ribbon-btn${props.active ? " is-active" : ""}`}
       title={props.title}
       aria-label={props.title}
+      data-testid={props.testid}
       onClick={props.onClick}
     >
       <Icon name={props.icon} size={20} />

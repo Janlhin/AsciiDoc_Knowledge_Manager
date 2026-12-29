@@ -1,7 +1,7 @@
 /**
  * Issue #70 — right-sidebar panel ↔ builtin-plugin wiring for the pluginified
  * right-panel features: tags / outgoing-links / outline / backlinks /
- * footnotes / properties (all + file) / calendar / ai.
+ * footnotes / properties (all + file) / calendar / ai / syntax-guide (#265).
  *
  * The shell hides a disabled plugin's tab and degrades the persisted panel to
  * another still-available one. This module is pure so the fallback decision is
@@ -19,6 +19,7 @@ export const RIGHT_PANEL_PLUGIN: Readonly<Record<string, string>> = {
   fileproperties: "properties",
   calendar: "calendar",
   ai: "ai",
+  "syntax-guide": "syntax-guide",
 };
 
 /** Deterministic fallback order when the persisted panel belongs to a disabled plugin. */
@@ -32,6 +33,8 @@ export const RIGHT_PANEL_FALLBACK_ORDER: readonly string[] = [
   "fileproperties",
   "calendar",
   "ai",
+  // #265: opt-in panel, listed last so it is never picked as an automatic fallback.
+  "syntax-guide",
 ];
 
 /** Builtin right-panel ids recognized by the shell (the non-owned panels included). */
@@ -45,6 +48,7 @@ const KNOWN_BUILTIN_PANELS: ReadonlySet<string> = new Set([
   "calendar",
   "ai",
   "backlinks",
+  "syntax-guide",
 ]);
 
 /** Is this panel owned by one of the #70 right-panel plugins? */

@@ -31,6 +31,7 @@ import { docAuditPlugin } from "./doc-audit";
 import { bilingualAlignPlugin } from "./bilingual-align";
 import { refCheckPlugin } from "./ref-check";
 import { exportPlugin } from "./export";
+import { syntaxGuidePlugin } from "./syntax-guide";
 
 /**
  * Built-in plugins, compiled into the app and registered at startup.
@@ -69,4 +70,5 @@ export const BUILTIN_PLUGINS: GeodePlugin[] = [
   bilingualAlignPlugin,
   refCheckPlugin,
   exportPlugin,
+  syntaxGuidePlugin,
 ];

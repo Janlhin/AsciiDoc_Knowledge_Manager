@@ -139,6 +139,12 @@ const PATHS: Record<string, string[]> = {
     "M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9z",
     "M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z",
   ],
+  // #265: syntax reference ribbon entry (lucide circle-help)
+  "help-circle": [
+    "M21 12a9 9 0 1 1-9-9 9 9 0 0 1 9 9z",
+    "M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3",
+    "M12 17h.01",
+  ],
 };
 
 export interface IconProps extends SVGProps<SVGSVGElement> {
