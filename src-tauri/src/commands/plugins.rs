@@ -46,6 +46,11 @@ pub(crate) fn vault_plugin_files(
 /// Each batch is confirmed and persisted independently, so the user never
 /// sees a truncated list that is silently approved as a whole (#117).
 pub(crate) const MAX_TRUST_BATCH: usize = 5;
+/// Upper bound on identifiers accepted in one invocation, bounding the number
+/// of native dialogs and the size of the persisted approval list.
+pub(crate) const MAX_TRUST_INPUTS: usize = 200;
+/// Upper bound on characters in a single identifier (bare name or `name@hash`).
+pub(crate) const MAX_TRUST_NAME_CHARS: usize = 260;
 
 /// Whether the pending untrusted list actually needs a human's consent.
 /// A non-empty list is exactly what the trust prompt is for; an empty list
@@ -53,6 +58,23 @@ pub(crate) const MAX_TRUST_BATCH: usize = 5;
 /// `[]` and skip the native dialog entirely.
 fn trust_prompt_needs_consent(names: &[String]) -> bool {
     !names.is_empty()
+}
+
+/// Fail-closed input bound: oversized batches or oversized identifiers are
+/// rejected before any dialog or state write happens.
+fn trust_input_is_acceptable(names: &[String]) -> bool {
+    names.len() <= MAX_TRUST_INPUTS
+        && names
+            .iter()
+            .all(|n| n.chars().count() <= MAX_TRUST_NAME_CHARS)
+}
+
+/// Strip control characters (including newlines) from an identifier before
+/// displaying it, so a crafted name cannot forge extra dialog lines.
+fn sanitize_display_name(name: &str) -> String {
+    name.chars()
+        .filter(|c| !c.is_control() && !matches!(c, '\u{2028}' | '\u{2029}'))
+        .collect()
 }
 
 /// Opaque identifiers that are not yet in `approved`, in first-seen order.
@@ -77,11 +99,12 @@ fn partition_trust_batches<T: Clone>(items: &[T], max_per_batch: usize) -> Vec<V
 }
 
 /// Dialog text for exactly one batch: every shown identifier is one that a
-/// "Yes" click will approve, with no truncation or hidden entries.
+/// "Yes" click will approve, with no truncation or hidden entries. Control
+/// characters are removed so a single identifier produces exactly one line.
 fn trust_prompt_message(batch: &[String]) -> String {
     let list = batch
         .iter()
-        .map(|n| format!("• {n}"))
+        .map(|n| format!("• {}", sanitize_display_name(n)))
         .collect::<Vec<_>>()
         .join("\n");
     format!(
@@ -90,10 +113,11 @@ fn trust_prompt_message(batch: &[String]) -> String {
 }
 
 /// Backend enforcement gate for plugin trust, independent of any GUI so the
-/// batching, denial and persistence rules are unit-testable. `confirm` shows
-/// one batch at a time; `persist` records that batch and returns false when the
-/// write failed. Denial or a failed write stops the loop; earlier confirmed
-/// batches remain recorded because that is what the user actually approved.
+/// batching, denial and persistence rules are unit-testable. `confirm` returns
+/// the exact identifiers the user saw and accepted (None = refused); `persist`
+/// records only those identifiers and returns false when the write failed.
+/// Denial or a failed write stops the loop; earlier confirmed batches remain
+/// recorded because that is what the user actually approved.
 fn run_trust_gate<C, P>(
     names: &[String],
     approved: &[String],
@@ -101,12 +125,12 @@ fn run_trust_gate<C, P>(
     mut persist: P,
 ) -> (bool, Vec<Vec<String>>)
 where
-    C: FnMut(&[String]) -> bool,
+    C: FnMut(&[String]) -> Option<Vec<String>>,
     P: FnMut(&[String]) -> bool,
 {
-    if !trust_prompt_needs_consent(names) {
-        // Deny rather than approve: there is nothing to run, so the caller has
-        // no reason to treat this as a trust grant.
+    if !trust_prompt_needs_consent(names) || !trust_input_is_acceptable(names) {
+        // Deny rather than approve: there is nothing to run, or the input is
+        // outside the accepted bounds, so no dialog or state change follows.
         return (false, Vec::new());
     }
     let pending = filter_unapproved(names, approved);
@@ -115,14 +139,14 @@ where
     }
     let mut confirmed = Vec::new();
     for batch in partition_trust_batches(&pending, MAX_TRUST_BATCH) {
-        if !confirm(&batch) {
+        let Some(shown) = confirm(&batch) else {
             return (false, confirmed);
-        }
-        if !persist(&batch) {
+        };
+        if !shown.is_empty() && !persist(&shown) {
             // A failed write is never an approval; do not show later batches.
             return (false, confirmed);
         }
-        confirmed.push(batch);
+        confirmed.push(shown);
     }
     (true, confirmed)
 }
@@ -138,6 +162,16 @@ pub(crate) fn plugin_trust_prompt(app: tauri::AppHandle, names: Vec<String>) -> 
     if !trust_prompt_needs_consent(&names) {
         return false;
     }
+    if !trust_input_is_acceptable(&names) {
+        eprintln!(
+            "[plugin trust] rejected input: {} names (limit {}), longest {} chars (limit {})",
+            names.len(),
+            MAX_TRUST_INPUTS,
+            names.iter().map(|n| n.chars().count()).max().unwrap_or(0),
+            MAX_TRUST_NAME_CHARS
+        );
+        return false;
+    }
     let state = match load_security_state(&app) {
         Ok(state) => state,
         Err(e) => {
@@ -149,29 +183,33 @@ pub(crate) fn plugin_trust_prompt(app: tauri::AppHandle, names: Vec<String>) -> 
         &names,
         &state.approved_plugins,
         |batch| {
-            // Re-read the state file after each dialog: an approval granted by
-            // another command is never shown a second time, and the dialog
-            // lists only what is still pending right before it is shown.
+            // Re-read the state file right before each dialog: an approval
+            // granted by another command is never shown a second time, and only
+            // the names actually shown are handed back for persistence.
             let still_pending = match load_security_state(&app) {
                 Ok(current) => filter_unapproved(batch, &current.approved_plugins),
                 Err(e) => {
                     eprintln!("[plugin trust] load security state: {e}");
-                    return false;
+                    return None;
                 }
             };
             if still_pending.is_empty() {
-                return true;
+                return Some(Vec::new());
             }
-            native_confirm(
+            if native_confirm(
                 &app,
                 "Untrusted vault plugins",
                 &trust_prompt_message(&still_pending),
-            )
+            ) {
+                Some(still_pending)
+            } else {
+                None
+            }
         },
-        |batch| {
+        |shown| {
             // Single RMW lock across load+edit+save; never held across a dialog.
             update_security_state(&app, |saved| {
-                for name in batch {
+                for name in shown {
                     if !saved.approved_plugins.contains(name) {
                         saved.approved_plugins.push(name.clone());
                     }
@@ -319,6 +357,10 @@ mod trust_prompt_tests {
         items.iter().map(|s| (*s).to_string()).collect()
     }
 
+    fn accept_all(batch: &[String]) -> Option<Vec<String>> {
+        Some(batch.to_vec())
+    }
+
     /// In-memory stand-in for the persisted `approved_plugins` list.
     struct FakeStore {
         approved: Arc<Mutex<Vec<String>>>,
@@ -366,9 +408,9 @@ mod trust_prompt_tests {
         let (ok, confirmed) = run_trust_gate(
             &empty,
             &[],
-            |_| {
+            |batch| {
                 confirm_calls += 1;
-                true
+                accept_all(batch)
             },
             |_| {
                 persist_calls += 1;
@@ -396,9 +438,9 @@ mod trust_prompt_tests {
         let (ok, confirmed) = run_trust_gate(
             &names,
             &approved,
-            |_| {
+            |batch| {
                 confirm_calls += 1;
-                true
+                accept_all(batch)
             },
             |_| {
                 persist_calls += 1;
@@ -422,7 +464,7 @@ mod trust_prompt_tests {
             &store.snapshot(),
             |batch| {
                 batches_shown.push(batch.to_vec());
-                true
+                accept_all(batch)
             },
             |batch| store.persist(batch),
         );
@@ -438,9 +480,9 @@ mod trust_prompt_tests {
         let (second_ok, second_confirmed) = run_trust_gate(
             &names,
             &store.snapshot(),
-            |_| {
+            |batch| {
                 confirm_calls += 1;
-                true
+                accept_all(batch)
             },
             |batch| store.persist(batch),
         );
@@ -491,7 +533,7 @@ mod trust_prompt_tests {
                     }
                 }
                 shown.extend_from_slice(batch);
-                true
+                accept_all(batch)
             },
             |batch| store.persist(batch),
         );
@@ -511,7 +553,11 @@ mod trust_prompt_tests {
             &[],
             |batch| {
                 shown_batches.push(batch.to_vec());
-                shown_batches.len() != 2
+                if shown_batches.len() == 2 {
+                    None
+                } else {
+                    accept_all(batch)
+                }
             },
             |batch| store.persist(batch),
         );
@@ -532,7 +578,7 @@ mod trust_prompt_tests {
             &[],
             |batch| {
                 shown_batches.push(batch.to_vec());
-                true
+                accept_all(batch)
             },
             |batch| store.persist(batch),
         );
@@ -549,9 +595,9 @@ mod trust_prompt_tests {
         let (first_ok, first_confirmed) = run_trust_gate(
             &names,
             &[],
-            |_| {
+            |batch| {
                 shown += 1;
-                true
+                accept_all(batch)
             },
             |batch| failing_store.persist(batch),
         );
@@ -591,12 +637,10 @@ mod trust_prompt_tests {
         assert_eq!(filter_unapproved(&pending, &[]), pending);
 
         let mut store = FakeStore::new();
-        let (ok, confirmed) = run_trust_gate(
-            &names,
-            &["__proto__".to_string()],
-            |_| true,
-            |batch| store.persist(batch),
-        );
+        let (ok, confirmed) =
+            run_trust_gate(&names, &["__proto__".to_string()], accept_all, |batch| {
+                store.persist(batch)
+            });
         assert!(ok);
         assert_eq!(confirmed.concat(), pending);
         assert_eq!(store.snapshot(), pending);
@@ -613,5 +657,107 @@ mod trust_prompt_tests {
         for name in &many {
             assert!(message.contains(&format!("• {name}")));
         }
+    }
+
+    #[test]
+    fn oversized_inputs_are_rejected_before_any_dialog_or_write() {
+        let mut confirm_calls = 0;
+        let mut persist_calls = 0;
+        let mut reject = |names: &[String]| {
+            let (ok, confirmed) = run_trust_gate(
+                names,
+                &[],
+                |batch| {
+                    confirm_calls += 1;
+                    accept_all(batch)
+                },
+                |_| {
+                    persist_calls += 1;
+                    true
+                },
+            );
+            assert!(!ok);
+            assert!(confirmed.is_empty());
+        };
+
+        let too_many: Vec<String> = (0..MAX_TRUST_INPUTS + 1)
+            .map(|i| format!("p{i}.js"))
+            .collect();
+        reject(&too_many);
+
+        let too_long = vec!["a.js".to_string(), "x".repeat(MAX_TRUST_NAME_CHARS + 1)];
+        reject(&too_long);
+        assert_eq!(confirm_calls, 0);
+        assert_eq!(persist_calls, 0);
+        assert!(!trust_input_is_acceptable(&too_many));
+        assert!(!trust_input_is_acceptable(&too_long));
+
+        // Exact limits are accepted.
+        let at_limits: Vec<String> = (0..MAX_TRUST_INPUTS)
+            .map(|_| "x".repeat(MAX_TRUST_NAME_CHARS))
+            .collect();
+        assert!(trust_input_is_acceptable(&at_limits));
+        assert_eq!(
+            partition_trust_batches(&at_limits, MAX_TRUST_BATCH).len(),
+            MAX_TRUST_INPUTS / MAX_TRUST_BATCH
+        );
+    }
+
+    #[test]
+    fn dialog_message_sanitizes_control_characters_without_extra_lines() {
+        let names = strings(&[
+            "a.js\n• injected.js",
+            "b.js\r\nsecond.js\t\0",
+            "c.js\u{2028}third.js\u{2029}",
+        ]);
+        let message = trust_prompt_message(&names);
+        let bullet_lines: Vec<&str> = message
+            .lines()
+            .filter(|line| line.starts_with("• "))
+            .collect();
+        assert_eq!(
+            bullet_lines.len(),
+            names.len(),
+            "each identifier must occupy exactly one line: {message:?}"
+        );
+        assert!(!bullet_lines.iter().any(|line| line.contains('\r')));
+        assert!(!bullet_lines.iter().any(|line| line.contains('\t')));
+        assert!(!bullet_lines.iter().any(|line| line.contains('\0')));
+        assert_eq!(bullet_lines[0], "• a.js• injected.js");
+        assert_eq!(bullet_lines[1], "• b.jssecond.js");
+        assert_eq!(bullet_lines[2], "• c.jsthird.js");
+        assert_eq!(sanitize_display_name("a\r\nb\u{2028}c\u{2029}d"), "abcd");
+    }
+
+    #[test]
+    fn persist_writes_only_the_names_shown_after_concurrent_approval() {
+        let names: Vec<String> = (0..11).map(|i| format!("p{i}.js")).collect();
+        let mut store = FakeStore::new();
+        // A second command already approved the first two names of each batch
+        // before the dialog was shown, so they are neither displayed nor written.
+        let (ok, confirmed) = run_trust_gate(
+            &names,
+            &[],
+            |batch| Some(batch.iter().skip(2).cloned().collect()),
+            |shown| {
+                for name in shown {
+                    assert!(
+                        !names[..2].contains(name),
+                        "persisted a name that was not shown: {name}"
+                    );
+                }
+                store.persist(shown)
+            },
+        );
+        assert!(ok);
+        assert_eq!(confirmed.len(), 3);
+        assert_eq!(confirmed[0], names[2..5]);
+        assert_eq!(confirmed[1], names[7..10]);
+        assert!(
+            confirmed[2].is_empty(),
+            "no name left to show in last batch"
+        );
+        assert_eq!(store.snapshot().len(), 6);
+        assert!(store.snapshot().iter().all(|n| !names[..2].contains(n)));
     }
 }
