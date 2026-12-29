@@ -1,4 +1,4 @@
-import type { BlockRef, HeadingRef, NoteMetadata } from "./types";
+import type { BlockRef, HeadingRef, NoteMetadata } from "../types";
 import { fuzzyMatch } from "./fuzzy";
 
 /**

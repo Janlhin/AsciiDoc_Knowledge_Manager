@@ -7,7 +7,7 @@
  * break the editor. Callers check for `null` rather than catching.
  */
 import { invoke } from "@tauri-apps/api/core";
-import { isTauri } from "./vault";
+import { isTauri } from "../vault";
 
 /** One note as the frontend understands it; Rust never re-parses Markdown. */
 export interface IndexedNote {
