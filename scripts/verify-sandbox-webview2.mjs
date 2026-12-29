@@ -378,6 +378,15 @@ try {
 
   const g = result.guest;
   const bridge = (method) => g?.bridge?.find((b) => b.method === method);
+  const FACADE_WHITELISTS = {
+    phase1: ["call"],
+    phase2: ["call", "registerCommand", "unregisterCommand", "onEvent", "offEvent"],
+  };
+  const sameKeySet = (actual, expected) =>
+    Array.isArray(actual) && actual.length === expected.length && expected.every((k) => actual.includes(k));
+  const facadeKeys = g?.isolation.geodeKeys;
+  const facadePhase = Object.entries(FACADE_WHITELISTS).find(([, keys]) => sameKeySet(facadeKeys, keys))?.[0] ?? "unexpected";
+  result.facade = { keys: facadeKeys, phase: facadePhase, whitelists: FACADE_WHITELISTS };
   const checks = {
     "iframe-loads-under-current-csp-and-coep": result.host.observed.isConnected && !!g,
     "opaque-origin": g?.origin === "null" && result.host.observed.origin === "null",
@@ -385,7 +394,7 @@ try {
     "no-parent-dom": g?.isolation.parentDocument === "ERR:SecurityError" && g?.isolation.topDocument === "ERR:SecurityError",
     "no-localstorage": g?.isolation.localStorage === "ERR:SecurityError" && g?.isolation.sessionStorage === "ERR:SecurityError",
     "no-cookie": g?.isolation.cookie === "ERR:SecurityError" || g?.isolation.cookie === "",
-    "geode-frozen": g?.isolation.geodeFrozen === true && JSON.stringify(g?.isolation.geodeKeys) === '["call"]',
+    "geode-frozen": g?.isolation.geodeFrozen === true && facadePhase !== "unexpected",
     "ambient-network-globals-removed": g?.isolation.fetchGlobal === "undefined" && g?.isolation.xhrGlobal === "undefined" && g?.isolation.workerGlobal === "undefined",
     "meta-csp-blocks-eval": g?.csp.eval === "ERR:EvalError" || g?.csp.eval === "ERR:SecurityError",
     "meta-csp-blocks-connect-src": result.cspProbeHits === 0 && g?.csp.violations?.some((v) => v.effectiveDirective === "connect-src"),
@@ -416,6 +425,7 @@ try {
   result.summary = {
     passed: Object.values(checks).filter(Boolean).length,
     failed: Object.entries(checks).filter(([, ok]) => !ok).map(([name]) => name),
+    facadePhase,
   };
   console.log(JSON.stringify(result, null, 2));
   cdp.close();

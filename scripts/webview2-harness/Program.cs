@@ -25,10 +25,11 @@ internal static class Program
         form.Controls.Add(web);
         form.Shown += async (_, _) =>
         {
+            var allowedOrigin = new Uri(url).GetLeftPart(UriPartial.Authority);
             var options = new CoreWebView2EnvironmentOptions
             {
                 AdditionalBrowserArguments =
-                    "--remote-debugging-port=" + port + " --remote-allow-origins=* " + extra,
+                    "--remote-debugging-port=" + port + " --remote-allow-origins=" + allowedOrigin + " " + extra,
             };
             var env = await CoreWebView2Environment.CreateAsync(null, userData, options);
             await web.EnsureCoreWebView2Async(env);

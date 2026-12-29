@@ -1,6 +1,6 @@
 = ADR-0010：外部插件 iframe 真隔离与分阶段 API 桥接
-:revnumber: 1.0.0
-:revdate: 2026-12-29
+:revnumber: 1.1.1
+:revdate: 2026-12-30
 :status: accepted
 :toc:
 :toclevels: 2
@@ -92,11 +92,21 @@ ADR-0008 落地了 `permissions` 在核心受管表面的分级强制：内置�
 |`node scripts/verify-sandbox-webview2.mjs --cdp-port=9243 --http-port=1443 --frame-src="'none'" --extra-browser-args="--no-sandbox --disable-gpu"`
 |0
 |28/28 通过；仅把宿主 `frame-src` 覆盖为 `'none'` 做诊断，确认 `srcdoc` 加载与 iframe 契约不受 `frame-src` 影响。
+
+|`node scripts/verify-sandbox-webview2.mjs --cdp-port=9245 --http-port=1445 --extra-browser-args="--no-sandbox --disable-gpu"`（阶段 1 基线）
+|0
+|28/28 通过，`facadePhase=phase1`；CDP 源收紧为 `http://localhost:1445`。
+
+|`node scripts/verify-sandbox-webview2.mjs --cdp-port=9247 --http-port=1447 --extra-browser-args="--no-sandbox --disable-gpu"`（阶段 2 门面扩展树实测）
+|0
+|28/28 通过，`facadePhase=phase2`；`globalThis.geode` 冻结且键集合精确匹配阶段 2 白名单。
 |===
+
+guest 门面按阶段精确校验：脚本对 `Object.keys(globalThis.geode)` 做集合级白名单比较，阶段 1 接受 `["call"]`，阶段 2 接受 `["call", "registerCommand", "unregisterCommand", "onEvent", "offEvent"]`，其余组合一律失败；阶段 2 的新增门面方法均经 `call` 走宿主能力门，不向 iframe 传递宿主活引用。CDP 调试来源由 `*` 收紧为宿主页同源 `http://localhost:<httpPort>`。
 
 已验证的隔离与契约行为（均为 WebView2 实测，非 jsdom 推断）：
 
-- 不透明源与 DOM 隔离：宿主 `iframe.getAttribute("sandbox") === "allow-scripts"`，`event.origin === "null"`，`event.source === iframe.contentWindow`；iframe 内 `location.origin === "null"`，访问 `parent.document`、`top.document`、`localStorage`、`sessionStorage`、`document.cookie` 均抛 `SecurityError`；`fetch` / `XMLHttpRequest` / `Worker` 全局量为 `undefined`，`globalThis.geode` 冻结且仅暴露 `call`。
+- 不透明源与 DOM 隔离：宿主 `iframe.getAttribute("sandbox") === "allow-scripts"`，`event.origin === "null"`，`event.source === iframe.contentWindow`；iframe 内 `location.origin === "null"`，访问 `parent.document`、`top.document`、`localStorage`、`sessionStorage`、`document.cookie` 均抛 `SecurityError`；`fetch` / `XMLHttpRequest` / `Worker` 全局量为 `undefined`，`globalThis.geode` 冻结且键集合精确匹配对应阶段白名单（阶段 1 仅 `call`，阶段 2 增补命令与事件门面，见上表）。
 - 文档 meta CSP 生效：`eval("1+1")` 抛 `EvalError`（`script-src` 违规 `eval`）；`navigator.sendBeacon` 触发 `connect-src` 违规且服务端 `/csp-probe` 命中数为 0；动态外链脚本触发 `script-src-elem`/`script-src` 违规；嵌套 `iframe` 触发 `frame-src` 违规。宿主 `script-src` 中的 `'unsafe-eval'` 未透传到 iframe。
 - 入站校验与拒绝路径：伪造 `event.source`、`event.origin`、channel 均被丢弃，`onRejected` 依次记录 `source` / `origin` / `channel`；`expectedOrigin="*"` 构造即抛 `SandboxProtocolError`；`isAllowedSandboxOrigin` 仅接受 `"null"` 或精确 `http(s)` 源。
 - 结构化克隆往返与拒绝：`ready` 返回有效能力集 `["vault.read"]`；已声明 `vault.read` 返回嵌套纯数据；未声明 `vault.write` / `requestUrl` 产生 `CapabilityDeniedError`；未知方法返回 `SandboxProtocolError`；guest 传递函数参数触发 `DataCloneError`；宿主 `callGuest` 往返 `Date` / `Uint8Array` / 嵌套对象成功，函数与 DOM 节点负载在出站前被 `TypeError` 拒绝；`dispose()` 移除 iframe 并以 `SandboxProtocolError("sandbox disposed")` 拒绝挂起请求。
@@ -114,7 +124,7 @@ ADR-0008 落地了 `permissions` 在核心受管表面的分级强制：内置�
 
 == 已知边界
 
-- 阶段 1 仅提供桥接骨架与四个窄能力方法，未桥接命令注册、事件订阅、DOM/UI 贡献、定时任务与 `vault.adapter`；因此阶段 1 的 opt-in 入口不替代现有外部插件的完整运行路径。
+- 阶段 1 仅提供桥接骨架与四个窄能力方法，未桥接命令注册、事件订阅、DOM/UI 贡献、定时任务与 `vault.adapter`；因此阶段 1 的 opt-in 入口不替代现有外部插件的完整运行路径。阶段 2 已冻结门面扩展至命令注册/注销与事件订阅/退订（全部经 `call` 走宿主能力门），但 DOM/UI 贡献、定时任务与 `vault.adapter` 仍未桥接；该扩展的 WebView2 契约已按阶段白名单实测通过。
 - channel token 随 `srcdoc` 注入，只能防止其他 frame 冒充，不能对已在 iframe 内运行的插件代码保密。iframe 内代码仍可调用 `window.parent.postMessage`，但所有请求必须经过宿主源校验与能力门控，无法借此获得未声明能力。
 - 不透明源下 `navigator.clipboard` 与存储 API 不可用；剪贴板能力仅在宿主侧经显式声明后以窄函数代理。
 - 能力声明是权限上限，不是路径级授权：`vault.read` / `vault.write` 仍由宿主侧核心路径校验（如越界路径防护）把关。
@@ -122,7 +132,7 @@ ADR-0008 落地了 `permissions` 在核心受管表面的分级强制：内置�
 - 阶段 2 WebView 实测使用最小 WebView2 宿主与自动化会话所需的浏览器进程参数 `--no-sandbox --disable-gpu`；该参数不代表最终桌面运行的进程沙箱配置，也不覆盖 Tauri 窗口的插件注册与 consent 流程。
 - 阶段 3 兼容层迁移前的 WebView 待办：
 . 在常规桌面会话（不带浏览器进程 `--no-sandbox --disable-gpu`）复核真实 Tauri 窗口内的隔离契约，确认安装包响应头注入路径与 harness 一致。
-. 命令/状态栏 RPC 门面与 manifest `sandbox: true` 接入后，在真实桌面窗口验证 opt-in 加载、命令注册/注销与既有 consent 弹窗语义。
+. 命令/状态栏 RPC 门面与 manifest `sandbox: true` 接入后，在真实桌面窗口验证 opt-in 加载、命令注册/注销与既有 consent 弹窗语义；阶段 2 门面白名单的 WebView2 契约已在扩展树实测 28/28 通过，真实 Tauri 窗口内的验证仍待完成。
 . 若后续由 `srcdoc` 改用 `blob:` URL 加载插件文档，需实测 `frame-src 'self' blob:`、`script-src 'self' 'unsafe-inline' 'unsafe-eval'` 与 `COEP: require-corp` 组合对 `blob:` 资源的影响，再决定是否调整 `src-tauri/tauri.conf.json`。
 . 兼容层事件订阅、回调与 UI 贡献只能以结构化克隆数据与宿主托管渲染实现；保持 `expectedOrigin` 默认 `"null"`、`event.source` 与 channel 三项入站校验，以及不可克隆负载的显式拒绝。
 
@@ -188,4 +198,5 @@ ADR-0008 落地了 `permissions` 在核心受管表面的分级强制：内置�
 
 |1.0.0 |2026-12-29 |登记维护者 D 档裁决、阶段 1 隔离宿主骨架与验收口径、CSP/WebView 约束、后续迁移清单与判定条件。
 |1.1.0 |2026-12-29 |阶段 2 WebView2 契约复核：新增可复现 harness 与实测证据（28/28 通过）、`frame-src` 诊断结论、COEP/COOP 影响、not_run 说明与阶段 3 迁移前 WebView 待办；配置文件无需调整。
+|1.1.1 |2026-12-30 |对齐阶段 2 冻结门面：断言改为按阶段精确白名单集合比较，CDP 来源收紧为宿主页同源；记录阶段 1 基线与阶段 2 扩展树各 28/28 实测结果。
 |===
