@@ -17,7 +17,9 @@ import * as dictBookmarks from "@core/i18n/dict.bookmarks";
 import * as dictPanels from "@core/i18n/dict.panels";
 import * as dictQuery from "@core/i18n/dict.query";
 import * as dictReaderTts from "@core/i18n/dict.readerTts";
+import * as dictRstDjot from "@core/i18n/dict.rstDjot";
 import * as dictSlides from "@core/i18n/dict.slides";
+import * as dictSyntaxGuide from "@core/i18n/dict.syntaxGuide";
 import * as dictViews from "@core/i18n/dict.views";
 import { zhHant } from "@core/i18n/dict.zhHant";
 import { requestSettingsSection } from "@core/settingsNav";
@@ -36,6 +38,8 @@ const FRAGMENTS = [
   dictQuery,
   dictReaderTts,
   dictBlockRef,
+  dictSyntaxGuide,
+  dictRstDjot,
 ] as const;
 
 function setBrowserLanguage(lang: string): void {

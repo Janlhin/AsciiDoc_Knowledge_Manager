@@ -226,10 +226,15 @@ export function SettingsModal() {
   /* peek (don't consume) the auto-check flag — UpdateSection consumes it on mount */
   // R163: section is a string — fixed ids (SectionId) OR `plugin:<sectionId>` for
   // a per-plugin settings tab (Obsidian "one plugin, one tab" left-nav IA).
-  const [section, setSection] = useState<string>(
-    pendingAutoCheck ? "about" : resolveSettingsSection(peekSettingsSection()),
-  );
-  const canonicalSection = resolveSettingsSection(section);
+  const [section, setSection] = useState<string>(() => {
+    if (pendingAutoCheck) return "about";
+    const requested = peekSettingsSection();
+    // Dynamic per-plugin tabs (`plugin:<id>`) are not in SECTION_IDS; keep them intact.
+    return requested?.startsWith("plugin:") ? requested : resolveSettingsSection(requested);
+  });
+  const canonicalSection = section.startsWith("plugin:")
+    ? section
+    : resolveSettingsSection(section);
   const [pluginResetNotice, setPluginResetNotice] = useState<string | null>(null);
   /* #275: global search state — filters the nav and offers jump-to-control results */
   const [searchQuery, setSearchQuery] = useState("");

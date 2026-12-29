@@ -139,18 +139,19 @@ describe("global settings search UI (issue #275)", () => {
   it("filters the sidebar live, shows an empty state, and restores on clear", async () => {
     await renderSettings(makePluginManager());
     await type("line numbers");
-    expect(has("settings-nav-editor")).toBe(true);
-    expect(has("settings-nav-appearance")).toBe(false);
+    // #261 IA: display settings (incl. line numbers) belong to appearance.
+    expect(has("settings-nav-appearance")).toBe(true);
+    expect(has("settings-nav-editor")).toBe(false);
     expect(has("settings-search-results")).toBe(true);
     expect(resultLabels().some((label) => label.includes("Show line numbers"))).toBe(true);
 
     await type("zzzz-no-such-setting");
     expect(has("settings-search-empty")).toBe(true);
-    expect(has("settings-nav-editor")).toBe(false);
+    expect(has("settings-nav-appearance")).toBe(false);
 
     await click("settings-search-clear");
-    expect(has("settings-nav-editor")).toBe(true);
     expect(has("settings-nav-appearance")).toBe(true);
+    expect(has("settings-nav-editor")).toBe(true);
     expect(has("settings-search-results")).toBe(false);
     expect((queryEl("settings-search") as HTMLInputElement).value).toBe("");
   });
@@ -159,7 +160,7 @@ describe("global settings search UI (issue #275)", () => {
     await renderSettings(makePluginManager());
     await type("show line numbers");
     await clickResultContaining("Show line numbers");
-    expect(has("settings-section-editor")).toBe(true);
+    expect(has("settings-section-appearance")).toBe(true);
     expect(queryEl("settings-line-numbers-toggle").classList.contains("settings-search-highlight")).toBe(true);
     expect((queryEl("settings-search") as HTMLInputElement).value).toBe("");
   });
@@ -168,7 +169,7 @@ describe("global settings search UI (issue #275)", () => {
     await renderSettings(makePluginManager());
     await type("read aloud");
     await clickResultContaining("Read aloud");
-    expect(has("settings-section-core-plugins")).toBe(true);
+    expect(has("settings-section-plugins")).toBe(true);
     expect(queryEl("core-plugin-reader-tts").classList.contains("settings-search-highlight")).toBe(true);
   });
 
@@ -233,7 +234,7 @@ describe("global settings search UI (issue #275)", () => {
 
     await type("demo note");
     expect(has("settings-nav-plugin-demo-plugin:settings:1")).toBe(true);
-    expect(has("settings-nav-editor")).toBe(false);
+    expect(has("settings-nav-appearance")).toBe(false);
     await clickResultContaining("Demo Note Tools");
     expect(has("settings-section-plugin:demo-plugin:settings:1")).toBe(true);
   });

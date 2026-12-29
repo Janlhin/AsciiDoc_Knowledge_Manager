@@ -13,7 +13,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Root } from "react-dom/client";
 import { Store } from "@core/store";
-import { DEFAULT_PREFS } from "@features/graph/graphPrefs";
 
 interface CameraSnap {
   transform: { x: number; y: number; k: number };
