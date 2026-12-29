@@ -53,6 +53,13 @@ export const en = {
   "settings.section.keychain": "Keychain",
   "settings.navGroup.options": "Options",
   "settings.navGroup.corePlugins": "Core plugins",
+  // Issue #261: scheme B (by user task) group titles + unified plugin management
+  "settings.navGroup.editingAndReading": "Editing & reading",
+  "settings.navGroup.appearanceAndDisplay": "Appearance & display",
+  "settings.navGroup.pluginsAndExtensions": "Plugins & extensions",
+  "settings.navGroup.securityAndKeys": "Security & keys",
+  "settings.navGroup.system": "System",
+  "settings.section.pluginManagement": "Plugins",
   "settings.keychainEmpty":
     "No keys yet. Keys store API keys and passwords used by plugins.",
   "settings.keychainDelete": "Delete",
@@ -671,6 +678,13 @@ export const zh: Record<keyof typeof en, string> = {
   "settings.section.keychain": "钥匙串",
   "settings.navGroup.options": "选项",
   "settings.navGroup.corePlugins": "核心插件",
+  // Issue #261: scheme B（按用户任务）分组标题 + 统一插件管理入口
+  "settings.navGroup.editingAndReading": "编辑与阅读",
+  "settings.navGroup.appearanceAndDisplay": "外观与显示",
+  "settings.navGroup.pluginsAndExtensions": "插件与扩展",
+  "settings.navGroup.securityAndKeys": "安全与密钥",
+  "settings.navGroup.system": "系统",
+  "settings.section.pluginManagement": "插件管理",
   "settings.keychainEmpty": "尚未添加密钥。密钥用于存储插件使用的 API 密钥和密码等信息。",
   "settings.keychainDelete": "删除",
   "settings.keychainHint":

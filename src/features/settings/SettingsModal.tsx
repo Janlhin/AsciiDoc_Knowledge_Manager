@@ -152,6 +152,7 @@ import { pluginWarningsMuted, setPluginWarningsMuted } from "@core/pluginWarning
 import { pluginSafeMode, setPluginSafeMode } from "@core/pluginSafeMode";
 import { useStore } from "@core/store";
 import { CORE_PLUGIN_ROWS, corePluginRowForBuiltin } from "./corePluginRows";
+import { NAV_GROUPS, resolveSettingsSection } from "./settingsIa";
 import { testProvider } from "@core/llm/client";
 import { listSecretNames, secretDelete, secretExists, secretSet } from "@core/llm/secrets";
 import {
@@ -192,27 +193,6 @@ import "./settings.scss";
  *  Exported (R217) so app:show-debug-info reuses the same constant. */
 export const APP_VERSION: string = PRODUCT.version;
 
-type SectionId =
-  | "about"
-  | "editor"
-  | "files-and-links"
-  | "appearance"
-  | "startup"
-  | "backup"
-  | "hotkeys"
-  | "keychain"
-  | "ai"
-  | "doc-audit"
-  | "core-plugins"
-  | "plugins"
-  | "command-palette"
-  | "quick-switcher"
-  | "note-composer"
-  | "templates"
-  | "daily-notes"
-  | "unique-notes"
-  | "page-preview";
-
 /**
  * Set by the `app:check-updates` command right before it opens the settings
  * modal: the modal then opens on the About section and the update area runs
@@ -225,46 +205,8 @@ export function requestUpdateAutoCheck(): void {
   pendingAutoCheck = true;
 }
 
-
-/* G1: three-group left-nav IA (Obsidian "Options" / "Core plugins" + per-plugin tabs).
-   labels are i18n keys, resolved at render time via useI18n(). */
-const NAV_GROUPS: Array<{
-  titleKey: I18nKey;
-  testid: string;
-  items: Array<{ id: SectionId; labelKey: I18nKey; icon: string }>;
-}> = [
-  {
-    titleKey: "settings.navGroup.options",
-    testid: "settings-navgroup-options",
-    items: [
-      { id: "about", labelKey: "settings.section.about", icon: "book-open" },
-      { id: "editor", labelKey: "settings.editorHeading", icon: "file-text" },
-      { id: "files-and-links", labelKey: "settings.filesAndLinks", icon: "file-text" },
-      { id: "backup", labelKey: "settings.section.backup", icon: "arrow-down-up" },
-      { id: "appearance", labelKey: "settings.section.appearance", icon: "sun" },
-      { id: "startup", labelKey: "settings.section.startup", icon: "clock" },
-      { id: "hotkeys", labelKey: "settings.section.hotkeys", icon: "command" },
-      { id: "keychain", labelKey: "settings.section.keychain", icon: "key" },
-      { id: "ai", labelKey: "settings.section.ai", icon: "sparkles" },
-      { id: "doc-audit", labelKey: "settings.section.docAudit", icon: "list" },
-      { id: "core-plugins", labelKey: "settings.section.corePlugins", icon: "puzzle" },
-      { id: "plugins", labelKey: "settings.section.plugins", icon: "puzzle" },
-    ],
-  },
-  {
-    titleKey: "settings.navGroup.corePlugins",
-    testid: "settings-navgroup-core-plugins",
-    items: [
-      { id: "command-palette", labelKey: "settings.section.commandPalette", icon: "pin" },
-      { id: "quick-switcher", labelKey: "settings.section.quickSwitcher", icon: "search" },
-      { id: "note-composer", labelKey: "settings.section.noteComposer", icon: "files" },
-      { id: "templates", labelKey: "settings.templates", icon: "file-text" },
-      { id: "daily-notes", labelKey: "settings.dailyNotes", icon: "file-text" },
-      { id: "unique-notes", labelKey: "settings.uniqueNotes", icon: "file-text" },
-      { id: "page-preview", labelKey: "settings.pagePreviewHeading", icon: "file-text" },
-    ],
-  },
-];
+/* Issue #261: 7 single-purpose left-nav groups (scheme B, by user task).
+   Group definitions and legacy deep-link aliases live in ./settingsIa. */
 
 export function SettingsModal() {
   const app = useApp();
@@ -273,8 +215,9 @@ export function SettingsModal() {
   // R163: section is a string — fixed ids (SectionId) OR `plugin:<sectionId>` for
   // a per-plugin settings tab (Obsidian "one plugin, one tab" left-nav IA).
   const [section, setSection] = useState<string>(
-    pendingAutoCheck ? "about" : (peekSettingsSection() ?? "appearance"),
+    pendingAutoCheck ? "about" : resolveSettingsSection(peekSettingsSection()),
   );
+  const canonicalSection = resolveSettingsSection(section);
   const [pluginResetNotice, setPluginResetNotice] = useState<string | null>(null);
   const close = () => app.workspace.closeModal();
   const panelRef = useRef<HTMLDivElement>(null);
@@ -340,7 +283,7 @@ export function SettingsModal() {
 
         <nav className="settings-nav" aria-label={t("settings.navAria")}>
           <div className="settings-nav-title">{t("settings.title")}</div>
-          {/* G1: each fixed nav group renders a sub-title then its items */}
+          {/* Issue #261: 7 fixed nav groups, each rendering a sub-title then its items */}
           {NAV_GROUPS.map((group) => (
             <div key={group.testid}>
               <div className="settings-nav-title settings-nav-subtitle" data-testid={group.testid}>
@@ -349,9 +292,10 @@ export function SettingsModal() {
               {group.items.map((s) => (
                 <button
                   key={s.id}
-                  className={`settings-nav-item${section === s.id ? " is-active" : ""}`}
+                  hidden={s.alias === true}
+                  className={`settings-nav-item${canonicalSection === resolveSettingsSection(s.id) ? " is-active" : ""}`}
                   data-testid={`settings-nav-${s.id}`}
-                  onClick={() => setSection(s.id)}
+                  onClick={() => setSection(resolveSettingsSection(s.id))}
                 >
                   <Icon name={s.icon} size={15} />
                   <span>{t(s.labelKey)}</span>
@@ -380,27 +324,26 @@ export function SettingsModal() {
           )}
         </nav>
 
-        <div className="settings-content" data-testid={`settings-section-${section}`}>
+        <div className="settings-content" data-testid={`settings-section-${canonicalSection}`}>
           <PluginIssueBanner onReset={() => void resetBuiltins()} />
           {pluginResetNotice !== null && (
             <div className="settings-plugin-reset-notice" data-testid="settings-plugin-reset-notice">
               {pluginResetNotice}
             </div>
           )}
-          {section === "about" && <AboutSection />}
-          {section === "editor" && <EditorSection />}
-          {section === "files-and-links" && <FilesAndLinksSection />}
-          {section === "appearance" && <AppearanceSection />}
-          {section === "startup" && <StartupSection />}
-          {section === "backup" && <BackupSection />}
-          {section === "hotkeys" && <HotkeysSection />}
-          {section === "keychain" && <KeychainSection />}
-          {section === "ai" && <AiSection />}
-          {section === "doc-audit" && <DocAuditSection />}
-          {section === "core-plugins" && (
-            <CorePluginsSection setSection={setSection} onReset={() => void resetBuiltins()} />
+          {canonicalSection === "about" && <AboutSection />}
+          {canonicalSection === "editor" && <EditorSection />}
+          {canonicalSection === "files-and-links" && <FilesAndLinksSection />}
+          {canonicalSection === "appearance" && <AppearanceSection />}
+          {canonicalSection === "startup" && <StartupSection />}
+          {canonicalSection === "backup" && <BackupSection />}
+          {canonicalSection === "hotkeys" && <HotkeysSection />}
+          {canonicalSection === "keychain" && <KeychainSection />}
+          {canonicalSection === "ai" && <AiSection />}
+          {canonicalSection === "doc-audit" && <DocAuditSection />}
+          {canonicalSection === "plugins" && (
+            <PluginsSection setSection={setSection} onReset={() => void resetBuiltins()} />
           )}
-          {section === "plugins" && <PluginsSection />}
           {section === "command-palette" && <CommandPaletteSection />}
           {section === "quick-switcher" && <QuickSwitcherSection />}
           {section === "note-composer" && <NoteComposerSection />}
@@ -537,6 +480,11 @@ function AppearanceSection() {
   /* R20: Obsidian CSS compat — via the AppContext handle (features never import @compat) */
   const obsidianCss = useStore(app.obsidianCss.state);
   const obsidianEnabled = obsidianCss.enabled;
+  /* Issue #261: display controls consolidated here from Editor / Files & links */
+  const readable = useStore(readableLineLength);
+  const lineWidth = useStore(readableLineWidth);
+  const lineNo = useStore(showLineNumbers);
+  const detectExt = useStore(detectAllExtensions);
   const activeThemeListed =
     obsidianCss.activeTheme === "" ||
     obsidianCss.themes.some((th) => th.dir === obsidianCss.activeTheme);
@@ -645,24 +593,6 @@ function AppearanceSection() {
       <h3 className="settings-subheader" data-testid="settings-subheader-interface">{t("settings.subheaderInterface")}</h3>
       <div className="settings-card">
 
-      {/* R94: show inline title (filename as H1 atop the note, default ON) */}
-      <div className="setting-item">
-        <div className="setting-info">
-          <div className="setting-name">{t("settings.showInlineTitle")}</div>
-          <div className="setting-desc">{t("settings.showInlineTitleDesc")}</div>
-        </div>
-        <button
-          className={`settings-toggle${inlineTitle ? " is-on" : ""}`}
-          role="switch"
-          aria-checked={inlineTitle}
-          aria-label={t("settings.showInlineTitle")}
-          data-testid="settings-inline-title-toggle"
-          onClick={() => setShowInlineTitle(!inlineTitle)}
-        >
-          <span className="settings-toggle-thumb" />
-        </button>
-      </div>
-
       {/* R100: show tab title bar (default ON) */}
       <div className="setting-item">
         <div className="setting-info">
@@ -712,6 +642,106 @@ function AppearanceSection() {
           aria-label={t("settings.showStatusBar")}
           data-testid="settings-status-bar-toggle"
           onClick={() => setShowStatusBar(!statusBar)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+      </div>
+
+      <h3 className="settings-subheader" data-testid="settings-subheader-display">{t("settings.subheaderDisplay")}</h3>
+      <div className="settings-card">
+
+      {/* R94: show inline title (filename as H1 atop the note, default ON) */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.showInlineTitle")}</div>
+          <div className="setting-desc">{t("settings.showInlineTitleDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${inlineTitle ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={inlineTitle}
+          aria-label={t("settings.showInlineTitle")}
+          data-testid="settings-inline-title-toggle"
+          onClick={() => setShowInlineTitle(!inlineTitle)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+
+      {/* R50: readable line length — caps the body column width (default ON) */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.readableLineLength")}</div>
+        </div>
+        <button
+          className={`settings-toggle${readable ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={readable}
+          aria-label={t("settings.readableLineLength")}
+          data-testid="settings-readable-toggle"
+          onClick={() => setReadableLineLength(!readable)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.readableLineWidth")}</div>
+          <div className="setting-desc">{t("settings.readableLineWidthDesc")}</div>
+        </div>
+        <div className="settings-slider">
+          <input
+            type="range"
+            min={READABLE_LINE_WIDTH_MIN}
+            max={READABLE_LINE_WIDTH_MAX}
+            step={1}
+            value={lineWidth}
+            disabled={!readable}
+            aria-label={t("settings.readableLineWidth")}
+            data-testid="settings-readable-width"
+            onChange={(e) => setReadableLineWidth(Number(e.target.value))}
+          />
+          <span
+            className="settings-slider-value"
+            data-testid="settings-readable-width-value"
+          >
+            {lineWidth}em
+          </span>
+        </div>
+      </div>
+
+      {/* R88: show line-number gutter in the editor (default OFF) */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.showLineNumbers")}</div>
+        </div>
+        <button
+          className={`settings-toggle${lineNo ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={lineNo}
+          aria-label={t("settings.showLineNumbers")}
+          data-testid="settings-line-numbers-toggle"
+          onClick={() => setShowLineNumbers(!lineNo)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+
+      {/* R155 / #205: show every file's extension in the explorer, incl .md */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.detectAllExtensions")}</div>
+          <div className="setting-desc">{t("settings.detectAllExtensionsDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${detectExt ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={detectExt}
+          aria-label={t("settings.detectAllExtensions")}
+          data-testid="settings-detect-extensions-toggle"
+          onClick={() => setDetectAllExtensions(!detectExt)}
         >
           <span className="settings-toggle-thumb" />
         </button>
@@ -881,14 +911,11 @@ function AppearanceSection() {
 function EditorSection() {
   const app = useApp();
   const t = useI18n();
-  /* R50: appearance toggles — readable line length + editor spellcheck */
-  const readable = useStore(readableLineLength);
-  const lineWidth = useStore(readableLineWidth);
+  /* R50: editor spellcheck (display controls moved to AppearanceSection, #261) */
   const spell = useStore(spellcheckEnabled);
   const strict = useStore(strictLineBreaks);
   const viewModeToggle = useStore(showViewModeToggle);
   const focusNew = useStore(focusNewTab);
-  const lineNo = useStore(showLineNumbers);
   const hideRefMarks = useStore(hideReferenceMarks);
   const rtl = useStore(rightToLeft);
   const autoPair = useStore(autoPairBrackets);
@@ -992,51 +1019,6 @@ function EditorSection() {
         </button>
       </div>
 
-      <h3 className="settings-subheader" data-testid="settings-subheader-display">{t("settings.subheaderDisplay")}</h3>
-
-      {/* R50: readable line length — caps the body column width (default ON) */}
-      <div className="setting-item">
-        <div className="setting-info">
-          <div className="setting-name">{t("settings.readableLineLength")}</div>
-        </div>
-        <button
-          className={`settings-toggle${readable ? " is-on" : ""}`}
-          role="switch"
-          aria-checked={readable}
-          aria-label={t("settings.readableLineLength")}
-          data-testid="settings-readable-toggle"
-          onClick={() => setReadableLineLength(!readable)}
-        >
-          <span className="settings-toggle-thumb" />
-        </button>
-      </div>
-
-      <div className="setting-item">
-        <div className="setting-info">
-          <div className="setting-name">{t("settings.readableLineWidth")}</div>
-          <div className="setting-desc">{t("settings.readableLineWidthDesc")}</div>
-        </div>
-        <div className="settings-slider">
-          <input
-            type="range"
-            min={READABLE_LINE_WIDTH_MIN}
-            max={READABLE_LINE_WIDTH_MAX}
-            step={1}
-            value={lineWidth}
-            disabled={!readable}
-            aria-label={t("settings.readableLineWidth")}
-            data-testid="settings-readable-width"
-            onChange={(e) => setReadableLineWidth(Number(e.target.value))}
-          />
-          <span
-            className="settings-slider-value"
-            data-testid="settings-readable-width-value"
-          >
-            {lineWidth}em
-          </span>
-        </div>
-      </div>
-
       {/* R87: strict line breaks (reading view); OFF = single newline → <br> (Obsidian default) */}
       <div className="setting-item">
         <div className="setting-info">
@@ -1091,23 +1073,6 @@ function EditorSection() {
           aria-label={t("settings.foldHeading")}
           data-testid="settings-fold-heading-toggle"
           onClick={() => setFoldHeading(!foldH)}
-        >
-          <span className="settings-toggle-thumb" />
-        </button>
-      </div>
-
-      {/* R88: show line-number gutter in the editor (default OFF) */}
-      <div className="setting-item">
-        <div className="setting-info">
-          <div className="setting-name">{t("settings.showLineNumbers")}</div>
-        </div>
-        <button
-          className={`settings-toggle${lineNo ? " is-on" : ""}`}
-          role="switch"
-          aria-checked={lineNo}
-          aria-label={t("settings.showLineNumbers")}
-          data-testid="settings-line-numbers-toggle"
-          onClick={() => setShowLineNumbers(!lineNo)}
         >
           <span className="settings-toggle-thumb" />
         </button>
@@ -1312,7 +1277,6 @@ function EditorSection() {
 function FilesAndLinksSection() {
   const app = useApp();
   const t = useI18n();
-  const detectExt = useStore(detectAllExtensions);
   const autoUpdate = useStore(autoUpdateLinks);
   const askDelete = useStore(deleteConfirm);
   const attachMode = useStore(attachmentDeleteMode);
@@ -1474,25 +1438,6 @@ function FilesAndLinksSection() {
           aria-label={t("settings.linkUseMarkdown")}
           data-testid="settings-link-use-markdown"
           onClick={() => setLinkUseMarkdown(!useMdLinks)}
-        >
-          <span className="settings-toggle-thumb" />
-        </button>
-      </div>
-
-      {/* R155 / #205: show every file's extension in the explorer, incl .md (default ON;
-          OFF hides only the .md badge on notes) */}
-      <div className="setting-item">
-        <div className="setting-info">
-          <div className="setting-name">{t("settings.detectAllExtensions")}</div>
-          <div className="setting-desc">{t("settings.detectAllExtensionsDesc")}</div>
-        </div>
-        <button
-          className={`settings-toggle${detectExt ? " is-on" : ""}`}
-          role="switch"
-          aria-checked={detectExt}
-          aria-label={t("settings.detectAllExtensions")}
-          data-testid="settings-detect-extensions-toggle"
-          onClick={() => setDetectAllExtensions(!detectExt)}
         >
           <span className="settings-toggle-thumb" />
         </button>
@@ -2531,9 +2476,16 @@ function PluginIssueBanner({ onReset }: { onReset: () => void }) {
   );
 }
 
-/* ---------------- Core plugins ---------------- */
+/* ---------------- Core plugins & Plugins (single management page) ---------------- */
 
-function CorePluginsSection({
+/** Badge label key per plugin source ("builtin" reads as "core" in the UI). */
+const SOURCE_LABEL_KEY: Record<PluginSource, I18nKey> = {
+  builtin: "settings.sourceBadgeBuiltin",
+  external: "settings.sourceBadgeExternal",
+  obsidian: "settings.sourceBadgeObsidian",
+};
+
+function PluginsSection({
   setSection,
   onReset,
 }: {
@@ -2542,24 +2494,47 @@ function CorePluginsSection({
 }) {
   const app = useApp();
   const t = useI18n();
-  useStore(app.plugins.revision);
+  useStore(app.plugins.revision); // re-render on enable/disable/register
+  const pendingExternal = useStore(app.plugins.pendingExternal);
+  const obsidianReport = useStore(app.obsidianLoadReport);
+  const safeMode = useStore(pluginSafeMode);
   const warningsMuted = useStore(pluginWarningsMuted);
-  const [query, setQuery] = useState("");
+  const [coreQuery, setCoreQuery] = useState("");
   const entries = app.plugins.list();
   const entryById = new Map(entries.map((e) => [e.plugin.id, e]));
-  const q = query.trim().toLowerCase();
-  const rows = CORE_PLUGIN_ROWS.filter((row) => {
-    if (!q) return true;
+  const builtin = entries.filter((e) => e.source === "builtin");
+  const external = entries.filter((e) => e.source === "external");
+  const obsidian = entries.filter((e) => e.source === "obsidian");
+  const coreQueryText = coreQuery.trim().toLowerCase();
+  const coreRows = CORE_PLUGIN_ROWS.filter((row) => {
+    if (!coreQueryText) return true;
     return (
-      t(row.nameKey).toLowerCase().includes(q) ||
-      t(row.descKey).toLowerCase().includes(q) ||
-      (row.noteKey ? t(row.noteKey).toLowerCase().includes(q) : false)
+      t(row.nameKey).toLowerCase().includes(coreQueryText) ||
+      t(row.descKey).toLowerCase().includes(coreQueryText) ||
+      (row.noteKey ? t(row.noteKey).toLowerCase().includes(coreQueryText) : false)
     );
   });
 
+  /* compat loader report: failed/skipped plugins never reach the registry,
+     so the load report is the only place their failure reason exists */
+  const obsidianIssues = obsidianReport.filter(
+    (r) => r.status === "failed" || r.status === "skipped",
+  );
+  const obsidianWarnings = new Map(
+    obsidianReport
+      .filter((r) => r.minAppWarning !== undefined)
+      .map((r) => [r.id, r.minAppWarning as string] as const),
+  );
+
   return (
     <section>
-      <h2 className="settings-heading">{t("settings.section.corePlugins")}</h2>
+      <h2 className="settings-heading">{t("settings.section.pluginManagement")}</h2>
+
+      {/* Issue #261: single core-plugin catalog (merged from the legacy
+          CorePluginsSection; `core-plugins` deep links now redirect here). */}
+      <h3 className="settings-subheader" data-testid="settings-subheader-core-plugins">
+        {t("settings.section.corePlugins")}
+      </h3>
       <div className="setting-item settings-plugin-warning-row">
         <div className="setting-info">
           <div className="setting-name">{t("settings.pluginWarnMuted")}</div>
@@ -2590,16 +2565,16 @@ function CorePluginsSection({
         <Icon name="search" size={15} />
         <input
           type="text"
-          value={query}
+          value={coreQuery}
           placeholder={t("settings.corePluginsSearch")}
           spellCheck={false}
           aria-label={t("settings.corePluginsSearch")}
           data-testid="settings-core-plugins-search"
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => setCoreQuery(e.target.value)}
         />
       </div>
       <div className="settings-card core-plugin-list" data-testid="settings-core-plugin-list">
-        {rows.map((row) => {
+        {coreRows.map((row) => {
           const entry = row.pluginId ? entryById.get(row.pluginId) : undefined;
           const enabled = entry ? entry.enabled : row.defaultEnabled;
           // 真插件化 step 1: only rows backed by a registered plugin have a working
@@ -2632,7 +2607,7 @@ function CorePluginsSection({
                   title={t("settings.corePluginSettings")}
                   data-testid={`core-plugin-settings-${row.id}`}
                   onClick={() => {
-                    if (row.settingsSection) setSection(row.settingsSection);
+                    if (row.settingsSection) setSection(resolveSettingsSection(row.settingsSection));
                   }}
                 >
                   <Icon name="settings" size={15} />
@@ -2688,45 +2663,10 @@ function CorePluginsSection({
           );
         })}
       </div>
-    </section>
-  );
-}
 
-/* ---------------- Plugins ---------------- */
-
-/** Badge label key per plugin source ("builtin" reads as "core" in the UI). */
-const SOURCE_LABEL_KEY: Record<PluginSource, I18nKey> = {
-  builtin: "settings.sourceBadgeBuiltin",
-  external: "settings.sourceBadgeExternal",
-  obsidian: "settings.sourceBadgeObsidian",
-};
-
-function PluginsSection() {
-  const app = useApp();
-  const t = useI18n();
-  useStore(app.plugins.revision); // re-render on enable/disable/register
-  const pendingExternal = useStore(app.plugins.pendingExternal);
-  const obsidianReport = useStore(app.obsidianLoadReport);
-  const safeMode = useStore(pluginSafeMode);
-  const entries = app.plugins.list();
-  const builtin = entries.filter((e) => e.source === "builtin");
-  const external = entries.filter((e) => e.source === "external");
-  const obsidian = entries.filter((e) => e.source === "obsidian");
-
-  /* compat loader report: failed/skipped plugins never reach the registry,
-     so the load report is the only place their failure reason exists */
-  const obsidianIssues = obsidianReport.filter(
-    (r) => r.status === "failed" || r.status === "skipped",
-  );
-  const obsidianWarnings = new Map(
-    obsidianReport
-      .filter((r) => r.minAppWarning !== undefined)
-      .map((r) => [r.id, r.minAppWarning as string] as const),
-  );
-
-  return (
-    <section>
-      <h2 className="settings-heading">{t("settings.section.plugins")}</h2>
+      <h3 className="settings-subheader" data-testid="settings-subheader-plugins">
+        {t("settings.pluginGroupExternal")}
+      </h3>
       <p className="settings-note">
         {t("settings.pluginsNotePre")}
         <code>window.geode.registerPlugin</code>
