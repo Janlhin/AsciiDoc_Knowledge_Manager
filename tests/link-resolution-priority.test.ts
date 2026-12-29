@@ -155,6 +155,21 @@ describe("extension-less link resolution order", () => {
     expect(index.resolveMarkdownLink("/Top", "a/src.md")).toBe("Top.md");
     expect(index.resolveMarkdownLink("./Note", "a/src.md")).toBe("a/Note.md");
   });
+
+  it("never probes other extensions when an explicit suffix is not an exact hit", async () => {
+    const index = makeIndex({
+      "a/Note.md": "# Md\n",
+      "Note.md": "# Md\n",
+      "a/src.adoc": "= Src\n",
+    });
+    await index.rebuildAll();
+    expect(index.resolveLink("a/Note.adoc", "a/src.adoc")).toBeNull();
+    expect(index.resolveLink("a/Note.rst", "a/src.adoc")).toBeNull();
+    expect(index.resolveLink("Note.adoc", "a/src.adoc")).toBeNull();
+    // Extension-less links still probe normally (with same-folder priority).
+    expect(index.resolveLink("a/Note", "a/src.adoc")).toBe("a/Note.md");
+    expect(index.resolveLink("Note", "a/src.adoc")).toBe("a/Note.md");
+  });
 });
 
 describe("cross-format three-state verdicts", () => {
@@ -168,6 +183,8 @@ describe("cross-format three-state verdicts", () => {
         "xref:Manual.rst[]",
         "xref:Missing.adoc[]",
         "xref:{undefined-attr}[]",
+        "xref:a/Note.adoc[]",
+        "xref:a/Note[]",
         "",
       ].join("\n"),
       "page.md": "# Page\n\n[[Note]]\n[[Ghost]]\n",
@@ -175,6 +192,8 @@ describe("cross-format three-state verdicts", () => {
       "Note.md": "# Note\n",
       "Page.md": "# Page\n",
       "Manual.rst": "Manual\n======\n",
+      "a/Note.md": "# Note\n",
+      "a/src.adoc": "= Src\n",
     };
     const index = makeIndex(files);
     await index.rebuildAll();
@@ -189,6 +208,8 @@ describe("cross-format three-state verdicts", () => {
     expect(status("guide.adoc", "Page.md")).toBe("resolved");
     expect(status("guide.adoc", "Manual.rst")).toBe("resolved");
     expect(status("guide.adoc", "Missing.adoc")).toBe("broken");
+    expect(status("guide.adoc", "a/Note.adoc")).toBe("broken");
+    expect(status("guide.adoc", "a/Note")).toBe("resolved");
     expect(status("guide.adoc", "{undefined-attr}")).toBe("unresolved");
     // .adoc source resolves the bare wikilink to Note.adoc, not Note.md
     expect(index.resolveLink("Note", "guide.adoc")).toBe("Note.adoc");
@@ -244,8 +265,9 @@ describe("format contract document consistency", () => {
       "utf8",
     );
     expect(contract).toContain("来源文件同格式 → `.adoc` → `.rst` / `.djot` → `.md` → `.txt`");
+    expect(contract).toContain("带显式后缀却未精确命中时直接判未解析");
     expect(contract).toContain("再按 `.adoc` → `.rst` / `.djot` → `.md` → `.txt` 顺序探测");
-    expect(contract).toContain("仅给出可见提示并返回，不自动建文件");
+    expect(contract).toContain("仅输出控制台警告并返回，不自动建文件");
     expect(contract).toContain("不得把 `.adoc` 链接改写成 `.md`");
   });
 });

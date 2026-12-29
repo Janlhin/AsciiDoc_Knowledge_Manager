@@ -786,8 +786,9 @@ export class MetadataIndex {
     const order = resolveExtensionOrder(fromPath);
     if (hasDir) {
       if (explicitExt) {
-        const exact = this.lowerPathToPath.get(raw.toLowerCase());
-        if (exact) return exact;
+        // An explicit suffix is authoritative: never probe another extension
+        // or basename-fuzz when the exact vault path is missing.
+        return this.lowerPathToPath.get(raw.toLowerCase()) ?? null;
       }
       for (const ext of order) {
         const exact = this.lowerPathToPath.get((clean + ext).toLowerCase());
@@ -802,8 +803,8 @@ export class MetadataIndex {
     const explicitSuffix = explicitExt ? raw.slice(raw.lastIndexOf(".")).toLowerCase() : "";
     let pool = [...byName];
     if (explicitSuffix) {
-      const sameExt = pool.filter((p) => p.toLowerCase().endsWith(explicitSuffix));
-      if (sameExt.length > 0) pool = sameExt;
+      pool = pool.filter((p) => p.toLowerCase().endsWith(explicitSuffix));
+      if (pool.length === 0) return null;
     }
     if (pool.length === 1) return pool[0];
     const fromFolder = fromPath.includes("/") ? fromPath.slice(0, fromPath.lastIndexOf("/")) : "";

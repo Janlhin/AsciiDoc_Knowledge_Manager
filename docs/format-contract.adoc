@@ -136,16 +136,16 @@ Obsidian 插件按下列假定的集合编写。兼容层目前「部分照做�
 
 [[short-links]]
 |短路径链接解析
-|插件调用 `getFirstLinkpathDest("Note", src)` 时沿用核心 `resolveLink`：显式后缀优先；无后缀优先来源文件同格式，再按 `.adoc` → `.rst` / `.djot` → `.md` → `.txt` 顺序探测；同名候选按同一格式优先级排序，同级优先同目录，最后按路径字典序。`.adoc` 文中的 `\xref:` 走 `resolveXref`（相对→库根），`include::` 走 `resolveInclude`（严格相对，无 basename 猜测）
-|`src/core/metadata.ts:763-816`、`src/core/docsAsCode.ts:185-252`
+|插件调用 `getFirstLinkpathDest("Note", src)` 时沿用核心 `resolveLink`：显式后缀精确优先，带显式后缀却未精确命中时直接判未解析，不回退到其它后缀或同名猜测；无后缀优先来源文件同格式，再按 `.adoc` → `.rst` / `.djot` → `.md` → `.txt` 顺序探测；同名候选按同一格式优先级排序，同级优先同目录，最后按路径字典序。`.adoc` 文中的 `\xref:` 走 `resolveXref`（相对→库根），`include::` 走 `resolveInclude`（严格相对，无 basename 猜测）
+|`src/core/metadata.ts:770-820`、`src/core/docsAsCode.ts:185-252`
 
 |链接生成
 |指向 `.adoc` 的链接必须带完整 `.adoc` 后缀；只有 `.md` 可省略后缀。`fileToLinktext` 的 `.md` 专用省略规则对 `.adoc` 不得推广
 |`src/compat/obsidian/metadata.ts:552-560`
 
 |自动转换
-|插件*不得*因链接未解析就自动创建任何文件，也不得把 `.adoc` 链接改写成 `.md`；`openLinkText` 遇到不存在目标时仅给出可见提示并返回，不自动建文件。格式转换只能由用户显式发起的迁移流程完成。插件显式新建笔记时使用的扩展名必须与其声明的目标格式一致，且创建后内容必须以该格式书写
-|`src/compat/obsidian/workspace.ts:547-587`；显式新建走 `src/compat/obsidian/vault.ts:262-304`，不经过未解析链接兜底
+|插件*不得*因链接未解析就自动创建任何文件，也不得把 `.adoc` 链接改写成 `.md`；`openLinkText` 遇到不存在目标时仅输出控制台警告并返回，不自动建文件。格式转换只能由用户显式发起的迁移流程完成。插件显式新建笔记时使用的扩展名必须与其声明的目标格式一致，且创建后内容必须以该格式书写
+|`src/compat/obsidian/workspace.ts:547-584`；显式新建走 `src/compat/obsidian/vault.ts:262-304`，不经过未解析链接兜底
 
 [[write-gate]]
 |写入准入
