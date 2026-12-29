@@ -529,7 +529,8 @@ export function setFocusNewTab(on: boolean): void {
 /** R231: Quick switcher settings (Obsidian core "Quick switcher"). All persisted, consumed by
  *  QuickSwitcher. existingOnly default OFF (create row shown = Geode prior); showAttachments
  *  default ON (Obsidian default — only adds rows when attachments exist, so zero-regression);
- *  showAllTypes default OFF. */
+ *  showAllTypes default ON (#297: ADKM is a knowledge base for every file in the
+ *  vault, not only notes and attachments; explicit opt-out is preserved). */
 const SWITCHER_EXISTING_KEY = "geode.switcherShowExistingOnly";
 export const switcherShowExistingOnly = new Store<boolean>(readBool(SWITCHER_EXISTING_KEY, false));
 export function setSwitcherShowExistingOnly(on: boolean): void {
@@ -545,7 +546,7 @@ export function setSwitcherShowAttachments(on: boolean): void {
 }
 
 const SWITCHER_ALL_TYPES_KEY = "geode.switcherShowAllTypes";
-export const switcherShowAllTypes = new Store<boolean>(readBool(SWITCHER_ALL_TYPES_KEY, false));
+export const switcherShowAllTypes = new Store<boolean>(readBool(SWITCHER_ALL_TYPES_KEY, true));
 export function setSwitcherShowAllTypes(on: boolean): void {
   switcherShowAllTypes.set(on);
   persistBool(SWITCHER_ALL_TYPES_KEY, on);
