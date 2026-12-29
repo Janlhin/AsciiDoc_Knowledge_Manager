@@ -83,7 +83,10 @@ function parseColor(raw: string): string | null {
   if (decoded === null || decoded.length > 24) return null;
   const hex = HEX_COLOR_RE.exec(decoded);
   if (hex) return hex[0].toLowerCase();
-  return NAMED_COLORS[decoded.toLowerCase()] ?? null;
+  const key = decoded.toLowerCase();
+  if (!Object.hasOwn(NAMED_COLORS, key)) return null;
+  const color: unknown = NAMED_COLORS[key];
+  return typeof color === "string" && HEX_COLOR_RE.test(color) ? color : null;
 }
 
 /**

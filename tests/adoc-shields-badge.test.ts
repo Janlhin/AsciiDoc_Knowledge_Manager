@@ -88,6 +88,26 @@ describe("static badge URL parsing", () => {
     ];
     for (const url of bad) expect(parseShieldsBadgeUrl(url)).toBeNull();
   });
+
+  it("rejects inherited object keys as colours", () => {
+    const inherited = [
+      "constructor",
+      "CONSTRUCTOR",
+      "%63onstructor",
+      "__proto__",
+      "%5F%5Fproto%5F%5F",
+      "toString",
+      "valueOf",
+      "hasOwnProperty",
+      "isPrototypeOf",
+      "propertyIsEnumerable",
+      "toLocaleString",
+      "__defineGetter__",
+    ];
+    for (const name of inherited) {
+      expect(parseShieldsBadgeUrl(`https://img.shields.io/badge/a-b-${name}`)).toBeNull();
+    }
+  });
 });
 
 describe("reading-view badge rendering", () => {
@@ -160,6 +180,21 @@ describe("reading-view badge rendering", () => {
       expect(placeholder).not.toBeNull();
       expect(placeholder!.querySelector(".adoc-remote-image-alt")?.textContent).toBe("bad");
       expect(clean).not.toMatch(/\son\w+\s*=/i);
+    }
+  });
+
+  it("degrades inherited-key colours to the generic placeholder without writing a fill", () => {
+    for (const name of ["constructor", "__proto__", "toString"]) {
+      const clean = sanitizeAsciiDocHtml(
+        `<img src="https://img.shields.io/badge/a-b-${name}" alt="bad">`,
+      );
+      const host = dom(clean);
+      expect(host.querySelector('[data-testid="adoc-shields-badge"]')).toBeNull();
+      expect(host.querySelectorAll("[fill]")).toHaveLength(0);
+      const placeholder = host.querySelector('[data-testid="adoc-remote-image-placeholder"]');
+      expect(placeholder).not.toBeNull();
+      expect(placeholder!.querySelector(".adoc-remote-image-alt")?.textContent).toBe("bad");
+      expect(clean).not.toContain("native code");
     }
   });
 
