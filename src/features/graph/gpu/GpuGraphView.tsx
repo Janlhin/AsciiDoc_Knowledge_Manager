@@ -473,7 +473,13 @@ export function GpuGraphView() {
   /* ---------- async layout + pick index follow the displayed graph ---------- */
 
   useEffect(() => {
-    const handle = createAsyncLayout(displayGraph, undefined, benchOptsRef.current);
+    // Match Canvas2D's forceManyBody().distanceMax(420) on vault-sized graphs.
+    // Without it every degree-0 note keeps repelling the whole core and settles
+    // on a huge circular shell: auto-fit then zooms far out, nodes become tiny
+    // uniform beads and all labels drop below the LOD threshold. Very large
+    // graphs skip the cutoff so Barnes-Hut keeps pruning aggressively.
+    const layoutOpts = displayGraph.nodes.length <= 4096 ? { repelCutoff: 420 } : undefined;
+    const handle = createAsyncLayout(displayGraph, layoutOpts, benchOptsRef.current);
     handleRef.current = handle;
     pickTickRef.current = 0;
     settledRef.current = false;

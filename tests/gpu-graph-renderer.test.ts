@@ -13,6 +13,7 @@ import {
   nodeRadius,
   packNodeInstances,
   boundsOf,
+  resolveNodeColor,
 } from "../src/features/graph/gpu/geometry.ts";
 import { FALLBACK_PALETTE, readPalette } from "../src/features/graph/gpu/palette.ts";
 import { buildBlockLayout } from "../src/features/graph/gpu/culling.ts";
@@ -58,6 +59,35 @@ describe("nodeRadius", () => {
   });
 });
 
+describe("resolveNodeColor", () => {
+  const selection = { selected: null, anchor: null, hovered: null };
+  const node = (over: Partial<GpuNode>): GpuNode => ({
+    id: "note.adoc",
+    label: "note",
+    degree: 1,
+    resolved: true,
+    ...over,
+  });
+
+  it("keeps unresolved notes as rings even while hovered, like GraphView", () => {
+    const color = resolveNodeColor(
+      node({ id: "unresolved:missing.adoc", resolved: false }),
+      0,
+      FALLBACK_PALETTE,
+      { ...selection, hovered: 0 },
+    );
+    expect(color[3]).toBeCloseTo(0.5, 2);
+    expect(color[0]).toBeCloseTo(0x8b / 255, 2);
+  });
+
+  it("applies tag / attachment aux colours that GPU used to ignore", () => {
+    const tag = resolveNodeColor(node({ id: "tag:adoc" }), 0, FALLBACK_PALETTE, selection);
+    const att = resolveNodeColor(node({ id: "attachment:img.png" }), 0, FALLBACK_PALETTE, selection);
+    expect(tag).toEqual([0x3a / 255, 0xa6 / 255, 0x55 / 255, 1]);
+    expect(att).toEqual([0xe0 / 255, 0xb3 / 255, 0x41 / 255, 1]);
+  });
+});
+
 describe("packNodeInstances", () => {
   const graph: GpuGraph = {
     nodes: [
@@ -72,11 +102,11 @@ describe("packNodeInstances", () => {
     ],
   };
 
-  it("lays out positions (2 floats) and meta (6 floats) per node", () => {
+  it("lays out positions (2 floats) and meta (7 floats) per node", () => {
     const pack = packNodeInstances(graph);
     expect(pack.nodeCount).toBe(3);
     expect(pack.positions.length).toBe(3 * 2);
-    expect(pack.meta.length).toBe(3 * 6);
+    expect(pack.meta.length).toBe(3 * 7);
   });
 
   it("splits normal and broken edges and drops invalid indices", () => {
@@ -85,11 +115,14 @@ describe("packNodeInstances", () => {
     expect(pack.brokenEdges.length).toBe(2);
   });
 
-  it("stores a 1-based pick id so 0 stays the backdrop miss", () => {
+  it("stores a 1-based pick id and unresolved ring flag", () => {
     const pack = packNodeInstances(graph);
     expect(pack.meta[5]).toBe(1);
-    expect(pack.meta[11]).toBe(2);
-    expect(pack.meta[17]).toBe(3);
+    expect(pack.meta[12]).toBe(2);
+    expect(pack.meta[19]).toBe(3);
+    expect(pack.meta[6]).toBe(0);
+    expect(pack.meta[13]).toBe(0);
+    expect(pack.meta[20]).toBe(1);
   });
 });
 
@@ -581,8 +614,8 @@ describe("GpuGraphRenderer (fake WebGL2)", () => {
 
     renderer.destroy();
     expect(fake.deleteCounts.program).toBe(3);
-    // quad, quad index, from, to, meta, 2 edge ibos
-    expect(fake.deleteCounts.buffer).toBe(7);
+    // quad, quad index, from, to, meta, 2 edge ibos, 2 edge-end buffers
+    expect(fake.deleteCounts.buffer).toBe(9);
     expect(fake.deleteCounts.vao).toBe(3);
     expect(fake.deleteCounts.texture).toBe(1);
     expect(fake.deleteCounts.fbo).toBe(1);
@@ -864,10 +897,10 @@ describe("GpuGraphRenderer node size (fake WebGL2)", () => {
     ],
   };
 
-  /** Last meta payload uploaded (6 floats per instance: radius, rgba, pick id). */
+  /** Last meta payload uploaded (7 floats per instance). */
   function metaOf(fake: FakeGL): Float32Array {
     const uploads = fake.uploads.filter(
-      (u): u is Float32Array => u instanceof Float32Array && u.length === sizeGraph.nodes.length * 6,
+      (u): u is Float32Array => u instanceof Float32Array && u.length === sizeGraph.nodes.length * 7,
     );
     expect(uploads.length).toBeGreaterThan(0);
     return uploads[uploads.length - 1];
@@ -896,7 +929,7 @@ describe("GpuGraphRenderer node size (fake WebGL2)", () => {
     const meta = metaOf(fake);
     for (let slot = 0; slot < sizeGraph.nodes.length; slot++) {
       const node = sizeGraph.nodes[layout.invPerm[slot]];
-      expect(meta[slot * 6]).toBeCloseTo(nodeRadius(node.degree, 1), 10);
+      expect(meta[slot * 7]).toBeCloseTo(nodeRadius(node.degree, 1), 10);
     }
   });
 
@@ -908,9 +941,9 @@ describe("GpuGraphRenderer node size (fake WebGL2)", () => {
     const after = metaOf(fake);
 
     for (let slot = 0; slot < sizeGraph.nodes.length; slot++) {
-      expect(after[slot * 6]).toBeCloseTo(before[slot * 6] * 2.5, 6);
-      for (let k = 1; k < 6; k++) {
-        expect(after[slot * 6 + k]).toBe(before[slot * 6 + k]);
+      expect(after[slot * 7]).toBeCloseTo(before[slot * 7] * 2.5, 6);
+      for (let k = 1; k < 7; k++) {
+        expect(after[slot * 7 + k]).toBe(before[slot * 7 + k]);
       }
     }
   });

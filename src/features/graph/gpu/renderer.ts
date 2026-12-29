@@ -69,6 +69,13 @@ const DEFAULT_BUDGET_BYTES = 256 * 1024 * 1024;
 const QUAD_CORNERS = new Float32Array([-1, -1, 1, -1, 1, 1, -1, 1]);
 const QUAD_INDICES = new Uint16Array([0, 1, 2, 0, 2, 3]);
 
+/** Per-vertex 0/1 marker: tells the edge shader which end of the segment a vert is. */
+function edgeEnds(count: number): Float32Array {
+  const out = new Float32Array(count);
+  for (let i = 1; i < count; i += 2) out[i] = 1;
+  return out;
+}
+
 /**
  * WebGL2 core base-instance draw (absent from the bundled TS DOM lib). The
  * method is part of the WebGL2 spec; the cast only bridges the type gap.
@@ -97,6 +104,8 @@ interface RendererBuffers {
   meta: WebGLBuffer | null;
   normalEdge: WebGLBuffer | null;
   brokenEdge: WebGLBuffer | null;
+  normalEdgeEnd: WebGLBuffer | null;
+  brokenEdgeEnd: WebGLBuffer | null;
 }
 
 interface RendererVaos {
@@ -138,6 +147,8 @@ export class GpuGraphRenderer {
     meta: null,
     normalEdge: null,
     brokenEdge: null,
+    normalEdgeEnd: null,
+    brokenEdgeEnd: null,
   };
   private vaos: RendererVaos = { node: null, edge: null, pick: null };
   private pickTexture: WebGLTexture | null = null;
@@ -511,15 +522,23 @@ export class GpuGraphRenderer {
     gl.clear(gl.COLOR_BUFFER_BIT);
 
     let drawCalls = 0;
+    // CPU GraphView strokes resolved edges at globalAlpha 0.8, and broken ones
+    // as a 5px/4px dash in the same alpha. GPU edges used to be opaque solid
+    // lines, which read as a much heavier mesh than the Canvas2D view.
     const linkColor = hexToRgba(this.palette.link, [0.27, 0.27, 0.27, 0.8]);
-    const brokenColor = hexToRgba(this.palette.broken, [0.878, 0.424, 0.459, 1]);
+    linkColor[3] *= 0.8;
+    const brokenColor = hexToRgba(this.palette.broken, [0.878, 0.424, 0.459, 0.8]);
+    brokenColor[3] *= 0.8;
     let edgesDrawn = 0;
 
     if (this.pack.normalEdges.length > 0 && this.buffers.normalEdge) {
       const pass = this.drawEdgePass(
         this.buffers.normalEdge,
+        this.buffers.normalEdgeEnd,
         this.pack.normalEdges.length,
         linkColor,
+        0,
+        0,
         this.visibleEdges?.normal ?? null,
       );
       drawCalls += pass.calls;
@@ -528,8 +547,11 @@ export class GpuGraphRenderer {
     if (this.pack.brokenEdges.length > 0 && this.buffers.brokenEdge) {
       const pass = this.drawEdgePass(
         this.buffers.brokenEdge,
+        this.buffers.brokenEdgeEnd,
         this.pack.brokenEdges.length,
         brokenColor,
+        5,
+        4,
         this.visibleEdges?.broken ?? null,
       );
       drawCalls += pass.calls;
@@ -590,8 +612,11 @@ export class GpuGraphRenderer {
 
   private drawEdgePass(
     indexBuffer: WebGLBuffer,
+    endBuffer: WebGLBuffer | null,
     indexCount: number,
     color: [number, number, number, number],
+    dash: number,
+    gap: number,
     blocks: readonly EdgeBlock[] | null,
   ): { calls: number; edges: number } {
     const gl = this.gl;
@@ -603,7 +628,16 @@ export class GpuGraphRenderer {
     if (tint) gl.uniform4f(tint, color[0], color[1], color[2], color[3]);
     const tLoc = program.uniforms[UNIFORM.t];
     if (tLoc) gl.uniform1f(tLoc, this.motionT);
+    const dashLoc = program.uniforms[UNIFORM.dash];
+    if (dashLoc) gl.uniform1f(dashLoc, dash);
+    const gapLoc = program.uniforms[UNIFORM.gap];
+    if (gapLoc) gl.uniform1f(gapLoc, gap);
     gl.bindVertexArray(this.vaos.edge);
+    if (endBuffer) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, endBuffer);
+      gl.enableVertexAttribArray(2);
+      gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 0, 0);
+    }
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indexBuffer);
 
     // No culling data: submit the whole buffer, exactly as before.
@@ -784,6 +818,14 @@ export class GpuGraphRenderer {
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.buffers.brokenEdge);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, pack.brokenEdges, gl.STATIC_DRAW);
 
+    this.buffers.normalEdgeEnd = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.buffers.normalEdgeEnd);
+    gl.bufferData(gl.ARRAY_BUFFER, edgeEnds(pack.normalEdges.length), gl.STATIC_DRAW);
+
+    this.buffers.brokenEdgeEnd = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.buffers.brokenEdgeEnd);
+    gl.bufferData(gl.ARRAY_BUFFER, edgeEnds(pack.brokenEdges.length), gl.STATIC_DRAW);
+
     this.bindNodeVao(this.vaos.node);
     this.bindNodeVao(this.vaos.pick);
     this.bindEdgeVao(this.vaos.edge);
@@ -816,8 +858,11 @@ export class GpuGraphRenderer {
     gl.vertexAttribPointer(3, 4, gl.FLOAT, false, META_STRIDE * 4, 4);
     gl.vertexAttribDivisor(3, 1);
     gl.enableVertexAttribArray(4);
-    gl.vertexAttribPointer(4, 1, gl.FLOAT, false, META_STRIDE * 4, (META_STRIDE - 1) * 4);
+    gl.vertexAttribPointer(4, 1, gl.FLOAT, false, META_STRIDE * 4, 5 * 4);
     gl.vertexAttribDivisor(4, 1);
+    gl.enableVertexAttribArray(5);
+    gl.vertexAttribPointer(5, 1, gl.FLOAT, false, META_STRIDE * 4, 6 * 4);
+    gl.vertexAttribDivisor(5, 1);
 
     // `drawElementsInstanced` needs an ELEMENT_ARRAY_BUFFER bound in this VAO.
     // The index buffer is uploaded on the default VAO, so binding it there
@@ -876,6 +921,8 @@ export class GpuGraphRenderer {
     if (tLoc) gl.uniform1f(tLoc, this.motionT);
     const introLoc = program.uniforms[UNIFORM.intro];
     if (introLoc) gl.uniform1f(introLoc, this.introAlpha);
+    const dprLoc = program.uniforms[UNIFORM.dpr];
+    if (dprLoc) gl.uniform1f(dprLoc, this.view.dpr);
   }
 
   private attachContextListeners(): void {
@@ -904,6 +951,8 @@ export class GpuGraphRenderer {
     this.deleteBuffer("meta");
     this.deleteBuffer("normalEdge");
     this.deleteBuffer("brokenEdge");
+    this.deleteBuffer("normalEdgeEnd");
+    this.deleteBuffer("brokenEdgeEnd");
   }
 
   private releaseAllResources(): void {

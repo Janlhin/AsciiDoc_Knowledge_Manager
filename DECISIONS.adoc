@@ -1069,3 +1069,11 @@
 ** 同机配对内核微基准（与 `perf.yml` CI 完全相同的命令，在本机对 `HEAD^` 参考树跑 `--lock-baseline --paired-gate` 后对比）：100k 节点单 tick 中位 `96.44 ms`（基线 `96.17 ms`，差值 `+0.28%`，p95 差 `+5.12%`）；200k 中位 `209.67 ms`（基线 `203.14 ms`，差值 `+3.21%`，p95 差 `+2.21%`）——远低于 25% 回归阈值（退出码 `0`）。注：首版非 AoS 内核曾实测 100k 中位 `212.6 ms`（`+121%`）会在 CI 撞红此门禁，经 64 字节 AoS 缓存行内联 + 非递归迭代遍历优化后与基线持平，且精度由 `O(N²)` 对拍保证。
 ** 真实浏览器 GUI（Chrome、WebGL2 `status: ready` 未回退、COOP/COEP 下 `crossOriginIsolated=true`、HUD `workers 4 · SAB on`）：在只读复制到浏览器内存的真实 644 节点拓扑（208 边）上，4-shard SAB 池收敛显示坐标平均最近邻 `23.9`（单线程同图 `24.1`）、圆盘重叠 `0.3%`、包围盒 `862×933`（单线程 `861×933`）、相机 `k=0.794` 等于理论贴合值 `0.794`，池与单线程点对距离 Pearson 相关系数 `0.977`（平均点对距离 `405.0` vs `403.2`）；HUD 布局计算帧时 `med 4.5 / p95 4.6 / p99 5.0 ms`，可见边 `208/208`。截图确认连线端点贴合节点圆点，星形枢纽与红断链均正确连接。
 * *复审条件*：PR #272 仍为 `main` 上的 Draft（`do-not-merge`）；本口径若合入 `integration/all-prs` 后被 cherry-pick / 移植到 `main`，应明确关闭或取代 #272，避免 `MAX_K=24` 的参数补丁回流。若后续引入 WASM 力内核（`LAYOUT_DEFAULTS` 有 `wasm` 标志位），WASM 内核必须与 `repulsion.ts` 保持同一 BH 划分与积分契约，并跑同一组对拍测试。
+
+== D-063 GPU 节点/连线视觉与 CPU GraphView 对齐 + 1024 矢量应用图标
+
+* *日期*：2026-12-30
+* *背景*：同一 644 节点 Blueprint 拓扑下，GPU 视图的点明显比 CPU GraphView 粗糙：`NODE_FRAGMENT_SRC` 用硬 `discard` 无抗锯齿；`resolveNodeColor` 忽略 `tag:` / `attachment:` 颜色；未解析节点画成半透明实心圆而非空心环；普通边不透明实线、断链实红无虚线；同时度 0 节点在无 `distanceMax` 的斥力下形成巨大环壳，自动适配后 `k≈0.75` 落在地标阈值以下，整图只剩均匀小圆点。应用图标也只有 512 栅格 PNG，缺矢量母版与 1024 图。
+* *决策*：节点片元用 `fwidth` 解析抗锯齿；meta 增加第 7 个 float 作为未解析环标志，按 `1.5 CSS px` 描边、内部透明；颜色优先级对齐 `GraphView`（未解析 > tag/attachment > 选中/悬停 > group > node）；边 alpha 0.8，断链按屏幕空间 5px/4px 虚线（新增 `a_end` 顶点属性）；对 ≤4096 节点在视图层启用 `repelCutoff=420` 对应 CPU `forceManyBody().distanceMax(420)`（大图保持关闭以维持 Barnes–Hut 剪枝）；新增 `src-tauri/icons/icon.svg` 1024 矢量母版，重生成全部 PNG 及含 16–256 帧的 `icon.ico`，并从 1024 渲染出 `icon-1024.png`；内联 SVG 图标统一 `shapeRendering="geometricPrecision"`。
+* *验证方式*：GPU 单测 46 例通过、`tsc --noEmit` 通过；真实 Chrome 4-worker SAB `PIXEL-EDGE` 拖动/点击 E2E 通过（`expected 7/7`、节点对比度 140）；重拍 CPU/GPU 对照截图确认标签恢复、节点抗锯齿、未解析空心环与断链虚线可见；`icon.ico` 可由 `System.Drawing.Icon` 正常加载（32×32），各 PNG 尺寸核验通过。
+* *复审条件*：若后续 GPU 视图支持未解析边独立虚线样式，应把边状态从 `broken` 布尔扩展为三态并复用 `uDash/uGap`；大图 >4096 节点若仍出现环壳，应在 worker 内核侧做空间截断的 O(N log N) 优化，而不是全局打开截断拖慢 10k 基准。

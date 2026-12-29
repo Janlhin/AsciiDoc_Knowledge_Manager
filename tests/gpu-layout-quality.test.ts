@@ -20,7 +20,12 @@ import { createLayout } from "@features/graph/gpu/layout";
 import { LAYOUT_DEFAULTS, type GpuGraph } from "@features/graph/gpu/types";
 import { fitBounds } from "@features/graph/gpu/camera";
 import { nodeRadius } from "@features/graph/gpu/geometry";
-import { EDGE_VERTEX_SRC, NODE_VERTEX_SRC } from "@features/graph/gpu/shaders";
+import {
+  EDGE_FRAGMENT_SRC,
+  EDGE_VERTEX_SRC,
+  NODE_FRAGMENT_SRC,
+  NODE_VERTEX_SRC,
+} from "@features/graph/gpu/shaders";
 import { RepulsionKernel } from "@features/graph/gpu/layout/repulsion";
 import { EPS2 } from "@features/graph/gpu/layout/forces";
 import type { PoolInMessage, PoolOutMessage } from "@features/graph/gpu/layout/protocol";
@@ -192,6 +197,21 @@ describe("GPU layout kernel correctness and spread (#272 superseded)", () => {
     expect(EDGE_VERTEX_SRC).toMatch(flip);
     expect(EDGE_VERTEX_SRC).toContain("(worldPos - uCamera.xy) * uCamera.z + uViewport * 0.5");
     expect(NODE_VERTEX_SRC).toContain("(worldPos - uCamera.xy) * uCamera.z + uViewport * 0.5");
+  });
+
+  it("antialiases node discs and renders unresolved nodes as hollow rings", () => {
+    // Canvas2D has always antialiased circles and drawn unresolved notes as a
+    // bg-coloured disc with a 1.5px ring; GPU used a hard discard + solid fill.
+    expect(NODE_VERTEX_SRC).toContain("in float a_ring");
+    expect(NODE_FRAGMENT_SRC).toContain("fwidth(d)");
+    expect(NODE_FRAGMENT_SRC).toContain("1.5 * max(uDpr, 1.0)");
+    expect(NODE_FRAGMENT_SRC).toContain("if (v_ring > 0.5)");
+  });
+
+  it("dashes broken edges in screen space like GraphView's [5/k, 4/k]", () => {
+    expect(EDGE_VERTEX_SRC).toContain("in float a_end");
+    expect(EDGE_FRAGMENT_SRC).toContain("mod(v_along, uDash + uGap)");
+    expect(EDGE_FRAGMENT_SRC).toContain("if (phase > uDash)");
   });
 
   it("pool workers apply cross-shard near-field repulsion to nearby nodes in different shards", async () => {

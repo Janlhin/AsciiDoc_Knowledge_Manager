@@ -8,12 +8,15 @@
  *   2  a_radius   float   instance: world-space radius
  *   3  a_color    vec4    instance: RGBA in 0..1
  *   4  a_pickId   float   instance: 1-based node index for the colour-ID pass
+ *   5  a_ring     float   instance: 1 = unresolved node drawn as a hollow ring
  *   6  a_to       vec2    instance: interpolation target position (latest tick)
  *
  * The vertex shader mixes `a_from` → `a_to` with the `u_t` uniform; the per-frame
  * CPU cost is one scalar upload, never a per-node JS interpolation.
  *
- * The edge VAO binds location 0 = `a_from`, location 1 = `a_to`.
+ * The edge VAO binds location 0 = `a_from`, location 1 = `a_to`, and
+ * location 2 = `a_end` (0 at the edge's first vertex, 1 at its second) so the
+ * fragment shader can lay out screen-space dashes for broken edges.
  */
 
 /** Node vertex shader: instanced quads, world → clip projection, GPU mix. */
@@ -23,16 +26,20 @@ layout(location = 1) in vec2 a_from;
 layout(location = 2) in float a_radius;
 layout(location = 3) in vec4 a_color;
 layout(location = 4) in float a_pickId;
+layout(location = 5) in float a_ring;
 layout(location = 6) in vec2 a_to;
 
 uniform vec3 uCamera;   // x, y (world point at viewport centre), k (px per unit)
 uniform vec2 uViewport;  // CSS px, width then height
 uniform float u_t;       // interpolation factor 0..1
 uniform float uIntro;    // first-open fade alpha 0..1
+uniform float uDpr;      // device pixel ratio, for crisp 1.5 CSS px rings
 
 out vec2 v_local;
 out vec4 v_color;
 out float v_pickId;
+out float v_radiusPx;
+out float v_ring;
 
 void main() {
   vec2 worldPos = mix(a_from, a_to, u_t);
@@ -40,29 +47,51 @@ void main() {
   // a_radius is world-space (matches types.ts contract, picking and Canvas2D):
   // convert to CSS px by the same camera scale k used for positions so zooming
   // scales nodes together with their positions instead of inflating overlaps.
-  vec2 offset = a_corner * a_radius * uCamera.z;
+  float radiusPx = a_radius * uCamera.z;
+  vec2 offset = a_corner * radiusPx;
   vec2 clip = ((screen + offset) / uViewport * 2.0 - 1.0) * vec2(1.0, -1.0);
   gl_Position = vec4(clip, 0.0, 1.0);
   v_local = a_corner;
   v_color = vec4(a_color.rgb, a_color.a * uIntro);
   v_pickId = a_pickId;
+  v_radiusPx = radiusPx * uDpr;
+  v_ring = a_ring;
 }
 `;
 
-/** Node fragment shader: discards outside the unit circle so instances stay round. */
+/**
+ * Node fragment shader: analytic antialiasing on the quad edge (Canvas2D has
+ * always antialiased its circles; a hard `discard` looked jagged and made GPU
+ * dots visibly rougher). Unresolved nodes mirror GraphView's hollow ring:
+ * a 1.5 CSS px stroke around a background-coloured interior.
+ */
 export const NODE_FRAGMENT_SRC = `#version 300 es
-precision mediump float;
+precision highp float;
 
 in vec2 v_local;
 in vec4 v_color;
+in float v_radiusPx;
+in float v_ring;
+
+uniform float uDpr;
 
 out vec4 fragColor;
 
 void main() {
-  if (dot(v_local, v_local) > 1.0) {
+  float d = length(v_local);
+  float aa = max(fwidth(d), 1e-5);
+  float coverage = clamp((1.0 - d) / aa + 0.5, 0.0, 1.0);
+  float alpha = coverage;
+  if (v_ring > 0.5) {
+    float strokePx = 1.5 * max(uDpr, 1.0);
+    float innerR = max(0.0, 1.0 - strokePx / max(v_radiusPx, 1e-3));
+    float innerCoverage = clamp((innerR - d) / aa + 0.5, 0.0, 1.0);
+    alpha = max(coverage - innerCoverage, 0.0);
+  }
+  if (alpha <= 0.004) {
     discard;
   }
-  fragColor = v_color;
+  fragColor = vec4(v_color.rgb, v_color.a * alpha);
 }
 `;
 
@@ -70,10 +99,13 @@ void main() {
 export const EDGE_VERTEX_SRC = `#version 300 es
 layout(location = 0) in vec2 a_from;
 layout(location = 1) in vec2 a_to;
+layout(location = 2) in float a_end;
 
 uniform vec3 uCamera;
 uniform vec2 uViewport;
 uniform float u_t;
+
+out float v_along;
 
 void main() {
   vec2 worldPos = mix(a_from, a_to, u_t);
@@ -84,18 +116,30 @@ void main() {
   // centre, so lines looked detached from their node discs and labels.
   vec2 clip = (screen / uViewport * 2.0 - 1.0) * vec2(1.0, -1.0);
   gl_Position = vec4(clip, 0.0, 1.0);
+  // Screen-space distance along this segment, used by broken-edge dashes.
+  v_along = a_end * length((a_to - a_from) * uCamera.z);
 }
 `;
 
-/** Edge fragment shader: single flat colour per draw call (normal / broken). */
+/** Edge fragment shader: flat colour with optional screen-space dash pattern. */
 export const EDGE_FRAGMENT_SRC = `#version 300 es
 precision mediump float;
 
 uniform vec4 uColor;
+uniform float uDash;
+uniform float uGap;
+
+in float v_along;
 
 out vec4 fragColor;
 
 void main() {
+  if (uDash > 0.0) {
+    float phase = mod(v_along, uDash + uGap);
+    if (phase > uDash) {
+      discard;
+    }
+  }
   fragColor = uColor;
 }
 `;
@@ -129,6 +173,8 @@ export const ATTR = {
   radius: "a_radius",
   color: "a_color",
   pickId: "a_pickId",
+  ring: "a_ring",
+  end: "a_end",
 } as const;
 
 /** Uniform names. */
@@ -138,4 +184,7 @@ export const UNIFORM = {
   tint: "uColor",
   t: "u_t",
   intro: "uIntro",
+  dpr: "uDpr",
+  dash: "uDash",
+  gap: "uGap",
 } as const;
