@@ -90,6 +90,7 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   { id: "appearance-monospace-font", sectionId: "appearance", kind: "setting", nameKey: "settings.monospaceFont", descKey: "settings.monospaceFontDesc", targetTestId: "settings-font-monospace" },
   { id: "appearance-font-size", sectionId: "appearance", kind: "setting", nameKey: "settings.fontSize", descKey: "settings.fontSizeDesc", targetTestId: "settings-font-size" },
   { id: "appearance-quick-font-zoom", sectionId: "appearance", kind: "setting", nameKey: "settings.quickFontZoom", descKey: "settings.quickFontZoomDesc", targetTestId: "settings-quick-font-zoom-toggle" },
+  { id: "appearance-motion-intensity", sectionId: "appearance", kind: "setting", nameKey: "settings.motionIntensity", descKey: "settings.motionIntensityDesc", extraKeys: ["settings.motionIntensityOff", "settings.motionIntensityRestricted", "settings.motionIntensityExpressive", "settings.motionDowngradeHint"], targetTestId: "settings-motion-intensity" },
   { id: "appearance-obsidian-css", sectionId: "appearance", kind: "setting", nameKey: "settings.obsidianCss", descKey: "settings.obsidianCssDesc", targetTestId: "obsidian-css-toggle" },
   { id: "appearance-obsidian-snippets", sectionId: "appearance", kind: "setting", nameKey: "settings.obsidianSnippets", descKey: "settings.obsidianSnippetsDesc", extraKeys: ["settings.obsidianSnippetsEmpty"], targetTestId: "settings-subheader-appearance-advanced" },
 

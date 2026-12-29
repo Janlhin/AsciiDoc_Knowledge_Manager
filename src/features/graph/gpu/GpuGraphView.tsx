@@ -33,6 +33,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useApp } from "@app/AppContext";
 import { useI18n, type I18nKey } from "@core/i18n";
+import { effectiveMotionIntensity, motionIntensity, reducedMotion } from "@core/motion";
 import { useStore } from "@core/store";
 import { excludedRaw } from "@core/excludedFiles";
 import { GRAPH_RANGES, loadPrefs, savePrefs, sliderFillPercent, type GraphPrefs } from "../graphPrefs";
@@ -55,7 +56,7 @@ import {
 import { selectLabels } from "./lod";
 import { placeLabels, type LabelCandidate } from "./labelLayout";
 import { GpuGraphRenderer } from "./renderer";
-import { MotionController, prefersReducedMotion } from "./motion";
+import { MotionController } from "./motion";
 import {
   buildBlockLayout,
   maxNodeRadius,
@@ -258,20 +259,19 @@ type DragState =
   | { kind: "pan"; moved: boolean; startSX: number; startSY: number; origin: CameraState }
   | { kind: "box"; startSX: number; startSY: number };
 
-/** Read the platform reduced-motion preference (stubbable via `window.matchMedia`). */
+/** Share the platform reduced-motion preference with the global guard. */
 function usePrefersReducedMotion(): boolean {
-  const [reduced, setReduced] = useState<boolean>(() =>
-    prefersReducedMotion(typeof window !== "undefined" ? window.matchMedia : undefined),
-  );
+  const systemReduced = useStore(reducedMotion);
+  const intensity = useStore(motionIntensity);
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
     const mql = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const onChange = () => setReduced(mql.matches);
+    const onChange = () => reducedMotion.set(mql.matches);
     onChange();
     mql.addEventListener("change", onChange);
     return () => mql.removeEventListener("change", onChange);
   }, []);
-  return reduced;
+  return effectiveMotionIntensity(intensity, undefined, systemReduced) === "off";
 }
 
 export function GpuGraphView() {
