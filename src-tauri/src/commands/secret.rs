@@ -15,6 +15,8 @@ const MAX_SECRET_NAME_LEN: usize = 128;
 /// #39: renderer script cannot be distinguished from "app code" in one
 /// webview, so `secret_get` is gated behind a native confirmation that only a
 /// human can answer. No silent enumeration of the credential store.
+/// Known trade-off (#117): see "Current trust model and known boundaries" in
+/// `docs/SECURITY.md` (one unlock lasts for the process lifetime).
 pub(crate) static SECRETS_UNLOCKED: AtomicBool = AtomicBool::new(false);
 
 #[tauri::command(async)]
