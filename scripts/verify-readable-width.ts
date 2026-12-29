@@ -28,7 +28,7 @@ function check(name: string, actual: unknown, expected: unknown): void {
 }
 
 /* ---- in range: passed through unchanged ---- */
-check("default", clampReadableLineWidth(46), 46);
+check("default", clampReadableLineWidth(READABLE_LINE_WIDTH_DEFAULT), 70);
 check("lower bound kept", clampReadableLineWidth(READABLE_LINE_WIDTH_MIN), READABLE_LINE_WIDTH_MIN);
 check("upper bound kept", clampReadableLineWidth(READABLE_LINE_WIDTH_MAX), READABLE_LINE_WIDTH_MAX);
 check("mid range", clampReadableLineWidth(72), 72);
@@ -40,8 +40,8 @@ check("negative", clampReadableLineWidth(-10), READABLE_LINE_WIDTH_MIN);
 check("zero", clampReadableLineWidth(0), READABLE_LINE_WIDTH_MIN);
 
 /* ---- fractional: whole em only ---- */
-check("rounds down", clampReadableLineWidth(45.2), 45);
-check("rounds up", clampReadableLineWidth(45.8), 46);
+check("rounds down", clampReadableLineWidth(69.2), 69);
+check("rounds up", clampReadableLineWidth(69.8), 70);
 
 /* ---- not a number: default, never NaN/0 ---- */
 check("NaN", clampReadableLineWidth(Number.NaN), READABLE_LINE_WIDTH_DEFAULT);

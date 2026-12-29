@@ -26,11 +26,11 @@ const ENABLED_KEY = "geode.pagePreviewEnabled";
 const REQUIRE_MODIFIER_KEY = "geode.pagePreviewRequireModifier";
 
 function readEnabled(): boolean {
-  // Default ON (official Page preview core plugin is enabled by default).
+  // Default OFF (issue #262): only an explicit "true" opt-in enables hover previews.
   try {
-    return localStorage.getItem(ENABLED_KEY) !== "false";
+    return localStorage.getItem(ENABLED_KEY) === "true";
   } catch {
-    return true;
+    return false;
   }
 }
 
@@ -44,7 +44,7 @@ function readRequireModifier(): boolean {
 }
 
 /** 设置 Store（R17/R23 先例：localStorage，消费侧读）。 */
-/** 启用页面预览（geode.pagePreviewEnabled，默认 true——官方默认开）。 */
+/** 启用页面预览（geode.pagePreviewEnabled，默认 false——需显式开启，issue #262）。 */
 export const pagePreviewEnabled = new Store<boolean>(readEnabled());
 
 /**

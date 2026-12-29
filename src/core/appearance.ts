@@ -2,8 +2,8 @@
  * R50 Appearance settings — readable line length + editor spellcheck (#⑲).
  * Mirrors the localStorage-backed Store + setter pattern (autoUpdateLinks /
  * templateFolder / dailyNoteFolder). App-level zoom reuses workspace.fontSize
- * (commands in App.tsx). Defaults preserve the prior behavior (readable line ON =
- * the existing 46em cap; spellcheck OFF).
+ * (commands in App.tsx). Defaults (issue #259 / #260): line numbers ON,
+ * readable line ON with a 70em cap, spellcheck OFF.
  */
 import { Store } from "./store";
 import {
@@ -36,7 +36,7 @@ function persistBool(key: string, value: boolean): void {
 
 /** Cap the editor/preview body width, centered (default ON = the prior
  *  always-on behavior). OFF → full width via `--readable-line-width: none`; the
- *  editor + preview CSS read `var(--readable-line-width, 46em)`. */
+ *  editor + preview CSS read `var(--readable-line-width, 70em)`. */
 export const readableLineLength = new Store<boolean>(readBool(READABLE_KEY, true));
 
 /* Bounds live in ./readableWidth so they can be verified without a DOM. */
@@ -143,11 +143,12 @@ export function setExplorerSort(key: ExplorerSortKey): void {
   persistString(EXPLORER_SORT_KEY, key === "name-asc" ? "" : key);
 }
 
-/** R88 (㊶ 续): show line-number gutter in the editor (live + source). Default OFF
- *  (Obsidian default, and zero-regression — Geode had no line numbers). Applied per
- *  CM view via a Compartment reconfigured reactively in EditorPane. */
+/** R88 (㊶ 续): show line-number gutter in the editor (live + source). Default ON
+ *  (issue #259: helps navigate long notes, reference line hints and error locations;
+ *  readers can still turn it off in Settings). Applied per CM view via a
+ *  Compartment reconfigured reactively in EditorPane. */
 const LINE_NUMBERS_KEY = "geode.showLineNumbers";
-export const showLineNumbers = new Store<boolean>(readBool(LINE_NUMBERS_KEY, false));
+export const showLineNumbers = new Store<boolean>(readBool(LINE_NUMBERS_KEY, true));
 
 export function setShowLineNumbers(on: boolean): void {
   showLineNumbers.set(on);

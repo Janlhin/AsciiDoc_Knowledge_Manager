@@ -12,8 +12,9 @@ export const READABLE_LINE_WIDTH_MIN = 30;
 /** Wider than this and the cap stops being visible on a 1080p window. */
 export const READABLE_LINE_WIDTH_MAX = 100;
 
-/** Prior hard-coded CSS fallback (`var(--readable-line-width, 46em)`). */
-export const READABLE_LINE_WIDTH_DEFAULT = 46;
+/** Default reading column width (issue #260: 70em), matching the CSS fallback
+ *  (`var(--readable-line-width, 70em)`). */
+export const READABLE_LINE_WIDTH_DEFAULT = 70;
 
 /** Coerce any input to a usable width: round to whole `em`, clamp to range,
  *  and fall back to the default when the value is not a finite number. */

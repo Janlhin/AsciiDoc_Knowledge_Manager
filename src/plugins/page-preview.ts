@@ -32,9 +32,10 @@ export const pagePreviewPlugin: GeodePlugin = {
 };
 
 /**
- * Legacy `geode.pagePreviewEnabled=false` users must not get hover previews
- * restored on the first boot after pluginification. main.tsx seeds the plugin's
- * initial enabled flag from this value; afterwards the plugin registry owns it.
+ * Issue #262: hover previews default OFF, so only an explicit
+ * `geode.pagePreviewEnabled=true` opt-in is restored on first boot after
+ * pluginification. main.tsx seeds the plugin's initial enabled flag from this
+ * value; afterwards the plugin registry owns it.
  */
 export function pagePreviewInitiallyEnabled(): boolean {
   return pagePreviewEnabled.get();

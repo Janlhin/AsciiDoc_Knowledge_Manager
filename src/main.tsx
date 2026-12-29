@@ -1685,10 +1685,10 @@ async function bootstrap() {
   plugins.setBuiltinDefaults(builtinDefaultEnabledMap());
   for (const plugin of BUILTIN_PLUGINS) {
     try {
-      // Issue #70: page-preview used to persist its own localStorage flag.
-      // Seed the plugin flag from it once so an existing "off" preference is
-      // not silently turned back on by pluginification; afterwards the plugin
-      // registry is the single source of truth.
+      // Issue #70 / #262: page-preview used to persist its own localStorage flag.
+      // Seed the plugin flag from it once so an explicit "on" preference survives
+      // pluginification while unset users stay off; afterwards the plugin registry
+      // is the single source of truth.
       const opts =
         plugin.id === "page-preview"
           ? { enabled: pagePreviewInitiallyEnabled() }

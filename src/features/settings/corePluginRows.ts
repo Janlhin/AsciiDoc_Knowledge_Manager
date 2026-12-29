@@ -223,7 +223,7 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     id: "page-preview",
     nameKey: "settings.pagePreviewHeading",
     descKey: "settings.pagePreviewDesc",
-    defaultEnabled: true,
+    defaultEnabled: false, // issue #262: opt-in hover preview card
     pluginId: "page-preview",
     settingsSection: "page-preview",
   },
