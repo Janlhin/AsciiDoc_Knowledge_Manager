@@ -143,23 +143,30 @@ describe("issue #300 — admonition labels and icons", () => {
 });
 
 describe("issue #300 — CSP-blocked remote images", () => {
-  it("degrades a shields.io badge into a readable placeholder, not a broken <img>", async () => {
+  it("renders a shields.io badge locally and degrades other remote images to a placeholder", async () => {
     setLocale("zh");
-    const { html } = await renderAsciiDocPreview(REAL_SAMPLE, {
+    const source = [REAL_SAMPLE, "image:https://example.com/other.png[其他]"].join("\n\n");
+    const { html } = await renderAsciiDocPreview(source, {
       forceInPage: true,
       skipCache: true,
     });
     const host = dom(html);
     expect(host.querySelector('img[src^="https://"]')).toBeNull();
+    const badge = host.querySelector('[data-testid="adoc-shields-badge"]');
+    expect(badge).not.toBeNull();
+    expect(badge!.querySelector('[data-testid="adoc-shields-badge-label"]')?.textContent).toBe(
+      "年度",
+    );
+    expect(badge!.querySelector('[data-testid="adoc-shields-badge-message"]')?.textContent).toBe(
+      "2026",
+    );
     const placeholder = host.querySelector<HTMLElement>(
       '[data-testid="adoc-remote-image-placeholder"]',
     );
     expect(placeholder).not.toBeNull();
     expect(placeholder!.tagName).toBe("SPAN");
-    expect(placeholder!.getAttribute("data-remote-src")).toBe(
-      "https://img.shields.io/badge/%E5%B9%B4%E5%BA%A6-2026-blueviolet",
-    );
-    expect(placeholder!.querySelector(".adoc-remote-image-alt")?.textContent).toBe("年度");
+    expect(placeholder!.getAttribute("data-remote-src")).toBe("https://example.com/other.png");
+    expect(placeholder!.querySelector(".adoc-remote-image-alt")?.textContent).toBe("其他");
     expect(placeholder!.querySelector(".adoc-remote-image-note")?.textContent).toBe(
       "外链图片未加载",
     );

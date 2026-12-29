@@ -11,6 +11,7 @@
  */
 
 .adoc-preview-view {
+  --adoc-badge-label-bg: color-mix(in srgb, var(--text-muted) 45%, #000);
   line-height: 1.65;
   color: var(--text-normal);
   overflow-wrap: anywhere;
@@ -307,6 +308,13 @@
       font-size: 0.85em;
       margin-top: 0.4em;
     }
+  }
+
+  /* 本地静态徽章：沿用主题变量适配明暗主题，无外链请求 */
+  svg.adoc-shields-badge {
+    max-width: 100%;
+    height: auto;
+    vertical-align: middle;
   }
 
   /* CSP 不放行外链图片（img-src 'self' data: blob:）：用可读占位替代破图图标 */
