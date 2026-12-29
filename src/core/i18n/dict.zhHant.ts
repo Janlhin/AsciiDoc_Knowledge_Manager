@@ -749,7 +749,7 @@ export const zhHant = {
   "settings.switcherShowAttachments": "顯示附件",
   "settings.switcherShowAttachmentsDesc": "在快速切換器中包含附件檔案。",
   "settings.switcherShowAllTypes": "顯示所有類型的檔案",
-  "settings.switcherShowAllTypesDesc": "包含所有檔案，不僅是筆記和附件。",
+  "settings.switcherShowAllTypesDesc": "包含所有檔案，不僅是筆記和附件（預設開啟）。",
   "settings.section.about": "關於",
   "settings.section.keychain": "鑰匙串",
   "settings.navGroup.options": "選項",
