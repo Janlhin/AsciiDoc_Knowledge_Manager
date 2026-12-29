@@ -60,6 +60,8 @@ fn main() {
             vault_cloud_status,
             vault_watch,
             vault_plugin_files,
+            // Known trade-off (#117, not a backend enforcement gate): see
+            // "Current trust model and known boundaries" in `docs/SECURITY.md`.
             plugin_trust_prompt,
             vault_obsidian_plugins,
             vault_read_config,
@@ -89,6 +91,8 @@ fn main() {
             secret_set,
             secret_get,
             secret_is_unlocked,
+            // Known trade-off (#117, unlock persists for process lifetime): see
+            // "Current trust model and known boundaries" in `docs/SECURITY.md`.
             secret_unlock,
             secret_delete,
             llm_stream,

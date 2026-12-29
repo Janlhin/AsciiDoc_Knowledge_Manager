@@ -53,6 +53,8 @@ fn trust_prompt_needs_consent(names: &[String]) -> bool {
 /// #40: explicit native confirmation before ANY `.geode/plugins/*.js` from a
 /// vault is evaluated. The renderer decides which files are untrusted, but a
 /// script in the renderer cannot answer the dialog on the user's behalf.
+/// Known trade-off (#117): see "Current trust model and known boundaries" in
+/// `docs/SECURITY.md` (dialog is not a backend enforcement gate).
 #[tauri::command(async)]
 pub(crate) fn plugin_trust_prompt(app: tauri::AppHandle, names: Vec<String>) -> bool {
     if !trust_prompt_needs_consent(&names) {
