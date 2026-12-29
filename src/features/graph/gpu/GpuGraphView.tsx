@@ -34,6 +34,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { useApp } from "@app/AppContext";
 import { useI18n, type I18nKey } from "@core/i18n";
 import { useStore } from "@core/store";
+import { usePrefersReducedMotion } from "@core/usePrefersReducedMotion";
 import { excludedRaw } from "@core/excludedFiles";
 import { GRAPH_RANGES, loadPrefs, savePrefs, sliderFillPercent, type GraphPrefs } from "../graphPrefs";
 import { GraphView } from "../GraphView";
@@ -55,7 +56,7 @@ import {
 import { selectLabels } from "./lod";
 import { placeLabels, type LabelCandidate } from "./labelLayout";
 import { GpuGraphRenderer } from "./renderer";
-import { MotionController, prefersReducedMotion } from "./motion";
+import { MotionController } from "./motion";
 import {
   buildBlockLayout,
   maxNodeRadius,
@@ -257,22 +258,6 @@ type DragState =
   | { kind: "node"; index: number; moved: boolean; woke: boolean; startSX: number; startSY: number }
   | { kind: "pan"; moved: boolean; startSX: number; startSY: number; origin: CameraState }
   | { kind: "box"; startSX: number; startSY: number };
-
-/** Read the platform reduced-motion preference (stubbable via `window.matchMedia`). */
-function usePrefersReducedMotion(): boolean {
-  const [reduced, setReduced] = useState<boolean>(() =>
-    prefersReducedMotion(typeof window !== "undefined" ? window.matchMedia : undefined),
-  );
-  useEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    const mql = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const onChange = () => setReduced(mql.matches);
-    onChange();
-    mql.addEventListener("change", onChange);
-    return () => mql.removeEventListener("change", onChange);
-  }, []);
-  return reduced;
-}
 
 export function GpuGraphView() {
   const app = useApp();
