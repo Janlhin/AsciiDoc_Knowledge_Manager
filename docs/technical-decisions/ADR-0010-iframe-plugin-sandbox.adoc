@@ -122,6 +122,17 @@ guest 门面按阶段精确校验：脚本对 `Object.keys(globalThis.geode)` �
 - 真实 ADKM 桌面窗口（Tauri dev / 已安装 exe）内的 opt-in 插件加载、命令注册与 consent 流程：`not_run`；worktree 无预构建可执行文件，且本阶段禁止构建 NSIS 安装包。本轮验证覆盖的是同一 WebView2 Runtime、相同 CSP/COOP/COEP 响应头与真实 `pluginSandbox.ts` 模块，而非完整 Tauri 容器窗口。
 - 常规桌面会话（不带 `--no-sandbox --disable-gpu`）下的 WebView2 复核：`not_run`；当前自动化会话的浏览器进程沙箱导致渲染进程 `ExitCode=5` 崩溃，无法启动页面。
 
+=== 阶段 3 批次 2.1：只读 Obsidian 兼容插件落地
+
+显式 opt-in（manifest 声明 `sandbox: true`，或调用方按插件 id 指定）的只读命令类 Obsidian 兼容插件在 iframe 内以 CommonJS `require` / `module` / `exports` 求值 `main.js`，宿主不再以进程内 `new Function` 求值；未 opt-in 的兼容插件继续走原进程内路径，行为不变。
+
+- guest 侧提供只读 `obsidian` 门面：`Plugin` 基类（`addCommand` / `removeCommand` / `registerEvent` 等）、字符串路径→字符串与字符串数组的 `vault` 数据门面（`read` / `cachedRead` / `getFiles` / `getMarkdownFiles`）、白名单只读事件订阅；所有宿主交互经冻结 `geode` 门面进入能力门。
+- 写 vault、网络、剪贴板、状态栏、DOM/UI、定时器、`data.json` 与其他模块在 guest 内以 `SandboxProtocolError` 明确拒绝，宿主窄服务同时返回协议错误；生效能力集为 manifest 声明与只读集合的交集，未声明 `vault.read` 不得读取文件且无后端副作用。
+- 命令 id 统一落在 `sandbox:<pluginId>:` 命名空间且不接受热键；跨边界负载均为结构化克隆纯数据，无函数、DOM 节点与核心单例活引用；`dispose()` 清理 iframe、命令、事件订阅与挂起请求。
+- 发现、manifest 校验、按 `main.js` 内容哈希绑定的 consent 与 enabled 持久化沿用社区插件流程；`PluginManager` 负责 enable/disable/uninstall/dispose 生命周期，拒绝与协议异常留下可观测记录。
+- 验收：`npm run verify` 退出 0；新增 17 条单测覆盖 iframe 求值、只读往返、能力拒绝、命名空间、事件白名单、未桥接拒绝、不可克隆负载、consent 复用、生命周期清理与既有进程内路径零回归。
+- 后续批次待桥接：单文件写入与写冲突结构化返回、网络与剪贴板、DOM/UI 与复杂状态回调。
+
 == 已知边界
 
 - 阶段 1 仅提供桥接骨架与四个窄能力方法，未桥接命令注册、事件订阅、DOM/UI 贡献、定时任务与 `vault.adapter`；因此阶段 1 的 opt-in 入口不替代现有外部插件的完整运行路径。阶段 2 已冻结门面扩展至命令注册/注销与事件订阅/退订（全部经 `call` 走宿主能力门），但 DOM/UI 贡献、定时任务与 `vault.adapter` 仍未桥接；该扩展的 WebView2 契约已按阶段白名单实测通过。
