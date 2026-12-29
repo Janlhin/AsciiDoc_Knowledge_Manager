@@ -153,6 +153,26 @@ describe("ribbon right-panel toggle", () => {
     expect(h.button("ribbon-syntax-guide").classList.contains("is-active")).toBe(true);
   });
 
+  it("opens and closes the read-aloud ribbon entry with the same toggle semantics", async () => {
+    const h = mount(state());
+    await h.render();
+    const btn = h.button("ribbon-tts");
+    expect(btn.classList.contains("is-active")).toBe(false);
+
+    await h.click("ribbon-tts");
+    expect(h.store.get().rightPanel).toBe("tts");
+    expect(h.store.get().rightSidebarOpen).toBe(true);
+    expect(btn.classList.contains("is-active")).toBe(true);
+
+    await h.click("ribbon-tts");
+    expect(h.store.get().rightSidebarOpen).toBe(false);
+    expect(btn.classList.contains("is-active")).toBe(false);
+
+    await h.click("ribbon-tts");
+    expect(h.store.get().rightSidebarOpen).toBe(true);
+    expect(btn.classList.contains("is-active")).toBe(true);
+  });
+
   it("uses the standard folder icon for the top-left explorer entry and keeps its toggle", async () => {
     const h = mount(state());
     await h.render();

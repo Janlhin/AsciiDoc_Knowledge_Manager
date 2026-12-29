@@ -247,6 +247,20 @@ describe("TTS panel controls, settings persistence and lifecycle", () => {
     expect(lastUtterance?.voice?.voiceURI).toBe("en-us");
   });
 
+  it("clears an explicit voice that the chosen language filter would hide", async () => {
+    await renderPanel();
+    await act(async () => {
+      setNativeValue(host!.querySelector<HTMLSelectElement>('[data-testid="reader-tts-voice"]')!, "en-us");
+    });
+    expect(readerTtsSettings.get().voiceURI).toBe("en-us");
+
+    await act(async () => {
+      setNativeValue(host!.querySelector<HTMLSelectElement>('[data-testid="reader-tts-voice-lang"]')!, "zh");
+    });
+    expect(readerTtsSettings.get()).toMatchObject({ voiceURI: null, voiceLang: "zh" });
+    expect(host!.querySelector<HTMLSelectElement>('[data-testid="reader-tts-voice"]')!.value).toBe("");
+  });
+
   it("reads the selection through READ_SELECTION_EVENT and stops on detach / plugin disable", async () => {
     await renderPanel();
     await act(async () => {

@@ -67,7 +67,16 @@ export function ReaderTtsBar({
     readerTtsSession.selectEngine(event.target.value as TtsEngineId);
   };
   const handleVoiceLang = (event: ChangeEvent<HTMLSelectElement>) => {
-    readerTtsSession.selectVoiceLang(event.target.value || null);
+    const lang = event.target.value || null;
+    // A voice hidden by the new language filter must not stay selected while
+    // the controller still speaks with it; clear the explicit override.
+    if (lang !== null && snap.voiceURI !== null) {
+      const group = groups.find((g) => g.lang === lang);
+      if (!group?.voices.some((v) => v.voiceURI === snap.voiceURI)) {
+        readerTtsSession.selectVoice(null);
+      }
+    }
+    readerTtsSession.selectVoiceLang(lang);
   };
 
   const statusLabel =

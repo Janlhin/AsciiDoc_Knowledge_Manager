@@ -2744,7 +2744,9 @@ function SidebarSection() {
             value={selectable.includes(ws.rightPanel) ? ws.rightPanel : (selectable[0] ?? "")}
             aria-label={t("settings.defaultRightPanel")}
             data-testid="settings-default-right-panel"
-            onChange={(e) => app.workspace.setRightPanel(e.target.value)}
+            onChange={(e) =>
+              app.workspace.state.update((s) => ({ ...s, rightPanel: e.target.value as typeof s.rightPanel }))
+            }
           >
             {selectable.map((id) => (
               <option key={id} value={id}>

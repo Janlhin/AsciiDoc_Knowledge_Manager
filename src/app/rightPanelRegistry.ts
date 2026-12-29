@@ -34,9 +34,9 @@ export const RIGHT_PANEL_FALLBACK_ORDER: readonly string[] = [
   "fileproperties",
   "calendar",
   "ai",
-  // Read-aloud panel: opt-in, never picked as an automatic fallback.
+  // Opt-in panels: ordered last so they are only chosen when every standard
+  // panel above is unavailable (never ahead of the standard panels).
   "tts",
-  // #265: opt-in panel, listed last so it is never picked as an automatic fallback.
   "syntax-guide",
 ];
 

@@ -117,10 +117,12 @@ describe("reader-tts plugin wiring (issue #70)", () => {
 
   it("keeps the id in one feature module and registers the TTS panel in the shell", () => {
     const app = read("../src/app/App.tsx");
+    const ribbon = read("../src/app/Ribbon.tsx");
     expect(app).toContain("READER_TTS_PLUGIN_ID");
-    expect(app).toContain('rightPanelAvailable("tts")');
     expect(app).toContain('effectiveRight === "tts"');
     expect(app).toContain("readerTtsSession.setEnabled(");
+    expect(ribbon).toMatch(/rightPanelAvailable\("tts"\)[\s\S]*?testid="ribbon-tts"/);
+    expect(ribbon).toContain('toggleRightRibbonPanel("tts", ws, effectiveRight, workspace)');
     const feature = read("../src/features/readerTts/readerTtsEnabled.ts");
     expect(feature).toContain(`"${READER_TTS_PLUGIN_ID}"`);
     const commands = read("../src/features/readerTts/readerTtsCommands.ts");

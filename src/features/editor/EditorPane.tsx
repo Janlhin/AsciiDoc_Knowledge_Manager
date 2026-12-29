@@ -1095,19 +1095,39 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
     // apply to SUBSEQUENT renders, not retroactively to an already-open view.
   }, [app, tab.mode, handle, previewHtml]);
 
-  /* Attach the reading view's DOM to the shared TTS session. Leaving reading
-     view, switching documents or async preview re-renders all update/cancel
-     playback here; no toolbar is rendered inside the reading body. */
+  /* Attach the reading view's DOM to the shared TTS session. Content refreshes
+     and plugin re-enables call attach(), which deduplicates unchanged docs and
+     blocks; no toolbar is rendered inside the reading body. */
   useEffect(() => {
-    if (!isPreview || !handle) return;
+    if (!isPreview || !handle || !readerTtsEnabled) return;
     readerTtsSession.attach({
       docPath: handle.path,
       contentKey: previewHtml,
       contentRef: previewContentRef,
       scrollerRef: previewScrollRef,
     });
-    return () => readerTtsSession.detach();
-  }, [isPreview, handle, handle?.path, previewHtml, previewContentRef, previewScrollRef]);
+  }, [
+    isPreview,
+    handle,
+    handle?.path,
+    previewHtml,
+    previewContentRef,
+    previewScrollRef,
+    readerTtsEnabled,
+  ]);
+
+  /* Detach only when leaving reading view, switching documents, disabling the
+     plugin or unmounting this pane. Preview HTML refreshes keep the shared
+     session alive and let attach() recapture the updated reading blocks. */
+  useEffect(() => {
+    if (!isPreview || !handle || !readerTtsEnabled) return;
+    const attached = {
+      docPath: handle.path,
+      contentRef: previewContentRef,
+      scrollerRef: previewScrollRef,
+    };
+    return () => readerTtsSession.detach(attached);
+  }, [isPreview, handle?.path, previewContentRef, previewScrollRef, readerTtsEnabled]);
 
   /* ---------- one-shot reveal consumption (R14 editor / R15 preview) ---------- */
 

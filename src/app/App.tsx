@@ -165,7 +165,6 @@ export function App() {
   /* R100: Obsidian "Show status bar" — hide the bottom status bar */
   const statusBarVisible = useStore(showStatusBar);
 
-  useStore(app.plugins.revision); // re-render when a builtin plugin is enabled/disabled
   /* plugin-contributed sidebar panels (compat registerView custom views) */
   const leftPanels = sidebarPanels.filter((p) => p.side === "left");
   const rightPanels = sidebarPanels.filter((p) => p.side === "right");

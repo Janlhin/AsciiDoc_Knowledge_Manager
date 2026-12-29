@@ -68,18 +68,22 @@ export class ReaderTtsSession {
   private detachDom: (() => void) | null = null;
 
   /** Lazily (re-)create the controller so a host stubbed after module import is
-   *  still picked up, and a plugin re-enable gets a fresh engine binding. */
+   *  still picked up, and a plugin re-enable gets a fresh engine binding. The
+   *  host adapter is only looked up when a controller is missing or unsupported,
+   *  not on every snapshot read. */
   private ensureController(): ReaderTtsController {
-    const settings = readerTtsSettings.get();
-    const host = createTtsEngine(settings.engineId)?.host ?? null;
     if (
       this.controller === null ||
-      (this.controller.getSnapshot().supported === false && host !== null)
+      this.controller.getSnapshot().supported === false
     ) {
-      this.detachController?.();
-      this.controller = new ReaderTtsController(host, settings);
-      this.snapshot = this.controller.getSnapshot();
-      this.detachController = this.controller.subscribe(() => this.emit());
+      const settings = readerTtsSettings.get();
+      const host = createTtsEngine(settings.engineId)?.host ?? null;
+      if (this.controller === null || host !== null) {
+        this.detachController?.();
+        this.controller = new ReaderTtsController(host, settings);
+        this.snapshot = this.controller.getSnapshot();
+        this.detachController = this.controller.subscribe(() => this.emit());
+      }
     }
     if (this.detachSettings === null) {
       this.detachSettings = readerTtsSettings.subscribe(() => {
@@ -130,8 +134,20 @@ export class ReaderTtsSession {
     this.bindDom();
   }
 
-  /** Leaving the reading view / closing the tab: cancel speech and clear refs. */
-  detach(): void {
+  /** Leaving the reading view / closing the tab: cancel speech and clear refs.
+   *  When the pane's identity is supplied, only detach if that pane currently
+   *  owns the shared session, so unmounting another reading pane is harmless. */
+  detach(pane?: Pick<ReaderTtsContext, "docPath" | "contentRef" | "scrollerRef">): void {
+    const current = this.context;
+    if (
+      pane !== undefined &&
+      current !== null &&
+      (current.docPath !== pane.docPath ||
+        current.contentRef !== pane.contentRef ||
+        current.scrollerRef !== pane.scrollerRef)
+    ) {
+      return;
+    }
     this.detachDom?.();
     this.detachDom = null;
     this.context = null;

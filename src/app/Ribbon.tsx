@@ -195,6 +195,15 @@ export function Ribbon({
           onClick={() => toggleRightRibbonPanel("syntax-guide", ws, effectiveRight, workspace)}
         />
       )}
+      {rightPanelAvailable("tts") && (
+        <RibbonButton
+          icon="volume"
+          title={t("app.ribbonTts")}
+          testid="ribbon-tts"
+          active={ws.rightSidebarOpen && effectiveRight === "tts"}
+          onClick={() => toggleRightRibbonPanel("tts", ws, effectiveRight, workspace)}
+        />
+      )}
       {/* plugin-contributed sidebar panels (compat registerView): one selector button each */}
       {leftPanels.map((p) => (
         <button
