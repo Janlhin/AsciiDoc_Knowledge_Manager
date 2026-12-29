@@ -216,7 +216,10 @@ class LayoutImpl implements LayoutState {
     }
   }
 
+  /** Live bounds of the current positions (fitView reads this at settle). */
   bounds(): WorldBounds {
+    if (this.count === 0) return { minX: 0, minY: 0, maxX: 0, maxY: 0 };
+    this.computeBounds();
     return {
       minX: this.minX,
       minY: this.minY,

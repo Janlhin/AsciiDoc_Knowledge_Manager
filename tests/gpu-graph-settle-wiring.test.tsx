@@ -133,6 +133,17 @@ beforeEach(async () => {
   globalThis.cancelAnimationFrame = (id: number) => {
     rafCallbacks.delete(id);
   };
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({
+    x: 0,
+    y: 0,
+    top: 0,
+    left: 0,
+    right: 300,
+    bottom: 150,
+    width: 300,
+    height: 150,
+    toJSON: () => ({}),
+  } as DOMRect);
 
   vi.doMock("@app/AppContext", () => ({ useApp: () => fakeApp }));
   vi.doMock("@core/i18n", () => ({ useI18n: () => (key: string) => key }));
