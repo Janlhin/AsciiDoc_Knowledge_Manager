@@ -90,7 +90,7 @@ async function renderSettings() {
 
 beforeEach(() => {
   localStorage.clear();
-  setNewNoteFormat(".md");
+  setNewNoteFormat(".adoc");
   setLocale("en");
   vi.stubGlobal("confirm", vi.fn(() => true));
 });
@@ -104,12 +104,13 @@ afterEach(() => {
 });
 
 describe("new-note format dispatch", () => {
-  it("persists .rst / .djot choices and resolves their extensions", async () => {
+  it("persists all five choices and resolves their extensions", async () => {
     for (const [format, ext] of [
-      [".rst", "rst"],
-      [".djot", "djot"],
       [".adoc", "adoc"],
       [".md", "md"],
+      [".rst", "rst"],
+      [".djot", "djot"],
+      [".txt", "txt"],
     ] as const) {
       setNewNoteFormat(format);
       expect(newNoteFormat.get()).toBe(format);
@@ -122,13 +123,13 @@ describe("new-note format dispatch", () => {
     }
   });
 
-  it("falls back to .md for invalid persisted values including case variants", async () => {
-    for (const invalid of [".RST", ".DJOT", "RST", "djot", ".rst ", ".txt", ""]) {
+  it("falls back to .adoc for invalid persisted values including case variants", async () => {
+    for (const invalid of [".RST", ".DJOT", "RST", "djot", ".rst ", ".ADOC", ".TXT", ""]) {
       localStorage.setItem(FORMAT_KEY, invalid);
       vi.resetModules();
       const reloaded = await import("@core/newNote");
-      expect(reloaded.newNoteFormat.get(), invalid).toBe(".md");
-      expect(reloaded.resolveNewNoteExtension(), invalid).toBe("md");
+      expect(reloaded.newNoteFormat.get(), invalid).toBe(".adoc");
+      expect(reloaded.resolveNewNoteExtension(), invalid).toBe("adoc");
     }
   });
 
@@ -158,23 +159,25 @@ describe("new-note format dispatch", () => {
     expect(openFile).toHaveBeenCalledWith("Untitled.djot", { paneId: "pane-1" });
   });
 
-  it("offers all four formats in Settings and coerces unknown select values", async () => {
+  it("offers all five formats with .adoc first and coerces unknown select values", async () => {
     await renderSettings();
     const select = host!.querySelector('[data-testid="settings-newnote-format"]') as HTMLSelectElement;
     expect(select).not.toBeNull();
     expect(Array.from(select.options).map((o) => o.value)).toEqual([
-      ".md", ".adoc", ".rst", ".djot",
+      ".adoc", ".md", ".rst", ".djot", ".txt",
     ]);
+    expect(select.options[0].textContent).toMatch(/default|recommended/i);
     expect(t("settings.newNoteFormatRst")).toContain(".rst");
     expect(t("settings.newNoteFormatDjot")).toContain(".djot");
+    expect(t("settings.newNoteFormatTxt")).toContain(".txt");
 
-    for (const value of [".rst", ".djot", "bogus"]) {
+    for (const value of [".rst", ".djot", ".txt", ".adoc", "bogus"]) {
       await act(async () => {
         select.value = value;
         select.dispatchEvent(new Event("change", { bubbles: true }));
       });
-      expect(newNoteFormat.get()).toBe(value === "bogus" ? ".md" : value);
-      expect(localStorage.getItem(FORMAT_KEY)).toBe(value === "bogus" ? ".md" : value);
+      expect(newNoteFormat.get()).toBe(value === "bogus" ? ".adoc" : value);
+      expect(localStorage.getItem(FORMAT_KEY)).toBe(value === "bogus" ? ".adoc" : value);
     }
   });
 });

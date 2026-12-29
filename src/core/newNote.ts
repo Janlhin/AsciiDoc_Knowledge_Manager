@@ -13,10 +13,10 @@ import { Store } from "./store";
 import { parentPath, type Vault } from "./vault";
 
 export type NewNoteLocation = "root" | "current" | "folder";
-/** Configurable default format for newly created notes. Default ".md";
- *  ".rst" and ".djot" are opt-in additions and never change the out-of-the-box
- *  default format. */
-export type NewNoteFormat = ".md" | ".adoc" | ".rst" | ".djot";
+/** Configurable default format for newly created notes. Default ".adoc";
+ *  ".md", ".rst", ".djot" and ".txt" are optional user choices and never
+ *  change the out-of-the-box default format. */
+export type NewNoteFormat = ".adoc" | ".md" | ".rst" | ".djot" | ".txt";
 
 const LOCATION_KEY = "geode.newNoteLocation";
 const FOLDER_KEY = "geode.newNoteFolder";
@@ -39,15 +39,19 @@ function readFolder(): string {
 }
 /** Whitelist coercion for persisted and UI-supplied format values. */
 export function coerceNewNoteFormat(value: string): NewNoteFormat {
-  return value === ".adoc" || value === ".rst" || value === ".djot" || value === ".md"
+  return value === ".adoc" ||
+    value === ".md" ||
+    value === ".rst" ||
+    value === ".djot" ||
+    value === ".txt"
     ? value
-    : ".md";
+    : ".adoc";
 }
 function readFormat(): NewNoteFormat {
   try {
     return coerceNewNoteFormat(localStorage.getItem(FORMAT_KEY) ?? "");
   } catch {
-    return ".md";
+    return ".adoc";
   }
 }
 function persist(key: string, value: string): void {
@@ -77,17 +81,19 @@ export function setNewNoteFormat(format: NewNoteFormat): void {
   persist(FORMAT_KEY, next);
 }
 
-/** Extension (without leading dot) for `Vault.uniquePath`; invalid values fall back to "md". */
-export function resolveNewNoteExtension(): "md" | "adoc" | "rst" | "djot" {
+/** Extension (without leading dot) for `Vault.uniquePath`; invalid values fall back to "adoc". */
+export function resolveNewNoteExtension(): "adoc" | "md" | "rst" | "djot" | "txt" {
   switch (coerceNewNoteFormat(newNoteFormat.get())) {
-    case ".adoc":
-      return "adoc";
+    case ".md":
+      return "md";
     case ".rst":
       return "rst";
     case ".djot":
       return "djot";
+    case ".txt":
+      return "txt";
     default:
-      return "md";
+      return "adoc";
   }
 }
 
