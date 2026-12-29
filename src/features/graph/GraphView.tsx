@@ -34,6 +34,7 @@ import {
   formatSliderValue,
   FOLDER_DEPTH_MAX,
   GRAPH_RANGES,
+  TIME_DAY_OPTIONS,
   loadPrefs,
   localEdges,
   localSubgraph,
@@ -47,8 +48,18 @@ import {
   type GraphGroup,
   type GraphPrefs,
   type GraphStatusFilter,
+  type GraphTimeMode,
 } from "./graphPrefs";
 import { resolveGraphPath, type GraphPathResult } from "./graphPath";
+import { computeInsights, type GraphInsights } from "./graphInsights";
+import { detectCommunities, communityColor } from "./graphClusters";
+import {
+  classifyTimeNodes,
+  filterByTime,
+  timeColorForBucket,
+  tallyTimeBuckets,
+  type TimeBucket,
+} from "./graphTime";
 import { createNewNote } from "@core/newNote";
 import { isGraphEnabled } from "./graphEnabled";
 import {
@@ -289,6 +300,12 @@ interface GraphState {
   hiddenNodes: Set<string>;
   /** #324 P1: session-only local-graph center override (replaces lastActiveFile). */
   anchorOverride: string | null;
+  /** #324 P3: deterministic community id per node id (clusters enabled). */
+  clusterMap: Map<string, number>;
+  /** #324 P3: number of communities (palette spread). */
+  clusterTotal: number;
+  /** #324 P3: recency bucket per node id (time dimension on). */
+  timeBucket: Map<string, TimeBucket>;
   width: number;
   height: number;
   dpr: number;
@@ -531,6 +548,14 @@ export function GraphView() {
     breadcrumb: [{ id: ROOT_FOLDER_ID, label: "Root" }] as { id: string; label: string }[],
     searchMatches: 0,
   });
+  // #324 P3: insights panel data + community/time summaries derived on rebuild.
+  const [insights, setInsights] = useState<GraphInsights | null>(null);
+  const [clusterCount, setClusterCount] = useState(0);
+  const [timeTally, setTimeTally] = useState<Record<TimeBucket, number>>({
+    recent: 0,
+    older: 0,
+    unknown: 0,
+  });
   const firstBuild = useRef(true);
   /** user panned / zoomed / pressed fit on the current layout — suppresses its auto-fit */
   const interactedRef = useRef(false);
@@ -592,6 +617,9 @@ export function GraphView() {
     pathEdges: new Set<string>(),
     hiddenNodes: new Set<string>(),
     anchorOverride: null,
+    clusterMap: new Map(),
+    clusterTotal: 0,
+    timeBucket: new Map(),
     width: 0,
     height: 0,
     dpr: 1,
@@ -733,7 +761,29 @@ export function GraphView() {
 
     // nodes — resolved bucketed by FILL COLOUR (R90 colour groups) × dim; unresolved
     // hollow. groups empty ⇒ every resolved node = accent ⇒ one batch (zero regression).
+    // #324 P3 precedence: tag/attachment aux → explicit colour group → folder band
+    // (folder mode, no groups) → community colour → recency colour → accent.
     const groups = s.prefs.groups;
+    const resolveNodeColor = (n: SimNode): string => {
+      if (n.id.startsWith(TAG_PREFIX)) return p.tag;
+      if (n.id.startsWith(ATTACHMENT_PREFIX)) return p.attachment;
+      if (groups.length > 0) {
+        const matched = nodeGroupColor(n, groups, "");
+        if (matched) return matched;
+      }
+      if (s.prefs.mode === "folder" && groups.length === 0 && n.folderId) {
+        return folderBandColor(n.folderId);
+      }
+      if (s.prefs.clusters.enabled) {
+        const c = s.clusterMap.get(n.id);
+        if (c !== undefined) return communityColor(c, s.clusterTotal);
+      }
+      if (s.prefs.time.mode === "color") {
+        return timeColorForBucket(s.timeBucket.get(n.id) ?? "unknown");
+      }
+      if (s.prefs.mode === "folder" && n.folderId) return folderBandColor(n.folderId);
+      return p.accent;
+    };
     const colorBatches = new Map<string, { normal: Path2D; dim: Path2D }>();
     const hollowNormal = new Path2D();
     const hollowDim = new Path2D();
@@ -747,17 +797,7 @@ export function GraphView() {
       const dim = isDim(n.id);
       let path: Path2D;
       if (n.resolved) {
-        // R99/R101: tag nodes draw green, attachment nodes yellow (both resolved=true,
-        // id-prefixed); notes keep accent/group
-        const color = n.id.startsWith(TAG_PREFIX)
-          ? p.tag
-          : n.id.startsWith(ATTACHMENT_PREFIX)
-            ? p.attachment
-            : s.prefs.mode === "folder" && groups.length === 0 && n.folderId
-              ? folderBandColor(n.folderId)
-              : groups.length
-                ? nodeGroupColor(n, groups, p.accent)
-                : p.accent;
+        const color = resolveNodeColor(n);
         let b = colorBatches.get(color);
         if (!b) {
           b = { normal: new Path2D(), dim: new Path2D() };
@@ -1391,6 +1431,14 @@ export function GraphView() {
       s.nodeMatches = new Set<string>();
       s.pathNodes = new Set<string>();
       s.pathEdges = new Set<string>();
+      // #324 P3: community/time/insights are computed on the CPU global/local model
+      // only; clear them so a return to folder mode never shows stale buckets.
+      s.clusterMap = new Map();
+      s.clusterTotal = 0;
+      s.timeBucket = new Map();
+      setClusterCount(0);
+      setTimeTally({ recent: 0, older: 0, unknown: 0 });
+      setInsights(null);
       const focusDepth = folderGraph.folders.get(visibility.focusRoot)?.depth ?? 0;
 
       const prev = new Map(s.nodes.map((n) => [n.id, n]));
@@ -1715,9 +1763,13 @@ export function GraphView() {
       picked = sampleByDegree(picked, RENDER_CAP, anchorId);
       capped = true;
     }
+    // #324 P3: time filter (filter mode) drops older-than-window nodes; unknown
+    // mtime nodes are kept. Color/off modes leave the set untouched.
+    const timeFiltered = filterByTime(picked, data.edges, prefs.time, Date.now());
+    picked = timeFiltered.nodes;
     const keptIds = new Set(picked.map((n) => n.id));
     // R110 (㊵ 续): neighbor-links OFF (local mode) drops edges between two non-anchor nodes.
-    const renderedEdges = localEdges(data.edges, keptIds, anchorId, prefs.neighborLinks);
+    const renderedEdges = localEdges(timeFiltered.edges, keptIds, anchorId, prefs.neighborLinks);
 
     // #324 P1: three-state tally over the rendered edges (drives the legend, kept
     // consistent with the status filter above).
@@ -1732,6 +1784,25 @@ export function GraphView() {
       else if (st === "unresolved") unresolvedEdges += 1;
       else effectiveEdges += 1;
     }
+
+    // #324 P3: recency buckets + deterministic community assignment over the
+    // final rendered set. Stored on stateRef so the stable draw closure reads
+    // them without rebinding.
+    const timeBuckets = classifyTimeNodes(picked, prefs.time, Date.now());
+    s.timeBucket = timeBuckets;
+    setTimeTally(tallyTimeBuckets(timeBuckets));
+    const communities = prefs.clusters.enabled
+      ? detectCommunities(picked, renderedEdges)
+      : { communityOf: new Map<string, number>(), communities: 0 };
+    s.clusterMap = communities.communityOf;
+    s.clusterTotal = communities.communities;
+    setClusterCount(communities.communityOf.size > 0 ? communities.communities : 0);
+    setInsights(
+      computeInsights(picked, renderedEdges, {
+        topN: prefs.insights.topN,
+        edgeStatus: renderedStatus,
+      }),
+    );
 
     // #324 P1: node-search matches (label or vault-relative path, case-insensitive).
     const q = nodeQuery.trim().toLowerCase();
@@ -1875,6 +1946,10 @@ export function GraphView() {
     prefs.filters.degreeFilter,
     prefs.display.tags,
     prefs.display.attachments,
+    prefs.time.mode,
+    prefs.time.recentDays,
+    prefs.clusters.enabled,
+    prefs.insights.topN,
     excluded,
     report,
     anchor,
@@ -2178,6 +2253,8 @@ export function GraphView() {
       __geodeGraphPathDirected?: (b: boolean) => void;
       __geodeGraphPathClear?: () => void;
       __geodeGraphCpuFilter?: (key: string, value: string) => void;
+      __geodeGraphCluster?: (enabled: boolean) => void;
+      __geodeGraphTime?: (mode: GraphTimeMode, recentDays?: number) => void;
     };
     g.__geodeGraphCpuMenu = (id: string) => {
       const node = stateRef.current.nodes.find((n) => n.id === id);
@@ -2209,6 +2286,19 @@ export function GraphView() {
       matches: [...stateRef.current.nodeMatches],
       mode: prefs.mode,
       anchor: stateRef.current.anchorOverride,
+      clusters: clusterCount,
+      time: prefs.time.mode,
+      timeTally,
+      insights: insights
+        ? {
+            totalNotes: insights.totalNotes,
+            topDegree: insights.topDegree.map((n) => ({ id: n.id, label: n.label, degree: n.degree })),
+            broken: insights.broken.length,
+            orphans: insights.orphans.length,
+            folders: insights.folders.map((b) => ({ label: b.label, count: b.count })),
+            tags: insights.tags.map((b) => ({ label: b.label, count: b.count })),
+          }
+        : null,
     });
     g.__geodeGraphNodeSearch = (q: string) => setNodeQuery(q);
     g.__geodeGraphPathStart = (id: string) => setPathStart(id);
@@ -2223,6 +2313,12 @@ export function GraphView() {
     };
     g.__geodeGraphCpuFilter = (key, value) =>
       setPrefs((p) => ({ ...p, filters: { ...p.filters, [key]: value } }));
+    g.__geodeGraphCluster = (enabled) => setClusters(enabled);
+    g.__geodeGraphTime = (mode, recentDays) =>
+      setPrefs((p) => ({
+        ...p,
+        time: { mode, recentDays: recentDays ?? p.time.recentDays },
+      }));
     return () => {
       delete g.__geodeGraphCpuMenu;
       delete g.__geodeGraphCpuState;
@@ -2232,8 +2328,10 @@ export function GraphView() {
       delete g.__geodeGraphPathDirected;
       delete g.__geodeGraphPathClear;
       delete g.__geodeGraphCpuFilter;
+      delete g.__geodeGraphCluster;
+      delete g.__geodeGraphTime;
     };
-  }, [pathResult, prefs]);
+  }, [pathResult, prefs, clusterCount, timeTally, insights]);
 
   // Folder-mode probe: read the LOD folder/doc set + selection, and drive the
   // hierarchy/navigation controls by id (canvas has no DOM folders in tests).
@@ -2769,6 +2867,57 @@ export function GraphView() {
     s.prefs = { ...s.prefs, groups };
     requestDraw();
   };
+  // #324 P3: time dimension + community toggles (rebuild re-runs via the prefs deps).
+  const setTimeMode = (mode: GraphTimeMode) =>
+    setPrefs((p) => ({ ...p, time: { ...p.time, mode } }));
+  const setRecentDays = (recentDays: number) =>
+    setPrefs((p) => ({ ...p, time: { ...p.time, recentDays } }));
+  const setClusters = (enabled: boolean) =>
+    setPrefs((p) => ({ ...p, clusters: { enabled } }));
+  const toggleInsightsPanel = () =>
+    setPrefs((p) => ({ ...p, insights: { ...p.insights, collapsed: !p.insights.collapsed } }));
+
+  /** #324 P3: one insights panel row — locate/center on click; the aux open
+   *  button only applies to note endpoints (bucket rows locate the group head). */
+  const insightRow = (
+    kind: string,
+    index: number,
+    id: string,
+    label: string,
+    meta: string,
+  ) => {
+    const openable = kind === "degree" || kind === "broken" || kind === "orphans";
+    return (
+    <div className="graph-insight-row" key={`${kind}-${id}`} data-testid={`graph-insight-${kind}-${index}`}>
+      <button
+        type="button"
+        className="graph-insight-locate"
+        title={id}
+        onClick={() => centerOnNode(id)}
+      >
+        {label}
+      </button>
+      <span className="graph-insight-meta" data-testid={`graph-insight-${kind}-meta-${index}`}>
+        {meta}
+      </span>
+      {openable && (
+        <button
+          type="button"
+          className="graph-insight-open"
+          aria-label={t("graph.menuOpen")}
+          title={t("graph.menuOpen")}
+          data-testid={`graph-insight-open-${kind}-${index}`}
+          onClick={() => {
+            const node = stateRef.current.nodes.find((x) => x.id === id);
+            if (node) openNode(node);
+          }}
+        >
+          <Icon name="external-link" size={11} />
+        </button>
+      )}
+    </div>
+    );
+  };
   const resetSettings = () => {
     setPrefs((p) => ({ ...p, forces: DEFAULT_PREFS.forces, display: DEFAULT_PREFS.display }));
     const s = stateRef.current;
@@ -3080,6 +3229,83 @@ export function GraphView() {
           )}
         </div>
       )}
+      {prefs.mode !== "folder" && insights && (
+        <div className="graph-insights" data-testid="graph-insights">
+          <button
+            type="button"
+            className="graph-insights-header"
+            data-testid="graph-insights-toggle"
+            aria-expanded={!prefs.insights.collapsed}
+            onClick={toggleInsightsPanel}
+          >
+            <Icon name={prefs.insights.collapsed ? "chevron-right" : "chevron-down"} size={12} />
+            <span>{t("graph.insights")}</span>
+            <span className="graph-insights-summary">
+              {t("graph.insightsSummary", { notes: fmt(insights.totalNotes) })}
+            </span>
+          </button>
+          {!prefs.insights.collapsed && (
+            <div className="graph-insights-body" data-testid="graph-insights-body">
+              <div className="graph-insights-section">
+                <div className="graph-insights-section-title">{t("graph.insightsTopDegree")}</div>
+                {insights.topDegree.length === 0 ? (
+                  <div className="graph-insights-empty">{t("graph.insightsEmpty")}</div>
+                ) : (
+                  insights.topDegree.map((n, i) =>
+                    insightRow("degree", i, n.id, n.label, String(n.degree)),
+                  )
+                )}
+              </div>
+              <div className="graph-insights-section">
+                <div className="graph-insights-section-title">{t("graph.insightsBroken")}</div>
+                {insights.broken.length === 0 ? (
+                  <div className="graph-insights-empty">{t("graph.insightsEmpty")}</div>
+                ) : (
+                  insights.broken.map((e, i) =>
+                    insightRow(
+                      "broken",
+                      i,
+                      e.source,
+                      `${e.sourceLabel} → ${e.targetLabel}`,
+                      t("graph.filterStatusBroken"),
+                    ),
+                  )
+                )}
+              </div>
+              <div className="graph-insights-section">
+                <div className="graph-insights-section-title">{t("graph.insightsOrphans")}</div>
+                {insights.orphans.length === 0 ? (
+                  <div className="graph-insights-empty">{t("graph.insightsEmpty")}</div>
+                ) : (
+                  insights.orphans.map((n, i) =>
+                    insightRow("orphans", i, n.id, n.label, "0"),
+                  )
+                )}
+              </div>
+              <div className="graph-insights-section">
+                <div className="graph-insights-section-title">{t("graph.insightsFolders")}</div>
+                {insights.folders.length === 0 ? (
+                  <div className="graph-insights-empty">{t("graph.insightsEmpty")}</div>
+                ) : (
+                  insights.folders.map((b, i) =>
+                    insightRow("folders", i, b.ids[0] ?? b.key, b.label, String(b.count)),
+                  )
+                )}
+              </div>
+              <div className="graph-insights-section">
+                <div className="graph-insights-section-title">{t("graph.insightsTags")}</div>
+                {insights.tags.length === 0 ? (
+                  <div className="graph-insights-empty">{t("graph.insightsEmpty")}</div>
+                ) : (
+                  insights.tags.map((b, i) =>
+                    insightRow("tags", i, b.ids[0] ?? b.key, b.label, String(b.count)),
+                  )
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
       {settingsOpen && (
         <div className="graph-settings-panel" data-testid="graph-settings">
           <div className="graph-settings-group">{t("graph.forces")}</div>
@@ -3280,6 +3506,46 @@ export function GraphView() {
             {t("graph.groupAdd")}
           </button>
 
+          {/* #324 P3: community detection (deterministic colour bands) */}
+          <div className="graph-settings-group">{t("graph.clusters")}</div>
+          <label className="graph-toggle">
+            <input
+              type="checkbox"
+              data-testid="graph-clusters"
+              checked={prefs.clusters.enabled}
+              onChange={(e) => setClusters(e.target.checked)}
+            />
+            <span>{t("graph.clustersEnabled")}</span>
+          </label>
+
+          {/* #324 P3: time dimension — color by recency or filter to the recent window */}
+          <div className="graph-settings-group">{t("graph.time")}</div>
+          <label className="graph-select-field">
+            <span>{t("graph.timeMode")}</span>
+            <select
+              data-testid="graph-time-mode"
+              value={prefs.time.mode}
+              onChange={(e) => setTimeMode(e.target.value as GraphTimeMode)}
+            >
+              <option value="off">{t("graph.timeOff")}</option>
+              <option value="color">{t("graph.timeColor")}</option>
+              <option value="filter">{t("graph.timeFilter")}</option>
+            </select>
+          </label>
+          <label className="graph-select-field">
+            <span>{t("graph.timeRecentDays")}</span>
+            <select
+              data-testid="graph-time-days"
+              disabled={prefs.time.mode === "off"}
+              value={prefs.time.recentDays}
+              onChange={(e) => setRecentDays(Number(e.target.value))}
+            >
+              {TIME_DAY_OPTIONS.map((d) => (
+                <option key={d} value={d}>{d}</option>
+              ))}
+            </select>
+          </label>
+
           <button type="button" className="graph-settings-reset" data-testid="graph-settings-reset" onClick={resetSettings}>
             {t("graph.resetSettings")}
           </button>
@@ -3323,6 +3589,40 @@ export function GraphView() {
             <span className="graph-legend-sep" data-testid="graph-search-matches">
               {t("graph.folderSearchMatches", { count: fmt(info.searchMatches) })}
             </span>
+          )}
+          {prefs.clusters.enabled && clusterCount > 0 && (
+            <>
+              <span className="graph-legend-sep">·</span>
+              <span className="graph-legend-clusters" data-testid="graph-legend-clusters">
+                <span
+                  className="graph-legend-swatch"
+                  style={{ background: communityColor(0, clusterCount) }}
+                />
+                {t("graph.legendCommunities", { count: fmt(clusterCount) })}
+              </span>
+            </>
+          )}
+          {prefs.time.mode !== "off" && (
+            <>
+              <span className="graph-legend-sep">·</span>
+              <span className="graph-legend-time" data-testid="graph-legend-time">
+                <span
+                  className="graph-legend-swatch"
+                  style={{ background: timeColorForBucket("recent") }}
+                />
+                {t("graph.timeRecent")} {fmt(timeTally.recent)}
+                <span
+                  className="graph-legend-swatch"
+                  style={{ background: timeColorForBucket("older") }}
+                />
+                {t("graph.timeOlder")} {fmt(timeTally.older)}
+                <span
+                  className="graph-legend-swatch"
+                  style={{ background: timeColorForBucket("unknown") }}
+                />
+                {t("graph.timeUnknown")} {fmt(timeTally.unknown)}
+              </span>
+            </>
           )}
           {stateRef.current.hiddenNodes.size > 0 && (
             <button

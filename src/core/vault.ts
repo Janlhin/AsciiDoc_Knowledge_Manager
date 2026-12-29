@@ -871,6 +871,16 @@ function makeLcg(seed: number): () => number {
   };
 }
 
+/** FNV-1a 32-bit string hash — stable positive bucket id for the bench seed. */
+function hashString32(input: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i += 1) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
 const BENCH_WORDS = (
   "knowledge graph note vault markdown editor link tag heading index search " +
   "performance cache render tree pane split workspace plugin command palette " +
@@ -960,8 +970,8 @@ export class MemoryVaultAdapter implements VaultAdapter {
   constructor(seed?: Record<string, string>) {
     let actual = seed;
     let seedBinaries = false;
+    const bench = seed === undefined ? benchCountFromUrl() : 0;
     if (actual === undefined) {
-      const bench = benchCountFromUrl();
       if (bench > 0) {
         const t0 = performance.now();
         actual = makeBenchSeed(bench);
@@ -978,6 +988,19 @@ export class MemoryVaultAdapter implements VaultAdapter {
       while (parent) {
         this.folders.add(parent);
         parent = parentPath(parent);
+      }
+    }
+    // #324 P3: the synthetic bench seed gets a deterministic 180-day mtime
+    // spread so graph time-coloring/filtering is exercisable in the browser
+    // bench/dev vault. Real adapters carry FS mtimes; ordinary demo files keep
+    // the session loadTime. Purely additive, deterministic (same seed → same
+    // times).
+    if (bench > 0) {
+      const DAY_MS = 24 * 60 * 60 * 1000;
+      for (const path of this.files.keys()) {
+        const h = hashString32(path);
+        const ageDays = h % 180;
+        this.times.set(path, { ctime: this.loadTime, mtime: this.loadTime - ageDays * DAY_MS });
       }
     }
     if (seedBinaries) {

@@ -1181,9 +1181,21 @@ export class MetadataIndex {
     const edges: GraphEdge[] = [];
     const edgeSeen = new Set<string>();
 
+    // #324 P3: carry the vault file modification time onto each note node so the
+    // graph can color/filter by recency. Built from the cached indexable file
+    // listing; nodes whose time is absent/0 fall back to the "unknown" bucket
+    // in the feature layer (never silently dropped).
+    const mtimeByPath = new Map<string, number>();
+    for (const f of this.vault.getIndexableFiles()) {
+      if (typeof f.mtime === "number" && f.mtime > 0) mtimeByPath.set(f.path, f.mtime);
+    }
+
     for (const path of this.byPath.keys()) {
       const label = stripDocExtension(path.split("/").pop() ?? path);
-      nodes.set(path, { id: path, label, resolved: true, degree: 0 });
+      const mtime = mtimeByPath.get(path);
+      nodes.set(path, mtime === undefined
+        ? { id: path, label, resolved: true, degree: 0 }
+        : { id: path, label, resolved: true, degree: 0, mtime });
     }
     for (const meta of this.byPath.values()) {
       for (const link of meta.links) {
