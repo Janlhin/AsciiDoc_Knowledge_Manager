@@ -16,7 +16,7 @@ import { EditorView, keymap } from "@codemirror/view";
 import type { GeodeApp } from "@app/AppContext";
 import { autoPairMarkdown } from "@core/appearance";
 import type { WrapEdit } from "@core/bracketWrap";
-import { formatOfPath, stripDocExtension } from "@core/parsers/indexable";
+import { formatOfPath } from "@core/parsers/indexable";
 import { initialAdocBlockState, scanAsciiDocLine, type AdocBlockState } from "./asciidocLanguage";
 
 /** Inline delimiters wrapped around a non-empty selection in AsciiDoc notes. */
@@ -167,9 +167,9 @@ export function adocAttributeColonInput(
 }
 
 /**
- * Typing `+` on an empty line directly after a paragraph line inserts the
- * explicit AsciiDoc hard line break (`+` on its own line) and starts the next
- * line ready for the continuation text.
+ * Typing `+` on an empty line directly after a paragraph line appends the
+ * explicit AsciiDoc hard line break (` +` at the end of the previous line) and
+ * parks the caret on the following line ready for the continuation text.
  */
 export function adocPlusBreakInput(
   doc: string,
@@ -183,22 +183,25 @@ export function adocPlusBreakInput(
   if (idx < 1) return null;
   const line = lines[idx];
   if (line.text !== "" || from !== line.start) return null;
-  const prev = lines[idx - 1].text.trim();
+  const prev = lines[idx - 1];
+  const prevText = prev.text.trim();
   if (
-    prev === "" ||
-    ADOC_BLOCK_DELIM_RE.test(prev) ||
-    prev.startsWith(":") ||
-    prev.startsWith("[") ||
-    prev.startsWith("//") ||
-    /^={1,6}\s+/.test(prev)
+    prevText === "" ||
+    ADOC_BLOCK_DELIM_RE.test(prevText) ||
+    prevText.startsWith(":") ||
+    prevText.startsWith("[") ||
+    prevText.startsWith("//") ||
+    /^={1,6}\s+/.test(prevText)
   ) {
     return null;
   }
   const next = lines[idx + 1];
   if (next !== undefined && next.text !== "") return null;
+  const insert = " +\n";
+  const caret = prev.end + insert.length;
   return {
-    changes: { from, to, insert: "+\n" },
-    selection: { anchor: from + 2, head: from + 2 },
+    changes: { from: prev.end, to: line.start, insert },
+    selection: { anchor: caret, head: caret },
   };
 }
 
@@ -262,9 +265,10 @@ export function adocAssistInput(
   );
 }
 
-/** Combined Enter assist (delimited block pairing + list continuation). */
+/** Combined Enter assist (delimited block pairing). List continuation lives in
+ *  the smart-lists extension so its own toggle controls it. */
 export function adocAssistEnter(doc: string, from: number, to: number): WrapEdit | null {
-  return adocBlockDelimiterEnter(doc, from, to) ?? adocListEnter(doc, from, to);
+  return adocBlockDelimiterEnter(doc, from, to);
 }
 
 function dispatchEdit(view: EditorView, edit: WrapEdit): void {
@@ -371,11 +375,11 @@ export function adocCompletionSource(app: GeodeApp, getPath: () => string) {
       const targetStart = line.from + xref.index + (short ? 2 : 5);
       const files = app.vault.getIndexableFiles();
       const options: Completion[] = files.map((f) => {
-        const target = stripDocExtension(f.path);
+        const target = f.path;
         const alreadyClosed = ctx.state.sliceDoc(ctx.pos, ctx.pos + closing.length) === closing;
         return {
           label: f.basename,
-          detail: stripDocExtension(f.path),
+          detail: target,
           apply: alreadyClosed ? target : target + closing,
         };
       });

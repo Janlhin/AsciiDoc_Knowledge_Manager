@@ -363,7 +363,7 @@ describe("AsciiDoc typing assists", () => {
 
   it("inserts an explicit + hard line break assist", () => {
     expect(adocPlusBreakInput("first line\n", 11, 11, "+")).toEqual({
-      changes: { from: 11, to: 11, insert: "+\n" },
+      changes: { from: 10, to: 11, insert: " +\n" },
       selection: { anchor: 13, head: 13 },
     });
     expect(adocPlusBreakInput("first line\n\nsecond", 12, 12, "+")).toBeNull();
@@ -375,13 +375,53 @@ describe("AsciiDoc typing assists", () => {
     try {
       view.dispatch({ selection: { anchor: 10 } });
       typeText(view, "+");
-      expect(view.state.doc.toString()).toBe("Paragraph\n+\n");
+      expect(view.state.doc.toString()).toBe("Paragraph +\n");
+      typeText(view, "Continued");
+      expect(view.state.doc.toString()).toBe("Paragraph +\nContinued");
 
       view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "----" }, selection: { anchor: 4 } });
       pressEnter(view);
       expect(view.state.doc.toString()).toBe("----\n\n----");
     } finally {
       view.destroy();
+    }
+  });
+
+  it("gates AsciiDoc list continuation only by smartLists across both toggles", () => {
+    for (const autoPair of [true, false]) {
+      for (const smart of [true, false]) {
+        setAutoPairMarkdown(autoPair);
+        setSmartLists(smart);
+        const view = makeEditor("Notes/Intro.adoc", "* item");
+        try {
+          view.dispatch({ selection: { anchor: 6 } });
+          pressEnter(view);
+          expect(view.state.doc.toString()).toBe(smart ? "* item\n* " : "* item\n");
+        } finally {
+          view.destroy();
+        }
+      }
+    }
+  });
+
+  it("keeps delimited-block pairing independent of smartLists and + break gated by autoPairMarkdown", () => {
+    setSmartLists(false);
+    const view = makeEditor("Notes/Intro.adoc", "----");
+    try {
+      view.dispatch({ selection: { anchor: 4 } });
+      pressEnter(view);
+      expect(view.state.doc.toString()).toBe("----\n\n----");
+    } finally {
+      view.destroy();
+    }
+    setAutoPairMarkdown(false);
+    const off = makeEditor("Notes/Intro.adoc", "Paragraph\n");
+    try {
+      off.dispatch({ selection: { anchor: 10 } });
+      typeText(off, "+");
+      expect(off.state.doc.toString()).toBe("Paragraph\n+");
+    } finally {
+      off.destroy();
     }
   });
 
@@ -396,8 +436,20 @@ describe("AsciiDoc typing assists", () => {
 
     expect(source(ctx(":to", 3))?.options.some((o) => o.label === "toc")).toBe(true);
     expect(source(ctx("[NO", 3))?.options.some((o) => o.label === "NOTE")).toBe(true);
-    expect(source(ctx("xref:Sta", 8))?.options.some((o) => o.label === "Start")).toBe(true);
-    expect(source(ctx("<<Sta", 5))?.options.some((o) => o.label === "Start")).toBe(true);
+    expect(source(ctx("xref:Sta", 8))?.options[0]).toMatchObject({
+      label: "Start",
+      detail: "Guides/Start.adoc",
+      apply: "Guides/Start.adoc]",
+    });
+    expect(source(ctx("<<Sta", 5))?.options[0]).toMatchObject({
+      label: "Start",
+      detail: "Guides/Start.adoc",
+      apply: "Guides/Start.adoc>>",
+    });
+    expect(source(ctx("xref:Sta]", 8))?.options[0]).toMatchObject({
+      label: "Start",
+      apply: "Guides/Start.adoc",
+    });
     expect(source(ctx("----\n:to", 7))).toBeNull();
 
     setAutoPairMarkdown(false);
