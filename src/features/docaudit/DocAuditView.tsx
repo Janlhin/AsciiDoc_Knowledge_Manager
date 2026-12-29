@@ -9,6 +9,7 @@ import { useMemo, useState } from "react";
 import { useApp } from "@app/AppContext";
 import { Icon } from "@app/icons";
 import { runDocAudit, docAuditActiveVersion } from "@core/docAuditRunner";
+import { docAuditFallback } from "@core/docAuditWorker";
 import { useI18n } from "@core/i18n";
 import { useStore } from "@core/store";
 import {
@@ -27,6 +28,7 @@ export function DocAuditView() {
   const t = useI18n();
   const report = useStore(app.workspace.docAuditReport);
   const pinned = useStore(docAuditActiveVersion);
+  const fallbackReason = useStore(docAuditFallback);
   const versions = report?.antoraVersions ?? [];
   const [filter, setFilter] = useState<AuditCategory | "all">("all");
 
@@ -91,6 +93,12 @@ export function DocAuditView() {
           <span>{t(report ? "docaudit.rerun" : "docaudit.run")}</span>
         </button>
       </header>
+
+      {fallbackReason !== null && (
+        <div className="docaudit-degraded" role="status" data-testid="doc-audit-worker-fallback">
+          {t("docaudit.workerFallback", { reason: fallbackReason })}
+        </div>
+      )}
 
       {report && (
         <div className="docaudit-filters" role="tablist">
