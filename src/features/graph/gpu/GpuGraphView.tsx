@@ -30,12 +30,12 @@
  * `benchSab=off`) are parsed into `LayoutClientOptions` and passed to the layout
  * client; production without those params is unchanged.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useApp } from "@app/AppContext";
 import { useI18n, type I18nKey } from "@core/i18n";
 import { useStore } from "@core/store";
 import { excludedRaw } from "@core/excludedFiles";
-import { GRAPH_RANGES, loadPrefs, savePrefs, type GraphPrefs } from "../graphPrefs";
+import { GRAPH_RANGES, loadPrefs, savePrefs, sliderFillPercent, type GraphPrefs } from "../graphPrefs";
 import { GraphView } from "../GraphView";
 import { buildGpuGraph, countsOf, isNoteNodeId } from "./model";
 import { createAsyncLayout, type AsyncLayoutHandle } from "./layout-client";
@@ -1404,6 +1404,9 @@ export function GpuGraphView() {
                 max={GRAPH_RANGES.nodeSize.max}
                 step={GRAPH_RANGES.nodeSize.step}
                 value={prefs.display.nodeSize}
+                style={
+                  { "--slider-fill": sliderFillPercent(prefs.display.nodeSize, GRAPH_RANGES.nodeSize) } as CSSProperties
+                }
                 onChange={(e) =>
                   setPrefs((p) => ({
                     ...p,

@@ -1,5 +1,6 @@
 /* ADKM: converted from CSS to SCSS (2026-11-13). See docs/PROVENANCE.adoc. */
 /* ============ Graph view ============ */
+@use "./graph-slider";
 
 .graph-view {
   position: relative;
@@ -224,14 +225,18 @@
   flex-direction: column;
   gap: 3px;
 }
+.graph-slider-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
 .graph-slider-label {
   font-size: 12px;
   color: var(--text-muted);
 }
 .graph-slider input[type="range"] {
-  width: 100%;
-  accent-color: var(--accent);
-  cursor: pointer;
+  @include graph-slider.graph-slider-range(var(--accent), var(--accent-hover));
 }
 
 .graph-toggle {
