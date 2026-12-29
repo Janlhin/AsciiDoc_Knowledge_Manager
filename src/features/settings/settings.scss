@@ -81,6 +81,12 @@
   text-overflow: ellipsis;
 }
 
+/* Issue #261: compatibility-only alias nav buttons stay in the DOM (testid
+   preserved) but are hidden so the core-plugin list has a single visual entry. */
+.settings-nav-item[hidden] {
+  display: none;
+}
+
 .settings-nav-item:hover {
   background: var(--bg-hover);
   color: var(--text-normal);

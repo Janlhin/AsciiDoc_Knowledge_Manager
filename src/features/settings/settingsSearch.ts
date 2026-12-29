@@ -13,66 +13,10 @@
  */
 import { localizedTexts, t, type I18nKey } from "@core/i18n";
 import { CORE_PLUGIN_ROWS } from "./corePluginRows";
+import { NAV_GROUPS, type SectionId } from "./settingsIa";
 
-export type SectionId =
-  | "about"
-  | "editor"
-  | "files-and-links"
-  | "appearance"
-  | "startup"
-  | "backup"
-  | "hotkeys"
-  | "keychain"
-  | "ai"
-  | "doc-audit"
-  | "core-plugins"
-  | "plugins"
-  | "command-palette"
-  | "quick-switcher"
-  | "note-composer"
-  | "templates"
-  | "daily-notes"
-  | "unique-notes"
-  | "page-preview";
-
-/** Shared left-nav definition (single source of truth for the modal and index). */
-export const NAV_GROUPS: Array<{
-  titleKey: I18nKey;
-  testid: string;
-  items: Array<{ id: SectionId; labelKey: I18nKey; icon: string }>;
-}> = [
-  {
-    titleKey: "settings.navGroup.options",
-    testid: "settings-navgroup-options",
-    items: [
-      { id: "about", labelKey: "settings.section.about", icon: "book-open" },
-      { id: "editor", labelKey: "settings.editorHeading", icon: "file-text" },
-      { id: "files-and-links", labelKey: "settings.filesAndLinks", icon: "file-text" },
-      { id: "backup", labelKey: "settings.section.backup", icon: "arrow-down-up" },
-      { id: "appearance", labelKey: "settings.section.appearance", icon: "sun" },
-      { id: "startup", labelKey: "settings.section.startup", icon: "clock" },
-      { id: "hotkeys", labelKey: "settings.section.hotkeys", icon: "command" },
-      { id: "keychain", labelKey: "settings.section.keychain", icon: "key" },
-      { id: "ai", labelKey: "settings.section.ai", icon: "sparkles" },
-      { id: "doc-audit", labelKey: "settings.section.docAudit", icon: "list" },
-      { id: "core-plugins", labelKey: "settings.section.corePlugins", icon: "puzzle" },
-      { id: "plugins", labelKey: "settings.section.plugins", icon: "puzzle" },
-    ],
-  },
-  {
-    titleKey: "settings.navGroup.corePlugins",
-    testid: "settings-navgroup-core-plugins",
-    items: [
-      { id: "command-palette", labelKey: "settings.section.commandPalette", icon: "pin" },
-      { id: "quick-switcher", labelKey: "settings.section.quickSwitcher", icon: "search" },
-      { id: "note-composer", labelKey: "settings.section.noteComposer", icon: "files" },
-      { id: "templates", labelKey: "settings.templates", icon: "file-text" },
-      { id: "daily-notes", labelKey: "settings.dailyNotes", icon: "file-text" },
-      { id: "unique-notes", labelKey: "settings.uniqueNotes", icon: "file-text" },
-      { id: "page-preview", labelKey: "settings.pagePreviewHeading", icon: "file-text" },
-    ],
-  },
-];
+/** Shared left-nav IA (#261) is the single source of truth for the modal and index. */
+export { NAV_GROUPS, type SectionId };
 
 export type SettingsSearchKind = "section" | "setting" | "core-plugin" | "plugin-tab";
 
@@ -154,12 +98,12 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   { id: "editor-default-preview", sectionId: "editor", kind: "setting", nameKey: "settings.defaultPreviewMode", descKey: "settings.defaultPreviewModeDesc", extraKeys: ["settings.modeReading"], targetTestId: "settings-default-preview-toggle" },
   { id: "editor-default-edit-mode", sectionId: "editor", kind: "setting", nameKey: "settings.defaultEditMode", descKey: "settings.defaultEditModeDesc", extraKeys: ["settings.modeLive", "settings.modeSource"], targetTestId: "settings-newtab-editmode" },
   { id: "editor-view-mode-toggle", sectionId: "editor", kind: "setting", nameKey: "settings.showViewModeToggle", descKey: "settings.showViewModeToggleDesc", targetTestId: "settings-view-mode-toggle" },
-  { id: "editor-readable-line-length", sectionId: "editor", kind: "setting", nameKey: "settings.readableLineLength", descKey: "settings.readableLineWidthDesc", targetTestId: "settings-readable-toggle" },
-  { id: "editor-readable-line-width", sectionId: "editor", kind: "setting", nameKey: "settings.readableLineWidth", descKey: "settings.readableLineWidthDesc", targetTestId: "settings-readable-width" },
+  { id: "editor-readable-line-length", sectionId: "appearance", kind: "setting", nameKey: "settings.readableLineLength", descKey: "settings.readableLineWidthDesc", targetTestId: "settings-readable-toggle" },
+  { id: "editor-readable-line-width", sectionId: "appearance", kind: "setting", nameKey: "settings.readableLineWidth", descKey: "settings.readableLineWidthDesc", targetTestId: "settings-readable-width" },
   { id: "editor-strict-line-breaks", sectionId: "editor", kind: "setting", nameKey: "settings.strictLineBreaks", descKey: "settings.strictLineBreaksDesc", targetTestId: "settings-strict-linebreaks-toggle" },
   { id: "editor-properties-display", sectionId: "editor", kind: "setting", nameKey: "settings.propertiesDisplay", descKey: "settings.propertiesDisplayDesc", extraKeys: ["settings.propertiesVisible", "settings.propertiesHidden", "settings.propertiesSource"], targetTestId: "settings-properties-display" },
   { id: "editor-fold-heading", sectionId: "editor", kind: "setting", nameKey: "settings.foldHeading", descKey: "settings.foldHeadingDesc", targetTestId: "settings-fold-heading-toggle" },
-  { id: "editor-line-numbers", sectionId: "editor", kind: "setting", nameKey: "settings.showLineNumbers", targetTestId: "settings-line-numbers-toggle" },
+  { id: "editor-line-numbers", sectionId: "appearance", kind: "setting", nameKey: "settings.showLineNumbers", targetTestId: "settings-line-numbers-toggle" },
   { id: "editor-hide-reference-marks", sectionId: "editor", kind: "setting", nameKey: "settings.hideReferenceMarks", descKey: "settings.hideReferenceMarksDesc", targetTestId: "settings-hide-reference-marks-toggle" },
   { id: "editor-right-to-left", sectionId: "editor", kind: "setting", nameKey: "settings.rightToLeft", descKey: "settings.rightToLeftDesc", targetTestId: "settings-rtl-toggle" },
   { id: "editor-backlinks-in-document", sectionId: "editor", kind: "setting", nameKey: "settings.backlinksInDocument", descKey: "settings.backlinksInDocumentDesc", targetTestId: "settings-backlinks-indoc-toggle" },
@@ -179,7 +123,7 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   { id: "files-link-path-format", sectionId: "files-and-links", kind: "setting", nameKey: "settings.linkPathFormat", descKey: "settings.linkPathFormatDesc", extraKeys: ["settings.linkPathShortest", "settings.linkPathRelative", "settings.linkPathAbsolute"], targetTestId: "settings-link-path-format" },
   { id: "files-auto-update-links", sectionId: "files-and-links", kind: "setting", nameKey: "settings.autoUpdateLinks", descKey: "settings.autoUpdateLinksDesc", targetTestId: "settings-auto-update-links" },
   { id: "files-link-use-markdown", sectionId: "files-and-links", kind: "setting", nameKey: "settings.linkUseMarkdown", descKey: "settings.linkUseMarkdownDesc", targetTestId: "settings-link-use-markdown" },
-  { id: "files-detect-all-extensions", sectionId: "files-and-links", kind: "setting", nameKey: "settings.detectAllExtensions", descKey: "settings.detectAllExtensionsDesc", targetTestId: "settings-detect-extensions-toggle" },
+  { id: "files-detect-all-extensions", sectionId: "appearance", kind: "setting", nameKey: "settings.detectAllExtensions", descKey: "settings.detectAllExtensionsDesc", targetTestId: "settings-detect-extensions-toggle" },
   { id: "files-delete-confirm", sectionId: "files-and-links", kind: "setting", nameKey: "settings.deleteConfirm", descKey: "settings.deleteConfirmDesc", targetTestId: "settings-delete-confirm-toggle" },
   { id: "files-attachment-delete", sectionId: "files-and-links", kind: "setting", nameKey: "settings.attachmentDelete", descKey: "settings.attachmentDeleteDesc", extraKeys: ["settings.attachmentDeleteAsk", "settings.attachmentDeleteDelete", "settings.attachmentDeleteKeep"], targetTestId: "settings-attachment-delete-mode" },
   { id: "files-excluded-files", sectionId: "files-and-links", kind: "setting", nameKey: "settings.excludedFiles", descKey: "settings.excludedFilesDesc", targetTestId: "settings-excluded-files" },

@@ -1553,6 +1553,14 @@ ____
 * *v1 defer（G2 余项）*：字体选择「管理」弹窗（现为文本框，需系统字体枚举 = 一个功能，非纯视觉，下子轮 G2-b）；下拉/管理按钮/图标按钮/取色器/开关的「原生桌面阴影尺寸」细抛光（无 reference 截图、低置信，留后续按需）；浅深主题逐项细校。*G2 当前＝partial（视觉校准首片已交付）*。
 ____
 
+== Issue #261 additions — 设置信息架构按用户任务重建（方案 B · 七组导航 · 深链别名兼容）
+
+* *`src/features/settings/settingsIa.ts`*（新增纯常量模块）：`SECTION_IDS`（19 个既有段 id）、`NAV_GROUPS`（*7* 个语义单一的一级分组）、`SECTION_GROUP`（唯一归属表）、`SECTION_ALIASES`（`core-plugins` → `plugins`）、`resolveSettingsSection(id)`、`DISPLAY_SETTING_TESTIDS`；`SettingsModal.tsx` 的过时 `three-group` 注释与旧 `NAV_GROUPS` 定义移除，深链握手 `requestSettingsSection(id)` 与全部 `settings-nav-<id>` 原样保留。
+* *七组一级导航*：编辑与阅读 / 外观与显示 / 文件与链接 / 插件与扩展 / 安全与密钥 / 备份 / 系统（启动、快捷键、关于）；原「核心插件」固定 tab 组取消，7 个设置页按语义拆入编辑与阅读（note-composer / templates / daily-notes / unique-notes / page-preview）与插件与扩展（command-palette / quick-switcher）。
+* *同类显示设置集中*：`settings.showInlineTitle`、`settings.showLineNumbers`、`settings.readableLineLength`、`settings.readableLineWidth`、`settings.detectAllExtensions` 五个控件（连各自 `data-testid` 与 store 绑定）统一迁入 `AppearanceSection` 的「显示」子标题，默认段仍 `appearance`。
+* *重复入口去重*：删除 `CorePluginsSection` 组件，核心插件目录（含 `settings-core-plugin-list` 与 `core-plugin-*` 控件）合并进唯一插件管理页 `PluginsSection`；`core-plugins` 段 id 通过 `SECTION_ALIASES` 重定向至 `plugins`，对应 nav 按钮保留 testid 但 `hidden`（视觉单入口）。
+* *i18n*（`dict.views.ts` 中英双补）：新增 5 个分组标题键与 `settings.section.pluginManagement`，既有 `settings.*` 键与所有 Store 默认值/localStorage 键不变；`tests/settings-ia.test.tsx` 锁定分组唯一归属、显示项归位、别名可达、nav testid 唯一与去重不变量。
+
 == Round 177 additions — G1「SettingsModal 三段式 IA 重构」（纯前端 · 12 段 + 三组导航 · 控件迁回 Obsidian 同名页 · 零新依赖）【As-built v0.174】
 
 [quote]

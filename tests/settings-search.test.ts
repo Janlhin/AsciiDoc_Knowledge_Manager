@@ -123,7 +123,8 @@ describe("settings search matching (#275)", () => {
     expect(searchSettingsEntries(entries, "   ")).toEqual([]);
     expect(searchSettingsEntries(entries, "zzzz-no-such-setting")).toEqual([]);
     const sections = matchedSectionIds(entries, "show line numbers");
-    expect(sections.has("editor")).toBe(true);
+    // #261 IA: display settings (incl. line numbers) live under appearance.
+    expect(sections.has("appearance")).toBe(true);
     expect(sections.size).toBeLessThan(NAV_GROUPS.flatMap((g) => g.items).length);
   });
 
