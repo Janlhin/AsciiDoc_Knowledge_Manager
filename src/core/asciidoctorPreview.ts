@@ -1,6 +1,7 @@
 import { markChecklistSource, type ChecklistMarker } from "./adocChecklist";
 import { sanitizeHtml } from "./htmlSanitize";
 import { workerPool } from "./workers/workerPool";
+import type { WorkerSpec } from "./workers/types";
 import { expandIncludes, type IncludeWarning } from "./includeExpand";
 import { restrictAdocPassthrough } from "./adocPassthrough";
 import { restrictAdocPassthrough as restrictPassthroughSetting } from "./security";
@@ -46,18 +47,118 @@ export interface AdocConvertOptions {
   attributes?: Record<string, string>;
 }
 
+/** Literal `new Worker(new URL(...))` stays in this module so Vite bundles the
+ *  worker entry (see scripts/check-worker-assets.mjs). */
+function adocWorkerSpec(): WorkerSpec {
+  return {
+    kind: "adoc",
+    url: new URL("./asciidoctor.worker.ts", import.meta.url),
+    create: () =>
+      new Worker(new URL("./asciidoctor.worker.ts", import.meta.url), { type: "module" }),
+  };
+}
+
+interface AdocModule {
+  convert(source: string, options?: Record<string, unknown>): Promise<string> | string;
+}
+
+let inPageModulePromise: Promise<AdocModule> | null = null;
+function loadInPageAsciidoctor(): Promise<AdocModule> {
+  if (!inPageModulePromise) {
+    inPageModulePromise = import("@asciidoctor/core")
+      .then((m) => m as unknown as AdocModule)
+      .catch((err: unknown) => {
+        inPageModulePromise = null;
+        throw err;
+      });
+  }
+  return inPageModulePromise;
+}
+
+/* ------------------------------------------------------------------------- *
+ * Issue #277 P1 — idle warmup of the lazy @asciidoctor/core module.
+ *
+ * The converter is loaded on the first preview. Warming it during an idle
+ * slice (either inside the pooled worker lane or, on tier C, in-page) moves
+ * that cost off the first-preview critical path without blocking the first
+ * paint. Repeated calls share one promise (idempotent); a failure resets the
+ * state so a later call can retry.
+ * ------------------------------------------------------------------------- */
+
+let warmupPromise: Promise<void> | null = null;
+let warmupCompleted = false;
+
+/** True once the idle warmup actually loaded the converter module. */
+export function isAsciidoctorWarmupComplete(): boolean {
+  return warmupCompleted;
+}
+
+/** True once warmup has been scheduled (even if still waiting for idle time). */
+export function isAsciidoctorWarmupScheduled(): boolean {
+  return warmupPromise !== null;
+}
+
+/** Test-only: reset singleton warmup state between isolated test cases. */
+export function resetAsciidoctorWarmupForTests(): void {
+  warmupPromise = null;
+  warmupCompleted = false;
+}
+
+function scheduleIdle(fn: () => void): () => void {
+  const g = globalThis as typeof globalThis & {
+    requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+    cancelIdleCallback?: (id: number) => void;
+  };
+  if (typeof g.requestIdleCallback === "function") {
+    const id = g.requestIdleCallback(fn, { timeout: 2000 });
+    return () => g.cancelIdleCallback?.(id);
+  }
+  const id = setTimeout(fn, 0);
+  return () => clearTimeout(id);
+}
+
+/** Idempotent, non-blocking preload. Safe to call from app bootstrap. */
+export function warmAsciidoctorPreview(): Promise<void> {
+  if (warmupPromise !== null) return warmupPromise;
+  warmupPromise = new Promise<void>((resolve) => {
+    let cancel: () => void = () => {};
+    cancel = scheduleIdle(() => {
+      cancel();
+      void (async () => {
+        try {
+          if (workerPool.isWorkerEnabled()) {
+            await workerPool.submit<void>({
+              spec: adocWorkerSpec(),
+              payload: { warmup: true },
+              priority: "background",
+              decode: (reply) => {
+                if (reply.warmed !== true) throw new Error("AsciiDoc warmup did not complete");
+              },
+            });
+          } else {
+            await loadInPageAsciidoctor();
+          }
+          warmupCompleted = true;
+        } catch {
+          // Best-effort: previews still load the converter on demand.
+          warmupPromise = null;
+          warmupCompleted = false;
+        } finally {
+          resolve();
+        }
+      })();
+    });
+  });
+  return warmupPromise;
+}
+
 async function convertInWorker(
   source: string,
   options?: AdocConvertOptions,
   baseDir?: string,
 ): Promise<string> {
   return workerPool.submit<string>({
-    spec: {
-      kind: "adoc",
-      url: new URL("./asciidoctor.worker.ts", import.meta.url),
-      create: () =>
-        new Worker(new URL("./asciidoctor.worker.ts", import.meta.url), { type: "module" }),
-    },
+    spec: adocWorkerSpec(),
     payload: { source, options: options ?? {}, baseDir },
     priority: "visible",
     // The dedupe key carries the expansion context: the same source expanded
@@ -79,9 +180,7 @@ async function convertInPage(
   options?: AdocConvertOptions,
   baseDir?: string,
 ): Promise<string> {
-  const mod = (await import("@asciidoctor/core")) as unknown as {
-    convert(source: string, options?: Record<string, unknown>): Promise<string> | string;
-  };
+  const mod = await loadInPageAsciidoctor();
   return String(await mod.convert(source, {
     standalone: false,
     safe: "secure",
@@ -169,8 +268,43 @@ export interface AsciiDocPreviewOptions {
   restrict?: boolean;
 }
 
-let lastKey: string | null = null;
-let lastHtml: string | null = null;
+/** Issue #277 P1: bounded LRU of sanitized HTML keyed by `cacheKey`, so
+ *  switching between recently viewed notes avoids re-running Asciidoctor while
+ *  memory stays bounded (both entry count and per-entry HTML size). */
+export const PREVIEW_CACHE_LIMIT = 12;
+const MAX_CACHED_HTML_CHARS = 512 * 1024;
+const htmlCache = new Map<string, string>();
+
+function getCachedHtml(key: string): string | undefined {
+  const hit = htmlCache.get(key);
+  if (hit === undefined) return undefined;
+  // Refresh recency in insertion order (Map iterates oldest → newest).
+  htmlCache.delete(key);
+  htmlCache.set(key, hit);
+  return hit;
+}
+
+function setCachedHtml(key: string, html: string): void {
+  if (html.length > MAX_CACHED_HTML_CHARS) return;
+  htmlCache.delete(key);
+  htmlCache.set(key, html);
+  while (htmlCache.size > PREVIEW_CACHE_LIMIT) {
+    const oldest = htmlCache.keys().next().value;
+    if (oldest === undefined) break;
+    htmlCache.delete(oldest);
+  }
+}
+
+/** Diagnostic / test surface for the bounded preview cache. */
+export function getPreviewCacheStats(): { size: number; limit: number; keys: string[] } {
+  return { size: htmlCache.size, limit: PREVIEW_CACHE_LIMIT, keys: [...htmlCache.keys()] };
+}
+
+/** Clear cached HTML (test isolation / memory reclaim on vault switch). */
+export function clearPreviewCache(): void {
+  htmlCache.clear();
+}
+
 // Bounded root preparation cache: stable IDs for unchanged root text, while
 // includes are still read and expanded on every call before checking HTML.
 let preparedRoot: { source: string; marked: ReturnType<typeof markChecklistSource> } | null = null;
@@ -231,8 +365,11 @@ async function renderAsciiDoc(
     restrict: options.restrict === true,
   });
 
-  if (checklistControls && !options.skipCache && cacheKey === lastKey && lastHtml !== null) {
-    return { html: lastHtml, elapsedMs: 0, warnings, checklistMarkers };
+  if (checklistControls && !options.skipCache) {
+    const cached = getCachedHtml(cacheKey);
+    if (cached !== undefined) {
+      return { html: cached, elapsedMs: 0, warnings, checklistMarkers };
+    }
   }
   const t0 = performance.now();
   let raw: string;
@@ -247,8 +384,7 @@ async function renderAsciiDoc(
   }
   const html = sanitizeAsciiDocHtml(raw, { restrict: options.restrict === true });
   if (checklistControls && !options.skipCache) {
-    lastKey = cacheKey;
-    lastHtml = html;
+    setCachedHtml(cacheKey, html);
   }
   return { html, elapsedMs: performance.now() - t0, warnings, checklistMarkers };
 }
@@ -256,7 +392,7 @@ async function renderAsciiDoc(
 /**
  * Render one AsciiDoc source into a sanitized HTML fragment for EXPORT / print.
  * Reuses the preview's Worker→in-page fallback and sanitize pipeline (no second
- * converter), but always bypasses the preview's one-entry cache so a stale
+ * converter), but always bypasses the preview's bounded LRU cache so a stale
  * fragment can never land in the exported file. Local image inlining and
  * application-link neutralization happen in the export layer after this returns.
  */

@@ -1,4 +1,4 @@
-import { isAsciiDocWorkerActive, renderAsciiDocPreview } from "@core/asciidoctorPreview";
+import { isAsciiDocWorkerActive, renderAsciiDocPreview, warmAsciidoctorPreview } from "@core/asciidoctorPreview";
 import { workerPool } from "@core/workers/workerPool";
 import { convertDocx, isDocxWorkerActive } from "@features/attachment/DocxPreview";
 import { isXlsxWorkerActive, parseXlsx } from "@features/attachment/XlsxPreview";
@@ -1765,6 +1765,10 @@ async function bootstrap() {
       </ErrorBoundary>
     </React.StrictMode>,
   );
+
+  // Issue #277 P1: preload @asciidoctor/core in the pooled worker during an
+  // idle slice so the first .adoc preview doesn't pay the lazy module load.
+  void warmAsciidoctorPreview();
 }
 
 bootstrap().catch((err: unknown) => {
