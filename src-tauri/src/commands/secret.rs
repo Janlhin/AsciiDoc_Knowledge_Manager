@@ -1,6 +1,7 @@
-//! Credentials in the OS store, behind a one-time unlock.
+//! Credentials in the OS store, behind a timed unlock gate.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use super::*;
 
@@ -15,11 +16,65 @@ const MAX_SECRET_NAME_LEN: usize = 128;
 /// #39: renderer script cannot be distinguished from "app code" in one
 /// webview, so `secret_get` is gated behind a native confirmation that only a
 /// human can answer. No silent enumeration of the credential store.
-pub(crate) static SECRETS_UNLOCKED: AtomicBool = AtomicBool::new(false);
+///
+/// The gate is time-bounded: `None` is locked, `Some(last_activity)` records
+/// the last unlock or secret access. Idle for `SECRET_IDLE_TIMEOUT` and the
+/// gate relocks itself; closing the main window also relocks immediately.
+pub(crate) static SECRETS_UNLOCKED: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Maximum idle time between secret accesses before the gate relocks.
+pub(crate) const SECRET_IDLE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+
+fn unlock_state() -> MutexGuard<'static, Option<Instant>> {
+    SECRETS_UNLOCKED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Reset the unlock gate. Called on main-window close and by tests.
+pub(crate) fn lock_secrets() {
+    *unlock_state() = None;
+}
+
+/// Only closing the main window relocks stored keys; auxiliary windows (such
+/// as `adoc-*` preview windows) must not end an active unlock session.
+pub(crate) fn lock_secrets_on_window_close(window_label: &str) {
+    if window_label == "main" {
+        lock_secrets();
+    }
+}
+
+fn unlock_secrets_at(now: Instant) {
+    *unlock_state() = Some(now);
+}
+
+fn touch_activity_at(now: Instant) {
+    if let Some(last_activity) = unlock_state().as_mut() {
+        *last_activity = now;
+    }
+}
+
+fn touch_secret_activity() {
+    touch_activity_at(Instant::now());
+}
+
+/// Check the gate at an explicit instant and timeout, clearing expired state
+/// so the next access has to go through `secret_unlock` again.
+fn is_unlocked_at(now: Instant, timeout: Duration) -> bool {
+    let mut state = unlock_state();
+    match *state {
+        Some(last_activity) if now.saturating_duration_since(last_activity) < timeout => true,
+        Some(_) => {
+            *state = None;
+            false
+        }
+        None => false,
+    }
+}
 
 #[tauri::command(async)]
 pub(crate) fn secret_is_unlocked() -> bool {
-    SECRETS_UNLOCKED.load(Ordering::Relaxed)
+    is_unlocked_at(Instant::now(), SECRET_IDLE_TIMEOUT)
 }
 
 #[tauri::command(async)]
@@ -30,7 +85,7 @@ pub(crate) fn secret_unlock(app: tauri::AppHandle) -> bool {
         "ADKM is asking to read API keys from the OS credential store. Only allow this if you triggered an AI action yourself.",
     );
     if ok {
-        SECRETS_UNLOCKED.store(true, Ordering::Relaxed);
+        unlock_secrets_at(Instant::now());
     }
     ok
 }
@@ -38,17 +93,23 @@ pub(crate) fn secret_unlock(app: tauri::AppHandle) -> bool {
 /// Test-only shortcut: the real gate always requires a native dialog answer.
 #[cfg(test)]
 pub(crate) fn unlock_secrets_for_test() {
-    SECRETS_UNLOCKED.store(true, Ordering::Relaxed);
+    unlock_secrets_at(Instant::now());
 }
 
 /// Shared unlock gate: reads, writes and deletes all refuse while the store is
-/// locked. Returns a clear error rather than silently skipping the operation.
+/// locked, including after idle expiry. Every successful gate pass refreshes
+/// the activity timestamp so continuous use does not get interrupted.
 fn require_unlocked(command: &str) -> Result<(), String> {
-    if !SECRETS_UNLOCKED.load(Ordering::Relaxed) {
+    require_unlocked_at(command, Instant::now(), SECRET_IDLE_TIMEOUT)
+}
+
+fn require_unlocked_at(command: &str, now: Instant, timeout: Duration) -> Result<(), String> {
+    if !is_unlocked_at(now, timeout) {
         return Err(format!(
             "{command}: access is locked; confirm in the native dialog first"
         ));
     }
+    touch_activity_at(now);
     Ok(())
 }
 
@@ -104,7 +165,9 @@ pub(crate) fn secret_set(app: tauri::AppHandle, name: String, value: String) -> 
 
     entry
         .set_password(&value)
-        .map_err(|e| format!("secret_set: {e}"))
+        .map_err(|e| format!("secret_set: {e}"))?;
+    touch_secret_activity();
+    Ok(())
 }
 
 /// Read a secret. A missing entry is `Ok(None)` — not an error, so the caller
@@ -117,8 +180,14 @@ pub(crate) fn secret_get(name: String) -> CmdResult<Option<String>> {
     let entry =
         keyring::Entry::new(SECRET_SERVICE, &name).map_err(|e| format!("secret_get: {e}"))?;
     match entry.get_password() {
-        Ok(value) => Ok(Some(value)),
-        Err(keyring::Error::NoEntry) => Ok(None),
+        Ok(value) => {
+            touch_secret_activity();
+            Ok(Some(value))
+        }
+        Err(keyring::Error::NoEntry) => {
+            touch_secret_activity();
+            Ok(None)
+        }
         Err(e) => Err(format!("secret_get: {e}")),
     }
 }
@@ -133,7 +202,10 @@ pub(crate) fn secret_delete(app: tauri::AppHandle, name: String) -> CmdResult<()
         keyring::Entry::new(SECRET_SERVICE, &name).map_err(|e| format!("secret_delete: {e}"))?;
 
     match entry.get_password() {
-        Err(keyring::Error::NoEntry) => return Ok(()), // nothing to delete
+        Err(keyring::Error::NoEntry) => {
+            touch_secret_activity();
+            return Ok(()); // nothing to delete
+        }
         Err(e) => return Err(format!("secret_delete: {e}")),
         Ok(_) => {}
     }
@@ -150,8 +222,14 @@ pub(crate) fn secret_delete(app: tauri::AppHandle, name: String) -> CmdResult<()
     }
 
     match entry.delete_credential() {
-        Ok(()) => Ok(()),
-        Err(keyring::Error::NoEntry) => Ok(()),
+        Ok(()) => {
+            touch_secret_activity();
+            Ok(())
+        }
+        Err(keyring::Error::NoEntry) => {
+            touch_secret_activity();
+            Ok(())
+        }
         Err(e) => Err(format!("secret_delete: {e}")),
     }
 }
@@ -159,7 +237,6 @@ pub(crate) fn secret_delete(app: tauri::AppHandle, name: String) -> CmdResult<()
 #[cfg(test)]
 mod gate_tests {
     use super::*;
-    use std::sync::Mutex;
 
     /// `SECRETS_UNLOCKED` is process-global; serialize tests that toggle it so
     /// parallel test threads cannot observe another test's locked state.
@@ -168,15 +245,122 @@ mod gate_tests {
     #[test]
     fn locked_store_rejects_reads_writes_and_deletes() {
         let _guard = GATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        SECRETS_UNLOCKED.store(false, Ordering::Relaxed);
+        lock_secrets();
+        assert!(!secret_is_unlocked());
         assert!(require_unlocked("secret_get").is_err());
         assert!(require_unlocked("secret_set").is_err());
         assert!(require_unlocked("secret_delete").is_err());
+        lock_secrets();
+    }
 
+    #[test]
+    fn unlocked_gate_accepts_read_write_and_delete_operations() {
+        let _guard = GATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        lock_secrets();
+        let t0 = Instant::now();
+        unlock_secrets_at(t0);
+        assert!(secret_is_unlocked());
+        for command in ["secret_get", "secret_set", "secret_delete"] {
+            assert!(
+                require_unlocked_at(command, t0 + Duration::from_secs(1), SECRET_IDLE_TIMEOUT)
+                    .is_ok(),
+                "{command} should pass while unlocked"
+            );
+        }
+        lock_secrets();
+    }
+
+    #[test]
+    fn idle_timeout_relocks_automatically() {
+        let _guard = GATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        lock_secrets();
+        let t0 = Instant::now();
+        unlock_secrets_at(t0);
+        assert!(is_unlocked_at(
+            t0 + SECRET_IDLE_TIMEOUT - Duration::from_secs(1),
+            SECRET_IDLE_TIMEOUT
+        ));
+
+        let expired = t0 + SECRET_IDLE_TIMEOUT;
+        assert!(!is_unlocked_at(expired, SECRET_IDLE_TIMEOUT));
+        assert!(
+            unlock_state().is_none(),
+            "expired gate must clear its state"
+        );
+        assert!(!secret_is_unlocked());
+
+        // The shared command gate also relocks on expiry instead of only
+        // reporting locked while leaving the timestamp behind.
+        unlock_secrets_at(t0);
+        assert!(require_unlocked_at("secret_get", expired, SECRET_IDLE_TIMEOUT).is_err());
+        assert!(unlock_state().is_none());
+        assert!(require_unlocked("secret_set").is_err());
+        lock_secrets();
+    }
+
+    #[test]
+    fn activity_refresh_extends_unlock_window() {
+        let _guard = GATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        lock_secrets();
+        let t0 = Instant::now();
+        unlock_secrets_at(t0);
+
+        let just_before_expiry = t0 + SECRET_IDLE_TIMEOUT - Duration::from_secs(1);
+        assert!(require_unlocked_at("secret_get", just_before_expiry, SECRET_IDLE_TIMEOUT).is_ok());
+        assert_eq!(*unlock_state(), Some(just_before_expiry));
+
+        let extended = just_before_expiry + SECRET_IDLE_TIMEOUT - Duration::from_secs(1);
+        assert!(require_unlocked_at("secret_set", extended, SECRET_IDLE_TIMEOUT).is_ok());
+        assert_eq!(*unlock_state(), Some(extended));
+
+        let expired = extended + SECRET_IDLE_TIMEOUT;
+        assert!(require_unlocked_at("secret_delete", expired, SECRET_IDLE_TIMEOUT).is_err());
+        assert!(unlock_state().is_none());
+        lock_secrets();
+    }
+
+    #[test]
+    fn main_window_close_relocks_but_auxiliary_windows_do_not() {
+        let _guard = GATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        lock_secrets();
         unlock_secrets_for_test();
+
+        lock_secrets_on_window_close("adoc-note-1");
+        assert!(
+            secret_is_unlocked(),
+            "auxiliary window close must not relock"
+        );
         assert!(require_unlocked("secret_get").is_ok());
-        assert!(require_unlocked("secret_set").is_ok());
-        assert!(require_unlocked("secret_delete").is_ok());
+
+        lock_secrets_on_window_close("main");
+        assert!(!secret_is_unlocked(), "main window close must relock");
+        assert!(require_unlocked("secret_get").is_err());
+        lock_secrets();
+    }
+
+    #[test]
+    fn lock_secrets_resets_gate() {
+        let _guard = GATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        unlock_secrets_for_test();
+        assert!(secret_is_unlocked());
+        lock_secrets();
+        assert!(unlock_state().is_none());
+        assert!(!secret_is_unlocked());
+        assert!(require_unlocked("secret_set").is_err());
+    }
+
+    #[test]
+    fn poisoned_unlock_state_recovers_as_locked() {
+        let _guard = GATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = std::panic::catch_unwind(|| {
+            let _poison = SECRETS_UNLOCKED.lock().unwrap();
+            panic!("poison the unlock state");
+        });
+        lock_secrets();
+        assert!(!secret_is_unlocked());
+        unlock_secrets_for_test();
+        assert!(secret_is_unlocked());
+        lock_secrets();
     }
 
     #[test]

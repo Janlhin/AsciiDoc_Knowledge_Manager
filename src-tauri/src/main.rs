@@ -119,6 +119,9 @@ fn main() {
             // window natively. The trailing exit(0) is the hard guarantee
             // that the process actually goes away.
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                // Relock stored API keys when the main window closes; closing an
+                // auxiliary `adoc-*` window must not reset an active unlock.
+                commands::lock_secrets_on_window_close(window.label());
                 api.prevent_close();
                 let win = window.clone();
                 std::thread::spawn(move || {
