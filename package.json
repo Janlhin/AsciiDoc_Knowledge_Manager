@@ -41,6 +41,7 @@
     "test": "vitest run",
     "test:coverage": "vitest run --coverage --exclude tests/gpu-graph-layout.test.ts",
     "test:e2e": "node tests/e2e/run.mjs --port=9222",
+    "perf:e2e": "pwsh -NoProfile -File scripts/perf-e2e.ps1",
     "lint": "oxlint src scripts tests",
     "lint:styles": "stylelint \"src/**/*.scss\"",
     "verify": "npm run lint && npm run lint:styles && npm run typecheck && npm run typecheck:scripts && npm run verify:commands && npm run verify:doc-links && npm run verify:format-libs && npm run verify:json-schemas && npm run verify:import-boundaries && npm run verify:coverage-ratchet && npm test && npm run test:coverage && npm run build",

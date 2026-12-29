@@ -1,0 +1,155 @@
+= 桌面端到端性能基线
+:revnumber: 1.0.0
+:revdate: 2026-12-29
+:status: active
+
+== 这份文档记录什么
+
+记录桌面可执行文件 + WebView2 + 真实磁盘工作区路径下的六项性能目标、
+采集口径、机器规格与本轮实测状态。所有数值只来自真实桌面测量；
+未采集的项一律写「未执行」及原因，不用内存夹具或合成基准替代。
+
+基准入口：link:../scripts/perf-e2e.ps1[PowerShell 入口]、link:../scripts/perf-e2e.mjs[采集执行器]、
+link:../scripts/perf-e2e-core.ts[报告与阈值判定]。
+
+== 本轮执行状态：全部未执行
+
+[source, text]
+----
+mode: not_run | measured: 0 | pass: 0 | fail: 0 | not_run: 6
+----
+
+未执行原因（本轮环境限制，全部如实标注）：
+
+* 隔离工作树内不存在 release 可执行文件（默认路径 `src-tauri/target/release/adkm.exe`），
+  本轮未执行桌面构建或打包，因此无法启动 WebView2 与桌面进程。
+* 未提供真实 1,000 篇文档磁盘工作区，也未提供空工作区目录；
+  仓内演示库仅 7 篇可索引文档，不满足 1,000 篇 / 500 节点语料前提。
+* 采集脚本已在本机完成语法、类型、单测与「无前提」冒烟运行，
+  生成结构完整的 `not_run` JSON 报告；这不是端到端实测。
+
+=== 机器规格（采集环境实测）
+
+[cols="1,2",options="header",]
+|===
+|项目 |实测值
+
+|操作系统
+|win32 10.0.26320（x64）
+
+|处理器
+|AMD Ryzen 7 9800X3D 8-Core Processor（16 逻辑核心）
+
+|物理内存
+|32373 MB
+
+|Node
+|v26.15.1
+
+|脚本运行时
+|pwsh 7.7.1
+
+|WebView2 版本
+|未执行（未启动桌面可执行文件）
+
+|GPU 渲染器
+|未执行（未打开 WebGL 图谱视图）
+
+|屏幕分辨率
+|未执行（未连接 WebView2 调试端口）
+|===
+
+=== 六项口径与状态
+
+[cols="1,1,1,2",options="header",]
+|===
+|项目 |目标 |冷/热口径 |本轮状态与原因
+
+|空工作区冷启动
+|≤ 3000 ms
+|冷：新启动进程至应用外壳与标签栏可交互
+|未执行：无 release 可执行文件与空工作区；附加模式不观测进程启动
+
+|首次索引 1,000 篇
+|≤ 30000 ms
+|冷：无持久化元数据缓存命中
+|未执行：无 release 可执行文件与真实 1,000 篇语料；缓存命中不算首次索引
+
+|单文件增量索引
+|≤ 200 ms
+|热：磁盘写入至索引更新完成
+|未执行：无 release 可执行文件；且未授权写入真实工作区（需显式开关）
+
+|全量引用校验 1,000 篇
+|≤ 5000 ms
+|热：触发校验至报告覆盖全部文档（含 UI 与读盘）
+|未执行：无 release 可执行文件与真实 1,000 篇语料
+
+|500 节点图谱交互帧
+|帧 p95 ≤ 16.7 ms；拾取延迟 ≤ 200 ms
+|热：交互期间采样，节点数须落在 450–550 且 WebGL 可用
+|未执行：无 release 可执行文件与 500 节点真实图谱
+
+|常驻内存 1,000 篇
+|≤ 500 MB
+|热：应用进程树 OS WorkingSetSize 合计（含 WebView2 子进程）
+|未执行：无 release 可执行文件、真实 1,000 篇语料与可归属的进程树
+|===
+
+== 复现方法
+
+先准备 release 可执行文件与两份真实目录：一份空目录用于冷启动，一份含真实
+1,000 篇文档（建议含中文长文与多层 `include::` 嵌套）用于其余五项。
+
+[source, powershell]
+----
+# 1) 构建桌面可执行文件（本任务不打包）
+npm run tauri build --no-bundle
+
+# 2) 完整六项采集（增量索引会临时改写并还原目标文件，需显式授权）
+npm run perf:e2e -- `
+  -Exe "D:\build\adkm.exe" `
+  -Vault "D:\vaults\corpus-1000" `
+  -ColdVault "D:\vaults\empty" `
+  -AllowVaultWrite `
+  -Out "D:\bench\perf-e2e-report.json"
+
+# 3) 附加到已用调试端口启动的实例（冷启动与进程树内存将标为未执行）
+npm run perf:e2e -- -Attach -Vault "D:\vaults\corpus-1000" -Port 9446
+----
+
+直接调用 PowerShell 入口或 Node 执行器亦可：
+
+[source, powershell]
+----
+./scripts/perf-e2e.ps1 -Vault "D:\vaults\corpus-1000" -ColdVault "D:\vaults\empty" -AllowVaultWrite
+node scripts/perf-e2e.mjs --vault="D:\vaults\corpus-1000" --cold-vault="D:\vaults\empty" --allow-vault-write
+----
+
+`--attach` 模式要求目标进程以 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=<port>` 启动。
+默认 JSON 报告落点在当前系统临时目录 `adkm-perf-e2e/report.json`，不会污染仓库。
+
+=== 报告结构与退出码
+
+JSON 顶层含 `schema`（`adkm-perf-e2e/1`）、`generatedAt`、`mode`、
+`exe`、`vault`、`coldVault`、`port`、`attach`、`machine`、`corpus`、
+`metrics`（六项，每项含 `status` / `value` / `limit` / `unit` / `reason` / `details`）、
+`summary` 与 `environmentNotes`。`corpus` 记录真实文档数、字节分布、中文字符数、
+含 `include` 的文档数与最大 include 深度。
+
+退出码：`0` 六项均达标；`1` 有实测项超阈值；`2` 无任何实测项（前提缺失）；
+`3` 部分实测、无超阈值。任何 `not_run` 项都带明确原因，不参与达标判定。
+
+== 口径说明与残余风险
+
+* 冷启动与首次索引不复用同一工作区：前者要求空工作区，后者要求真实 1,000 篇；
+  在同一进程内用页面重载得到的耗时只记入 `environmentNotes`，不冒充首次索引。
+* 首次索引要求无持久化元数据缓存命中；若命中缓存，脚本将该项标为未执行并提示清空缓存后重测。
+* 增量索引从真实磁盘写入时刻计时，包含文件监听与单篇重解析；
+  写入前后会还原目标文件内容，建议针对可写副本或专用基准库运行。
+* 图谱交互帧 p95 由交互期间的 rAF 采样得到，拾取延迟以真实鼠标事件打开笔记标签为终点；
+  节点数不在 450–550 区间时直接标为未执行，不把其他规模的结果折算为 500 节点。
+* 常驻内存仅统计本次启动进程的 OS 进程树合计；`--attach` 模式无法界定归属，标为未执行。
+* 进程树 WorkingSet 依赖 Windows CIM/Pwsh 探针；探针不可用时内存项标为未执行，不做估算。
+* 报告阈值与判定逻辑有独立单测覆盖；桌面实测结果仍受机器负载、磁盘缓存与 WebView2 版本影响，
+  跨机器不可直接搬用绝对值。
