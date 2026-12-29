@@ -541,7 +541,7 @@ async function main() {
     await c.evaluate(`(() => { const p = document.querySelector('[data-testid="preview"]'); const s = p && p.parentElement; if (s) s.scrollTop = 0; return true; })()`);
     await sleep(200);
     assert(await c.click('[data-testid="preview"] a.internal-link'), "could not click the wikilink");
-    await c.waitFor(`/E2E-Other/.test(document.querySelector('.inline-title')?.textContent || '')`, 8000, "target note opened");
+    await c.waitFor(`/E2E-Other/.test(document.querySelector('[data-testid="editor-pane"] .editor-title')?.textContent || '')`, 8000, "target note opened");
     return `opened E2E-Other via ${link.text}`;
   });
 

@@ -444,9 +444,9 @@ export function setIndentUsingTabs(on: boolean): void {
 }
 
 /** R94 (㊺ 续续): Obsidian "Show inline title" — render the note's filename as an
- *  H1 at the top of the editor + reading view. Default ON = Obsidian's shipped
- *  default (a deliberate alignment; Geode had none). DISPLAY-ONLY in v1 — editing
- *  the title to rename the file is deferred. Consumed reactively by EditorPane. */
+ *  H1 at the top of the editor (source / live preview). #257: reading view hides it
+ *  so the note's own `# Heading` is not duplicated. Default ON = Obsidian's shipped
+ *  default (a deliberate alignment; Geode had none). Consumed reactively by EditorPane. */
 const INLINE_TITLE_KEY = "geode.showInlineTitle";
 export const showInlineTitle = new Store<boolean>(readBool(INLINE_TITLE_KEY, true));
 

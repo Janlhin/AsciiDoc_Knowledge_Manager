@@ -185,9 +185,11 @@ function showLinkUpdateNotice(message: string): void {
 
 /**
  * R164: editable inline title (Obsidian "Show inline title" → click to rename).
- * The `.inline-title` div stays resident in both display/edit modes so the cm-host
- * sibling never remounts (R94). Commit routes through `renameWithLinkUpdate` (R16
- * vetted: flushes dirty body first, then renames; `file:renamed` retargets the tab).
+ * Rendered only in source/live modes (#257): reading preview hides it so the note's
+ * own `# Heading` is not duplicated. Within those edit modes the `.inline-title`
+ * div stays at a stable sibling index so cm-host never remounts (R94). Commit
+ * routes through `renameWithLinkUpdate` (R16 vetted: flushes dirty body first,
+ * then renames; `file:renamed` retargets the tab).
  */
 function InlineTitle({ tab }: { tab: TabState }) {
   const app = useApp();
@@ -1431,9 +1433,14 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
   })();
 
   // R94: Obsidian "Show inline title" — the note's filename (no extension) as an H1
-  // at the top of the content. R164: click to rename (→ renameWithLinkUpdate). It
-  // renders inside the live/source + reading bodies (below), never on empty/error/loading.
-  const inlineTitleEl = inlineTitleOn && tab.filePath ? <InlineTitle tab={tab} /> : null;
+  // at the top of the content. R164: click to rename (→ renameWithLinkUpdate).
+  // #257: rendered only in source/live bodies (below), never in reading preview
+  // (nor on empty/error/loading); index 0 of the editor fragment stays stable so
+  // toggling or hiding it never remounts the cm-host sibling (R94).
+  const inlineTitleEl =
+    inlineTitleOn && tab.filePath && tab.mode !== "preview" ? (
+      <InlineTitle tab={tab} />
+    ) : null;
 
   let body: React.ReactNode;
   if (!tab.filePath) {
@@ -1496,9 +1503,8 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
         onContextMenu={onPreviewContextMenu}
         ref={previewScrollRef}
       >
-        {/* R94: inline title at the very top of the scroller (scrolls with the note,
-            before properties — mirrors Obsidian's reading-view order) */}
-        {inlineTitleEl}
+        {/* #257: reading preview intentionally omits the inline title — notes
+            carry their own `# Heading`, so the filename heading would duplicate it. */}
         {/* R22: reading view renders the panel before the content, inside the
             same scroller (it scrolls with the note) */}
         {propsDisplay === "visible" && (
