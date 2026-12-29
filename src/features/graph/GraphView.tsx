@@ -115,6 +115,14 @@ interface TweenState {
   leaving: TweenEntry[];
 }
 
+/** One-shot eased camera move for settle-time auto-fit (#256). */
+interface CameraTween {
+  raf: number;
+  start: number;
+  from: Transform;
+  to: Transform;
+}
+
 interface Transform {
   x: number;
   y: number;
@@ -205,6 +213,19 @@ function nodeRadius(n: SimNode, scale = 1): number {
 
 /** Expand/collapse position transition, ms. */
 const TWEEN_MS = 240;
+
+/** Eased auto-fit camera transition, ms (same feel as the fold slide). */
+const FIT_EASE_MS = 240;
+
+/** Read the platform reduced-motion preference (stubbable via `window.matchMedia`). */
+function prefersReducedMotion(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
+  try {
+    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  } catch {
+    return false;
+  }
+}
 
 /** Folder-mode node: an ordinary graph circle sized by its member count. */
 function folderRadius(n: SimNode, scale = 1): number {
@@ -361,14 +382,15 @@ export function GraphView() {
     brokenEdges: 0,
   });
   const firstBuild = useRef(true);
-  /** user panned/zoomed since mount — suppresses the first-settle auto-fit */
+  /** user panned / zoomed / pressed fit on the current layout — suppresses its auto-fit */
   const interactedRef = useRef(false);
-  /** first sim "end" already consumed (auto-fit happens at most once for it) */
-  const firstSettleDoneRef = useRef(false);
-  /** the next sim "end" should auto-fit (local re-anchor) */
-  const fitOnSettleRef = useRef(false);
-  /** anchor used by the previous LOCAL rebuild (null while in global mode) */
-  const lastAnchorRef = useRef<string | null>(null);
+  /** one-shot auto-fit armed for the current layout; cleared once applied (#272 GPU parity) */
+  const autoFitRef = useRef(true);
+  /** eased auto-fit camera transition (null while idle) */
+  const cameraTweenRef = useRef<CameraTween | null>(null);
+  /** fit computations / auto-fits, exposed via the read-only camera probe */
+  const fitCountRef = useRef(0);
+  const autoFitCountRef = useRef(0);
   const rafRef = useRef(0);
   /** folder-mode: the toggle that triggered the next rebuild (drives the tween) */
   const pendingTweenRef = useRef<{ folderKey: string } | null>(null);
@@ -773,6 +795,10 @@ export function GraphView() {
         cancelAnimationFrame(s.tween.raf);
         s.tween = null;
       }
+      if (cameraTweenRef.current) {
+        cancelAnimationFrame(cameraTweenRef.current.raf);
+        cameraTweenRef.current = null;
+      }
       pendingSimRef.current = null;
     },
     [],
@@ -844,9 +870,11 @@ export function GraphView() {
 
   /* ---------- fit to view ---------- */
 
-  const fitToView = useCallback(() => {
+  /** Compute the bbox-fit transform for the current positions (null when no
+   *  usable viewport / nodes). Pure so explicit reset and auto-fit share one formula. */
+  const fitTransform = useCallback((): Transform | null => {
     const s = stateRef.current;
-    if (s.nodes.length === 0 || s.width < 2 || s.height < 2) return;
+    if (s.nodes.length === 0 || s.width < 2 || s.height < 2) return null;
     let minX = Infinity;
     let minY = Infinity;
     let maxX = -Infinity;
@@ -865,9 +893,75 @@ export function GraphView() {
     const k = Math.max(MIN_ZOOM, Math.min(MAX_FIT_ZOOM, Math.min(s.width / bw, s.height / bh)));
     const cx = (minX + maxX) / 2;
     const cy = (minY + maxY) / 2;
-    s.transform = { x: s.width / 2 - cx * k, y: s.height / 2 - cy * k, k };
+    fitCountRef.current += 1;
+    return { x: s.width / 2 - cx * k, y: s.height / 2 - cy * k, k };
+  }, []);
+
+  const cancelCameraTween = useCallback(() => {
+    const tw = cameraTweenRef.current;
+    if (tw) {
+      cancelAnimationFrame(tw.raf);
+      cameraTweenRef.current = null;
+    }
+  }, []);
+
+  /** Move the camera to `to` over FIT_EASE_MS; reduced motion snaps directly. */
+  const animateToTransform = useCallback(
+    (to: Transform) => {
+      cancelCameraTween();
+      const s = stateRef.current;
+      if (prefersReducedMotion()) {
+        s.transform = to;
+        requestDraw();
+        return;
+      }
+      const from = { ...s.transform };
+      const start = performance.now();
+      const tween: CameraTween = { raf: 0, start, from, to };
+      cameraTweenRef.current = tween;
+      const step = () => {
+        if (cameraTweenRef.current !== tween) return; // superseded by interaction / rebuild
+        const t = Math.min(1, (performance.now() - start) / FIT_EASE_MS);
+        const e = 1 - Math.pow(1 - t, 3); // ease-out
+        s.transform = {
+          x: from.x + (to.x - from.x) * e,
+          y: from.y + (to.y - from.y) * e,
+          k: from.k + (to.k - from.k) * e,
+        };
+        requestDraw();
+        if (t < 1) {
+          tween.raf = requestAnimationFrame(step);
+          return;
+        }
+        cameraTweenRef.current = null;
+        s.transform = to;
+        requestDraw();
+      };
+      tween.raf = requestAnimationFrame(step);
+    },
+    [cancelCameraTween, requestDraw],
+  );
+
+  /** Toolbar "fit" / explicit reset: an instant, user-owned camera fit. */
+  const fitToView = useCallback(() => {
+    const to = fitTransform();
+    if (!to) return;
+    cancelCameraTween();
+    stateRef.current.transform = to;
+    interactedRef.current = true; // explicit fit owns the viewport for this layout
+    autoFitRef.current = false;
     requestDraw();
-  }, [requestDraw]);
+  }, [cancelCameraTween, fitTransform, requestDraw]);
+
+  /** Settle-time one-shot auto-fit: smoothly adopt the final bbox (#256). */
+  const autoFitToView = useCallback((): boolean => {
+    const to = fitTransform();
+    if (!to) return false;
+    animateToTransform(to);
+    autoFitCountRef.current += 1;
+    autoFitRef.current = false;
+    return true;
+  }, [animateToTransform, fitTransform]);
 
   /* ---------- sizing (ResizeObserver + dpr) ----------
    * R3 debt root cause: the mount-time measurement could see a not-yet-final
@@ -875,7 +969,8 @@ export function GraphView() {
    * transform centers the graph ORIGIN — while forceCenter only steers the
    * centroid, so the settled bbox center never coincides with the origin.
    * Fix: only initialize from a real laid-out rect (re-measure on the next
-   * frame), keep the Δ/2 resize compensation, and bbox-fit on first settle. */
+   * frame), keep the Δ/2 resize compensation, and ease into the bbox-fit on
+   * first settle (no abrupt k=1 → fitted jump). */
 
   useEffect(() => {
     const container = containerRef.current;
@@ -895,7 +990,9 @@ export function GraphView() {
         s.transform = { x: w / 2, y: h / 2, k: 1 };
         s.initialized = true;
       } else if (w !== s.width || h !== s.height) {
-        // keep the graph centred when the pane resizes (maximize/restore)
+        // keep the graph centred when the pane resizes (maximize/restore);
+        // a running camera tween targets the old viewport, so drop it
+        cancelCameraTween();
         s.transform.x += (w - s.width) / 2;
         s.transform.y += (h - s.height) / 2;
       }
@@ -919,7 +1016,7 @@ export function GraphView() {
       ro.disconnect();
       window.removeEventListener("resize", measure);
     };
-  }, [requestDraw]);
+  }, [cancelCameraTween, requestDraw]);
 
   /* ---------- theme changes re-read CSS vars ---------- */
 
@@ -936,6 +1033,11 @@ export function GraphView() {
   /* ---------- (re)build simulation on index/prefs/anchor change ---------- */
 
   const rebuild = useCallback(() => {
+    // Fresh layout ⇒ fresh settled bounds: arm one auto-fit and forget any
+    // interaction with the previous layout's viewport (#272 GPU parity).
+    cancelCameraTween();
+    autoFitRef.current = true;
+    interactedRef.current = false;
     const s = stateRef.current;
     // A pending toggle belongs to the rebuild that triggered it; any transition
     // still running (mode switch, filter change, rapid double toggle) is stale.
@@ -1213,11 +1315,9 @@ export function GraphView() {
           if (settled) return;
           settled = true;
           perfMark("graphSettleMs", performance.now() - buildStart);
-          const wantFit =
-            fitOnSettleRef.current || (!firstSettleDoneRef.current && !interactedRef.current);
-          firstSettleDoneRef.current = true;
-          fitOnSettleRef.current = false;
-          if (wantFit) fitToView();
+          // #256: exactly one eased fit on the settled bounds; a later reheated
+          // "end" or any user pan/zoom never re-fits this layout.
+          if (autoFitRef.current && !interactedRef.current) autoFitToView();
           else requestDraw();
         });
         s.sim = sim;
@@ -1279,10 +1379,6 @@ export function GraphView() {
     // R110 (㊵ 续): neighbor-links OFF (local mode) drops edges between two non-anchor nodes.
     const renderedEdges = localEdges(data.edges, keptIds, anchorId, prefs.neighborLinks);
 
-    // local re-anchor (incl. entering local mode) → auto-fit
-    const reAnchor = anchorId !== null && anchorId !== lastAnchorRef.current;
-    lastAnchorRef.current = anchorId;
-
     // R276: circular-layout parameters for deterministic new-node placement.
     const nodeCount = picked.length;
     const maxDegree = nodeCount > 0 ? Math.max(...picked.map((n) => n.degree)) : 0;
@@ -1340,13 +1436,11 @@ export function GraphView() {
         if (settled) return; // drag reheats fire "end" again — settle is per rebuild
         settled = true;
         perfMark("graphSettleMs", performance.now() - buildStart);
-        const wantFit =
-          fitOnSettleRef.current || (!firstSettleDoneRef.current && !interactedRef.current);
-        firstSettleDoneRef.current = true;
-        fitOnSettleRef.current = false;
+        // #256: exactly one eased fit on the settled bounds (also covers local
+        // re-anchor — no pre-fit on the still-expanding neighborhood).
         // a draw either way: the settle-phase label suppression needs one
         // cool frame to bring the labels back
-        if (wantFit) fitToView();
+        if (autoFitRef.current && !interactedRef.current) autoFitToView();
         else requestDraw();
       });
     }
@@ -1358,16 +1452,14 @@ export function GraphView() {
     s.anchorNode = anchorId !== null ? nodes.find((n) => n.id === anchorId) ?? null : null;
     if (s.hovered && !nodes.includes(s.hovered)) s.hovered = null;
     setInfo({ nodes: nodes.length, edges: links.length, totalNodes, capped, localEmpty, brokenEdges });
-    if (reAnchor) {
-      // show the new neighborhood immediately, then re-fit once it settles
-      fitOnSettleRef.current = true;
-      fitToView();
-    }
+    // re-anchor gets its single auto-fit at settle (armed at rebuild start),
+    // avoiding the pre-fit → settle-fit double jump (#256).
     requestDraw();
   }, [
     app,
     requestDraw,
-    fitToView,
+    cancelCameraTween,
+    autoFitToView,
     startTween,
     cancelTween,
     prefs.mode,
@@ -1632,6 +1724,24 @@ export function GraphView() {
     };
   }, []);
 
+  // #256 read-only camera probe for view-level regression tests / E2E sampling.
+  useEffect(() => {
+    const g = globalThis as unknown as {
+      __geodeGraphCamera?: () => Record<string, unknown>;
+    };
+    g.__geodeGraphCamera = () => ({
+      transform: { ...stateRef.current.transform },
+      fitCount: fitCountRef.current,
+      autoFitCount: autoFitCountRef.current,
+      tweening: cameraTweenRef.current !== null,
+      reducedMotion: prefersReducedMotion(),
+      tweenMs: FIT_EASE_MS,
+    });
+    return () => {
+      delete g.__geodeGraphCamera;
+    };
+  }, []);
+
   /* ---------- pointer + wheel interactions ---------- */
 
   useEffect(() => {
@@ -1699,7 +1809,8 @@ export function GraphView() {
         } else {
           if (d.moved) {
             interactedRef.current = true; // user pan suppresses auto-fit
-            fitOnSettleRef.current = false; // incl. a pending re-anchor fit
+            autoFitRef.current = false;
+            cancelCameraTween();
           }
           s.transform.x = d.origin.x + dx;
           s.transform.y = d.origin.y + dy;
@@ -1768,7 +1879,8 @@ export function GraphView() {
       const k2 = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, t.k * factor));
       if (k2 === t.k) return;
       interactedRef.current = true; // user zoom suppresses auto-fit
-      fitOnSettleRef.current = false; // incl. a pending re-anchor fit
+      autoFitRef.current = false;
+      cancelCameraTween();
       // zoom toward the cursor
       t.x = mx - ((mx - t.x) / t.k) * k2;
       t.y = my - ((my - t.y) / t.k) * k2;
@@ -1805,7 +1917,7 @@ export function GraphView() {
       canvas.removeEventListener("wheel", onWheel);
       canvas.removeEventListener("dblclick", onDblClick);
     };
-  }, [requestDraw, openNode, selectFolder, revealFolder, toggleFolder]);
+  }, [cancelCameraTween, requestDraw, openNode, selectFolder, revealFolder, toggleFolder]);
 
   /* ---------- render ---------- */
 
