@@ -21,11 +21,13 @@ export default defineConfig({
       exclude: ["src/**/*.d.ts", "src/**/*.scss"],
       reporters: ["text", "html", "json-summary"],
       reportOnFailure: true,
+      // 只升不降（#208 / D-057）：2026-12-29 实测 37.41/35.71/29.70/29.25，门槛取实测 − ~2。
+      // 下调会被 scripts/verify-coverage-ratchet.ts 拦下；收紧时同步追加 RATCHET_HISTORY。
       thresholds: {
-        lines: 25,
-        statements: 25,
-        functions: 20,
-        branches: 22,
+        lines: 35,
+        statements: 33,
+        functions: 27,
+        branches: 27,
       },
     },
   },

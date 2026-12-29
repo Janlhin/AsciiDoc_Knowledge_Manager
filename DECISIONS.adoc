@@ -976,3 +976,26 @@
 * *验证方式*：PR #65 为独立 `chore(deps):` 提交，其三项 CI 检查（Rust fmt / clippy / 单测、Windows NSIS 构建、前端全量 verify）均 pass。本次补登仅核对 PR #65 标题/正文/检查状态、merge commit 与 `package.json`，未重新运行构建或测试。
 * *诚实缺口*：合并当时未同步登记决策台账，属事后补登；未针对 mermaid 12 的渲染行为或语法变更做专门兼容性验证，也未逐条核对被截断的发布说明，故不对升级兼容性作结论。
 * *复审条件*：若 mermaid 12 在实际图谱渲染或语法上出现回归，或后续再次进行主版本升级，重开本决策并补做针对性验证与登记。
+
+== D-057 覆盖率棘轮：门槛抬至实测 − 2，只升不降（#208）
+
+* *日期*：2026-12-29
+* *背景*：`vite.config.ts` 的 `25 / 25 / 20 / 22` 是 D-054 留下的初始宽松基线；1046+ 用例下仍允许覆盖率腰斩而不触发门禁。
+* *实测*（2026-12-29，`npm run test:coverage`，v8，排除 `tests/gpu-graph-layout.test.ts` 同 D-054）：lines 37.41 / statements 35.71 / functions 29.70 / branches 29.25。
+* *决策*：
+** `vite.config.ts` 阈值抬到 `lines 35 / statements 33 / functions 27 / branches 27`（各项约为实测 − 2，保留测量波动余量，不追数字）。
+** **只升不降**：`scripts/verify-coverage-ratchet.ts` 维护追加式 `RATCHET_HISTORY` 地板，校验 `vite.config.ts` 当前阈值与历史地板均不得下调；接入 `npm run verify`（`verify:coverage-ratchet`）。以后收紧时先跑 `npm run test:coverage` 记录新实测，再同步抬高 `vite.config.ts` 与追加一条 `RATCHET_HISTORY`，并更新本条记录。
+** 不引入额外测试来凑数字；高风险 `core/`（解析 / 安全 / 路径守卫 / 清洗 / tts）按实际缺口补测，UI 大文件不追覆盖率。
+* *验证方式*：`npm run verify:coverage-ratchet`、`npm run test:coverage`、`npm run verify` 全链退出 0；`tests/verify-coverage-ratchet.test.ts` 覆盖下调被拒与上调放行。
+* *复审条件*：下一次 `core/` 解析 / 安全 / tts 补测合并后，或每累计约 +5% 覆盖率时，按新实测再次抬高地板；若 v8 插桩口径变化导致阈值不可比，先在本决策补记口径再调整。
+
+== D-058 导入方向边界门禁：`verify:import-boundaries`（#210）
+
+* *日期*：2026-12-29
+* *背景*：分层此前只靠自觉；`.oxlintrc.json` 无 `no-restricted-imports`，`npm run verify` 无导入方向校验。
+* *决策*：
+** 新增 `scripts/verify-import-boundaries.ts`（纯文本词法扫描，覆盖静态 import / `import type` / `export ... from` / 动态 `import()` / `require()` / `new URL(..., import.meta.url)`，跳过注释与字符串，解析 `@core` / `@features` / `@app` / `@compat` 别名与相对路径），接入 `npm run verify`（`verify:import-boundaries`）。
+** 规则：`src/core/**` ↛ `features` / `app` / `compat`；`src/features/<a>/**` ↛ `src/features/<b>/**`（b ≠ a）；`src/compat/**` ↛ `features` / `app`；`src/compat/obsidian/**` 仅允许 `src/app/App.tsx`、`src/app/AppContext.tsx`、`src/main.tsx` 及自身目录内引用。`src/app/**`、`src/main.tsx`、`src/plugins/**` 向下引用 features / core / compat 为现状允许边。
+** 允许名单写死：主线已存在的 3 条跨 feature 引用（`src/features/editor/EditorPane.tsx` → `@features/contextmenu/ContextMenu`、`@features/readerTts/ReaderTtsBar`、`@features/readerTts/readerTtsEnabled`，随上下文菜单 / 朗读视图功能进入主线，早于本门禁）作为精确 `importer -> specifier` 例外登记在脚本内；新增任何违规立即红。
+* *验证方式*：`node scripts/verify-import-boundaries.ts`（364 个源文件，0 违规）；故意在 `src/core/` 注入 `@features/` 引用时门禁 FAIL，移除后 PASS；`tests/verify-import-boundaries.test.ts` 覆盖四类规则与注释误报；`npm run verify` 全链退出 0。
+* *复审条件*：将上述 3 条 legacy 例外抽取到共享层（core 或 app）后从脚本允许名单删除；若插件层开始允许直接使用 `@compat/obsidian`，先更新本决策与 allow-list。

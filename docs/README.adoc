@@ -42,6 +42,8 @@
 |同类实现调研 |同类开源实现的代码级调研 |link:clone-code-survey.adoc[clone-code-survey.adoc]
 |模仿品核查 |Obsidian 模仿品核查报告 |link:obsidian-clone-report.adoc[obsidian-clone-report.adoc]
 |主线程成本审计 |主线程成本审计与搬迁方案 |link:main-thread-audit.adoc[main-thread-audit.adoc]
+|导入方向边界门禁 |issue #210 / D-058：`core` / `features` / `compat` 分层导入方向与 `compat/obsidian` 允许名单校验脚本 |link:../scripts/verify-import-boundaries.ts[../scripts/verify-import-boundaries.ts]
+|覆盖率阈值棘轮 |issue #208 / D-057：覆盖率门槛「只升不降」历史地板校验脚本 |link:../scripts/verify-coverage-ratchet.ts[../scripts/verify-coverage-ratchet.ts]
 |===
 
 == 基线记录
