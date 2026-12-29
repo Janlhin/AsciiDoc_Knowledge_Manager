@@ -2673,20 +2673,25 @@ function PluginsSection({
   /** Individual core-plugin toggles become profile overrides so they outrank
    *  bundle defaults without freezing template selection or writing the legacy key. */
   const recordOverride = (rowId: string, enabled: boolean) => {
-    const base = vaultProfile ?? { bundles: resolvedProfile.bundles, overrides: {} };
-    const overrides = { ...base.overrides, [rowId]: enabled };
+    const overrides = {
+      ...(vaultProfile ? vaultProfile.overrides : globalProfile.overrides),
+      [rowId]: enabled,
+    };
     const next: PluginProfileStore = vaultProfile
-      ? { ...profileStore, vaults: { ...profileStore.vaults, [vaultRoot]: { ...base, overrides } } }
+      ? {
+          ...profileStore,
+          vaults: { ...profileStore.vaults, [vaultRoot]: { ...vaultProfile, overrides } },
+        }
       : { ...profileStore, global: { ...globalProfile, overrides } };
     applyProfileStore(next);
   };
   const toggleBundle = (scope: "global" | "vault", id: BundleId) => {
-    // First vault edit starts from the inherited global selection, never [].
     const current =
       scope === "global"
         ? globalProfile
         : (vaultProfile ?? { bundles: resolvedProfile.bundles, overrides: {} });
-    const selected = current.bundles ?? [];
+    // Inherit the effective selection when bundles is null; [] stays explicit.
+    const selected = current.bundles ?? resolvedProfile.bundles;
     const bundles = selected.includes(id)
       ? selected.filter((b) => b !== id)
       : [...selected, id];

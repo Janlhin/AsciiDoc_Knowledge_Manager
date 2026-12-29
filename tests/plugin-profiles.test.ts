@@ -402,6 +402,83 @@ describe("settings bundle UI", () => {
     expect(resolveBuiltinStates(VAULT_A)["workspaces"]).toBe(false);
     expect(resolveBuiltinStates(VAULT_B)["graph"]).toBe(false);
   });
+
+  it("keeps migrated global overrides when an individual core toggle changes", async () => {
+    const manager = makeManager();
+    localStorage.setItem(
+      ENABLED_KEY,
+      JSON.stringify({
+        graph: false,
+        tags: false,
+        workspaces: true,
+        "my-external": true,
+        "obsidian:foo": false,
+      }),
+    );
+    await manager.register(makePlugin("graph"), "builtin", {
+      enabled: resolveBuiltinStates(VAULT_A)["graph"],
+      persist: false,
+      profileManaged: true,
+    });
+    await renderSettings(VAULT_A, manager);
+    expect(readProfileStore().global.overrides).toEqual({
+      graph: false,
+      tags: false,
+      workspaces: true,
+    });
+
+    await act(async () => {
+      (query("core-plugin-toggle-graph") as HTMLButtonElement).click();
+    });
+    expect(readProfileStore().global.overrides).toEqual({
+      graph: true,
+      tags: false,
+      workspaces: true,
+    });
+    expect(resolveBuiltinStates(VAULT_A)["graph"]).toBe(true);
+    expect(resolveBuiltinStates(VAULT_A)["tags"]).toBe(false);
+    expect(resolveBuiltinStates(VAULT_A)["workspaces"]).toBe(true);
+    expect(JSON.parse(localStorage.getItem(ENABLED_KEY) ?? "{}")["my-external"]).toBe(true);
+    expect(JSON.parse(localStorage.getItem(ENABLED_KEY) ?? "{}")["obsidian:foo"]).toBe(false);
+  });
+
+  it("keeps inherited default when the first global bundle click happens with null bundles", async () => {
+    setGlobalProfile({ bundles: null, overrides: {} });
+    expect(readProfileStore().global.bundles).toBeNull();
+    const manager = makeManager();
+    await renderSettings(VAULT_A, manager);
+
+    await act(async () => {
+      (query("settings-global-bundle-power-user") as HTMLInputElement).click();
+    });
+    expect(readProfileStore().global.bundles).toEqual(["default", "power-user"]);
+    expect(resolveProfile(VAULT_A).bundles).toEqual(["default", "power-user"]);
+
+    await act(async () => {
+      (query("settings-global-bundle-default") as HTMLInputElement).click();
+    });
+    expect(readProfileStore().global.bundles).toEqual(["power-user"]);
+  });
+
+  it("keeps existing vault overrides when toggling another core plugin", async () => {
+    setVaultProfile(VAULT_A, { bundles: ["default"], overrides: { tags: false, graph: false } });
+    const manager = makeManager();
+    await manager.register(makePlugin("graph"), "builtin", {
+      enabled: false,
+      persist: false,
+      profileManaged: true,
+    });
+    await renderSettings(VAULT_A, manager);
+
+    await act(async () => {
+      (query("core-plugin-toggle-graph") as HTMLButtonElement).click();
+    });
+    expect(readProfileStore().vaults[VAULT_A]?.overrides).toEqual({ tags: false, graph: true });
+    expect(readProfileStore().global.overrides).toEqual({});
+    expect(resolveBuiltinStates(VAULT_A)["tags"]).toBe(false);
+    expect(resolveBuiltinStates(VAULT_A)["graph"]).toBe(true);
+    expect(resolveBuiltinStates(VAULT_B)["tags"]).toBe(true);
+  });
 });
 
 describe("explicit empty selection vs inheritance", () => {
