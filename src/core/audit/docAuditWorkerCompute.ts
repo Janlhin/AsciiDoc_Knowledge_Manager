@@ -5,7 +5,7 @@
  * drive the exact worker-side logic over the structured-cloned payload and
  * compare it field-for-field with the in-page `auditVault()` path.
  */
-import { buildAntoraIndex, listComponentVersions, withActiveVersion } from "./antora";
+import { buildAntoraIndex, listComponentVersions, withActiveVersion } from "@core/antora";
 import { auditVault, type AuditReport } from "./docAudit";
 import type { DocAuditWorkerInput } from "./docAuditWorkerProtocol";
 

@@ -13,7 +13,7 @@ import {
   mergeAuditConfig,
   type AuditCategory,
   type AuditConfig,
-} from "./docAudit";
+} from "@core/audit/docAudit";
 
 const STORAGE_KEY = "geode.auditConfig";
 

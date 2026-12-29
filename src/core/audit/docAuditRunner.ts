@@ -6,8 +6,8 @@
  * (never imports @app) so the layering stays one-way: app/features -> core.
  * Both the command and the "re-run" button call this one implementation.
  */
-import { auditVault, type AuditNoteInput, type AuditReport } from "@core/docAudit";
-import { buildLinkSnapshot, runDocAuditWithFallback } from "@core/docAuditWorker";
+import { auditVault, type AuditNoteInput, type AuditReport } from "@core/audit/docAudit";
+import { buildLinkSnapshot, runDocAuditWithFallback } from "@core/audit/docAuditWorker";
 import { getAuditConfig } from "@core/auditSettings";
 import { buildAntoraIndex, listComponentVersions, parseAntoraYml, withActiveVersion, type AntoraComponent } from "@core/antora";
 import { parseDocument, type MetadataIndex } from "@core/metadata";

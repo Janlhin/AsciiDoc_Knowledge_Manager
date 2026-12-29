@@ -21,7 +21,7 @@ import {
   type AuditConfig,
   type AuditIssue,
   type AuditSeverity,
-} from "../docAudit";
+} from "@core/audit/docAudit";
 import type { Locale } from "../i18n";
 import type { ChatMessage } from "./types";
 

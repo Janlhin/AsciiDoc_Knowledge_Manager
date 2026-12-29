@@ -3,7 +3,7 @@
  * worker and its main-thread bridge. No functions, Vault or Workspace instances
  * ever cross the worker boundary.
  */
-import type { AntoraComponent } from "./antora";
+import type { AntoraComponent } from "@core/antora";
 import type { AuditConfig, AuditNoteInput, AuditReport } from "./docAudit";
 
 /** Session-level Antora version pin (mirrors `AntoraActiveVersion`). */

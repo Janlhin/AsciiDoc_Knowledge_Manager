@@ -9,7 +9,7 @@ import {
   buildAntoraIndex, parseAntoraYml, type AntoraComponent, type AntoraIndex,
 } from "@core/antora";
 import { buildDocIndex, parseXref, resolveInclude, resolveXref } from "@core/docsAsCode";
-import { auditVault } from "@core/docAudit";
+import { auditVault } from "@core/audit/docAudit";
 import { parseDocument } from "@core/metadata";
 
 const DESCRIPTORS: AntoraComponent[] = [

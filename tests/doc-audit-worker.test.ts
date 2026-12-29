@@ -14,11 +14,11 @@ import { MetadataIndex, type NoteMetadata } from "@core/metadata";
 import { Store } from "@core/store";
 import type { Vault } from "@core/vault";
 import type { Workspace } from "@core/workspace";
-import { auditVault, type AuditReport, type AuditNoteInput } from "@core/docAudit";
+import { auditVault, type AuditReport, type AuditNoteInput } from "@core/audit/docAudit";
 import { buildAntoraIndex, listComponentVersions, withActiveVersion } from "@core/antora";
 import { getAuditConfig } from "@core/auditSettings";
-import { computeDocAuditReport } from "@core/docAuditWorkerCompute";
-import type { DocAuditWorkerInput } from "@core/docAuditWorkerProtocol";
+import { computeDocAuditReport } from "@core/audit/docAuditWorkerCompute";
+import type { DocAuditWorkerInput } from "@core/audit/docAuditWorkerProtocol";
 
 const mocks = vi.hoisted(() => ({
   submit: vi.fn(),
@@ -39,13 +39,13 @@ vi.mock("@core/workers/workerPool", async (importOriginal) => {
 });
 
 import { TaskCanceledError } from "@core/workers/workerPool";
-import { buildLinkSnapshot, docAuditFallback, runDocAuditWithFallback } from "@core/docAuditWorker";
+import { buildLinkSnapshot, docAuditFallback, runDocAuditWithFallback } from "@core/audit/docAuditWorker";
 import {
   docAuditActiveVersion,
   docAuditRunning,
   loadAntoraBaseIndex,
   runDocAudit,
-} from "@core/docAuditRunner";
+} from "@core/audit/docAuditRunner";
 
 const FILES: Record<string, string> = {
   "docs/catalog/1.0/antora.yml": "name: catalog\nversion: '1.0'\n",

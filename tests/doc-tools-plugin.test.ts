@@ -43,16 +43,16 @@ import { exportPlugin } from "../src/plugins/export";
 
 const read = (p: string) => readFileSync(fileURLToPath(new URL(p, import.meta.url)), "utf8");
 
-vi.mock("@core/docAuditRunner", () => ({ runDocAudit: vi.fn(async () => null) }));
-vi.mock("@core/bilingualAlignRunner", () => ({ runBilingualAlign: vi.fn(async () => null) }));
+vi.mock("@core/audit/docAuditRunner", () => ({ runDocAudit: vi.fn(async () => null) }));
+vi.mock("@core/audit/bilingualAlignRunner", () => ({ runBilingualAlign: vi.fn(async () => null) }));
 vi.mock("@core/referenceReportRunner", () => ({ runReferenceCheck: vi.fn(async () => null) }));
 vi.mock("@features/export/export", () => ({
   exportActiveNoteHtml: vi.fn(async () => undefined),
   printActiveNote: vi.fn(async () => undefined),
 }));
 
-import { runDocAudit } from "@core/docAuditRunner";
-import { runBilingualAlign } from "@core/bilingualAlignRunner";
+import { runDocAudit } from "@core/audit/docAuditRunner";
+import { runBilingualAlign } from "@core/audit/bilingualAlignRunner";
 import { runReferenceCheck } from "@core/referenceReportRunner";
 import { exportActiveNoteHtml, printActiveNote } from "@features/export/export";
 

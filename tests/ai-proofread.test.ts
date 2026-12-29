@@ -11,7 +11,7 @@
  * silently rendering zero findings as a clean bill of health.
  */
 import { describe, expect, it } from "vitest";
-import { AUDIT_RULE_DOCS, DEFAULT_AUDIT_CONFIG, type AuditIssue } from "@core/docAudit";
+import { AUDIT_RULE_DOCS, DEFAULT_AUDIT_CONFIG, type AuditIssue } from "@core/audit/docAudit";
 import { buildProofreadPrompt, parseProofreadReply, PROOFREAD_MAX_CHARS } from "@core/llm/proofread";
 
 const NOTE = [

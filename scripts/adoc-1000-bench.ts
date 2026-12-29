@@ -197,7 +197,7 @@ try {
   const { Vault, MemoryVaultAdapter } = await server.ssrLoadModule("/src/core/vault.ts");
   const { MetadataIndex, parseDocument } = await server.ssrLoadModule("/src/core/metadata.ts");
   const { EventBus } = await server.ssrLoadModule("/src/core/events.ts");
-  const { auditVault } = await server.ssrLoadModule("/src/core/docAudit.ts");
+  const { auditVault } = await server.ssrLoadModule("/src/core/audit/docAudit.ts");
 
   const seed = makeSeed(COUNT);
   const seedPaths = Object.keys(seed);

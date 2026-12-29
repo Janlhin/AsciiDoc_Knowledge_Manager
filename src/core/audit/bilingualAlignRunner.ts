@@ -6,7 +6,7 @@
  * parameters (never imports @app) so the layering stays one-way:
  * app/features -> core. Mirrors the docAuditRunner shape.
  */
-import { buildBilingualReport, type BilingualReport, type DocInput } from "@core/bilingualAlign";
+import { buildBilingualReport, type BilingualReport, type DocInput } from "@core/audit/bilingualAlign";
 import { Store } from "@core/store";
 import type { Vault } from "@core/vault";
 import type { Workspace } from "@core/workspace";

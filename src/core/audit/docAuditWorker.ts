@@ -13,8 +13,8 @@
  * visible degradation reason on `docAuditFallback`, so the downgrade is never
  * silent. Intentional cancellation is never mistaken for a Worker failure.
  */
-import { Store } from "./store";
-import { TaskCanceledError, workerPool } from "./workers/workerPool";
+import { Store } from "@core/store";
+import { TaskCanceledError, workerPool } from "@core/workers/workerPool";
 import type { AuditNoteInput, AuditReport } from "./docAudit";
 import type { DocAuditLinkSnapshot, DocAuditWorkerInput } from "./docAuditWorkerProtocol";
 

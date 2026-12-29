@@ -9,7 +9,7 @@
  * The same entry point serves the command palette and the AI panel button, so
  * the two can never drift.
  */
-import { auditNote, type AuditIssue } from "@core/docAudit";
+import { auditNote, type AuditIssue } from "@core/audit/docAudit";
 import { getAuditConfig } from "@core/auditSettings";
 import { parseDocument, type MetadataIndex } from "@core/metadata";
 import type { Locale } from "@core/i18n";
