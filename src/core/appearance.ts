@@ -228,11 +228,12 @@ export function setShowBacklinksInDocument(on: boolean): void {
 }
 
 /** R155 (㊽): Obsidian's "Detect all file extensions" — show every file's extension in the
- *  explorer, including the `.md` on markdown notes. Default OFF (Obsidian default + zero
- *  regression — Geode already shows non-md extensions as a badge; this just relaxes the gate
- *  so `.md` notes show their badge too). Consumed by Explorer's `.explorer-ext` render. */
+ *  explorer, including the `.md` on markdown notes. Default ON: in ADKM both `.adoc` and `.md`
+ *  are first-class note types, so `.md` notes show the `MD` badge alongside `ADOC` (#205).
+ *  Turning it OFF restores the legacy behavior where only non-md extensions get a badge.
+ *  Consumed by Explorer's `.explorer-ext` render. */
 const DETECT_ALL_EXT_KEY = "geode.detectAllExtensions";
-export const detectAllExtensions = new Store<boolean>(readBool(DETECT_ALL_EXT_KEY, false));
+export const detectAllExtensions = new Store<boolean>(readBool(DETECT_ALL_EXT_KEY, true));
 
 export function setDetectAllExtensions(on: boolean): void {
   detectAllExtensions.set(on);

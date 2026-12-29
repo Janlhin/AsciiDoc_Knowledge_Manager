@@ -176,6 +176,10 @@ export function ReaderTtsBar({ scrollerRef, contentRef, docPath, contentKey }: R
       >
         <Icon name="stop" size={14} />
       </button>
+      {/* #206: status sits next to the play/stop controls, not at the far right. */}
+      <span className="reader-tts-status" data-testid="reader-tts-status">
+        {statusLabel}
+      </span>
 
       <label className="reader-tts-field">
         <span>{t("readerTts.rate")}</span>
@@ -208,10 +212,6 @@ export function ReaderTtsBar({ scrollerRef, contentRef, docPath, contentKey }: R
           ))}
         </select>
       </label>
-
-      <span className="reader-tts-status" data-testid="reader-tts-status">
-        {statusLabel}
-      </span>
 
       {!snap.supported && (
         <div className="reader-tts-warning" data-testid="reader-tts-warning">

@@ -1479,8 +1479,8 @@ function FilesAndLinksSection() {
         </button>
       </div>
 
-      {/* R155: show every file's extension in the explorer, incl .md (Obsidian "Detect all
-          file extensions", default OFF) */}
+      {/* R155 / #205: show every file's extension in the explorer, incl .md (default ON;
+          OFF hides only the .md badge on notes) */}
       <div className="setting-item">
         <div className="setting-info">
           <div className="setting-name">{t("settings.detectAllExtensions")}</div>

@@ -46,6 +46,12 @@ interface MenuState {
 
 /* ---------------- pure helpers ---------------- */
 
+/** R155 / #205: extension badge gate. Default ON (`detectAll`) shows `MD` on notes
+ *  just like `ADOC` on AsciiDoc files; OFF keeps the legacy md-hidden behavior. */
+export function shouldShowExtensionBadge(extension: string, detectAll: boolean): boolean {
+  return extension !== "" && (detectAll || extension !== "md");
+}
+
 function flattenVisible(root: FolderNode, expanded: Set<string>, sortKey: ExplorerSortKey): Row[] {
   const rows: Row[] = [];
   const walk = (folder: FolderNode, depth: number) => {
@@ -230,7 +236,7 @@ export function Explorer() {
   const menuRef = useRef<HTMLDivElement>(null);
 
   const sortKey = useStore(explorerSort);
-  // R155: when ON, show the extension badge on .md notes too (Obsidian "Detect all file extensions")
+  // R155 / #205: default ON shows the badge on .md notes too (ADKM treats .md and .adoc alike)
   const detectAll = useStore(detectAllExtensions);
   // R96: subscribe so the tree re-renders (re-applying the dim via renderRow's
   // isExcluded) whenever the excluded-files patterns change
@@ -960,7 +966,7 @@ export function Explorer() {
         ) : (
           <>
             <span className="explorer-name">{label}</span>
-            {!isFolder && node.extension !== "" && (detectAll || node.extension !== "md") && (
+            {!isFolder && shouldShowExtensionBadge(node.extension, detectAll) && (
               <span className="explorer-ext" data-testid="explorer-ext">
                 {node.extension}
               </span>
