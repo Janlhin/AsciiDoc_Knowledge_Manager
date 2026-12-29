@@ -356,7 +356,7 @@ ____
 |T-069 |2026-11-27 |千篇 adoc 性能基准（D-042）：`scripts/adoc-1000-bench.ts` 可复现基准 + 报告 `docs/perf-1000-adoc.adoc`。本机实测索引冷构建中位 130.44 ms、引用校验 416.06 ms、heapUsed 78.03 MB / RSS 179.41 MB，达章程 §9.1 目标；口径仅限 TS 侧计算路径。仍缺：Rust FTS5 持久化写入、Tauri/WebView 桌面路径、真实长文档与深层 include 复测。
 |T-070 |2026-11-27 |三态引用校验 + 图谱断链边（D-043/D-044，ADR-0005）：引用拆有效/断链/未解析；独立「引用校验」面板按状态与格式筛选、点击跳转源码行；图谱仅加 `kind:"broken"` 边。锚点存在性本轮不判；18 条新单测；千篇基准 audit-hot median 347.92 ms / p95 359.4 ms。仍缺：锚点级断链、txt 正文引用扫描、条件块外求值与 Antora 歧义细分、CSV/JSON/AsciiDoc 导出。
 |T-071 |2026-11-27 |AsciiDoc 章节折叠 + 大纲（D-045）：adoc 标题层级折叠（逐字块/块注释/[source]/行注释内的 `=` 不误判），大纲展示 adoc 标题树并点击按偏移跳转；Markdown 折叠/大纲零改动，零新增依赖；21 条单测。仍缺：下划线式标题、示例/侧栏/引用/开放块内部结构识别；真机 WebView 折叠与大纲点击未目检。
-|T-072 |2026-11-27 |§9.2 稳定性四条 + 1.0 发版准备（D-046/D-047）：解析失败进内存注册表并在文件树标记；索引坏行跳过、缺失回退全量读盘重建；watcher 同批路径 TS 侧去重、Rust 侧补单测；backfill 协作式取消。本机 unsigned 构建：`adkm.exe` 10,289,152 B、NSIS 6,393,048 B，退出 0、无 `.sig`。仍缺：GUI 真机冒烟、干净 VM 安装/升级/卸载、minisign 与 Authenticode 签名、公开发布渠道（#150–#155 blocked）；版本号仍 0.0.1。
+|T-072 |2026-11-27（1.0.0 收口 2026-12-29） |*已完成（1.0.0 范围内）*：§9.2 稳定性四条 + 1.0 发版准备（D-046/D-047）——解析失败进内存注册表并在文件树标记；索引坏行跳过、缺失回退全量读盘重建；watcher 同批路径 TS 侧去重、Rust 侧补单测；backfill 协作式取消。本机 unsigned 构建：`adkm.exe` 10,289,152 B、NSIS 6,393,048 B，退出 0、无 `.sig`；GUI 真机冒烟五步 PASS（2026-12-20，见 `docs/release-checklist.adoc`）。#155 已将五处版本号同步升为 `1.0.0` 并收口 CHANGELOG / DECISIONS（D-059 / D-060）。*移出 1.0.0 版本范围、另行跟踪*：干净 VM 安装/升级/卸载、minisign 与 Authenticode 签名、公开发布渠道与 `latest.json`，见 `docs/release-checklist.adoc`「Blocked」，不钉在本版本。
 |===
 
 == PR #2 backup-session follow-up (2026-11-17, local)

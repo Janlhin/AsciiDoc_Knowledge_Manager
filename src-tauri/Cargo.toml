@@ -1,6 +1,6 @@
 [package]
 name = "adkm"
-version = "0.0.1"
+version = "1.0.0"
 description = "ADKM — a local-first AsciiDoc/Markdown knowledge base, built on Geode"
 license = "Apache-2.0"
 edition = "2021"

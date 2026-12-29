@@ -999,3 +999,35 @@
 ** 允许名单写死：主线已存在的 3 条跨 feature 引用（`src/features/editor/EditorPane.tsx` → `@features/contextmenu/ContextMenu`、`@features/readerTts/ReaderTtsBar`、`@features/readerTts/readerTtsEnabled`，随上下文菜单 / 朗读视图功能进入主线，早于本门禁）作为精确 `importer -> specifier` 例外登记在脚本内；新增任何违规立即红。
 * *验证方式*：`node scripts/verify-import-boundaries.ts`（364 个源文件，0 违规）；故意在 `src/core/` 注入 `@features/` 引用时门禁 FAIL，移除后 PASS；`tests/verify-import-boundaries.test.ts` 覆盖四类规则与注释误报；`npm run verify` 全链退出 0。
 * *复审条件*：将上述 3 条 legacy 例外抽取到共享层（core 或 app）后从脚本允许名单删除；若插件层开始允许直接使用 `@compat/obsidian`，先更新本决策与 allow-list。
+
+'''
+
+== D-059 1.0.0 默认行为收敛口径：按用户诉求调整，不引入迁移标记，显式偏好优先（#259 / #260 / #262 / #258）
+
+* *日期*：2026-12-29
+* *背景*：本轮并行 PR 对多项编辑器 / 阅读默认行为做了调整（#259 行号默认开启、#260 可读行宽默认 70em、#262 页面预览默认关闭、#258 新笔记默认格式可配置）。需要统一「改默认值 vs 迁移老用户」的口径，避免引入一次性迁移标记或覆盖已保存偏好。
+* *决策*：
+** **按用户诉求直接调整新装默认**：#259 / #260 / #262 三项默认值按 issue 诉求收敛，经 PR #279 落地；#258 新笔记默认格式做成设置项（`.md` / `.adoc`），默认 `.md`，经 PR #285 落地。
+** **不引入迁移标记**：不新增版本迁移标记、首启弹窗或一次性迁移脚本。原因是这些偏好都是本地会话级 / 设置项，老用户已有显式值则天然保留，无需版本感知的迁移流程；新增判断分支反而增加状态与测试面。
+** **显式偏好优先**：已存在于本地设置的键（行号、可读行宽、页面预览、新笔记格式等）一律不被默认值变更覆盖；默认值只对未设置该项的新装 / 干净配置生效。
+** **AsciiDoc-first 长期默认另议**：#258 的 `.md` 默认只解决「新建笔记格式可配置」这一具体诉求，不改动 #264 讨论的 AsciiDoc-first 长期格式定位；两者分开裁决，避免本次默认行为收敛被解读为路线转向。
+** 以上条目以 PR 编号登记于 `CHANGELOG.adoc` 的 1.0.0 节；截至 2026-12-29 这些 PR 基于 `main` 提出、尚未合并，合并状态以 GitHub 为准。
+* *验证方式*：以 PR #279 / #285 各自的单测与 CI 为准；本决策只记录口径，未重复验证其运行期行为。
+* *复审条件*：若后续出现老用户偏好被默认值覆盖的实际报告，或 #264 对默认笔记格式作出正式裁决，重开本决策并补充迁移 / 说明策略。
+
+== D-060 1.0.0 版本号、签名策略与发布渠道（#155）
+
+* *日期*：2026-12-29
+* *背景*：T-072 / D-046 / D-047 完成了 1.0 发版准备但未做版本号 bump（D-047 中「五处版本号当前均为 `0.0.1`」是 2026-11-27 的历史状态）；#155 要求在 1.0.0 收口时把五处版本号同步并补齐全链版本、签名与渠道决策。
+* *决策*：
+** **版本号**：按 SemVer 2.0.0 定为 `1.0.0`，五处（同 D-047 / `docs/release-checklist.adoc`「版本号五处同步」）完全一致：
+*** `package.json` `version`；
+*** `package-lock.json` 根 `version` 与 `packages[""]` `version`；
+*** `src-tauri/tauri.conf.json` `version`；
+*** `src-tauri/Cargo.toml` `version`；
+*** `src-tauri/Cargo.lock` 中 `name = "adkm"` 条目的 `version`。
+关于页版本取自 `package.json`，无需另改界面文案；历史变更记录与历史实测产物名中叙述旧版本的 `0.0.1` 保留原样，不作伪造改写。D-047 的「未做版本号 bump」由本条取代。
+** **签名策略**：沿用 D-047，不放宽、不绕过。仓库内 `createUpdaterArtifacts: true` 与 `plugins.updater.pubkey` 不改；minisign 私钥 / 口令在 gitignore 的 `.tauri-keys/`，Authenticode 证书未购，不进仓库。本轮已在本机完成 unsigned 构建以复核 `adkm.exe` 体积，`npm run tauri build` 的 signed 路径仍按预期 blocked，不把 unsigned 产物称为「已可发布」。
+** **发布渠道**：正式渠道（GitHub Releases、更新清单 `latest.json`）与公告文案仍未拍板，维持 blocked；本 PR 只完成版本号与文档账收口，不推送安装包、不写 `latest.json`。干净 VM 安装 / 升级 / 卸载验证同样移出 1.0.0 版本范围，在 `docs/release-checklist.adoc`「Blocked」单独跟踪。
+* *验证方式*：五处版本号文本核对、`cargo check --locked`（`src-tauri/`）、`npm run verify`、`npm run typecheck`、`npm run typecheck:scripts`、`npm test -- --run`，以及 `npm run tauri build -- --no-bundle` 复核 exe 字节数——2026-12-29 本机实测 `adkm.exe` 12,119,552 字节（11.56 MiB，SHA256 `D5BC09FF759168F1A1B6BC147280E5A5041F0715D4AB93918D1964D33F79741E`），已写入 `README.adoc`。注意 npm 12 下 `npm run tauri build --no-bundle` 会把 `--no-bundle` 当 npm 自身标志报 `EUNKNOWNCONFIG`，须用 `--` 分隔符传给 tauri CLI；signed 打包仍按 D-047 blocked。
+* *复审条件*：签名私钥与环境就位、发布渠道与公告文案确定后，按 `docs/release-checklist.adoc` C 节执行 signed 构建并另立发布决策；若 1.0.0 合并前并行 PR 批次带来新默认行为，以 D-059 为准同步 CHANGELOG。

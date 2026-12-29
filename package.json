@@ -2,7 +2,7 @@
   "$schema": "https://json.schemastore.org/package.json",
   "name": "adkm",
   "private": true,
-  "version": "0.0.1",
+  "version": "1.0.0",
   "description": "ADKM — a local-first AsciiDoc/Markdown knowledge base (Obsidian-style), built on Geode with Tauri 2 + React + CodeMirror 6",
   "license": "Apache-2.0",
   "author": "Janlhin",
