@@ -44,7 +44,13 @@ export interface GpuFolderInput {
   /** Classified three-state references (reference report, or graph-edge fallback). */
   entries: readonly FolderEntry[];
   /** Folders the user folded; their whole subtree is hidden. */
-  collapsed: ReadonlySet<string>;
+  collapsed?: ReadonlySet<string>;
+  /**
+   * Folders the user explicitly opened. When provided, every other folder in the
+   * built graph is treated as folded (root always stays open). Precedence over
+   * `collapsed`; the two are not combined.
+   */
+  expanded?: ReadonlySet<string>;
   /** Max folder depth shown, relative to `focusRoot` (root = 0, top-level = 1). */
   depthCap: number;
   /** Restrict the view to this folder's subtree (default: whole vault). */
@@ -87,8 +93,20 @@ export function buildGpuFolderGraph(input: GpuFolderInput): GpuFolderResult {
   const folderGraph = buildFolderGraph(input.notes, input.entries, {
     resolveTarget: input.resolveTarget,
   });
+  // `expanded` (view state) wins: every built folder that was not explicitly
+  // opened is folded; the synthetic root always stays open.
+  let collapsed: ReadonlySet<string>;
+  if (input.expanded) {
+    collapsed = new Set(
+      [...folderGraph.folders.keys()].filter(
+        (k) => k !== ROOT_FOLDER_ID && !input.expanded!.has(k),
+      ),
+    );
+  } else {
+    collapsed = input.collapsed ?? new Set<string>();
+  }
   const visibility = selectVisible(folderGraph, {
-    collapsed: input.collapsed,
+    collapsed,
     depthCap: input.depthCap,
     focusRoot: input.focusRoot,
     hidePseudo: input.hidePseudo,

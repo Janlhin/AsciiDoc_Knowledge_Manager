@@ -48,6 +48,15 @@ import {
 } from "../graphPrefs";
 import { GraphView } from "../GraphView";
 import { buildGpuGraph, countsOf, isNoteNodeId } from "./model";
+import {
+  buildGpuFolderGraph,
+  folderEntriesFromGraphEdges,
+  folderKeyOfNodeId,
+  type GpuFolderResult,
+} from "./folderModel";
+import type { FolderEntry } from "../folderGraph";
+import type { ReferenceReport } from "@core/referenceReport";
+import { useFolderEdgeSync } from "../folderEdgeSync";
 import { mapForcesToOptions } from "./forceMapping";
 import { createAsyncLayout, type AsyncLayoutHandle } from "./layout-client";
 import type {
@@ -297,7 +306,12 @@ export function GpuGraphView() {
 
   const reducedMotion = usePrefersReducedMotion();
 
-  const [prefs, setPrefs] = useState<GraphPrefs>(() => { const initial = loadPrefs(); return initial.mode === "local" ? initial : { ...initial, mode: "global" }; });
+  const [prefs, setPrefs] = useState<GraphPrefs>(() => {
+    const initial = loadPrefs();
+    return initial.mode === "local" || initial.mode === "folder"
+      ? initial
+      : { ...initial, mode: "global" };
+  });
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<Status>("checking");
   const [fallbackReason, setFallbackReason] = useState<string | null>(null);
@@ -306,6 +320,14 @@ export function GpuGraphView() {
   const [hud, setHud] = useState<HudInfo>(EMPTY_HUD);
   const [retryTick, setRetryTick] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  /** Folder-mode: folders the user has unfolded (their subtree stays visible). */
+  const [expandedFolders, setExpandedFolders] = useState<ReadonlySet<string>>(
+    () => new Set<string>(),
+  );
+  const expandedRef = useRef<ReadonlySet<string>>(expandedFolders);
+  expandedRef.current = expandedFolders;
+  /** Three-state reference report (folder-mode edges); null until the check runs. */
+  const [report, setReport] = useState<ReferenceReport | null>(null);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -401,6 +423,17 @@ export function GpuGraphView() {
 
   useEffect(() => savePrefs(prefs), [prefs]);
 
+  // Subscribe to the three-state reference report (folder-mode edges). Guarded
+  // for hosts that do not publish the store; the hook keeps the report fresh in
+  // the background and falls back to neutral metadata-graph edges meanwhile.
+  const reportStore = app.workspace.referenceReport;
+  useEffect(() => {
+    if (!reportStore) return;
+    setReport(reportStore.get());
+    return reportStore.subscribe(() => setReport(reportStore.get()));
+  }, [reportStore]);
+  const folderEdgeSync = useFolderEdgeSync(app, prefs.mode, revision, report);
+
   /* ---------- rebuild the real-data graph on index / prefs / anchor change ---------- */
 
   /**
@@ -421,15 +454,52 @@ export function GpuGraphView() {
 
   useEffect(() => {
     const current = prefsRef.current;
-    const built = buildGpuGraph({
-      graph: app.metadata.getGraph(),
-      tagMap: app.metadata.getTagMap(),
-      attachmentMap: app.metadata.getAttachmentMap(),
-      prefs: current,
-      anchorId: current.mode === "local" ? lastActiveFile : null,
-    });
+    const rawGraph = app.metadata.getGraph();
+    let built: GpuGraph;
+    if (current.mode === "folder") {
+      // Start from the shared filtered graph (exclude / orphans / existing-only),
+      // then hand the plain resolved notes to the folder aggregator. Tag /
+      // attachment aux halves are stripped: a folder node rolls up vault notes.
+      const base = buildGpuGraph({
+        graph: rawGraph,
+        tagMap: app.metadata.getTagMap(),
+        attachmentMap: app.metadata.getAttachmentMap(),
+        prefs: current,
+        anchorId: null,
+      });
+      const notes = base.nodes
+        .filter((n) => n.resolved && isNoteNodeId(n.id))
+        .map((n) => ({ id: n.id, label: n.label, resolved: n.resolved, degree: n.degree }));
+      const entries: FolderEntry[] = report
+        ? report.entries.map((e) => ({
+            sourcePath: e.path,
+            target: e.target,
+            status: e.status,
+          }))
+        : folderEntriesFromGraphEdges(rawGraph.edges);
+      const folder: GpuFolderResult = buildGpuFolderGraph({
+        notes,
+        entries,
+        expanded: expandedRef.current,
+        depthCap: current.folderDepth,
+        showInternal: current.folderInternal,
+        hidePseudo: current.folderHidePseudo,
+        hideEmptyFolders: current.folderHideEmpty,
+        resolveTarget: (target, sourcePath) =>
+          app.metadata.resolveByKind({ target, kind: "wikilink", from: 0, to: 0 }, sourcePath),
+      });
+      built = folder.graph;
+    } else {
+      built = buildGpuGraph({
+        graph: rawGraph,
+        tagMap: app.metadata.getTagMap(),
+        attachmentMap: app.metadata.getAttachmentMap(),
+        prefs: current,
+        anchorId: current.mode === "local" ? lastActiveFile : null,
+      });
+    }
     setGraph(built);
-  }, [app, revision, lastActiveFile, graphSignature]);
+  }, [app, revision, lastActiveFile, graphSignature, expandedFolders, report]);
 
   /* ---------- client-side search filter on top of the built graph ---------- */
 
@@ -812,6 +882,32 @@ export function GpuGraphView() {
     app.workspace.openFile(node.id);
   };
 
+  /** Folder-mode: unfold / fold a folder super-node (no file tab opens). */
+  const toggleFolder = (index: number) => {
+    const node = displayGraphRef.current.nodes[index];
+    const key = node?.folderId ?? folderKeyOfNodeId(node?.id ?? "");
+    if (!key) return;
+    setExpandedFolders((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) {
+        next.delete(key);
+      } else {
+        next.add(key);
+      }
+      return next;
+    });
+  };
+
+  /** A picked node that is a folder super-node toggles its fold; notes open. */
+  const activateNode = (index: number) => {
+    const node = displayGraphRef.current.nodes[index];
+    if (node && node.folderId !== undefined) {
+      toggleFolder(index);
+      return;
+    }
+    openNode(index);
+  };
+
   const cancelCameraTween = useCallback(() => {
     const tween = cameraTweenRef.current;
     if (tween) {
@@ -1077,7 +1173,7 @@ export function GpuGraphView() {
           const handle = handleRef.current;
           if (handle) rebuildPick(handle, displayGraphRef.current);
         } else {
-          openNode(d.index);
+          activateNode(d.index);
         }
       }
       dirtyRef.current = true;
@@ -1654,6 +1750,14 @@ export function GpuGraphView() {
               >
                 {t("graph.local")}
               </button>
+              <button
+                type="button"
+                className={prefs.mode === "folder" ? "is-active" : ""}
+                data-testid="gpu-mode-folder"
+                onClick={() => setPrefs((p) => ({ ...p, mode: "folder" }))}
+              >
+                {t("graph.folder")}
+              </button>
             </div>
             <input
               className="gpu-search"
@@ -1704,6 +1808,9 @@ export function GpuGraphView() {
               <span data-testid="gpu-hud-visible-edges">
                 edges visible {hud.visibleEdges}/{hud.totalEdges}
               </span>
+              {prefs.mode === "folder" && folderEdgeSync.computing && (
+                <span data-testid="gpu-folder-computing">{t("graph.folderEdgesComputing")}</span>
+              )}
               {boxed.length > 0 && (
                 <span>{t("app.gpuBoxCount", { n: String(boxed.length) })}</span>
               )}
@@ -1761,6 +1868,35 @@ export function GpuGraphView() {
                     {[1, 2, 3, 4, 5].map((n) => (
                       <option key={n} value={n}>
                         {t("graph.depthLevel", { n: String(n) })}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              {prefs.mode === "folder" && (
+                <div className="gpu-settings-group">
+                  <span className="gpu-settings-heading">{t("graph.folder")}</span>
+                  <label className="gpu-toggle">
+                    <input type="checkbox" data-testid="gpu-folder-internal" checked={prefs.folderInternal} onChange={(e) => setPrefs((p) => ({ ...p, folderInternal: e.target.checked }))} />
+                    <span>{t("graph.folderInternal")}</span>
+                  </label>
+                  <label className="gpu-toggle">
+                    <input type="checkbox" data-testid="gpu-folder-hide-empty" checked={prefs.folderHideEmpty} onChange={(e) => setPrefs((p) => ({ ...p, folderHideEmpty: e.target.checked }))} />
+                    <span>{t("graph.folderHideEmpty")}</span>
+                  </label>
+                  <label className="gpu-toggle">
+                    <input type="checkbox" data-testid="gpu-folder-hide-pseudo" checked={prefs.folderHidePseudo} onChange={(e) => setPrefs((p) => ({ ...p, folderHidePseudo: e.target.checked }))} />
+                    <span>{t("graph.folderHidePseudo")}</span>
+                  </label>
+                  <select
+                    className="gpu-depth-select"
+                    data-testid="gpu-folder-depth"
+                    value={prefs.folderDepth}
+                    onChange={(e) => setPrefs((p) => ({ ...p, folderDepth: Number(e.target.value) }))}
+                  >
+                    {[1, 2, 3, 4, 5].map((n) => (
+                      <option key={n} value={n}>
+                        {t("graph.folderExpandTo", { n: String(n) })}
                       </option>
                     ))}
                   </select>
