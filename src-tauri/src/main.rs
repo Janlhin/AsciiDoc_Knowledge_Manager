@@ -120,12 +120,19 @@ fn main() {
             // that the process actually goes away.
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
+                // Issue #273: dedicated xref windows (`adoc-*`) may close
+                // independently; only the main window's exit tears down the
+                // whole process, so a second window can be closed without
+                // killing the editor (and its unsaved edits) in the first.
+                let is_main = window.label() == "main";
                 let win = window.clone();
                 std::thread::spawn(move || {
                     std::thread::sleep(Duration::from_millis(600));
                     let _ = win.destroy();
-                    std::thread::sleep(Duration::from_millis(150));
-                    win.app_handle().exit(0);
+                    if is_main {
+                        std::thread::sleep(Duration::from_millis(150));
+                        win.app_handle().exit(0);
+                    }
                 });
             }
         })

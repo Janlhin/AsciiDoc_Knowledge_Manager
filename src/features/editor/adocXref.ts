@@ -17,6 +17,8 @@
 import type { Extension, Range } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import type { GeodeApp } from "@app/AppContext";
+import { adocXrefOpenMode, type AdocXrefOpenMode } from "@core/appearance";
+import { openAdocWindow, type AdocWindowHost } from "@core/adocWindow";
 import { t } from "@core/i18n";
 import { findAnchorOffset, findXrefAt, type AdocXrefRef } from "./asciidocLanguage";
 
@@ -24,6 +26,12 @@ import { findAnchorOffset, findXrefAt, type AdocXrefRef } from "./asciidocLangua
 const XREF_DECO_RE = /xref:[^\[\s]+\[[^\]]*\]|<<[^<>\n]+>>/g;
 
 export type AdocXrefOutcome = "opened" | "unresolved" | "external" | "empty";
+
+/** Optional overrides for the window dispatch (used by unit tests / E2E probes). */
+export interface AdocXrefDeps {
+  openMode?: AdocXrefOpenMode;
+  windowHost?: AdocWindowHost;
+}
 
 async function safeRead(app: GeodeApp, path: string): Promise<string | null> {
   try {
@@ -75,17 +83,46 @@ function showUnresolvedNotice(target: string): void {
 }
 
 /**
+ * Reveal a subpath / AsciiDoc anchor inside an already-open target file.
+ * Shared by the same-window xref path and the new-window startup / dedup path.
+ */
+export async function revealAdocAnchor(
+  app: GeodeApp,
+  path: string,
+  subpath: string,
+): Promise<boolean> {
+  if (!subpath) return false;
+  const span = app.metadata.resolveSubpath(path, subpath);
+  if (span) {
+    app.workspace.requestReveal(path, span.from, span.to);
+    return true;
+  }
+  const content = await safeRead(app, path);
+  const off = content !== null ? findAnchorOffset(content, subpath) : null;
+  if (off !== null) {
+    app.workspace.requestReveal(path, off, off);
+    return true;
+  }
+  return false;
+}
+
+/**
  * Follow one resolved adoc xref reference. Never throws: resolution / read
  * failures fall back to "open the file without reveal" or the unresolved pill.
  *
  * `source` is the live editor document. Passing the same snapshot used for
  * decoration keeps an unsaved anchor from disagreeing with its link styling.
+ *
+ * Cross-file targets default to a dedicated window (#273); `same-window`
+ * restores the original `openFile` overwrite behaviour. Outside Tauri (or on
+ * any window-host error) the dispatch degrades to same-window.
  */
 export async function openAdocXref(
   app: GeodeApp,
   ref: { target: string; subpath: string; external: boolean },
   fromPath: string,
   source = "",
+  deps?: AdocXrefDeps,
 ): Promise<AdocXrefOutcome> {
   if (ref.external) return "external";
   if (!ref.target && !ref.subpath) return "empty";
@@ -125,17 +162,14 @@ export async function openAdocXref(
     return "unresolved";
   }
 
-  app.workspace.openFile(resolved);
-  if (ref.subpath) {
-    const span = app.metadata.resolveSubpath(resolved, ref.subpath);
-    if (span) {
-      app.workspace.requestReveal(resolved, span.from, span.to);
-      return "opened";
-    }
-    const content = await safeRead(app, resolved);
-    const off = content !== null ? findAnchorOffset(content, ref.subpath) : null;
-    if (off !== null) app.workspace.requestReveal(resolved, off, off);
+  const mode = deps?.openMode ?? adocXrefOpenMode.get();
+  if (mode === "new-window") {
+    const dispatched = await openAdocWindow(resolved, ref.subpath, deps?.windowHost);
+    if (dispatched !== "unavailable") return "opened";
   }
+
+  app.workspace.openFile(resolved);
+  await revealAdocAnchor(app, resolved, ref.subpath);
   return "opened";
 }
 
@@ -198,7 +232,7 @@ function adocXrefDecorations(app: GeodeApp, getPath: () => string): Extension {
 }
 
 /** Ctrl/Cmd+Click an adoc xref mark → follow it (or show the unresolved pill). */
-function adocXrefClickHandler(app: GeodeApp, getPath: () => string): Extension {
+function adocXrefClickHandler(app: GeodeApp, getPath: () => string, deps?: AdocXrefDeps): Extension {
   return EditorView.domEventHandlers({
     mousedown: (event, view) => {
       if (event.button !== 0 || !(event.ctrlKey || event.metaKey)) return false;
@@ -217,6 +251,7 @@ function adocXrefClickHandler(app: GeodeApp, getPath: () => string): Extension {
         { target, subpath, external },
         getPath(),
         view.state.doc.toString(),
+        deps,
       );
       return true;
     },
@@ -224,6 +259,10 @@ function adocXrefClickHandler(app: GeodeApp, getPath: () => string): Extension {
 }
 
 /** Adoc-only editor slice: xref marks + click-to-navigate. Included only for `.adoc`. */
-export function adocXrefExtensions(app: GeodeApp, getPath: () => string): Extension[] {
-  return [adocXrefDecorations(app, getPath), adocXrefClickHandler(app, getPath)];
+export function adocXrefExtensions(
+  app: GeodeApp,
+  getPath: () => string,
+  deps?: AdocXrefDeps,
+): Extension[] {
+  return [adocXrefDecorations(app, getPath), adocXrefClickHandler(app, getPath, deps)];
 }

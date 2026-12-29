@@ -392,6 +392,29 @@ export function setAttachmentDeleteMode(mode: AttachmentDeleteMode): void {
   persistString(ATTACHMENT_DELETE_KEY, mode);
 }
 
+/** Issue #273: how clicking a resolved cross-file AsciiDoc xref opens its target.
+ *  "new-window" (default) launches / focuses a dedicated Tauri WebviewWindow;
+ *  "same-window" restores the original `workspace.openFile` overwrite behaviour.
+ *  Scoped to `.adoc` cross-file xrefs only — same-document anchors, external
+ *  links, Markdown and wikilinks are untouched. */
+export type AdocXrefOpenMode = "new-window" | "same-window";
+const ADOC_XREF_OPEN_MODE_KEY = "geode.adocXrefOpenMode";
+
+function readAdocXrefOpenMode(): AdocXrefOpenMode {
+  try {
+    return localStorage.getItem(ADOC_XREF_OPEN_MODE_KEY) === "same-window" ? "same-window" : "new-window";
+  } catch {
+    return "new-window";
+  }
+}
+
+export const adocXrefOpenMode = new Store<AdocXrefOpenMode>(readAdocXrefOpenMode());
+
+export function setAdocXrefOpenMode(mode: AdocXrefOpenMode): void {
+  adocXrefOpenMode.set(mode);
+  persistString(ADOC_XREF_OPEN_MODE_KEY, mode === "same-window" ? "same-window" : "new-window");
+}
+
 /** R236: Obsidian native Note composer "Template file location" (模板文件位置). A vault-relative
  *  path to a template applied when extracting a selection into a new note ({{content}}/{{fromTitle}}/
  *  {{newTitle}}/{{date}} vars). Default "" = no template = verbatim content (zero regression).

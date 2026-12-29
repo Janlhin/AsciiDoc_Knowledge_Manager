@@ -5,6 +5,8 @@ import { isXlsxWorkerActive, parseXlsx } from "@features/attachment/XlsxPreview"
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { App, LAST_VAULT_KEY } from "@app/App";
+import { ADOC_REVEAL_EVENT, parseAdocOpenParams } from "@core/adocWindow";
+import { revealAdocAnchor } from "@features/editor/adocXref";
 import { loadRecentVaults, pushRecentVault, removeRecentVault } from "@core/recentVaults";
 import { renameHeadingAt, type HeadingChange } from "@core/renameHeading";
 import { AppContext, GeodeApp } from "@app/AppContext";
@@ -1755,6 +1757,30 @@ async function bootstrap() {
 
   // Cloud-drive placeholder probe: re-checks on every vault (re)load.
   void initCloudGuard(events);
+
+  // Issue #273: a dedicated xref window boots with `?adoc-open=<encoded path>&anchor=<subpath>`.
+  // Open the target in a fresh tab and reveal the anchor once the vault + metadata
+  // index are ready. Dedup clicks on an already-open window deliver the same
+  // payload via `adoc:reveal-anchor` instead of creating a second window.
+  const adocOpen = parseAdocOpenParams(window.location.search);
+  if (adocOpen && vault.fileExists(adocOpen.path)) {
+    if (workspace.getActiveFile() !== adocOpen.path) {
+      workspace.openFile(adocOpen.path, { newTab: true });
+    }
+    await revealAdocAnchor(app, adocOpen.path, adocOpen.anchor);
+  }
+  if (isTauri()) {
+    void import("@tauri-apps/api/event")
+      .then(({ listen }) =>
+        listen<{ path: string; anchor: string }>(ADOC_REVEAL_EVENT, (event) => {
+          const { path, anchor } = event.payload;
+          if (!vault.fileExists(path)) return;
+          if (workspace.getActiveFile() !== path) workspace.openFile(path, { newTab: true });
+          void revealAdocAnchor(app, path, anchor);
+        }),
+      )
+      .catch((err) => console.warn("[adoc-window] reveal listener failed", err));
+  }
 
   ReactDOM.createRoot(document.getElementById("root")!).render(
     <React.StrictMode>
