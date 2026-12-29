@@ -106,11 +106,11 @@ issue #70 要求把每个功能拆成可开关的真插件。本批次集成基�
 
 |`default`
 |开箱即用的日常写作与浏览功能
-|对应现状 `defaultEnabled: true` 的行（note-composer、tags、outgoing-links、outline、backlinks、graph、quick-switcher、random-note、command-palette、templates、daily-notes、file-recovery、file-explorer、page-preview 等）
+|对应现状 `defaultEnabled: true` 的行（note-composer、tags、outgoing-links、outline、backlinks、graph、quick-switcher、random-note、command-palette、templates、daily-notes、file-recovery、file-explorer 等）
 
 |`power-user`
 |进阶/可选工具集，默认关闭或按需启用
-|现状默认关闭或偏进阶的功能（workspaces、slides、unique-notes、word-count 等；成员划分待裁决）
+|现状默认关闭或偏进阶的功能（workspaces、slides、unique-notes、word-count、page-preview（#262）等；成员划分待裁决）
 
 |`obsidian-compat`
 |兼容层配套集合（展望）
