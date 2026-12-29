@@ -267,7 +267,7 @@ describe("opt-in panel and builtin plugin toggle (issue #265 decisions 1 & 2)", 
   const ID = "syntax-guide";
   const enabled = [
     "backlinks", "outgoing-links", "outline", "tags", "footnotes",
-    "properties", "calendar", "ai", ID,
+    "properties", "ai", ID,
   ];
   const isEnabled = (id: string) => enabled.includes(id);
 

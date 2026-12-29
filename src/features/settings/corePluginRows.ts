@@ -94,13 +94,6 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     pluginId: "properties",
   },
   {
-    id: "calendar",
-    nameKey: "settings.corePlugin.calendar",
-    descKey: "settings.corePlugin.calendarDesc",
-    defaultEnabled: true,
-    pluginId: "calendar",
-  },
-  {
     id: "ai",
     nameKey: "settings.corePlugin.ai",
     descKey: "settings.corePlugin.aiDesc",

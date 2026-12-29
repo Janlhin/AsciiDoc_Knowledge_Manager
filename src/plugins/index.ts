@@ -21,7 +21,6 @@ import { graphPlugin } from "./graph";
 import { readerTtsPlugin } from "./reader-tts";
 import { footnotesPlugin } from "./footnotes";
 import { propertiesPlugin } from "./properties";
-import { calendarPlugin } from "./calendar";
 import { aiPlugin } from "./ai";
 import { searchPlugin } from "./search";
 import { bookmarksPlugin } from "./bookmarks";
@@ -60,7 +59,6 @@ export const BUILTIN_PLUGINS: GeodePlugin[] = [
   readerTtsPlugin,
   footnotesPlugin,
   propertiesPlugin,
-  calendarPlugin,
   aiPlugin,
   searchPlugin,
   bookmarksPlugin,

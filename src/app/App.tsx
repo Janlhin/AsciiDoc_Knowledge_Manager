@@ -57,7 +57,6 @@ import { OutgoingLinksPanel } from "@features/outgoinglinks";
 import { FootnotesPanel } from "@features/footnotes";
 import { FilePropertiesPanel } from "@features/editor/FilePropertiesPanel";
 import { TagsPanel } from "@features/tags";
-import { CalendarPanel } from "@features/calendar";
 import { SyntaxGuidePanel } from "@features/syntaxGuide/SyntaxGuidePanel";
 import { CommandPalette } from "@features/palette/CommandPalette";
 import { QuickSwitcher } from "@features/palette/QuickSwitcher";
@@ -1118,18 +1117,6 @@ export function App() {
                   <Icon name="hash" size={15} />
                 </button>
               )}
-              {rightPanelAvailable("calendar") && (
-                <button
-                  role="tab"
-                  aria-selected={effectiveRight === "calendar"}
-                  className={`right-tab${effectiveRight === "calendar" ? " is-active" : ""}`}
-                  title={t("app.tabCalendar")}
-                  data-testid="right-tab-calendar"
-                  onClick={() => app.workspace.setRightPanel("calendar")}
-                >
-                  <Icon name="calendar" size={15} />
-                </button>
-              )}
               {rightPanelAvailable("ai") && (
                 <button
                   role="tab"
@@ -1184,8 +1171,6 @@ export function App() {
                 <FilePropertiesPanel />
               ) : effectiveRight === "tags" ? (
                 <TagsPanel />
-              ) : effectiveRight === "calendar" ? (
-                <CalendarPanel />
               ) : effectiveRight === "ai" ? (
                 <AiPanel />
               ) : effectiveRight === "backlinks" ? (
