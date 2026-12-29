@@ -102,6 +102,8 @@ import {
   setNewNoteLocation,
   newNoteFolder,
   setNewNoteFolder,
+  newNoteFormat,
+  setNewNoteFormat,
 } from "@core/newNote";
 import { uriLinksEnabled, setUriLinksEnabled } from "@core/obsidianUri";
 import {
@@ -1356,6 +1358,7 @@ function FilesAndLinksSection() {
   /* R89: default location for new notes */
   const newNoteLoc = useStore(newNoteLocation);
   const newNoteFolderVal = useStore(newNoteFolder);
+  const newNoteFmt = useStore(newNoteFormat);
   /* R273: attachment folder location — Obsidian renders this as a dropdown
      (root / specified / current / subfolder) + a conditional path input, where
      the mode is encoded into the single attachmentFolder string. Hold the mode +
@@ -1416,6 +1419,26 @@ function FilesAndLinksSection() {
           />
         </div>
       )}
+
+      {/* #258: default format for new notes (.md / .adoc, default .md) */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.newNoteFormat")}</div>
+          <div className="setting-desc">{t("settings.newNoteFormatDesc")}</div>
+        </div>
+        <select
+          className="settings-select"
+          data-testid="settings-newnote-format"
+          value={newNoteFmt}
+          aria-label={t("settings.newNoteFormat")}
+          onChange={(e) =>
+            setNewNoteFormat(e.target.value === ".adoc" ? ".adoc" : ".md")
+          }
+        >
+          <option value=".md">{t("settings.newNoteFormatMd")}</option>
+          <option value=".adoc">{t("settings.newNoteFormatAdoc")}</option>
+        </select>
+      </div>
 
       {/* R273: Obsidian renders 附件默认存放路径 as a dropdown (reference 02-文件与链接-01);
           Geode preserves the existing "assets" default and encodes the mode into the single attachmentFolder string. */}

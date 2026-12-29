@@ -12,6 +12,7 @@ import {
 } from "@core/appearance";
 import type { NewTabMode } from "@core/appearance";
 import { resolveAttachmentDeletion } from "@core/attachmentDeletion";
+import { resolveNewNoteExtension } from "@core/newNote";
 import { MIN_PANE_FRACTION, findTabLeaf, isFilelessSingletonView } from "@core/workspace";
 import { getCommandName } from "@core/commands";
 import { startSearchIndex } from "@core/indexer";
@@ -274,7 +275,7 @@ export function App() {
         hotkey: "Mod+N",
         callback: () => {
           void (async () => {
-            const path = vault.uniquePath("", "Untitled");
+            const path = vault.uniquePath("", "Untitled", resolveNewNoteExtension());
             await vault.create(path, "");
             workspace.openFile(path);
           })();
@@ -641,7 +642,7 @@ export function App() {
         hotkey: "Mod+T",
         callback: () => {
           void (async () => {
-            const path = vault.uniquePath("", "Untitled");
+            const path = vault.uniquePath("", "Untitled", resolveNewNoteExtension());
             await vault.create(path, "");
             // R233: an explicit new working tab always focuses (Always focus new tabs setting
             // governs file-opens from links/panels, not the Cmd+T new-tab command).
