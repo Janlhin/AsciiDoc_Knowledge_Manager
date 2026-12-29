@@ -2,12 +2,14 @@
 /**
  * Issue #300 regression suite.
  *
- * `@asciidoctor/core@4.3.0` emits `<div class="title">` text labels ONLY when
- * the `icons` attribute is ABSENT (`src/converter/html5.js:605-635`);
- * `icons: "font"` needs Font Awesome (not shipped), and `icons: "text"` emits
- * a broken `<img src="./images/icons/*.text">`. We verify the real user sample
- * renders visible localized labels and that CSP-blocked remote images degrade
- * to a readable placeholder instead of a browser broken-image glyph.
+ * `@asciidoctor/core@4.3.0` emits `<i class="fa icon-*" title="<caption>">`
+ * for `icons: "font"` (`src/converter/html5.js:605-635`), with `<name>-caption`
+ * applied to `title` (`src/parser.js:1083,1289`). Following the proven pattern
+ * in `Koshlensky/asciidoc-live` (`styles.css:398-406`), CSS displays the title
+ * as text without shipping Font Awesome — preserving `icon:xxx[]` macros too.
+ * `icons: "text"` is a trap: it emits `<img src="./images/icons/*.text">`.
+ * We verify the real user sample renders visible localized captions and that
+ * CSP-blocked remote images degrade to a readable placeholder.
  */
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -34,20 +36,19 @@ function dom(html: string): HTMLElement {
 }
 
 describe("issue #300 — admonition labels and icons", () => {
-  it("emits visible text labels (no Font Awesome glyphs or missing icon images)", async () => {
+  it("emits localized icon captions that CSS renders without Font Awesome", async () => {
     setLocale("zh");
     const { html } = await renderAsciiDocPreview(REAL_SAMPLE, {
       forceInPage: true,
       skipCache: true,
     });
     const host = dom(html);
-    expect(html).not.toContain('class="fa icon-');
     expect(html).not.toContain("./images/icons/");
 
-    const important = host.querySelector(".admonitionblock.important td.icon .title");
-    const note = host.querySelector(".admonitionblock.note td.icon .title");
-    expect(important?.textContent).toBe("重要");
-    expect(note?.textContent).toBe("备注");
+    const important = host.querySelector(".admonitionblock.important td.icon i.fa[title]");
+    const note = host.querySelector(".admonitionblock.note td.icon i.fa[title]");
+    expect(important?.getAttribute("title")).toBe("重要");
+    expect(note?.getAttribute("title")).toBe("备注");
     expect(host.querySelector(".admonitionblock.important td.content")?.textContent).toContain(
       "本库为私人文档库",
     );
@@ -65,7 +66,9 @@ describe("issue #300 — admonition labels and icons", () => {
       (await renderAsciiDocPreview(source, { forceInPage: true, skipCache: true })).html,
     );
     expect(
-      Array.from(en.querySelectorAll(".admonitionblock td.icon .title")).map((n) => n.textContent),
+      Array.from(en.querySelectorAll(".admonitionblock td.icon i.fa[title]")).map((n) =>
+        n.getAttribute("title"),
+      ),
     ).toEqual(["Important", "Note", "Warning", "Caution", "Tip"]);
 
     setLocale("zh");
@@ -73,7 +76,9 @@ describe("issue #300 — admonition labels and icons", () => {
       (await renderAsciiDocPreview(source, { forceInPage: true, skipCache: true })).html,
     );
     expect(
-      Array.from(zh.querySelectorAll(".admonitionblock td.icon .title")).map((n) => n.textContent),
+      Array.from(zh.querySelectorAll(".admonitionblock td.icon i.fa[title]")).map((n) =>
+        n.getAttribute("title"),
+      ),
     ).toEqual(["重要", "备注", "警告", "注意", "提示"]);
 
     setLocale("zh");
@@ -87,8 +92,8 @@ describe("issue #300 — admonition labels and icons", () => {
       ).html,
     );
     expect(
-      Array.from(zhHant.querySelectorAll(".admonitionblock td.icon .title")).map(
-        (n) => n.textContent,
+      Array.from(zhHant.querySelectorAll(".admonitionblock td.icon i.fa[title]")).map((n) =>
+        n.getAttribute("title"),
       ),
     ).toEqual(["重要", "備註", "警告", "注意", "提示"]);
   });
@@ -97,17 +102,25 @@ describe("issue #300 — admonition labels and icons", () => {
     const source = "[NOTE]\n====\ntext\n====";
     setLocale("en");
     const en = await renderAsciiDocPreview(source, { forceInPage: true });
-    expect(en.html).toContain('<div class="title">Note</div>');
+    expect(en.html).toContain('title="Note"');
     setLocale("zh");
     const zh = await renderAsciiDocPreview(source, { forceInPage: true });
-    expect(zh.html).toContain('<div class="title">备注</div>');
+    expect(zh.html).toContain('title="备注"');
   });
 
   it("produces the same labels through the worker path (or its in-page fallback)", async () => {
     setLocale("zh");
     const { html } = await renderAsciiDocPreview(REAL_SAMPLE, { skipCache: true });
-    expect(html).toContain('<div class="title">重要</div>');
-    expect(html).toContain('<div class="title">备注</div>');
+    expect(html).toContain('title="重要"');
+    expect(html).toContain('title="备注"');
+  });
+
+  it("keeps icons=font inline icon macros on their native path", async () => {
+    const { html } = await renderAsciiDocPreview("icon:check[] done", {
+      forceInPage: true,
+      skipCache: true,
+    });
+    expect(html).toContain('<i class="fa fa-check"></i>');
   });
 });
 
@@ -181,8 +194,8 @@ describe("issue #300 — CSP-blocked remote images", () => {
       "Badge",
     );
     expect(host.querySelectorAll('[data-testid="adoc-remote-image-placeholder"]')).toHaveLength(0);
-    expect(host.querySelector(".admonitionblock.important td.icon .title")?.textContent).toBe(
-      "重要",
-    );
+    expect(
+      host.querySelector(".admonitionblock.important td.icon i.fa[title]")?.getAttribute("title"),
+    ).toBe("重要");
   });
 });

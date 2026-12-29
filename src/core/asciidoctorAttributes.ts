@@ -6,19 +6,19 @@
  *  - `src/document.js:2060-2066` normalizes `icons`: any value other than
  *    "" / "font" becomes `attrs.icons = ""` + `attrs.icontype = <value>`.
  *  - `src/converter/html5.js:605-635` (`convert_admonition`) emits
- *    `<i class="fa icon-*">` only for `icons=font`; `<img src="…/icons/note.text">`
- *    for `icons=""` or `icons=text`; and `<div class="title">…</div>` ONLY
- *    when the `icons` attribute is ABSENT. Thus `icons: "text"` is a trap:
- *    it emits a broken icon image, not a text label.
- *  - `src/document.js:484` hard-locks `attrs.icons ??= null` in safe:"secure",
- *    so omitting `icons` also stops a document from opting into Font Awesome
- *    (which the app does not ship — CSP `font-src 'self' data:` is unchanged).
+ *    `<i class="fa icon-*" title="<caption>">` for `icons="font"`,
+ *    `<img src="…/icons/note.text">` for `icons=""` or `icons="text"`, and
+ *    `<div class="title">…</div>` ONLY when `icons` is ABSENT. Thus
+ *    `icons: "text"` is a trap: it emits a broken icon image, not a label.
  *  - `src/parser.js:1083,1289` resolves `textlabel` from `<name>-caption`,
- *    with defaults in `src/constants.js:400-421`.
+ *    with defaults in `src/constants.js:400-421` — including the `title`
+ *    attribute on `<i class="fa icon-*">` under `icons="font"`.
  *
- * So we omit `icons` entirely and supply localized `*-caption` attributes;
- * the `.adoc-preview-view td.icon .title` rule + CSS badge provide a visible
- * label and icon fully offline.
+ * We use `icons: "font"` with localized `*-caption`, following the proven
+ * pattern in `Koshlensky/asciidoc-live` (`styles.css:398-406`): display the
+ * `title` caption via CSS `::after` (no Font Awesome font is shipped), while
+ * keeping `icon:xxx[]` inline macros and callout markers on their native
+ * `icons=font` rendering path.
  */
 
 /** Caption locales resolved from the UI locale + browser language hint. */
@@ -62,11 +62,12 @@ export function resolveAdocCaptionLocale(
   return /^zh[-_](?:hant|tw|hk|mo)\b/.test(lang) ? "zh-Hant" : "zh";
 }
 
-/** Build the shared attribute set (`icons` deliberately absent). */
+/** Build the shared attribute set (icons=font + localized captions, CSS-rendered). */
 export function buildAdocAttributes(locale: AdocCaptionLocale = "en"): Record<string, string> {
   return {
     showtitle: "true",
     outfilesuffix: ".adoc",
+    icons: "font",
     sectanchors: "false",
     ...ADMONITION_CAPTIONS[locale],
   };

@@ -147,8 +147,10 @@
     display: table;
   }
 
-  /* Admonition（Asciidoctor 用 table 布局；不设 icons 属性时 td.icon 输出
-     <div class="title">…</div>，配合 CSS 圆形徽章提供离线可见的图标与标签） */
+  /* Admonition（Asciidoctor 用 table 布局；icons=font 时 td.icon 输出
+     <i class="fa icon-*" title="<caption>">，参照 Koshlensky/asciidoc-live
+     styles.css:398-406 用 CSS 显示 title 文案，零 Font Awesome 依赖；
+     同时兼容不设 icons 时的 <div class="title">…</div>） */
   .admonitionblock {
     margin: 0 0 1.2em;
     border-left: 3px solid var(--accent);
@@ -170,11 +172,14 @@
       font-weight: 700;
       white-space: nowrap;
       vertical-align: top;
-      .title {
+      .title,
+      i.fa[title] {
         display: inline-flex;
         align-items: center;
         gap: 0.45em;
         font-size: 0.78em;
+        font-style: normal;
+        font-family: inherit;
         text-transform: uppercase;
         letter-spacing: 0.04em;
         &::before {
@@ -191,6 +196,12 @@
           flex: none;
         }
       }
+
+      // icons=font emits an empty <i class="fa icon-*" title="<caption>">;
+      // show the localized caption as text without shipping Font Awesome.
+      i.fa[title]::after {
+        content: attr(title);
+      }
     }
     td.content {
       padding: 0.7em 0.9em 0.7em 0.4em;
@@ -202,7 +213,8 @@
       border-left-color: var(--accent-hover);
       td.icon {
         color: var(--accent-hover);
-        .title::before {
+        .title::before,
+        i.fa[title]::before {
           content: "!";
         }
       }
@@ -211,7 +223,8 @@
       border-left-color: rgb(var(--callout-note));
       td.icon {
         color: rgb(var(--callout-note));
-        .title::before {
+        .title::before,
+        i.fa[title]::before {
           content: "i";
           font-family: Georgia, serif;
           font-style: italic;
@@ -222,7 +235,8 @@
       border-left-color: rgb(var(--callout-warning));
       td.icon {
         color: rgb(var(--callout-warning));
-        .title::before {
+        .title::before,
+        i.fa[title]::before {
           content: "!";
         }
       }
@@ -231,7 +245,8 @@
       border-left-color: var(--danger);
       td.icon {
         color: var(--danger);
-        .title::before {
+        .title::before,
+        i.fa[title]::before {
           content: "!";
         }
       }
@@ -240,7 +255,8 @@
       border-left-color: rgb(var(--callout-tip));
       td.icon {
         color: rgb(var(--callout-tip));
-        .title::before {
+        .title::before,
+        i.fa[title]::before {
           content: "✓";
         }
       }

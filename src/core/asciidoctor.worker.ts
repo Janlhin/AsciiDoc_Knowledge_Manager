@@ -72,9 +72,10 @@ ctx.onmessage = (event) => {
         // secure disables include:: and file-reading attributes
         safe: "secure",
         ...(baseDir !== undefined ? { base_dir: baseDir } : {}),
-        // `icons` is deliberately absent: @asciidoctor/core 4.3.0 emits
-        // `<div class="title">` text labels only when the attribute is unset,
-        // and the app ships no Font Awesome CSS/font. See asciidoctorAttributes.ts.
+        // `icons: font` + localized `*-caption` emits
+        // `<i class="fa icon-*" title="<caption>">`; CSS renders the title text
+        // offline without shipping Font Awesome (asciidoc-live pattern).
+        // See asciidoctorAttributes.ts.
         attributes: {
           ...buildAdocAttributes(),
           ...(options?.attributes ?? {}),
