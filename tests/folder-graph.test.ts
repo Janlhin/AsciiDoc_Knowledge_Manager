@@ -352,7 +352,7 @@ describe("representative edges", () => {
     expect(edges[0].source).toEqual({ kind: "folder", key: "a" });
   });
 
-  it("keeps the three-state verdict on every representative edge", () => {
+  it("keeps three-state breakdowns on one primary representative edge per endpoint pair (#322)", () => {
     const notes = [note("a/one.adoc"), note("b/two.adoc"), note("c/three.adoc")];
     const graph = buildFolderGraph(
       notes,
@@ -366,13 +366,18 @@ describe("representative edges", () => {
     );
     const vis = selectVisible(graph, { collapsed: allFolded(graph), depthCap: 1 });
     const edges = buildRepresentativeEdges(graph, vis, { showInternal: true });
+    const pairKeys = edges.map((e) => `${e.source.kind}:${e.source.kind === "folder" ? e.source.key : e.source.id}→${e.target.kind}:${e.target.kind === "folder" ? e.target.key : e.target.id}`);
+    expect(new Set(pairKeys).size).toBe(pairKeys.length);
     const statuses = edges.map((e) => e.status).sort();
-    expect(statuses).toEqual(["anchor-missing", "broken", "resolved", "unresolved"]);
+    expect(statuses).toEqual(["anchor-missing", "resolved", "unresolved"]);
 
     const toPseudo = edges.filter(
       (e) => e.target.kind === "folder" && e.target.key === PSEUDO_FOLDER_ID,
     );
-    expect(toPseudo.map((e) => e.status).sort()).toEqual(["broken", "unresolved"]);
+    expect(toPseudo).toHaveLength(1);
+    expect(toPseudo[0].status).toBe("unresolved");
+    expect(toPseudo[0].statusCounts.broken).toBe(1);
+    expect(toPseudo[0].statusCounts.unresolved).toBe(1);
     // pseudo bucket joins the visible set exactly when it carries a reference
     expect(vis.visibleFolders.has(PSEUDO_FOLDER_ID)).toBe(true);
   });
@@ -506,18 +511,25 @@ describe("#271 hierarchy, focus and explanation", () => {
   it("representative edges carry statusCounts and source → target ref details", () => {
     const vis = selectVisible(graph, { collapsed: new Set(), depthCap: 3 });
     const edges = buildRepresentativeEdges(graph, vis, { showInternal: true });
-    const broken = edges.find((e) => e.status === "broken")!;
-    expect(broken.count).toBe(1);
-    expect(broken.statusCounts).toEqual({
+    // #322: broken and unresolved refs from the same doc into the unattributable
+    // pseudo bucket merge into one edge (unresolved primary) with exact breakdown.
+    const merged = edges.find(
+      (e) => e.source.kind === "doc" && e.source.id === "a/one.adoc" && e.target.kind === "folder" && e.target.key === PSEUDO_FOLDER_ID,
+    )!;
+    expect(merged).toBeDefined();
+    expect(merged.status).toBe("unresolved");
+    expect(merged.count).toBe(2);
+    expect(merged.statusCounts).toEqual({
       resolved: 0,
       "anchor-missing": 0,
       broken: 1,
-      unresolved: 0,
+      unresolved: 1,
     });
-    expect(broken.refs).toEqual([
+    expect(merged.refs).toEqual([
       { source: "a/one.adoc", target: "ghost/missing.adoc", resolvedTarget: null, status: "broken" },
+      { source: "a/one.adoc", target: "{{attr}}", resolvedTarget: null, status: "unresolved" },
     ]);
-    expect(threeStateCounts(broken.statusCounts)).toEqual({ effective: 0, broken: 1, unresolved: 0 });
+    expect(threeStateCounts(merged.statusCounts)).toEqual({ effective: 0, broken: 1, unresolved: 1 });
 
     const resolved = edges.find(
       (e) => e.status === "resolved" && e.refs.some((r) => r.source === "a/b/two.adoc"),
