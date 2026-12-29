@@ -188,6 +188,62 @@ describe("origin and channel validation", () => {
     h.host.dispose();
     otherWindow.remove();
   });
+
+  it("ignores unrelated page messages and other sandbox frames without polluting onRejected", async () => {
+    const h = makeHost(["vault.read"]);
+    const otherFrame = document.createElement("iframe");
+    document.body.appendChild(otherFrame);
+    const otherProtocol: SandboxEnvelope = {
+      type: SANDBOX_MESSAGE_TYPE,
+      channel: "some-other-sandbox-channel",
+      id: "g:1",
+      direction: "request",
+      method: "vault.write",
+      params: { path: "a.adoc", content: "x", fn: () => "not cloneable" },
+    };
+    await h.host.handleMessage(new MessageEvent("message", { origin: "null", data: "ping" }));
+    await h.host.handleMessage(new MessageEvent("message", { origin: "null", data: { type: "other-app" } }));
+    await h.host.handleMessage(new MessageEvent("message", {
+      origin: "null",
+      source: otherFrame.contentWindow,
+      data: otherProtocol,
+    }));
+    expect(h.rejected).toEqual([]);
+    expect(h.outgoing).toHaveLength(0);
+    expect(h.services.writeVaultFile).not.toHaveBeenCalled();
+    expect(parseSandboxEnvelope(otherProtocol, h.host.channel)).toBeNull();
+
+    // A forged message targeting this instance's channel is still observable.
+    await h.host.handleMessage(new MessageEvent("message", {
+      origin: "null",
+      source: otherFrame.contentWindow,
+      data: { ...otherProtocol, channel: h.host.channel },
+    }));
+    expect(h.rejected).toEqual(["source"]);
+    h.host.dispose();
+    otherFrame.remove();
+  });
+
+  it("records channel rather than payload for cross-channel non-cloneable messages", async () => {
+    const h = makeHost();
+    const child = h.host.iframe.contentWindow;
+    if (!child) throw new Error("missing child window");
+    await h.host.handleMessage(new MessageEvent("message", {
+      origin: "null",
+      source: child,
+      data: {
+        type: SANDBOX_MESSAGE_TYPE,
+        channel: "foreign-channel",
+        id: "g:1",
+        direction: "request",
+        method: "commands.register",
+        params: { fn: () => "host" },
+      },
+    }));
+    expect(h.rejected).toEqual(["channel"]);
+    expect(h.outgoing).toHaveLength(0);
+    h.host.dispose();
+  });
 });
 
 describe("capability whitelist gating", () => {
@@ -595,21 +651,52 @@ describe("command, status bar and read-only vault RPC facade", () => {
     h.host.dispose();
   });
 
-  it("denies command execution whose capability is undeclared before any guest delivery", async () => {
+  it("denies command registration that requires an undeclared capability before entering the host table", async () => {
     const h = makeHost([]);
     await guestRequest(h, "g:1", "commands.register", {
       id: "note.info",
       name: "Note info",
       requiredPermission: "vault.read",
     });
-    expect(h.denied).toHaveLength(0);
-    await expect(h.host.invokeGuestCommand("note.info", { path: "a.adoc" }))
-      .rejects.toThrow(CapabilityDeniedError);
+    expect(h.outgoing[0]).toMatchObject({
+      ok: false,
+      error: { name: "CapabilityDeniedError" },
+    });
     expect(h.denied.map((e) => e.permission)).toEqual(["vault.read"]);
-    expect(h.outgoing).toHaveLength(1);
-    expect(h.outgoing[0]).toMatchObject({ direction: "response", ok: true });
+    expect(h.services.registerCommand).not.toHaveBeenCalled();
+    await expect(h.host.invokeGuestCommand("note.info", { path: "a.adoc" }))
+      .rejects.toThrow(SandboxProtocolError);
     expect(h.outgoing.some((m) => m.method === "command.invoke")).toBe(false);
     expect(h.services.readVaultFile).not.toHaveBeenCalled();
+    h.host.dispose();
+  });
+
+  it("requires invokeGuestCommand for command.invoke so callGuest cannot bypass the capability gate", async () => {
+    const h = makeHost(["vault.read"]);
+    await expect(h.host.callGuest("command.invoke", { id: "note.info" }))
+      .rejects.toThrow(SandboxProtocolError);
+    expect(h.outgoing).toHaveLength(0);
+
+    await guestRequest(h, "g:1", "commands.register", {
+      id: "note.info",
+      name: "Note info",
+      requiredPermission: "vault.read",
+    });
+    const pending = h.host.invokeGuestCommand("note.info", { path: "a.adoc" });
+    expect(h.outgoing[1]).toMatchObject({
+      direction: "request",
+      method: "command.invoke",
+      params: { id: "note.info", params: { path: "a.adoc" } },
+    });
+    await guestResponse(h, {
+      type: SANDBOX_MESSAGE_TYPE,
+      channel: h.host.channel,
+      id: "h:1",
+      direction: "response",
+      ok: true,
+      result: { ok: true },
+    });
+    await expect(pending).resolves.toEqual({ ok: true });
     h.host.dispose();
   });
 
