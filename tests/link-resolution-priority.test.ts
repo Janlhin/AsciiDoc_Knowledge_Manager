@@ -244,9 +244,8 @@ describe("format contract document consistency", () => {
       "utf8",
     );
     expect(contract).toContain("来源文件同格式 → `.adoc` → `.rst` / `.djot` → `.md` → `.txt`");
+    expect(contract).toContain("再按 `.adoc` → `.rst` / `.djot` → `.md` → `.txt` 顺序探测");
     expect(contract).toContain("仅给出可见提示并返回，不自动建文件");
-    expect(contract).not.toContain("先试 `.md` 再 `.adoc`");
-    expect(contract).not.toContain("兜底创建 `.md`");
-    expect(contract).not.toContain("待修缺口");
+    expect(contract).toContain("不得把 `.adoc` 链接改写成 `.md`");
   });
 });
