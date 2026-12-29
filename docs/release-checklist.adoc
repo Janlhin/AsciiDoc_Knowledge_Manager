@@ -103,6 +103,12 @@ npm run tauri build
 3. **安装包**：在干净环境（或快照虚拟机）安装一次，确认快捷方式、卸载入口、首次启动
    与 `adkm.exe demo-vault` 一致；安装包内 WebView2 引导行为符合目标系统。
 
+4. **无控制台窗口（#263，1.0.0 发布硬门槛）**：在干净 Windows VM 上按「安装 →
+   启动 → 首次打开库 → 触发 Git 备份 → 检查更新 → 卸载」走一遍，全程不得出现任何
+   `pwsh.exe` / `powershell.exe` / `cmd.exe` / `conhost.exe` 可见窗口；有窗口即阻断
+   发布。代码侧所有运行期子进程经 `src-tauri/src/process.rs` 的 `silent_command`
+   统一设置 Windows `CREATE_NO_WINDOW`；该端到端验收仍需在 #151 干净 VM 实测。
+
 == CHANGELOG 与 TASKS 收口
 
 - `CHANGELOG.adoc`：发布时把「未发布（Unreleased）」节改为目标版本号 + 日期，按
@@ -217,6 +223,9 @@ adoc 夹具，夹具未入库，仓库源码未改。
 
 - GUI 真机冒烟已于 2026-12-20 执行（见上「真机 GUI 冒烟」记录，五步 PASS）；安装 / 卸载 / 升级链路仍未实测。
 - unsigned 包未在干净 Windows 环境安装验证；WebView2 引导模式未显式配置（走 Tauri 默认）。
+- 安装版零控制台窗口端到端验收（#263 / #151）：代码侧已统一 `CREATE_NO_WINDOW`，但干净
+  Windows VM 上的安装 → 启动 → 打开库 → Git 备份 → 检查更新 → 卸载全流程，以及 NSIS 安装器
+  与 updater 自定义动作，仍待实测。
 - 跨机器可复现性（不同 cargo / rustc / Node 版本下的产物哈希）未比对。
 - 版本号仍为 `0.0.1`；1.0.0 的功能范围、版本号决策与公告文案另立任务。
 - `README.adoc` 的 exe 体积表述已按本轮实测更新（约 9.8 MiB）；正式发版 bump 版本号时复核一次。

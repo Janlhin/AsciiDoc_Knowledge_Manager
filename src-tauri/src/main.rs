@@ -6,6 +6,7 @@ mod cloud;
 mod commands;
 mod dto;
 mod features;
+mod process;
 mod rules;
 mod security;
 mod startup;
