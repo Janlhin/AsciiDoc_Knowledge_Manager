@@ -61,12 +61,19 @@ export interface GraphPrefs {
   folderDepth: number;
   /** Folder mode: draw same-folder references as thin internal edges. default on. */
   folderInternal: boolean;
+  /** Folder mode: hide directories with no notes in their subtree. default on. */
+  folderHideEmpty: boolean;
+  /** Folder mode: hide the unattributable-target pseudo bucket. default off. */
+  folderHidePseudo: boolean;
   showAll: boolean;
   forces: GraphForces;
   display: GraphDisplay;
   filters: GraphFilters;
   groups: GraphGroup[];
 }
+
+/** Upper bound for the persisted folder depth cap (toolbar offers 1–5 plus full depth). */
+export const FOLDER_DEPTH_MAX = 8;
 
 /** Slider ranges (also the clamp bounds for parseGraphPrefs). */
 export const GRAPH_RANGES = {
@@ -93,6 +100,8 @@ export const DEFAULT_PREFS: GraphPrefs = Object.freeze({
   // folder mode: only root-level folders expanded by default; same-folder thin edges on
   folderDepth: 1,
   folderInternal: true,
+  folderHideEmpty: true,
+  folderHidePseudo: false,
   showAll: false,
   forces: Object.freeze({ center: 0.06, circle: 0.06, repel: 200, linkForce: 0.5, linkDistance: 70 }),
   display: Object.freeze({ nodeSize: 1, linkThickness: 1, labelThreshold: 0.8, arrows: false, tags: false, attachments: false }),
@@ -132,11 +141,13 @@ export function parseGraphPrefs(raw: string | null): GraphPrefs {
       outgoing: p.outgoing !== false,
       incoming: p.incoming !== false,
       neighborLinks: p.neighborLinks !== false,
-      // folder mode: depth cap 1–3, default 1; same-folder thin edges default ON
+      // #271: folder depth cap 1–8 (toolbar 1–5 + dynamic full depth), default 1
       folderDepth: typeof p.folderDepth === "number" && Number.isFinite(p.folderDepth)
-        ? Math.min(3, Math.max(1, Math.round(p.folderDepth)))
+        ? Math.min(FOLDER_DEPTH_MAX, Math.max(1, Math.round(p.folderDepth)))
         : 1,
       folderInternal: p.folderInternal !== false,
+      folderHideEmpty: p.folderHideEmpty !== false,
+      folderHidePseudo: p.folderHidePseudo === true,
       showAll: p.showAll === true,
       forces: {
         center: num(f.center, D.forces.center, GRAPH_RANGES.center),
