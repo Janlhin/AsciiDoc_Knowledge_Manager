@@ -23,6 +23,7 @@ import { workerPool } from "@core/workers/workerPool";
 import type { PaneLeaf, PaneNode, PaneSplit, TabState } from "@core/types";
 import type { SidebarPanelContribution } from "@core/plugins";
 import { Icon } from "./icons";
+import { PluginElementHost, Ribbon, SidebarPanelIcon } from "./Ribbon";
 import { resolveRightPanel, isPanelAvailable } from "./rightPanelRegistry";
 import { Explorer } from "@features/explorer/Explorer";
 import { resolveLeftPanel } from "@features/explorer/explorerPanel";
@@ -904,94 +905,20 @@ export function App() {
       <div className="app-body workspace">
         {/* ribbon (R94: hidden when showRibbon is off) */}
         {ribbonVisible && (
-        <nav className="ribbon workspace-ribbon side-dock-ribbon mod-left" aria-label={t("app.ribbonAria")}>
-          {explorerEnabled && (
-            <RibbonButton
-              icon="files"
-              title={t("app.ribbonExplorer")}
-              active={ws.leftSidebarOpen && effectiveLeft === "explorer"}
-              onClick={() =>
-                effectiveLeft === "explorer" && ws.leftSidebarOpen
-                  ? app.workspace.toggleLeftSidebar()
-                  : app.workspace.setLeftPanel("explorer")
-              }
-            />
-          )}
-          {searchEnabled && (
-            <RibbonButton
-              icon="search"
-              title={t("app.ribbonSearch")}
-              active={ws.leftSidebarOpen && effectiveLeft === "search"}
-              onClick={() =>
-                effectiveLeft === "search" && ws.leftSidebarOpen
-                  ? app.workspace.toggleLeftSidebar()
-                  : app.workspace.setLeftPanel("search")
-              }
-            />
-          )}
-          {bookmarksEnabled && (
-            <RibbonButton
-              icon="bookmark"
-              title={t("app.ribbonBookmarks")}
-              active={ws.leftSidebarOpen && effectiveLeft === "bookmarks"}
-              onClick={() =>
-                effectiveLeft === "bookmarks" && ws.leftSidebarOpen
-                  ? app.workspace.toggleLeftSidebar()
-                  : app.workspace.setLeftPanel("bookmarks")
-              }
-            />
-          )}
-          {graphAvailable && (
-            <>
-              <RibbonButton icon="graph" title={t("app.ribbonGraph")} onClick={() => app.workspace.openGraph()} />
-              <RibbonButton icon="graph" title={t("app.ribbonGpuGraph")} onClick={() => app.workspace.openGpuGraph()} />
-            </>
-          )}
-          <RibbonButton
-            icon="command"
-            title={t("app.ribbonPalette")}
-            onClick={() => app.workspace.openModal("palette")}
+          <Ribbon
+            t={t}
+            ws={ws}
+            effectiveLeft={effectiveLeft}
+            effectiveRight={effectiveRight}
+            explorerEnabled={explorerEnabled}
+            searchEnabled={searchEnabled}
+            bookmarksEnabled={bookmarksEnabled}
+            graphAvailable={graphAvailable}
+            rightPanelAvailable={rightPanelAvailable}
+            leftPanels={leftPanels}
+            ribbonItems={ribbonItems}
+            workspace={app.workspace}
           />
-          {rightPanelAvailable("syntax-guide") && (
-            <RibbonButton
-              icon="help-circle"
-              title={t("app.ribbonSyntaxGuide")}
-              testid="ribbon-syntax-guide"
-              active={ws.rightSidebarOpen && effectiveRight === "syntax-guide"}
-              onClick={() => app.workspace.setRightPanel("syntax-guide")}
-            />
-          )}
-          {/* plugin-contributed sidebar panels (compat registerView): one selector button each */}
-          {leftPanels.map((p) => (
-            <button
-              key={p.id}
-              className={`ribbon-btn${ws.leftSidebarOpen && effectiveLeft === p.id ? " is-active" : ""}`}
-              title={p.title}
-              aria-label={p.title}
-              data-testid={`sidebar-panel-btn-${p.id}`}
-              onClick={() =>
-                effectiveLeft === p.id && ws.leftSidebarOpen
-                  ? app.workspace.toggleLeftSidebar()
-                  : app.workspace.setLeftPanel(p.id)
-              }
-            >
-              <SidebarPanelIcon panel={p} />
-            </button>
-          ))}
-          {/* plugin-contributed ribbon icons (compat addRibbonIcon); els own their handlers */}
-          <PluginElementHost
-            items={ribbonItems}
-            elClassName="ribbon-btn"
-            testid="plugin-ribbon-items"
-          />
-          <div className="ribbon-spacer" />
-          <RibbonButton
-            icon={ws.theme === "dark" ? "sun" : "moon"}
-            title={t("app.ribbonTheme")}
-            onClick={() => app.workspace.toggleTheme()}
-          />
-          <RibbonButton icon="settings" title={t("app.ribbonSettings")} onClick={() => app.workspace.openModal("settings")} />
-        </nav>
         )}
 
         {/* left sidebar */}
@@ -1308,38 +1235,6 @@ function SidebarResizer({ side }: { side: "left" | "right" }) {
 }
 
 /**
- * Hosts plugin-owned DOM elements (compat ribbon icons / status bar items).
- * `display: contents` makes each el a direct flex item of the surrounding
- * ribbon/status-bar container, so they pick up the native layout. The els
- * carry their own event handlers — we only append/remove them.
- */
-function PluginElementHost({
-  items,
-  elClassName,
-  testid,
-}: {
-  items: ReadonlyArray<{ id: string; el: HTMLElement }>;
-  elClassName: string;
-  testid: string;
-}) {
-  const hostRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const host = hostRef.current;
-    if (!host) return;
-    for (const { el } of items) {
-      el.classList.add(elClassName);
-      host.appendChild(el);
-    }
-    return () => {
-      for (const { el } of items) {
-        if (el.parentNode === host) host.removeChild(el);
-      }
-    };
-  }, [items, elClassName]);
-  return <div ref={hostRef} style={{ display: "contents" }} data-testid={testid} />;
-}
-
-/**
  * Hosts a plugin-owned sidebar panel body (compat registerView custom views).
  * Same append/remove pattern as PluginElementHost; keyed by panel id so a
  * panel switch unmounts the old element before the new one is appended.
@@ -1356,62 +1251,6 @@ function SidebarPanelHost({ panel }: { panel: SidebarPanelContribution }) {
   }, [panel]);
   return (
     <div ref={hostRef} className="sidebar-panel-host" data-testid={`sidebar-panel-${panel.id}`} />
-  );
-}
-
-/**
- * True when the markup parses to exactly one root element and that element is
- * an <svg> (no siblings). Anything else falls back to the letter icon instead
- * of being injected via dangerouslySetInnerHTML.
- */
-function isSingleSvgMarkup(markup: string): boolean {
-  try {
-    const body = new DOMParser().parseFromString(markup, "text/html").body;
-    const nodes = Array.from(body.childNodes).filter(
-      (n) => !(n.nodeType === Node.TEXT_NODE && !(n.textContent ?? "").trim()),
-    );
-    const root = nodes[0];
-    return nodes.length === 1 && root instanceof Element && root.tagName.toLowerCase() === "svg";
-  } catch {
-    return false;
-  }
-}
-
-/** Selector icon for a plugin sidebar panel: raw svg markup, or the title's first letter. */
-function SidebarPanelIcon({ panel }: { panel: SidebarPanelContribution }) {
-  if (panel.iconSvg && isSingleSvgMarkup(panel.iconSvg)) {
-    return (
-      <span
-        className="sidebar-panel-icon"
-        aria-hidden="true"
-        dangerouslySetInnerHTML={{ __html: panel.iconSvg }}
-      />
-    );
-  }
-  return (
-    <span className="sidebar-panel-icon sidebar-panel-icon-fallback" aria-hidden="true">
-      {panel.title.charAt(0).toUpperCase()}
-    </span>
-  );
-}
-
-function RibbonButton(props: {
-  icon: string;
-  title: string;
-  active?: boolean;
-  testid?: string;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      className={`ribbon-btn${props.active ? " is-active" : ""}`}
-      title={props.title}
-      aria-label={props.title}
-      data-testid={props.testid}
-      onClick={props.onClick}
-    >
-      <Icon name={props.icon} size={20} />
-    </button>
   );
 }
 
