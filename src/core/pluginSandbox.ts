@@ -279,10 +279,18 @@ function asEnvelopeShape(value: unknown): SandboxEnvelope | null {
   return obj as unknown as SandboxEnvelope;
 }
 
-/** Return a plain object when `value` is a valid envelope, otherwise null. */
-export function parseSandboxEnvelope(value: unknown): SandboxEnvelope | null {
+/**
+ * Return a plain object when `value` is a valid envelope, otherwise null.
+ * Type and channel are checked before the cloneability walk so a foreign
+ * channel carrying a non-cloneable payload cannot be misclassified.
+ */
+export function parseSandboxEnvelope(
+  value: unknown,
+  expectedChannel?: string,
+): SandboxEnvelope | null {
   const shape = asEnvelopeShape(value);
   if (!shape) return null;
+  if (expectedChannel !== undefined && shape.channel !== expectedChannel) return null;
   try {
     assertStructuredCloneable(shape);
   } catch {
@@ -693,6 +701,13 @@ export class SandboxHost {
 
   /** Host-initiated request with correlation id and timeout. */
   callGuest(method: string, params?: unknown, timeoutMs = this.timeoutMs): Promise<unknown> {
+    if (method === "command.invoke") {
+      return Promise.reject(new SandboxProtocolError("use invokeGuestCommand for command.invoke"));
+    }
+    return this.sendRequest(method, params, timeoutMs);
+  }
+
+  private sendRequest(method: string, params: unknown, timeoutMs: number): Promise<unknown> {
     if (this.disposed) return Promise.reject(new SandboxProtocolError("sandbox disposed"));
     assertStructuredCloneable(params);
     const id = `h:${++this.seq}`;
@@ -735,7 +750,7 @@ export class SandboxHost {
     if (!entry) throw new SandboxProtocolError(`unknown sandbox command "${id}"`);
     if (entry.requiredPermission !== null) this.gate.check(entry.requiredPermission);
     assertStructuredCloneable(params);
-    return this.callGuest("command.invoke", { id, params }, timeoutMs);
+    return this.sendRequest("command.invoke", { id, params }, timeoutMs);
   }
 
   /**
@@ -743,39 +758,42 @@ export class SandboxHost {
    * dropped with an observable reason and never reach a capability handler.
    */
   async handleMessage(event: MessageEvent): Promise<void> {
+    // The host window sees all page traffic. Ignore anything that is not this
+    // bridge's protocol before recording any rejection reason, so unrelated
+    // messages cannot overwrite the plugin's current diagnostics.
+    const shape = asEnvelopeShape(event.data);
+    if (!shape) return;
+    const foreignChannel = shape.channel !== this.channel;
     if (!this.started || this.disposed) {
       this.onRejected?.("not-started");
       return;
     }
     const source = this.iframe.contentWindow;
     if (!source || event.source !== source) {
-      this.onRejected?.("source");
+      // Another sandbox instance uses its own channel; stay silent on it.
+      if (!foreignChannel) this.onRejected?.("source");
       return;
     }
     if (!isAllowedSandboxOrigin(event.origin, this.expectedOrigin)) {
       this.onRejected?.("origin");
       return;
     }
-    const envelope = parseSandboxEnvelope(event.data);
-    if (!envelope) {
-      const shape = asEnvelopeShape(event.data);
-      if (shape && shape.channel === this.channel) {
-        this.onRejected?.("payload");
-        this.postToGuest({
-          type: SANDBOX_MESSAGE_TYPE,
-          channel: this.channel,
-          id: shape.id,
-          direction: "response",
-          ok: false,
-          error: { name: "TypeError", message: "payload is not structured-cloneable" },
-        });
-      } else {
-        this.onRejected?.("channel");
-      }
+    if (foreignChannel) {
+      this.onRejected?.("channel");
       return;
     }
-    if (envelope.channel !== this.channel) {
-      this.onRejected?.("channel");
+    const envelope = parseSandboxEnvelope(event.data, this.channel);
+    if (!envelope) {
+      // Same channel, source and origin, but a non-cloneable payload.
+      this.onRejected?.("payload");
+      this.postToGuest({
+        type: SANDBOX_MESSAGE_TYPE,
+        channel: this.channel,
+        id: shape.id,
+        direction: "response",
+        ok: false,
+        error: { name: "TypeError", message: "payload is not structured-cloneable" },
+      });
       return;
     }
     if (envelope.direction === "event") {
@@ -920,6 +938,10 @@ export class SandboxHost {
           throw new SandboxProtocolError("commands.register requires a recognized requiredPermission");
         }
         capability = requiredPermission as PluginPermission;
+        // Registration itself does not grant a capability: reject up front when
+        // the command asks for one the manifest did not declare, before it can
+        // enter the host command table.
+        this.gate.check(capability);
       }
       if (!this.services.registerCommand) {
         throw new SandboxProtocolError("command registration is unavailable");
