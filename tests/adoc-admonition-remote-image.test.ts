@@ -135,6 +135,11 @@ describe("issue #300 — admonition labels and icons", () => {
     });
     expect(new Set(colors).size).toBe(types.length);
   });
+
+  it("right-aligns the quote attribution (#304)", () => {
+    const css = readFileSync(resolve(process.cwd(), "src/styles/adoc-preview.scss"), "utf8");
+    expect(css).toMatch(/\.quoteblock\s*\{[^}]*>\s*\.attribution\s*\{[^}]*text-align:\s*right;/);
+  });
 });
 
 describe("issue #300 — CSP-blocked remote images", () => {

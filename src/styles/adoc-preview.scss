@@ -281,6 +281,16 @@
   .quoteblock {
     border-left: 3px solid var(--border-strong);
     font-style: italic;
+
+    // #304: right-align the attribution (e.g. "— 定位"), matching VSCode and
+    // Obsidian asciidoc-live; Asciidoctor emits `.attribution` inside the block.
+    > .attribution {
+      text-align: right;
+      font-style: normal;
+      color: var(--text-muted);
+      font-size: 0.9em;
+      margin-top: 0.35em;
+    }
   }
 
   /* 图片与标题 */
