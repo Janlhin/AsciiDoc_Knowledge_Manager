@@ -96,7 +96,7 @@ class PositionsHolder implements LayoutState {
   readonly y: Float32Array;
   readonly vx: Float32Array;
   readonly vy: Float32Array;
-  readonly options: LayoutOptions;
+  options: LayoutOptions;
   private readonly alphaFn: () => number;
   private readonly settledFn: () => boolean;
 
@@ -125,6 +125,14 @@ class PositionsHolder implements LayoutState {
 
   settled(): boolean {
     return this.settledFn();
+  }
+
+  setOptions(patch: Partial<LayoutOptions>): void {
+    this.options = { ...this.options, ...patch };
+  }
+
+  reheat(): void {
+    // The pool coordinator owns alpha; this holder only reports it.
   }
 
   /** inert — the pool coordinator drives ticks off the main thread. */
@@ -217,7 +225,7 @@ export class PoolLayoutHandle implements AsyncLayoutHandle {
   readonly targets: TargetsHolder;
 
   private readonly graph: GpuGraph;
-  private readonly opts?: Partial<LayoutOptions>;
+  private options: LayoutOptions;
   private readonly client?: LayoutClientOptions;
   private decision: TierDecision;
   private readonly plan: ShardPlan;
@@ -280,12 +288,12 @@ export class PoolLayoutHandle implements AsyncLayoutHandle {
     deps?: { workerFactory?: WorkerFactory },
   ) {
     this.graph = graph;
-    this.opts = opts;
+    this.options = { ...LAYOUT_DEFAULTS, ...(opts ?? {}) };
     this.client = client;
     this.decision = decision;
     this.workerFactory = deps?.workerFactory;
 
-    const options: LayoutOptions = { ...LAYOUT_DEFAULTS, ...(opts ?? {}) };
+    const options = this.options;
     const n = graph.nodes.length;
     const initial = seededPositions(n, options);
 
@@ -400,6 +408,29 @@ export class PoolLayoutHandle implements AsyncLayoutHandle {
     if (this.delegate) this.delegate.unpin(index);
   }
 
+  setOptions(patch: Partial<LayoutOptions>): void {
+    this.options = { ...this.options, ...patch };
+    this.layout.setOptions(patch);
+    // Keep the pooled workers' kernels in sync: repulsion charge / spring
+    // stiffness / radial envelope all live in their shard state.
+    for (const entry of this.workers) {
+      entry.worker.postMessage({ type: "options", opts: this.options } satisfies PoolInMessage);
+    }
+    if (this.delegate) this.delegate.setOptions(patch);
+  }
+
+  reheat(): void {
+    this.alphaVal = 1;
+    this.settledFlag = false;
+    this.refreeze = false;
+    if (this.delegate) {
+      this.delegate.reheat();
+      return;
+    }
+    this.frozenFlag = false;
+    this.thaw();
+  }
+
   onTick(cb: () => void): () => void {
     this.callbacks.add(cb);
     if (this.delegate) {
@@ -505,7 +536,7 @@ export class PoolLayoutHandle implements AsyncLayoutHandle {
           es: this.es,
           et: this.et,
           mass: this.mass,
-          opts: this.opts ?? {},
+          opts: this.options,
           hops: WAKE_HOPS,
           x: this.x,
           y: this.y,
@@ -593,7 +624,7 @@ export class PoolLayoutHandle implements AsyncLayoutHandle {
       }
     }
     this.workers = [];
-    this.delegate = new MainLayoutHandle(this.graph, this.opts, this.client, reason, this.targets);
+    this.delegate = new MainLayoutHandle(this.graph, this.options, this.client, reason, this.targets);
     for (const cb of this.callbacks) {
       this.delegateSubs.set(cb, this.delegate.onTick(cb));
     }
@@ -661,12 +692,14 @@ export class PoolLayoutHandle implements AsyncLayoutHandle {
     this.samples.push(elapsed);
     if (this.samples.length > SAMPLE_WINDOW) this.samples.shift();
 
-    const options = { ...LAYOUT_DEFAULTS, ...(this.opts ?? {}) };
+    const options = this.options;
     this.alphaVal = Math.max(this.alphaVal * (1 - options.alphaDecay), ALPHA_MIN);
     if (this.alphaVal <= ALPHA_MIN) this.settledFlag = true;
 
     const active = this.lastWakeSet;
     const maxStep = options.linkDistance * MAX_STEP_FACTOR;
+    const radial = options.radial ?? 0;
+    const radialRadius = options.radialRadius ?? options.linkDistance * 1.4;
     const integrateNode = (i: number): void => {
       let fx = this.ax[i];
       let fy = this.ay[i];
@@ -676,6 +709,16 @@ export class PoolLayoutHandle implements AsyncLayoutHandle {
       }
       fx -= options.gravity * this.x[i];
       fy -= options.gravity * this.y[i];
+      if (radial > 0) {
+        const rx = this.x[i];
+        const ry = this.y[i];
+        const rd = Math.sqrt(rx * rx + ry * ry);
+        if (rd > 1e-3) {
+          const rf = radial * (rd - radialRadius);
+          fx -= (rx / rd) * rf;
+          fy -= (ry / rd) * rf;
+        }
+      }
       let nvx = this.vx[i] * DAMPING + fx * this.alphaVal;
       let nvy = this.vy[i] * DAMPING + fy * this.alphaVal;
       const speed = Math.hypot(nvx, nvy);

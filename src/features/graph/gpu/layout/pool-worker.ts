@@ -93,7 +93,7 @@ function runStep(st: WorkerState, wakeSet: Int32Array | undefined): PoolTickMess
     const s = st.es[e];
     const t = st.et[e];
     if (s === t) continue; // self-loop spring exerts no external force
-    const sp = springPair(link, st.px[s], st.py[s], st.px[t], st.py[t]);
+    const sp = springPair(link, st.px[s], st.py[s], st.px[t], st.py[t], st.opts.springStrength ?? 1);
     const slotS = st.slotOf[s];
     if (slotS >= 0) {
       st.fx[slotS] += sp.fx;
@@ -202,6 +202,14 @@ ctx.onmessage = (event: MessageEvent<PoolInMessage>) => {
       const tick = runStep(state, msg.wakeSet);
       tick.epoch = msg.epoch;
       ctx.postMessage(tick);
+      break;
+    }
+    case "options": {
+      if (!state) break;
+      state.opts = { ...state.opts, ...(msg.opts ?? {}) };
+      state.kernel.opts.charge = state.opts.charge;
+      state.kernel.opts.theta = state.opts.theta;
+      state.kernel.opts.repelCutoff = state.opts.repelCutoff;
       break;
     }
     case "freeze": {

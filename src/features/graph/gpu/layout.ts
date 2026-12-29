@@ -73,7 +73,7 @@ class LayoutImpl implements LayoutState {
   readonly y: Float32Array;
   readonly vx: Float32Array;
   readonly vy: Float32Array;
-  readonly options: LayoutOptions;
+  options: LayoutOptions;
 
   /** edge endpoints, pre-extracted into flat typed arrays. */
   private readonly es: Int32Array;
@@ -139,6 +139,20 @@ class LayoutImpl implements LayoutState {
 
   settled(): boolean {
     return this.settledFlag;
+  }
+
+  setOptions(patch: Partial<LayoutOptions>): void {
+    this.options = { ...this.options, ...patch };
+    // RepulsionKernel reads charge/theta/cutoff at compute time; mirror the patch
+    // onto its own options object so the live change takes effect next tick.
+    this.forces.opts.charge = this.options.charge;
+    this.forces.opts.theta = this.options.theta;
+    this.forces.opts.repelCutoff = this.options.repelCutoff;
+  }
+
+  reheat(): void {
+    this.alphaVal = 1;
+    this.settledFlag = false;
   }
 
   stepUntil(ticks: number): void {
@@ -213,7 +227,8 @@ class LayoutImpl implements LayoutState {
         d2 = EPS2;
       }
       const d = Math.sqrt(d2);
-      const f = SPRING_K * (d - o.linkDistance);
+      const springK = SPRING_K * (o.springStrength ?? 1);
+      const f = springK * (d - o.linkDistance);
       const fx = (dx / d) * f;
       const fy = (dy / d) * f;
       this.ax[s] += fx;
@@ -226,6 +241,8 @@ class LayoutImpl implements LayoutState {
 
     // gravity toward the origin, then velocity integration
     const g = o.gravity;
+    const radial = o.radial ?? 0;
+    const radialRadius = o.radialRadius ?? o.linkDistance * 1.4;
     const damp = DAMPING;
     const alpha = this.alphaVal;
     const maxStep = o.linkDistance * MAX_STEP_FACTOR;
@@ -238,6 +255,17 @@ class LayoutImpl implements LayoutState {
       }
       fx -= g * this.x[i];
       fy -= g * this.y[i];
+      if (radial > 0) {
+        // weak radial spring: pull nodes toward `radialRadius`, outward if inside
+        const rx = this.x[i];
+        const ry = this.y[i];
+        const rd = Math.sqrt(rx * rx + ry * ry);
+        if (rd > 1e-3) {
+          const rf = radial * (rd - radialRadius);
+          fx -= (rx / rd) * rf;
+          fy -= (ry / rd) * rf;
+        }
+      }
       let vx = this.vx[i] * damp + fx * alpha;
       let vy = this.vy[i] * damp + fy * alpha;
       const speed = Math.sqrt(vx * vx + vy * vy);

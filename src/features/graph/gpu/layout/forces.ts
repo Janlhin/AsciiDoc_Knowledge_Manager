@@ -38,6 +38,7 @@ export function springPair(
   ys: number,
   xt: number,
   yt: number,
+  strength = 1,
 ): { fx: number; fy: number } {
   let dx = xt - xs;
   let dy = yt - ys;
@@ -49,6 +50,6 @@ export function springPair(
     d2 = EPS2;
   }
   const d = Math.sqrt(d2);
-  const f = SPRING_K * (d - linkDistance);
+  const f = SPRING_K * (strength || 1) * (d - linkDistance);
   return { fx: (dx / d) * f, fy: (dy / d) * f };
 }
