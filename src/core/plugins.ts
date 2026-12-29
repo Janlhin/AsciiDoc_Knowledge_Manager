@@ -113,6 +113,8 @@ export interface RegisterOptions {
   enabled?: boolean;
   /** Skip writing the global enabled flag during initial registration. */
   persist?: boolean;
+  /** Enabled state is owned by the profile store, not global localStorage. */
+  profileManaged?: boolean;
   /**
    * External persistence for the enabled flag (e.g. community-plugins.json).
    * When given, localStorage persistence is skipped for this record.
@@ -705,7 +707,7 @@ export class PluginManager {
 
   /** Persist one record's enabled flag — external hook wins over localStorage. */
   private persistRecord(record: PluginRecord) {
-    if (this.suppressPersist.has(record.plugin.id)) return;
+    if (this.suppressPersist.has(record.plugin.id) || record.options?.profileManaged) return;
     if (record.options?.persistEnabled) {
       try {
         record.options.persistEnabled(record.enabled);
@@ -1030,7 +1032,7 @@ export class PluginManager {
     // records with an external persistence hook never enter localStorage
     const map = this.loadEnabledSet();
     for (const [id, r] of this.records) {
-      if (!r.options?.persistEnabled) map[id] = r.enabled;
+      if (!r.options?.persistEnabled && !r.options?.profileManaged) map[id] = r.enabled;
     }
     try {
       localStorage.setItem(ENABLED_KEY, JSON.stringify(map));

@@ -179,8 +179,8 @@ v1 阶段 bundle 清单**编译期生成在源码里**（与现有 `CORE_PLUGIN_
 
 - **默认 profile**：不显式选择 bundle 时，等价现状——bundle 默认值取现有行上的 `defaultEnabled`，既有 localStorage 启用标志作为覆盖；
 - **粒度**：全局模板 + 单库覆盖；全局模板提供新库的开箱默认，单库可单独选 bundle 或覆盖成员开关，不写用户笔记库；
-- **持久化**：localStorage `geode.pluginProfiles.v1`，按 vault root 分组（对齐现有信任表口径）；既有 `geode.plugins.enabled.v1` 保留为全局单项开关；
-- **解析顺序**（高到低）：单库 profile 覆盖 → 既有全局单项开关（`geode.plugins.enabled.v1`）→ 全局模板覆盖 → 生效 bundle 默认值 → 行默认值；
+- **持久化**：localStorage `geode.pluginProfiles.v1`，按 vault root 分组（对齐现有信任表口径）；内置插件开关由 profile 独占，既有 `geode.plugins.enabled.v1` 只保留外部与 Obsidian 兼容插件的启用态；首次读取时把其中与行默认值不同的内置项一次性迁入全局 profile 覆盖；
+- **解析顺序**（高到低）：单库 profile 覆盖 → 全局模板覆盖 → 生效 bundle 默认值 → 关闭（`null` 表示继承上层，`[]` 表示显式不选任何 bundle）；
 - **与布局快照区分**：现有 `core/workspaces` 是命名布局快照（面板布局、标签页状态），profile 是插件启用集合，两者不互相替代；
 - **唯一常开项**：settings 恢复壳层保持常开，不是可开关插件；其余内置插件全部可关，靠「核心插件全量重置为默认 + 安全模式」兜底。
 

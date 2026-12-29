@@ -2660,7 +2660,9 @@ function PluginsSection({
   const profileStore = readProfileStore();
   const resolvedProfile = resolveProfile(vaultRoot, profileStore);
   const globalProfile = profileStore.global;
-  const vaultProfile = profileStore.vaults[vaultRoot];
+  const vaultProfile = Object.hasOwn(profileStore.vaults, vaultRoot)
+    ? profileStore.vaults[vaultRoot]
+    : undefined;
   const applyProfileStore = (next: PluginProfileStore) => {
     writeProfileStore(next);
     const states = resolveBuiltinStates(vaultRoot, next);
@@ -2668,11 +2670,26 @@ function PluginsSection({
     void app.plugins.applyBuiltinProfile?.(states);
     setProfileVersion((v) => v + 1);
   };
+  /** Individual core-plugin toggles become profile overrides so they outrank
+   *  bundle defaults without freezing template selection or writing the legacy key. */
+  const recordOverride = (rowId: string, enabled: boolean) => {
+    const base = vaultProfile ?? { bundles: resolvedProfile.bundles, overrides: {} };
+    const overrides = { ...base.overrides, [rowId]: enabled };
+    const next: PluginProfileStore = vaultProfile
+      ? { ...profileStore, vaults: { ...profileStore.vaults, [vaultRoot]: { ...base, overrides } } }
+      : { ...profileStore, global: { ...globalProfile, overrides } };
+    applyProfileStore(next);
+  };
   const toggleBundle = (scope: "global" | "vault", id: BundleId) => {
-    const current = scope === "global" ? globalProfile : (vaultProfile ?? { bundles: [], overrides: {} });
-    const bundles = current.bundles.includes(id)
-      ? current.bundles.filter((b) => b !== id)
-      : [...current.bundles, id];
+    // First vault edit starts from the inherited global selection, never [].
+    const current =
+      scope === "global"
+        ? globalProfile
+        : (vaultProfile ?? { bundles: resolvedProfile.bundles, overrides: {} });
+    const selected = current.bundles ?? [];
+    const bundles = selected.includes(id)
+      ? selected.filter((b) => b !== id)
+      : [...selected, id];
     const next: PluginProfileStore = {
       ...profileStore,
       [scope === "global" ? "global" : "vaults"]:
@@ -2726,7 +2743,7 @@ function PluginsSection({
             <label key={bundle.id} className="settings-bundle-choice">
               <input
                 type="checkbox"
-                checked={globalProfile.bundles.includes(bundle.id)}
+                checked={globalProfile.bundles?.includes(bundle.id) ?? false}
                 data-testid={`settings-global-bundle-${bundle.id}`}
                 onChange={() => toggleBundle("global", bundle.id)}
               />
@@ -2740,9 +2757,7 @@ function PluginsSection({
             <label key={bundle.id} className="settings-bundle-choice">
               <input
                 type="checkbox"
-                checked={vaultProfile
-                  ? vaultProfile.bundles.includes(bundle.id)
-                  : resolvedProfile.bundles.includes(bundle.id)}
+                checked={resolvedProfile.bundles.includes(bundle.id)}
                 data-testid={`settings-vault-bundle-${bundle.id}`}
                 onChange={() => toggleBundle("vault", bundle.id)}
               />
@@ -2886,12 +2901,12 @@ function PluginsSection({
                         const id = row.pluginId;
                         if (!entry || !id) return;
                         if (!entry.enabled) {
-                          void app.plugins.enable(id, { userAction: true });
+                          recordOverride(row.id, true);
                           return;
                         }
                         // Only compiled-in plugins get the dependency warning.
                         if (entry.source !== "builtin" || pluginWarningsMuted.get()) {
-                          app.plugins.disable(id);
+                          recordOverride(row.id, false);
                           return;
                         }
                         const impactKey = corePluginRowForBuiltin(id)?.descKey;
@@ -2902,7 +2917,7 @@ function PluginsSection({
                           }),
                           t("settings.pluginDisableWarningTitle"),
                         ).then((ok) => {
-                          if (ok) app.plugins.disable(id);
+                          if (ok) recordOverride(row.id, false);
                         });
                       }}
                     >
