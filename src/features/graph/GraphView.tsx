@@ -44,11 +44,38 @@ import {
   type GraphDegreeFilter,
   type GraphEdgeStatus,
   type GraphForces,
-  type GraphGroup,
   type GraphPrefs,
   type GraphStatusFilter,
 } from "./graphPrefs";
 import { resolveGraphPath, type GraphPathResult } from "./graphPath";
+import {
+  addRule,
+  defaultRules,
+  makePresetRule,
+  moveRule,
+  removeRule,
+  ruleColor,
+  toggleRule,
+  updateRule,
+  type GraphGroupRule,
+  type GroupRuleKind,
+} from "./graphGroupRules";
+import {
+  createSnapshot,
+  deleteSnapshot,
+  loadSnapshots,
+  persistSnapshots,
+  renameSnapshot,
+  type GraphSnapshot,
+} from "./graphSnapshots";
+import {
+  buildExportGraph,
+  downloadBlob,
+  exportAdjacencyJson,
+  exportSvg,
+  renderGraphToCanvas,
+  safeFileName,
+} from "./graphExport";
 import { createNewNote } from "@core/newNote";
 import { isGraphEnabled } from "./graphEnabled";
 import {
@@ -518,6 +545,12 @@ export function GraphView() {
   const [anchorOverrideId, setAnchorOverrideId] = useState<string | null>(null);
   /** Bump to re-run the rebuild after a session-only hide/unhide (not a prefs change). */
   const [hiddenBump, setHiddenBump] = useState(0);
+  /** #324 P2: saved view snapshots (bookmarks) + inline name/rename inputs. */
+  const [snapshots, setSnapshots] = useState<GraphSnapshot[]>(loadSnapshots);
+  const [snapName, setSnapName] = useState("");
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameText, setRenameText] = useState("");
+  const [presetKind, setPresetKind] = useState<GroupRuleKind>("path");
   const [info, setInfo] = useState({
     nodes: 0,
     edges: 0,
@@ -555,6 +588,8 @@ export function GraphView() {
   const anchor = prefs.mode === "local" ? anchorOverrideId ?? lastActiveFile : null;
 
   useEffect(() => savePrefs(prefs), [prefs]);
+  // #324 P2: persist the snapshot list (view bookmarks) separately from prefs.
+  useEffect(() => persistSnapshots(snapshots), [snapshots]);
 
   // R240: graph:open-local one-shot — flip to local mode (anchor follows lastActiveFile).
   // Clear FIRST so a StrictMode double-fire can't re-trigger; idempotent if already local.
@@ -732,8 +767,24 @@ export function GraphView() {
     }
 
     // nodes — resolved bucketed by FILL COLOUR (R90 colour groups) × dim; unresolved
-    // hollow. groups empty ⇒ every resolved node = accent ⇒ one batch (zero regression).
+    // hollow. groups/rules empty ⇒ every resolved node = accent ⇒ one batch (zero regression).
     const groups = s.prefs.groups;
+    const rules = s.prefs.groupRules;
+    // #324 P2: incident-edge three-state sets backing the status preset rules.
+    const brokenIds = new Set<string>();
+    const unresolvedIds = new Set<string>();
+    for (const l of s.links) {
+      const st = l.status ?? edgeStatusBucket(undefined, l.kind);
+      const a = typeof l.source === "object" ? l.source.id : String(l.source);
+      const b = typeof l.target === "object" ? l.target.id : String(l.target);
+      if (st === "broken") {
+        brokenIds.add(a);
+        brokenIds.add(b);
+      } else if (st === "unresolved") {
+        unresolvedIds.add(a);
+        unresolvedIds.add(b);
+      }
+    }
     const colorBatches = new Map<string, { normal: Path2D; dim: Path2D }>();
     const hollowNormal = new Path2D();
     const hollowDim = new Path2D();
@@ -748,16 +799,27 @@ export function GraphView() {
       let path: Path2D;
       if (n.resolved) {
         // R99/R101: tag nodes draw green, attachment nodes yellow (both resolved=true,
-        // id-prefixed); notes keep accent/group
+        // id-prefixed); notes keep accent/group. #324 P2: preset rules take the
+        // first-match-wins colour; legacy groups remain the fallback.
+        const ruleCtx = {
+          id: n.id,
+          label: n.label,
+          resolved: n.resolved,
+          degree: n.degree,
+          brokenIds,
+          unresolvedIds,
+        };
         const color = n.id.startsWith(TAG_PREFIX)
           ? p.tag
           : n.id.startsWith(ATTACHMENT_PREFIX)
             ? p.attachment
-            : s.prefs.mode === "folder" && groups.length === 0 && n.folderId
+            : s.prefs.mode === "folder" && rules.length === 0 && groups.length === 0 && n.folderId
               ? folderBandColor(n.folderId)
-              : groups.length
-                ? nodeGroupColor(n, groups, p.accent)
-                : p.accent;
+              : rules.length
+                ? ruleColor(rules, ruleCtx, p.accent)
+                : groups.length
+                  ? nodeGroupColor(n, groups, p.accent)
+                  : p.accent;
         let b = colorBatches.get(color);
         if (!b) {
           b = { normal: new Path2D(), dim: new Path2D() };
@@ -2235,6 +2297,75 @@ export function GraphView() {
     };
   }, [pathResult, prefs]);
 
+  // #324 P2: rules / snapshots / export probes for CDP + component tests.
+  useEffect(() => {
+    const g = globalThis as unknown as {
+      __geodeGraphRules?: () => GraphGroupRule[];
+      __geodeGraphAddRule?: (kind: GroupRuleKind) => void;
+      __geodeGraphToggleRule?: (id: string, enabled: boolean) => void;
+      __geodeGraphMoveRule?: (id: string, dir: -1 | 1) => void;
+      __geodeGraphRemoveRule?: (id: string) => void;
+      __geodeGraphResetRules?: () => void;
+      __geodeGraphSnapshots?: () => GraphSnapshot[];
+      __geodeGraphSaveSnapshot?: (name: string) => void;
+      __geodeGraphRestoreSnapshot?: (id: string) => void;
+      __geodeGraphDeleteSnapshot?: (id: string) => void;
+      __geodeGraphExport?: (format: "svg" | "png" | "json") => Record<string, unknown>;
+    };
+    g.__geodeGraphRules = () => prefs.groupRules;
+    g.__geodeGraphAddRule = (kind) => addPresetRule(kind);
+    g.__geodeGraphToggleRule = (id, enabled) => toggleRuleById(id, enabled);
+    g.__geodeGraphMoveRule = (id, dir) => moveRuleById(id, dir);
+    g.__geodeGraphRemoveRule = (id) => removeRuleById(id);
+    g.__geodeGraphResetRules = () => resetRules();
+    g.__geodeGraphSnapshots = () => snapshots;
+    g.__geodeGraphSaveSnapshot = (name) => {
+      const res = createSnapshot(snapshots, name, prefs);
+      setSnapshots(res.list);
+    };
+    g.__geodeGraphRestoreSnapshot = (id) => restoreSnapshot(id);
+    g.__geodeGraphDeleteSnapshot = (id) => removeSnapshotById(id);
+    g.__geodeGraphExport = (format) => {
+      const graph = buildVisibleGraph();
+      if (format === "json") {
+        return {
+          nodes: graph.meta.nodeCount,
+          edges: graph.meta.edgeCount,
+          json: exportAdjacencyJson(graph),
+        };
+      }
+      if (format === "svg") {
+        return {
+          nodes: graph.meta.nodeCount,
+          edges: graph.meta.edgeCount,
+          svg: exportSvg(graph),
+        };
+      }
+      const canvas = document.createElement("canvas");
+      renderGraphToCanvas(canvas, graph);
+      return {
+        nodes: graph.meta.nodeCount,
+        edges: graph.meta.edgeCount,
+        png: true,
+        width: canvas.width,
+        height: canvas.height,
+      };
+    };
+    return () => {
+      delete g.__geodeGraphRules;
+      delete g.__geodeGraphAddRule;
+      delete g.__geodeGraphToggleRule;
+      delete g.__geodeGraphMoveRule;
+      delete g.__geodeGraphRemoveRule;
+      delete g.__geodeGraphResetRules;
+      delete g.__geodeGraphSnapshots;
+      delete g.__geodeGraphSaveSnapshot;
+      delete g.__geodeGraphRestoreSnapshot;
+      delete g.__geodeGraphDeleteSnapshot;
+      delete g.__geodeGraphExport;
+    };
+  }, [prefs, snapshots]);
+
   // Folder-mode probe: read the LOD folder/doc set + selection, and drive the
   // hierarchy/navigation controls by id (canvas has no DOM folders in tests).
   useEffect(() => {
@@ -2761,14 +2892,6 @@ export function GraphView() {
   ) => {
     setPrefs((p) => ({ ...p, filters: { ...p.filters, [key]: v } }));
   };
-  // R90 (㊵): colour groups — only change node fill COLOUR (draw), not the node
-  // set, so mirror + redraw (like display) rather than rebuild.
-  const setGroups = (groups: GraphGroup[]) => {
-    setPrefs((p) => ({ ...p, groups }));
-    const s = stateRef.current;
-    s.prefs = { ...s.prefs, groups };
-    requestDraw();
-  };
   const resetSettings = () => {
     setPrefs((p) => ({ ...p, forces: DEFAULT_PREFS.forces, display: DEFAULT_PREFS.display }));
     const s = stateRef.current;
@@ -2778,6 +2901,74 @@ export function GraphView() {
       s.sim.alpha(0.3).restart();
     }
     requestDraw();
+  };
+
+  /* ---------- #324 P2: colour-group rules (preset + custom) ---------- */
+  const setRules = (rules: GraphGroupRule[]) => {
+    setPrefs((p) => ({ ...p, groupRules: rules }));
+    const s = stateRef.current;
+    s.prefs = { ...s.prefs, groupRules: rules };
+    requestDraw();
+  };
+  const addPresetRule = (kind: GroupRuleKind) =>
+    setRules(addRule(prefs.groupRules, makePresetRule(kind)));
+  const patchRule = (id: string, patch: Partial<Omit<GraphGroupRule, "id">>) =>
+    setRules(updateRule(prefs.groupRules, id, patch));
+  const onRuleKindChange = (id: string, kind: GroupRuleKind) =>
+    patchRule(id, { kind, query: kind === "status" ? "resolved" : "" });
+  const toggleRuleById = (id: string, enabled: boolean) =>
+    setRules(toggleRule(prefs.groupRules, id, enabled));
+  const moveRuleById = (id: string, dir: -1 | 1) => setRules(moveRule(prefs.groupRules, id, dir));
+  const removeRuleById = (id: string) => setRules(removeRule(prefs.groupRules, id));
+  const resetRules = () => setRules(defaultRules());
+
+  /* ---------- #324 P2: view snapshots (bookmarks) ---------- */
+  const saveSnapshot = () => {
+    const res = createSnapshot(snapshots, snapName, prefs);
+    setSnapshots(res.list);
+    if (!("error" in res)) setSnapName("");
+  };
+  const restoreSnapshot = (id: string) => {
+    const snap = snapshots.find((x) => x.id === id);
+    if (!snap) return;
+    const next: GraphPrefs = { ...prefs, ...snap.prefs };
+    setPrefs(next);
+    const s = stateRef.current;
+    s.prefs = next;
+    requestDraw();
+    window.setTimeout(() => fitToView(), 80);
+  };
+  const renameSnapshotById = (id: string) => {
+    setSnapshots(renameSnapshot(snapshots, id, renameText));
+    setRenamingId(null);
+    setRenameText("");
+  };
+  const removeSnapshotById = (id: string) => setSnapshots(deleteSnapshot(snapshots, id));
+
+  /* ---------- #324 P2: visible-subgraph export (SVG / PNG / JSON) ---------- */
+  const buildVisibleGraph = () => buildExportGraph(stateRef.current.nodes, stateRef.current.links);
+  const exportBaseName = () => `graph-${buildVisibleGraph().meta.nodeCount}-nodes`;
+  const exportJson = () => {
+    const g = buildVisibleGraph();
+    downloadBlob(
+      new Blob([exportAdjacencyJson(g)], { type: "application/json" }),
+      `${safeFileName(exportBaseName(), "graph")}.json`,
+    );
+  };
+  const exportSvgFile = () => {
+    const g = buildVisibleGraph();
+    downloadBlob(
+      new Blob([exportSvg(g)], { type: "image/svg+xml" }),
+      `${safeFileName(exportBaseName(), "graph")}.svg`,
+    );
+  };
+  const exportPngFile = () => {
+    const g = buildVisibleGraph();
+    const canvas = document.createElement("canvas");
+    renderGraphToCanvas(canvas, g);
+    canvas.toBlob((blob) => {
+      if (blob) downloadBlob(blob, `${safeFileName(exportBaseName(), "graph")}.png`);
+    }, "image/png");
   };
 
   const slider = (
@@ -3237,48 +3428,264 @@ export function GraphView() {
             </>
           )}
 
-          {/* R90: colour groups — each = a query + a colour; matching nodes are filled */}
-          <div className="graph-settings-group">{t("graph.groups")}</div>
-          {prefs.groups.map((g, i) => (
-            <div className="graph-group-row" key={i} data-testid={`graph-group-${i}`}>
+          {/* #324 P2: colour-group rules — preset + custom, editable / toggleable / reorderable */}
+          <div className="graph-settings-group">{t("graph.rules")}</div>
+          <div className="graph-rule-add-row">
+            <select
+              className="graph-rule-kind"
+              data-testid="graph-rule-kind-select"
+              value={presetKind}
+              onChange={(e) => setPresetKind(e.target.value as GroupRuleKind)}
+              aria-label={t("graph.ruleAdd")}
+            >
+              {(["path", "tag", "status", "orphan", "text"] as GroupRuleKind[]).map((k) => (
+                <option key={k} value={k}>
+                  {t(`graph.ruleKind${k[0].toUpperCase()}${k.slice(1)}` as Parameters<typeof t>[0])}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="graph-group-add"
+              data-testid="graph-rule-add"
+              onClick={() => addPresetRule(presetKind)}
+            >
+              {t("graph.ruleAdd")}
+            </button>
+          </div>
+          {prefs.groupRules.map((r, i) => (
+            <div className="graph-rule-row" key={r.id} data-testid={`graph-rule-${i}`}>
+              <input
+                type="checkbox"
+                className="graph-rule-enable"
+                data-testid={`graph-rule-enable-${i}`}
+                checked={r.enabled}
+                aria-label={t("graph.ruleEnable")}
+                onChange={(e) => toggleRuleById(r.id, e.target.checked)}
+              />
               <input
                 type="color"
                 className="graph-group-color"
-                data-testid={`graph-group-color-${i}`}
-                value={g.color}
+                data-testid={`graph-rule-color-${i}`}
+                value={r.color}
                 aria-label={t("graph.groupColor")}
-                onChange={(e) => setGroups(prefs.groups.map((x, j) => (j === i ? { ...x, color: e.target.value } : x)))}
+                onChange={(e) => patchRule(r.id, { color: e.target.value })}
               />
-              <input
-                type="text"
-                className="graph-group-query"
-                data-testid={`graph-group-query-${i}`}
-                value={g.query}
-                placeholder={t("graph.groupQueryPlaceholder")}
-                aria-label={t("graph.groupQuery")}
-                spellCheck={false}
-                onChange={(e) => setGroups(prefs.groups.map((x, j) => (j === i ? { ...x, query: e.target.value } : x)))}
-              />
-              <button
-                type="button"
-                className="graph-group-remove"
-                data-testid={`graph-group-remove-${i}`}
-                aria-label={t("graph.groupRemove")}
-                title={t("graph.groupRemove")}
-                onClick={() => setGroups(prefs.groups.filter((_, j) => j !== i))}
+              <select
+                className="graph-rule-kind"
+                data-testid={`graph-rule-kind-${i}`}
+                value={r.kind}
+                onChange={(e) => onRuleKindChange(r.id, e.target.value as GroupRuleKind)}
               >
-                <Icon name="x" size={13} />
-              </button>
+                {(["path", "tag", "status", "orphan", "text"] as GroupRuleKind[]).map((k) => (
+                  <option key={k} value={k}>
+                    {t(`graph.ruleKind${k[0].toUpperCase()}${k.slice(1)}` as Parameters<typeof t>[0])}
+                  </option>
+                ))}
+              </select>
+              {r.kind === "status" ? (
+                <select
+                  className="graph-rule-query"
+                  data-testid={`graph-rule-status-${i}`}
+                  value={r.query || "resolved"}
+                  onChange={(e) => patchRule(r.id, { query: e.target.value })}
+                >
+                  <option value="resolved">{t("graph.filterStatusResolved")}</option>
+                  <option value="broken">{t("graph.filterStatusBroken")}</option>
+                  <option value="unresolved">{t("graph.filterStatusUnresolved")}</option>
+                </select>
+              ) : r.kind !== "orphan" ? (
+                <input
+                  type="text"
+                  className="graph-group-query"
+                  data-testid={`graph-rule-query-${i}`}
+                  value={r.query}
+                  placeholder={
+                    r.kind === "path"
+                      ? t("graph.ruleQueryPathPlaceholder")
+                      : r.kind === "tag"
+                        ? t("graph.ruleQueryTagPlaceholder")
+                        : t("graph.ruleQueryTextPlaceholder")
+                  }
+                  aria-label={t("graph.groupQuery")}
+                  spellCheck={false}
+                  onChange={(e) => patchRule(r.id, { query: e.target.value })}
+                />
+              ) : (
+                <span className="graph-rule-orphan-hint">—</span>
+              )}
+              <span className="graph-rule-moves">
+                <button
+                  type="button"
+                  className="graph-rule-move"
+                  data-testid={`graph-rule-up-${i}`}
+                  aria-label={t("graph.ruleMoveUp")}
+                  title={t("graph.ruleMoveUp")}
+                  disabled={i === 0}
+                  onClick={() => moveRuleById(r.id, -1)}
+                >
+                  <Icon name="chevron-up" size={12} />
+                </button>
+                <button
+                  type="button"
+                  className="graph-rule-move"
+                  data-testid={`graph-rule-down-${i}`}
+                  aria-label={t("graph.ruleMoveDown")}
+                  title={t("graph.ruleMoveDown")}
+                  disabled={i === prefs.groupRules.length - 1}
+                  onClick={() => moveRuleById(r.id, 1)}
+                >
+                  <Icon name="chevron-down" size={12} />
+                </button>
+                <button
+                  type="button"
+                  className="graph-group-remove"
+                  data-testid={`graph-rule-remove-${i}`}
+                  aria-label={t("graph.groupRemove")}
+                  title={t("graph.groupRemove")}
+                  onClick={() => removeRuleById(r.id)}
+                >
+                  <Icon name="x" size={13} />
+                </button>
+              </span>
             </div>
           ))}
-          <button
-            type="button"
-            className="graph-group-add"
-            data-testid="graph-group-add"
-            onClick={() => setGroups([...prefs.groups, { query: "", color: "#e5534b" }])}
-          >
-            {t("graph.groupAdd")}
-          </button>
+          {prefs.groupRules.length > 0 && (
+            <button
+              type="button"
+              className="graph-rule-reset"
+              data-testid="graph-rule-reset"
+              onClick={resetRules}
+            >
+              {t("graph.ruleReset")}
+            </button>
+          )}
+
+          {/* #324 P2: view snapshots (bookmarks) */}
+          <div className="graph-settings-group">{t("graph.snapshots")}</div>
+          <div className="graph-snapshot-row">
+            <input
+              type="text"
+              className="graph-snapshot-name"
+              data-testid="graph-snapshot-name"
+              value={snapName}
+              placeholder={t("graph.snapshotNamePlaceholder")}
+              aria-label={t("graph.snapshots")}
+              spellCheck={false}
+              onChange={(e) => setSnapName(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && saveSnapshot()}
+            />
+            <button
+              type="button"
+              className="graph-group-add"
+              data-testid="graph-snapshot-save"
+              onClick={saveSnapshot}
+            >
+              {t("graph.snapshotSave")}
+            </button>
+          </div>
+          {snapshots.length === 0 ? (
+            <div className="graph-snapshot-empty" data-testid="graph-snapshot-empty">
+              {t("graph.snapshotEmpty")}
+            </div>
+          ) : (
+            snapshots.map((snap, i) => (
+              <div className="graph-snapshot-row" key={snap.id} data-testid={`graph-snapshot-${i}`}>
+                {renamingId === snap.id ? (
+                  <input
+                    type="text"
+                    className="graph-snapshot-name"
+                    data-testid={`graph-snapshot-rename-${i}`}
+                    value={renameText}
+                    placeholder={t("graph.snapshotRenamePlaceholder")}
+                    spellCheck={false}
+                    onChange={(e) => setRenameText(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && renameSnapshotById(snap.id)}
+                  />
+                ) : (
+                  <span className="graph-snapshot-label" title={snap.name}>
+                    {snap.name}
+                  </span>
+                )}
+                <span className="graph-snapshot-actions">
+                  <button
+                    type="button"
+                    className="graph-snapshot-action"
+                    data-testid={`graph-snapshot-restore-${i}`}
+                    aria-label={t("graph.snapshotRestore")}
+                    title={t("graph.snapshotRestore")}
+                    onClick={() => restoreSnapshot(snap.id)}
+                  >
+                    <Icon name="check" size={13} />
+                  </button>
+                  {renamingId === snap.id ? (
+                    <button
+                      type="button"
+                      className="graph-snapshot-action"
+                      data-testid={`graph-snapshot-rename-ok-${i}`}
+                      aria-label={t("graph.snapshotRename")}
+                      onClick={() => renameSnapshotById(snap.id)}
+                    >
+                      <Icon name="check" size={13} />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="graph-snapshot-action"
+                      data-testid={`graph-snapshot-rename-${i}`}
+                      aria-label={t("graph.snapshotRename")}
+                      title={t("graph.snapshotRename")}
+                      onClick={() => {
+                        setRenamingId(snap.id);
+                        setRenameText(snap.name);
+                      }}
+                    >
+                      <Icon name="edit" size={13} />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="graph-snapshot-action"
+                    data-testid={`graph-snapshot-delete-${i}`}
+                    aria-label={t("graph.snapshotDelete")}
+                    title={t("graph.snapshotDelete")}
+                    onClick={() => removeSnapshotById(snap.id)}
+                  >
+                    <Icon name="x" size={13} />
+                  </button>
+                </span>
+              </div>
+            ))
+          )}
+
+          {/* #324 P2: export the currently visible subgraph */}
+          <div className="graph-settings-group">{t("graph.export")}</div>
+          <div className="graph-export-row">
+            <button
+              type="button"
+              className="graph-export-btn"
+              data-testid="graph-export-svg"
+              onClick={exportSvgFile}
+            >
+              {t("graph.exportSvg")}
+            </button>
+            <button
+              type="button"
+              className="graph-export-btn"
+              data-testid="graph-export-png"
+              onClick={exportPngFile}
+            >
+              {t("graph.exportPng")}
+            </button>
+            <button
+              type="button"
+              className="graph-export-btn"
+              data-testid="graph-export-json"
+              onClick={exportJson}
+            >
+              {t("graph.exportJson")}
+            </button>
+          </div>
 
           <button type="button" className="graph-settings-reset" data-testid="graph-settings-reset" onClick={resetSettings}>
             {t("graph.resetSettings")}

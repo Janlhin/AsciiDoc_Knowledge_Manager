@@ -6,6 +6,7 @@
  * field) falls back to the defaults below — forces/display simply default in.
  */
 import type { GraphNode, GraphEdge, LinkRefStatus } from "@core/types";
+import { parseGroupRules, type GraphGroupRule } from "./graphGroupRules";
 
 export interface GraphForces {
   /** pull toward the origin (forceCenter strength) */
@@ -103,6 +104,8 @@ export interface GraphPrefs {
   display: GraphDisplay;
   filters: GraphFilters;
   groups: GraphGroup[];
+  /** #324 P2: colour-group rules (preset + custom). Legacy `groups` migrates in. */
+  groupRules: GraphGroupRule[];
 }
 
 /** Upper bound for the persisted folder depth cap (toolbar offers 1–5 plus full depth). */
@@ -155,6 +158,7 @@ export const DEFAULT_PREFS: GraphPrefs = Object.freeze({
   filters: Object.freeze({ orphans: true, existingOnly: false, statusFilter: "all", degreeFilter: "all" }),
   // no colour groups by default → every resolved node keeps the accent (zero regression)
   groups: Object.freeze([]) as unknown as GraphGroup[],
+  groupRules: Object.freeze([]) as unknown as GraphGroupRule[],
 }) as GraphPrefs;
 
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
@@ -184,6 +188,19 @@ export function parseGraphPrefs(raw: string | null): GraphPrefs {
     const d = (p.display ?? {}) as Record<string, unknown>;
     const fl = (p.filters ?? {}) as Record<string, unknown>;
     const D = DEFAULT_PREFS;
+    // R90: keep only well-formed groups (string query + #rrggbb color); cap the
+    // count so a corrupt blob can't blow up the settings list / draw batching.
+    const legacyGroups: GraphGroup[] = Array.isArray(p.groups)
+      ? (p.groups as unknown[])
+          .filter(
+            (g): g is GraphGroup =>
+              !!g &&
+              typeof (g as GraphGroup).query === "string" &&
+              HEX_RE.test((g as GraphGroup).color),
+          )
+          .map((g) => ({ query: g.query, color: g.color }))
+          .slice(0, 24)
+      : [];
     return {
       mode: p.mode === "local" ? "local" : p.mode === "folder" ? "folder" : "global",
       // R103: depth 1–5 (old blobs stored 1|2; clamp + round any out-of-range value)
@@ -227,17 +244,9 @@ export function parseGraphPrefs(raw: string | null): GraphPrefs {
       },
       // R90: keep only well-formed groups (string query + #rrggbb color); cap the
       // count so a corrupt blob can't blow up the settings list / draw batching.
-      groups: Array.isArray(p.groups)
-        ? (p.groups as unknown[])
-            .filter(
-              (g): g is GraphGroup =>
-                !!g &&
-                typeof (g as GraphGroup).query === "string" &&
-                HEX_RE.test((g as GraphGroup).color),
-            )
-            .map((g) => ({ query: g.query, color: g.color }))
-            .slice(0, 24)
-        : [],
+      // #324 P2: legacy groups also seed the new rule list when `groupRules` is absent.
+      groups: legacyGroups,
+      groupRules: parseGroupRules(p.groupRules, legacyGroups, p.groupRules !== undefined),
     };
   } catch {
     return DEFAULT_PREFS; // corrupt → defaults
