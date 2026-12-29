@@ -18,9 +18,10 @@ use serde::Serialize;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
+use crate::process::silent_command;
 use crate::security::io_error_message;
 
 type CmdResult<T> = Result<T, String>;
@@ -178,7 +179,9 @@ fn run_capture(
     timeout: Duration,
     extra_env: &[(String, String)],
 ) -> CmdResult<RawRun> {
-    let mut command = Command::new(bin);
+    // GUI-subsystem app: always suppress the Windows console window for git
+    // (and any shell/wrapper it launches), see issue #263.
+    let mut command = silent_command(bin);
     command
         .args(args)
         // Never block on an interactive credential prompt: a backup that hangs
