@@ -8,10 +8,10 @@
  *
  * Force model per tick (shared verbatim with every pool worker via
  * `./layout/repulsion` so single-thread and multi-worker compute the SAME force):
- *  - near field: uniform grid (`cellSize >= 2 * linkDistance`), exact pairwise
- *    repulsion over every `j ≠ i` in `i`'s 3×3 cells;
- *  - far field: Barnes–Hut quadtree (`theta`) aggregated only for clusters whose
- *    point AABB lies strictly outside `i`'s 3×3 box (exact, no double count);
+ *  - repulsion: Barnes–Hut quadtree (`theta`) shared with pool workers via
+ *    `./layout/repulsion` — clusters (internal or leaf) outside `i`'s box are
+ *    aggregated at their centre of mass when `side² < theta² * d²`, otherwise
+ *    opened down to exact pairwise `1/r²` leaf forces (no double count);
  *  - springs along edges, weak pull toward the origin, velocity damping, alpha decay.
  */
 import { LAYOUT_DEFAULTS } from "./types";
@@ -240,7 +240,7 @@ class LayoutImpl implements LayoutState {
       fy -= g * this.y[i];
       let vx = this.vx[i] * damp + fx * alpha;
       let vy = this.vy[i] * damp + fy * alpha;
-      const speed = Math.hypot(vx, vy);
+      const speed = Math.sqrt(vx * vx + vy * vy);
       if (speed > maxStep) {
         const k = maxStep / speed;
         vx *= k;

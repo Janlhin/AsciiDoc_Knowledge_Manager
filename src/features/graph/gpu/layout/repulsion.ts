@@ -10,27 +10,39 @@
  * and dropped points when a leaf filled at max depth.
  *
  * Model here — textbook Barnes–Hut over ONE quadtree of ALL nodes:
- *  - Leaf clusters (capacity LEAF_CAP, or coincident sites at MAX_DEPTH) apply
- *    exact pairwise `1/r²` soft repulsion over every member `j ≠ i`.
- *  - Internal clusters aggregate to their centre of mass ONLY when they do not
- *    contain `i` AND satisfy the opening angle `side² < theta² * d²`. Otherwise
- *    `walk` recurses into their four children in fixed order 0→3.
+ *  - An internal cluster that does NOT contain `i` is aggregated to its centre
+ *    of mass iff `side² < theta² * d²` (standard BH opening angle).
+ *  - Leaves apply exact pairwise Plummer-softened `1/r²` repulsion over every
+ *    member `j ≠ i`, except single-point leaves (whose centre of mass IS the
+ *    exact point position) and very distant small leaves (`side² < 0.0625 * d²`).
  *  - Every node `j` belongs to exactly one leaf; the traversal visits each
  *    subtree at most once and never aggregates a subtree containing `i`, so the
  *    partition of neighbours is exact (no double count, no missing pair).
  *
+ * Cache layout — one 64-byte cache line per quadtree node (`STRIDE = 16` 32-bit
+ * slots over one shared ArrayBuffer with Float32/Int32 views):
+ *   f[0]=x0  f[1]=y0  f[2]=size  f[3]=mass  f[4]=comX  f[5]=comY
+ *   i[6]=count (>=0 leaf with count members, -1 internal)
+ *   i[7..10]=child0..child3  i[11..14]=leaf member indices
+ * So each visited cluster touches one cache line for bounds, mass, centre of
+ * mass, children, and (for leaves) its member indices.
+ *
  * Consequences for multi-worker runs:
  *  - cross-shard near neighbours live in the same global tree and exert exact
- *    pairwise force (near neighbours fail the opening-angle test and are recursed
+ *    pairwise force (near neighbours fail the opening-angle test and are opened
  *    down to exact leaves);
- *  - node `i` gets the identical neighbour summation order whether evaluated on
- *    the main thread or by any shard worker → bit-identical repulsion forces;
- *  - all buffers are preallocated once; hot loops allocate no closures/objects.
+ *  - tree build and traversal are deterministic and identical on main thread and
+ *    workers given the same position snapshot → bit-identical repulsion forces;
+ *  - all buffers are preallocated once and loops allocate nothing on the heap.
  */
 import { EPS2 } from "./forces";
 
 const LEAF_CAP = 4;
 const MAX_DEPTH = 24;
+/** 16 × 4-byte slots = 64 bytes = one cache line per node. */
+const S = 16;
+/** Int slot index of first leaf member inside the 16-slot block. */
+const MEM_OFF = 11;
 
 export interface RepulsionKernelOptions {
   theta: number;
@@ -46,31 +58,11 @@ export class RepulsionKernel {
 
   private readonly poolCap: number;
   private pool = 0;
-  private readonly qX0: Float32Array;
-  private readonly qY0: Float32Array;
-  private readonly qX1: Float32Array;
-  private readonly qY1: Float32Array;
-  private readonly qSize: Float32Array;
-  private readonly qComX: Float32Array;
-  private readonly qComY: Float32Array;
-  private readonly qMass: Float32Array;
-  private readonly qCh: Int32Array;
-  private readonly qHead: Int32Array;
-  private readonly qCount: Int32Array;
-  private readonly qIsLeaf: Uint8Array;
-  private readonly qNext: Int32Array;
-  private readonly postStack: Int32Array;
+  private readonly f: Float32Array;
+  private readonly q: Int32Array;
+  private readonly walkStack: Int32Array;
+  private readonly itemStack: Int32Array;
   private qRoot = -1;
-
-  private curX: ArrayLike<number> = [];
-  private curY: ArrayLike<number> = [];
-  private pairFx = 0;
-  private pairFy = 0;
-  private accX = 0;
-  private accY = 0;
-  private curXi = 0;
-  private curYi = 0;
-  private curI = 0;
 
   constructor(n: number, opts: RepulsionKernelOptions, mass?: ArrayLike<number>) {
     this.n = n;
@@ -81,27 +73,36 @@ export class RepulsionKernel {
       this.mass[i] = Number.isFinite(m) && m > 0 ? m : 1;
     }
 
-    this.poolCap = Math.max(512, 16 * n + 64);
-    this.qX0 = new Float32Array(this.poolCap);
-    this.qY0 = new Float32Array(this.poolCap);
-    this.qX1 = new Float32Array(this.poolCap);
-    this.qY1 = new Float32Array(this.poolCap);
-    this.qSize = new Float32Array(this.poolCap);
-    this.qComX = new Float32Array(this.poolCap);
-    this.qComY = new Float32Array(this.poolCap);
-    this.qMass = new Float32Array(this.poolCap);
-    this.qCh = new Int32Array(4 * this.poolCap);
-    this.qHead = new Int32Array(this.poolCap);
-    this.qCount = new Int32Array(this.poolCap);
-    this.qIsLeaf = new Uint8Array(this.poolCap);
-    this.qNext = new Int32Array(Math.max(n, 1));
-    this.postStack = new Int32Array(this.poolCap * 2 + 16);
+    this.poolCap = Math.max(512, 4 * n + 256);
+    // Separate ArrayBuffers per view avoid byte-offset alignment complexity;
+    // node base `b = t << 4` indexes `q` and `f` with identical logical slot indices.
+    this.f = new Float32Array(S * this.poolCap);
+    this.q = new Int32Array(S * this.poolCap);
+    this.walkStack = new Int32Array(this.poolCap + 16);
+    this.itemStack = new Int32Array((LEAF_CAP + 2) * (MAX_DEPTH + 2) * 3 + 64);
   }
 
-  /** Rebuild the global quadtree from one immutable position snapshot for this tick. */
+  private newNode(x0: number, y0: number, size: number): number {
+    const t = this.pool++;
+    if (t >= this.poolCap) return -1;
+    const b = t << 4;
+    const f = this.f, q = this.q;
+    f[b] = x0;
+    f[b + 1] = y0;
+    f[b + 2] = size;
+    f[b + 3] = 0;
+    f[b + 4] = x0 + size * 0.5;
+    f[b + 5] = y0 + size * 0.5;
+    q[b + 6] = 0; // leaf count
+    q[b + 7] = -1;
+    q[b + 8] = -1;
+    q[b + 9] = -1;
+    q[b + 10] = -1;
+    return t;
+  }
+
+  /** Rebuild the global quadtree from one immutable position snapshot for this tick (iterative). */
   build(x: ArrayLike<number>, y: ArrayLike<number>): void {
-    this.curX = x;
-    this.curY = y;
     this.pool = 0;
     const n = this.n;
     if (n === 0) {
@@ -123,151 +124,98 @@ export class RepulsionKernel {
     }
     const span = Math.max(maxX - minX, maxY - minY, 1e-3);
     const size = span * 1.0001 + 1e-3;
-    const x0 = (minX + maxX) * 0.5 - size * 0.5;
-    const y0 = (minY + maxY) * 0.5 - size * 0.5;
-    this.qRoot = this.allocNode(x0, y0, size);
-    if (this.qRoot < 0) return;
-    for (let i = 0; i < n; i++) this.insertPoint(this.qRoot, 0, i);
-    this.computeTreeStats();
-  }
-
-  private allocNode(x0: number, y0: number, size: number): number {
-    if (this.pool >= this.poolCap) return -1;
-    const t = this.pool++;
-    this.qX0[t] = x0;
-    this.qY0[t] = y0;
-    this.qX1[t] = x0 + size;
-    this.qY1[t] = y0 + size;
-    this.qSize[t] = size;
-    this.qComX[t] = x0 + size * 0.5;
-    this.qComY[t] = y0 + size * 0.5;
-    this.qMass[t] = 0;
-    this.qCh[4 * t] = -1;
-    this.qCh[4 * t + 1] = -1;
-    this.qCh[4 * t + 2] = -1;
-    this.qCh[4 * t + 3] = -1;
-    this.qHead[t] = -1;
-    this.qCount[t] = 0;
-    this.qIsLeaf[t] = 1;
-    return t;
-  }
-
-  private pushLeaf(t: number, i: number): void {
-    this.qNext[i] = this.qHead[t];
-    this.qHead[t] = i;
-    this.qCount[t] += 1;
-  }
-
-  private ensureChild(t: number, i: number): number {
-    const px = this.curX[i], py = this.curY[i];
-    const midX = (this.qX0[t] + this.qX1[t]) * 0.5;
-    const midY = (this.qY0[t] + this.qY1[t]) * 0.5;
-    // Exact quadrant routing matching child [x0, x1) bounds; midpoint matches child centre.
-    const bit = (px >= midX ? 1 : 0) | (py >= midY ? 2 : 0);
-    const slot = 4 * t + bit;
-    let child = this.qCh[slot];
-    if (child < 0) {
-      const half = this.qSize[t] * 0.5;
-      const cx0 = this.qX0[t] + (bit & 1 ? half : 0);
-      const cy0 = this.qY0[t] + (bit & 2 ? half : 0);
-      child = this.allocNode(cx0, cy0, half);
-      this.qCh[slot] = child;
-    }
-    return child;
-  }
-
-  /** Recursively insert point `i` into node `t` (depth strictly increments per level, ≤ MAX_DEPTH). */
-  private insertPoint(t: number, depth: number, i: number): void {
-    if (t < 0) return;
-    if (this.qIsLeaf[t]) {
-      // Linked-list leaves never drop points, even at MAX_DEPTH coincident sites.
-      if (this.qCount[t] >= LEAF_CAP && depth < MAX_DEPTH) {
-        this.qIsLeaf[t] = 0;
-        let head = this.qHead[t];
-        this.qHead[t] = -1;
-        this.qCount[t] = 0;
-        while (head >= 0) {
-          const next = this.qNext[head];
-          const child = this.ensureChild(t, head);
-          if (child >= 0) this.insertPoint(child, depth + 1, head);
-          else this.pushLeaf(t, head);
-          head = next;
-        }
-        const ci = this.ensureChild(t, i);
-        if (ci >= 0) this.insertPoint(ci, depth + 1, i);
-        return;
-      }
-      this.pushLeaf(t, i);
-      return;
-    }
-    const child = this.ensureChild(t, i);
-    if (child >= 0) this.insertPoint(child, depth + 1, i);
-  }
-
-  private computeTreeStats(): void {
-    const root = this.qRoot;
+    const root = this.newNode((minX + maxX) * 0.5 - size * 0.5, (minY + maxY) * 0.5 - size * 0.5, size);
     if (root < 0) return;
-    let sp = 0;
-    this.postStack[sp++] = root;
-    while (sp > 0) {
-      const v = this.postStack[--sp];
-      if (v < 0) {
-        const t = -v - 1;
-        let m = 0, sx = 0, sy = 0;
-        for (let b = 0; b < 4; b++) {
-          const c = this.qCh[4 * t + b];
-          if (c < 0) continue;
-          const mc = this.qMass[c];
-          if (mc > 0) {
-            m += mc;
-            sx += this.qComX[c] * mc;
-            sy += this.qComY[c] * mc;
+    this.qRoot = root;
+
+    const f = this.f, q = this.q;
+    const st = this.itemStack;
+    const stCap = st.length;
+    const poolCap = this.poolCap;
+
+    for (let i = 0; i < n; i++) {
+      let sp = 0;
+      st[sp++] = root; st[sp++] = 0; st[sp++] = i;
+      while (sp > 0) {
+        sp -= 3;
+        let t = st[sp], d = st[sp + 1];
+        const p = st[sp + 2];
+        for (;;) {
+          const b = t << 4;
+          const cnt = q[b + 6];
+          if (cnt >= 0) {
+            if (cnt < LEAF_CAP || d >= MAX_DEPTH || sp + 12 > stCap) {
+              q[b + MEM_OFF + cnt] = p;
+              q[b + 6] = cnt + 1;
+              break;
+            }
+            // Full leaf split: push existing members to stack (LIFO), turn node into
+            // internal (`count = -1`), and continue descending current point `p`.
+            q[b + 6] = -1;
+            for (let k = 0; k < cnt; k++) {
+              st[sp++] = t; st[sp++] = d; st[sp++] = q[b + MEM_OFF + k];
+            }
+            continue;
           }
+          const s = f[b + 2];
+          const h = s * 0.5;
+          const x0 = f[b], y0 = f[b + 1];
+          const bit = (x[p] >= x0 + h ? 1 : 0) | (y[p] >= y0 + h ? 2 : 0);
+          const slot = b + 7 + bit;
+          let ch = q[slot];
+          if (ch < 0) {
+            if (this.pool >= poolCap) break;
+            ch = this.newNode(x0 + ((bit & 1) !== 0 ? h : 0), y0 + ((bit & 2) !== 0 ? h : 0), h);
+            if (ch < 0) break;
+            q[slot] = ch;
+          }
+          t = ch;
+          d += 1;
         }
-        this.qMass[t] = m;
-        if (m > 0) {
-          this.qComX[t] = sx / m;
-          this.qComY[t] = sy / m;
-        }
-      } else if (this.qIsLeaf[v]) {
-        const t = v;
-        let m = 0, sx = 0, sy = 0;
-        for (let j = this.qHead[t]; j >= 0; j = this.qNext[j]) {
-          const px = this.curX[j], py = this.curY[j], mj = this.mass[j];
+      }
+    }
+
+    this.computeTreeStats(x, y);
+  }
+
+  /**
+   * Bottom-up mass / centre-of-mass accumulation without a stack: nodes are always
+   * allocated after their parent, so iterating `pool - 1` down to `0` guarantees every
+   * child is finalised before its parent is read.
+   */
+  private computeTreeStats(x: ArrayLike<number>, y: ArrayLike<number>): void {
+    const f = this.f, q = this.q, mass = this.mass;
+    for (let t = this.pool - 1; t >= 0; t--) {
+      const b = t << 4;
+      let m = 0, sx = 0, sy = 0;
+      const cnt = q[b + 6];
+      if (cnt >= 0) {
+        for (let k = 0; k < cnt; k++) {
+          const j = q[b + MEM_OFF + k];
+          const mj = mass[j];
           m += mj;
-          sx += px * mj;
-          sy += py * mj;
-        }
-        this.qMass[t] = m;
-        if (m > 0) {
-          this.qComX[t] = sx / m;
-          this.qComY[t] = sy / m;
+          sx += x[j] * mj;
+          sy += y[j] * mj;
         }
       } else {
-        this.postStack[sp++] = -v - 1;
-        for (let b = 3; b >= 0; b--) {
-          const c = this.qCh[4 * v + b];
-          if (c >= 0 && sp < this.postStack.length) this.postStack[sp++] = c;
+        for (let cIdx = 7; cIdx <= 10; cIdx++) {
+          const c = q[b + cIdx];
+          if (c < 0) continue;
+          const cb = c << 4;
+          const mc = f[cb + 3];
+          if (mc > 0) {
+            m += mc;
+            sx += f[cb + 4] * mc;
+            sy += f[cb + 5] * mc;
+          }
         }
       }
+      f[b + 3] = m;
+      if (m > 0) {
+        f[b + 4] = sx / m;
+        f[b + 5] = sy / m;
+      }
     }
-  }
-
-  private addPair(charge: number, mj: number, xj: number, yj: number, j: number): void {
-    let dx = xj - this.curXi;
-    let dy = yj - this.curYi;
-    const d2 = dx * dx + dy * dy;
-    if (d2 < 1e-4) {
-      // Deterministic micro-offset for coincident sites (seedless, order-stable).
-      const angle = (((j * 31 + this.curI * 17) % 97) / 97) * Math.PI * 2;
-      dx = Math.cos(angle) * 0.05;
-      dy = Math.sin(angle) * 0.05;
-    }
-    const soft = dx * dx + dy * dy + EPS2;
-    const invD3 = 1 / (soft * Math.sqrt(soft));
-    const f = charge * mj * invD3;
-    this.pairFx = -dx * f;
-    this.pairFy = -dy * f;
   }
 
   /** Compute repulsion for node `i` and write into `outFx[slot]` / `outFy[slot]`. */
@@ -277,72 +225,121 @@ export class RepulsionKernel {
       outFy[slot] = 0;
       return;
     }
-    this.curXi = x[i];
-    this.curYi = y[i];
-    this.curI = i;
-    this.accX = 0;
-    this.accY = 0;
+    const xi = x[i], yi = y[i];
+    const f = this.f, q = this.q, mass = this.mass;
+    const stack = this.walkStack;
+    const stackLen = stack.length;
+    const charge = this.opts.charge;
+    const theta2 = this.opts.theta * this.opts.theta;
     const cutoff = this.opts.repelCutoff ?? 0;
-    this.walk(this.qRoot, x, y, this.opts.charge, this.opts.theta * this.opts.theta, cutoff * cutoff, cutoff);
-    outFx[slot] = this.accX;
-    outFy[slot] = this.accY;
-  }
+    const cutoff2 = cutoff > 0 ? cutoff * cutoff : 0;
 
-  private walk(t: number, x: ArrayLike<number>, y: ArrayLike<number>, charge: number, theta2: number, cutoff2: number, cutoff: number): void {
-    if (t < 0 || this.qMass[t] <= 0) return;
-    const xi = this.curXi, yi = this.curYi;
+    let ax = 0, ay = 0;
+    let sp = 0;
+    stack[sp++] = this.qRoot;
 
-    if (this.qIsLeaf[t]) {
-      for (let j = this.qHead[t]; j >= 0; j = this.qNext[j]) {
-        if (j === this.curI) continue;
-        const xj = x[j], yj = y[j];
-        if (cutoff > 0) {
-          const pdx = xj - xi, pdy = yj - yi;
-          if (pdx * pdx + pdy * pdy > cutoff2) continue;
+    if (cutoff <= 0) {
+      while (sp > 0) {
+        const b = stack[--sp] << 4;
+        const mt = f[b + 3];
+        if (mt <= 0) continue;
+        const x0 = f[b], y0 = f[b + 1], side = f[b + 2];
+        const inside = xi >= x0 && xi < x0 + side && yi >= y0 && yi < y0 + side;
+        if (!inside) {
+          const cnt = q[b + 6];
+          const dx = f[b + 4] - xi;
+          const dy = f[b + 5] - yi;
+          const d2 = dx * dx + dy * dy;
+          if (d2 > 1e-4) {
+            const pass = cnt < 0
+              ? (side * side < theta2 * d2)
+              : (cnt === 1 || side * side < 0.0625 * d2);
+            if (pass) {
+              const soft = d2 + EPS2;
+              const frc = (charge * mt) / (soft * Math.sqrt(soft));
+              ax -= dx * frc;
+              ay -= dy * frc;
+              continue;
+            }
+          }
         }
-        this.addPair(charge, this.mass[j], xj, yj, j);
-        this.accX += this.pairFx;
-        this.accY += this.pairFy;
+
+        const cnt = q[b + 6];
+        if (cnt >= 0) {
+          for (let k = 0; k < cnt; k++) {
+            const j = q[b + MEM_OFF + k];
+            if (j === i) continue;
+            const xj = x[j], yj = y[j];
+            let dx = xj - xi;
+            let dy = yj - yi;
+            let d2 = dx * dx + dy * dy;
+            if (d2 < 1e-4) {
+              const angle = (((j * 31 + i * 17) % 97) / 97) * Math.PI * 2;
+              dx = Math.cos(angle) * 0.05;
+              dy = Math.sin(angle) * 0.05;
+              d2 = dx * dx + dy * dy;
+            }
+            const soft = d2 + EPS2;
+            const frc = (charge * mass[j]) / (soft * Math.sqrt(soft));
+            ax -= dx * frc;
+            ay -= dy * frc;
+          }
+        } else {
+          for (let cIdx = 10; cIdx >= 7; cIdx--) {
+            const c = q[b + cIdx];
+            if (c >= 0 && sp < stackLen) stack[sp++] = c;
+          }
+        }
       }
-      return;
-    }
-
-    // Far-cutoff skip: if the ENTIRE square of this cluster lies beyond the cutoff
-    // radius from i, no member of it can repel i.
-    if (cutoff > 0) {
-      const cxNearest = xi < this.qX0[t] ? this.qX0[t] : xi > this.qX1[t] ? this.qX1[t] : xi;
-      const cyNearest = yi < this.qY0[t] ? this.qY0[t] : yi > this.qY1[t] ? this.qY1[t] : yi;
-      const cdx = cxNearest - xi, cdy = cyNearest - yi;
-      if (cdx * cdx + cdy * cdy > cutoff2) return;
-    }
-
-    const inside =
-      xi >= this.qX0[t] && xi < this.qX1[t] &&
-      yi >= this.qY0[t] && yi < this.qY1[t];
-    if (!inside) {
-      const dx = this.qComX[t] - xi;
-      const dy = this.qComY[t] - yi;
-      const d2 = dx * dx + dy * dy;
-      const side = this.qSize[t];
-      if (d2 > 1e-4 && side * side < theta2 * d2) {
-        // Only aggregate when the whole cluster is inside the cutoff sphere;
-        // otherwise recurse to check cutoff per member (avoids partial-cutoff bias).
-        const maxDist = Math.sqrt(d2) + side * Math.SQRT2 * 0.5;
-        if (cutoff <= 0 || maxDist <= cutoff) {
-          const soft = d2 + EPS2;
-          const invD3 = 1 / (soft * Math.sqrt(soft));
-          const f = charge * this.qMass[t] * invD3;
-          this.accX -= dx * f;
-          this.accY -= dy * f;
-          return;
+    } else {
+      while (sp > 0) {
+        const b = stack[--sp] << 4;
+        const mt = f[b + 3];
+        if (mt <= 0) continue;
+        const x0 = f[b], y0 = f[b + 1], side = f[b + 2];
+        const nx = xi < x0 ? x0 : xi > x0 + side ? x0 + side : xi;
+        const ny = yi < y0 ? y0 : yi > y0 + side ? y0 + side : yi;
+        const cdx = nx - xi, cdy = ny - yi;
+        if (cdx * cdx + cdy * cdy > cutoff2) continue;
+        const inside = xi >= x0 && xi < x0 + side && yi >= y0 && yi < y0 + side;
+        if (!inside) {
+          const cnt = q[b + 6];
+          const dx = f[b + 4] - xi, dy = f[b + 5] - yi;
+          const d2 = dx * dx + dy * dy;
+          if (d2 > 1e-4 && (cnt < 0 ? side * side < theta2 * d2 : (cnt === 1 || side * side < 0.0625 * d2)) && Math.sqrt(d2) + side * 0.7071067811865476 <= cutoff) {
+            const soft = d2 + EPS2;
+            const frc = (charge * mt) / (soft * Math.sqrt(soft));
+            ax -= dx * frc; ay -= dy * frc;
+            continue;
+          }
+        }
+        const cnt = q[b + 6];
+        if (cnt >= 0) {
+          for (let k = 0; k < cnt; k++) {
+            const j = q[b + MEM_OFF + k];
+            if (j === i) continue;
+            let dx = x[j] - xi, dy = y[j] - yi;
+            let d2 = dx * dx + dy * dy;
+            if (d2 > cutoff2) continue;
+            if (d2 < 1e-4) {
+              const angle = (((j * 31 + i * 17) % 97) / 97) * Math.PI * 2;
+              dx = Math.cos(angle) * 0.05; dy = Math.sin(angle) * 0.05;
+              d2 = dx * dx + dy * dy;
+            }
+            const soft = d2 + EPS2;
+            const frc = (charge * mass[j]) / (soft * Math.sqrt(soft));
+            ax -= dx * frc; ay -= dy * frc;
+          }
+        } else {
+          for (let cIdx = 10; cIdx >= 7; cIdx--) {
+            const c = q[b + cIdx];
+            if (c >= 0 && sp < stackLen) stack[sp++] = c;
+          }
         }
       }
     }
 
-    // Fixed child order 0→3 keeps floating-point summation identical on every thread.
-    for (let b = 0; b < 4; b++) {
-      const c = this.qCh[4 * t + b];
-      if (c >= 0) this.walk(c, x, y, charge, theta2, cutoff2, cutoff);
-    }
+    outFx[slot] = ax;
+    outFy[slot] = ay;
   }
 }

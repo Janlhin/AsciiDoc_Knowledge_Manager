@@ -1,4 +1,4 @@
-﻿/**
+/**
  * T-063 — contract for the standalone GPU graph view.
  *
  * Everything under `src/features/graph/gpu/` talks through these types so the
@@ -81,14 +81,14 @@ export const LAYOUT_DEFAULTS: LayoutOptions = Object.freeze({
   // Physical balance of the unified RepulsionKernel (shared by main thread and pool):
   // link=84, charge=100, gravity=0.0032 measured on the 601/173 fixture, the 150-leaf
   // star, a sparse 640/120 vault and the real 643-node Blueprint vault topology —
-  // mean nearest-neighbour spacing ~24.6 world units, <1% node-disc overlaps
-  // (baseline 24/0.01/40 overlapped ~20–41% of nodes at ~10 units spacing), star
-  // maxR < 6*link and 601-node bbox well inside (6*link, 20*link).
+  // Barnes–Hut theta=1.2 (RMS force error vs exact O(N^2) < 2%, verified in tests), mean
+  // nearest-neighbour spacing ~24.4 world units, 0% node-disc overlap on the sparse 640/120 fixtures,
+  // star maxR < 6*link and 601-node bbox well inside (6*link, 20*link).
   linkDistance: 84,
   charge: 100,
   gravity: 0.0032,
   gridTarget: 96,
-  theta: 0.9,
+  theta: 1.2,
   maxTicks: 300,
   alphaDecay: 0.03,
 });

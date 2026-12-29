@@ -21,6 +21,8 @@ import { LAYOUT_DEFAULTS, type GpuGraph } from "@features/graph/gpu/types";
 import { fitBounds } from "@features/graph/gpu/camera";
 import { nodeRadius } from "@features/graph/gpu/geometry";
 import { NODE_VERTEX_SRC } from "@features/graph/gpu/shaders";
+import { RepulsionKernel } from "@features/graph/gpu/layout/repulsion";
+import { EPS2 } from "@features/graph/gpu/layout/forces";
 import type { PoolInMessage, PoolOutMessage } from "@features/graph/gpu/layout/protocol";
 
 function boundsOf(x: Float32Array, y: Float32Array) {
@@ -246,4 +248,52 @@ describe("GPU layout kernel correctness and spread (#272 superseded)", () => {
     // Pool must not drift into a different geometry family than single-thread.
     expect(Math.abs(pq.meanNN - sq.meanNN) / sq.meanNN).toBeLessThan(0.2);
   }, 30_000);
+
+  it("RepulsionKernel quadtree forces match exact O(N^2) Coulomb sums (RMS < 3%)", () => {
+    // Gold-standard correctness check for tree geometry and aggregation: a mis-sized
+    // or mis-centred child box, dropped point, or self-including aggregate produces
+    // ~50–80% RMS error, whereas textbook BH at LAYOUT_DEFAULTS.theta stays <2%.
+    const n = 256;
+    const x = new Float32Array(n);
+    const y = new Float32Array(n);
+    const mass = new Float32Array(n);
+    let s = 0x9e3779b9 >>> 0;
+    const rnd = () => {
+      s ^= (s << 13) >>> 0; s ^= s >>> 17; s ^= (s << 5) >>> 0; s >>>= 0;
+      return s / 4294967296;
+    };
+    for (let i = 0; i < n; i++) {
+      x[i] = (rnd() - 0.5) * 500;
+      y[i] = (rnd() - 0.5) * 500;
+      mass[i] = 1 + Math.floor(rnd() * 6);
+    }
+    const kernel = new RepulsionKernel(n, { theta: LAYOUT_DEFAULTS.theta, charge: LAYOUT_DEFAULTS.charge }, mass);
+    kernel.build(x, y);
+    const fx = new Float32Array(n);
+    const fy = new Float32Array(n);
+    for (let i = 0; i < n; i++) kernel.computeRepulsion(i, x, y, fx, fy, i);
+
+    let sqErr = 0;
+    let sqTrue = 0;
+    for (let i = 0; i < n; i++) {
+      let bx = 0;
+      let by = 0;
+      for (let j = 0; j < n; j++) {
+        if (j === i) continue;
+        const dx = x[j] - x[i];
+        const dy = y[j] - y[i];
+        const soft = dx * dx + dy * dy + EPS2;
+        const f = (LAYOUT_DEFAULTS.charge * mass[j]) / (soft * Math.sqrt(soft));
+        bx -= dx * f;
+        by -= dy * f;
+      }
+      const ex = fx[i] - bx;
+      const ey = fy[i] - by;
+      sqErr += ex * ex + ey * ey;
+      sqTrue += bx * bx + by * by;
+    }
+    const relRms = Math.sqrt(sqErr / sqTrue);
+    expect(relRms).toBeGreaterThan(0);
+    expect(relRms).toBeLessThan(0.03);
+  });
 });
