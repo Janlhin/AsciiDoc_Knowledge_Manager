@@ -268,7 +268,7 @@ const EDITABLE_TEXT_EXTS = new Set([
   "el", "lisp", "scm", "rkt", "elm", "fs", "fsx", "asm", "s", "vim", "tcl", "awk", "applescript",
   // scripts / query
   "sh", "bash", "zsh", "fish", "bat", "cmd", "ps1", "sql", "graphql", "gql", "proto", "cmake", "makefile", "mk",
-  "srt", "vtt",
+  "srt", "vtt", "ass", "ssa",
 ]);
 
 /** lowercased extension after the final dot of the basename, or "" if none. */
