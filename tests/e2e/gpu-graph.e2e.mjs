@@ -317,6 +317,137 @@ async function main() {
       return `weak assertion: tabs ${before.length} -> ${after.length}; titles=${JSON.stringify(after)}`;
     });
 
+    // ---- 3b. pointer drag: node follows pointer, background pans canvas ----
+    await runCase("drag-node-and-pan-canvas", async () => {
+      // The click case above switched to the opened note tab; bring GPU back.
+      await openGpuView(c);
+      await c.waitFor(
+        `!!window.__geodeGpuGraph && window.__geodeGpuGraph()?.status === "ready"`,
+        15000,
+        "gpu view ready for drag",
+      );
+      await c
+        .waitFor(`window.__geodeGpuGraph()?.settled === true`, 20000, "gpu settle")
+        .catch(() => {});
+
+      const g0 = await c.evaluate(`(() => {
+        const g = window.__geodeGpuGraph && window.__geodeGpuGraph();
+        const el = document.querySelector('[data-testid="gpu-canvas"]');
+        if (!g || !el) return null;
+        const r = el.getBoundingClientRect();
+        return {
+          left: r.left, top: r.top, width: r.width, height: r.height,
+          camera: g.camera, size: g.size,
+          nodes: g.nodes.map((n) => ({ id: n.id, degree: n.degree, x: n.x, y: n.y })),
+        };
+      })()`);
+      assert(g0, "gpu probe or canvas unavailable");
+
+      const project = (n, camera, size) => ({
+        x: g0.left + (n.x - camera.x) * camera.k + size.width / 2,
+        y: g0.top + (n.y - camera.y) * camera.k + size.height / 2,
+      });
+      const inside = (p, margin) =>
+        p.x > g0.left + margin &&
+        p.x < g0.left + g0.width - margin &&
+        p.y > g0.top + margin &&
+        p.y < g0.top + g0.height - margin;
+
+      const mouse = async (type, x, y, extra = {}) => {
+        await c.call("Input.dispatchMouseEvent", {
+          type,
+          x,
+          y,
+          button: "left",
+          clickCount: 1,
+          ...extra,
+        });
+      };
+
+      // Pick a connected node comfortably inside the canvas and drag it +60/+42 CSS px.
+      const target = g0.nodes.find((n) => n.degree >= 2 && inside(project(n, g0.camera, g0.size), 80));
+      assert(target, "no connected node inside the gpu viewport to drag");
+      const start = project(target, g0.camera, g0.size);
+      const moved = { x: start.x + 60, y: start.y + 42 };
+      await mouse("mousePressed", start.x, start.y, { buttons: 1 });
+      for (let k = 1; k <= 6; k++) {
+        await mouse("mouseMoved", start.x + (60 * k) / 6, start.y + (42 * k) / 6, { buttons: 1 });
+        await sleep(20);
+      }
+      await mouse("mouseReleased", moved.x, moved.y, { buttons: 0 });
+      await sleep(1500);
+
+      const afterDrag = await c.evaluate(`(() => {
+        const g = window.__geodeGpuGraph && window.__geodeGpuGraph();
+        if (!g) return null;
+        const n = g.nodes.find((x) => x.id === ${JSON.stringify(target.id)});
+        if (!n) return null;
+        return {
+          camera: g.camera, size: g.size,
+          node: { x: n.x, y: n.y },
+          nodes: g.nodes.map((m) => ({ id: m.id, x: m.x, y: m.y })),
+        };
+      })()`);
+      assert(afterDrag, "gpu probe unavailable after drag");
+      const expectedWorldX =
+        g0.camera.x + (start.x - g0.left + 60 - g0.size.width / 2) / g0.camera.k;
+      const expectedWorldY =
+        g0.camera.y + (start.y - g0.top + 42 - g0.size.height / 2) / g0.camera.k;
+      const dragErrPx =
+        Math.hypot(afterDrag.node.x - expectedWorldX, afterDrag.node.y - expectedWorldY) *
+        g0.camera.k;
+      assert(
+        dragErrPx < 30,
+        `dragged node did not follow pointer: ${dragErrPx.toFixed(1)}px error`,
+      );
+      assert(
+        Math.abs(afterDrag.camera.x - g0.camera.x) < 1e-3 &&
+          Math.abs(afterDrag.camera.y - g0.camera.y) < 1e-3,
+        "dragging a node panned the camera",
+      );
+
+      // Pick an empty spot far from every node, then drag the background to pan the camera.
+      let empty = null;
+      for (let gy = 0; gy < 5 && !empty; gy++) {
+        for (let gx = 0; gx < 5 && !empty; gx++) {
+          const p = {
+            x: g0.left + 24 + ((g0.width - 48) * gx) / 4,
+            y: g0.top + 24 + ((g0.height - 48) * gy) / 4,
+          };
+          const clear = afterDrag.nodes.every((n) => {
+            const sp = project(n, afterDrag.camera, afterDrag.size);
+            return Math.hypot(sp.x - p.x, sp.y - p.y) > 42;
+          });
+          if (clear) empty = p;
+        }
+      }
+      assert(empty, "no empty canvas spot to pan from");
+      const panDx = 40;
+      const panDy = -24;
+      await mouse("mousePressed", empty.x, empty.y, { buttons: 1 });
+      for (let k = 1; k <= 5; k++) {
+        await mouse("mouseMoved", empty.x + (panDx * k) / 5, empty.y + (panDy * k) / 5, {
+          buttons: 1,
+        });
+        await sleep(20);
+      }
+      await mouse("mouseReleased", empty.x + panDx, empty.y + panDy, { buttons: 0 });
+      await sleep(500);
+
+      const afterPan = await c.evaluate(`(() => {
+        const g = window.__geodeGpuGraph && window.__geodeGpuGraph();
+        return g ? { camera: g.camera } : null;
+      })()`);
+      assert(afterPan, "gpu probe unavailable after pan");
+      const movedX = (afterPan.camera.x - afterDrag.camera.x) * afterDrag.camera.k;
+      const movedY = (afterPan.camera.y - afterDrag.camera.y) * afterDrag.camera.k;
+      assert(
+        Math.abs(movedX + panDx) < 1.5 && Math.abs(movedY + panDy) < 1.5,
+        `background drag pan mismatch dx=${movedX.toFixed(2)} dy=${movedY.toFixed(2)}`,
+      );
+      return `drag ${target.id} err=${dragErrPx.toFixed(1)}px; pan dx=${movedX.toFixed(1)} dy=${movedY.toFixed(1)}`;
+    });
+
     // ---- 4. degrade: real WebGL block -> banner + plain GraphView -----------
     let blockerId = null;
     await runCase("degrade-block-webgl", async () => {
