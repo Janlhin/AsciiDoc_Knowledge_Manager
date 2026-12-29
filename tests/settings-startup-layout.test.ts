@@ -6,11 +6,23 @@
  * that real stylesheet order in jsdom and pins the local, higher-specificity
  * override without changing the global compat rule.
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
-const read = (p: string) => readFileSync(fileURLToPath(new URL(p, import.meta.url)), "utf8");
+const read = (p: string) => {
+  const file = fileURLToPath(new URL(p, import.meta.url));
+  if (!p.endsWith("SettingsModal.tsx")) return readFileSync(file, "utf8");
+  const partsDir = join(dirname(file), "settingsSections");
+  const parts = existsSync(partsDir)
+    ? readdirSync(partsDir)
+        .filter((name) => /\.(ts|tsx)$/.test(name))
+        .sort()
+        .map((name) => readFileSync(join(partsDir, name), "utf8"))
+    : [];
+  return [readFileSync(file, "utf8"), ...parts].join("\n");
+};
 
 afterEach(() => {
   document.head.querySelectorAll("[data-testid='layout-css']").forEach((el) => el.remove());

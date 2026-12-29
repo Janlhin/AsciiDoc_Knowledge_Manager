@@ -4,7 +4,8 @@
  * The Core-plugins toggle and the Page-preview settings-section toggle must
  * share ONE enabled flag (the plugin registry); hover preview must follow it.
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { act } from "react";
 import { createElement } from "react";
@@ -27,7 +28,18 @@ import { createHoverController } from "@features/hover/hoverController";
 import { BUILTIN_PLUGINS } from "../src/plugins";
 import { pagePreviewPlugin } from "../src/plugins/page-preview";
 
-const read = (p: string) => readFileSync(fileURLToPath(new URL(p, import.meta.url)), "utf8");
+const read = (p: string) => {
+  const file = fileURLToPath(new URL(p, import.meta.url));
+  if (!p.endsWith("SettingsModal.tsx")) return readFileSync(file, "utf8");
+  const partsDir = join(dirname(file), "settingsSections");
+  const parts = existsSync(partsDir)
+    ? readdirSync(partsDir)
+        .filter((name) => /\.(ts|tsx)$/.test(name))
+        .sort()
+        .map((name) => readFileSync(join(partsDir, name), "utf8"))
+    : [];
+  return [readFileSync(file, "utf8"), ...parts].join("\n");
+};
 
 // React 19 expects this flag when driving createRoot through act() outside a bundler.
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

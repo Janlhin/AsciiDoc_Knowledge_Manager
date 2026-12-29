@@ -4,7 +4,8 @@
  * detection, and the builtin reset must only touch enabled flags on builtin
  * records (never notes, external plugins or Obsidian compatibility plugins).
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PluginManager, type AppHandle, type GeodePlugin } from "@core/plugins";
@@ -12,7 +13,18 @@ import { pluginWarningsMuted, setPluginWarningsMuted } from "@core/pluginWarning
 import { t, type I18nKey } from "@core/i18n";
 import { builtinDefaultEnabledMap, CORE_PLUGIN_ROWS } from "@features/settings/corePluginRows";
 
-const read = (p: string) => readFileSync(fileURLToPath(new URL(p, import.meta.url)), "utf8");
+const read = (p: string) => {
+  const file = fileURLToPath(new URL(p, import.meta.url));
+  if (!p.endsWith("SettingsModal.tsx")) return readFileSync(file, "utf8");
+  const partsDir = join(dirname(file), "settingsSections");
+  const parts = existsSync(partsDir)
+    ? readdirSync(partsDir)
+        .filter((name) => /\.(ts|tsx)$/.test(name))
+        .sort()
+        .map((name) => readFileSync(join(partsDir, name), "utf8"))
+    : [];
+  return [readFileSync(file, "utf8"), ...parts].join("\n");
+};
 
 function makeManager() {
   const remove = vi.fn(async () => {});
