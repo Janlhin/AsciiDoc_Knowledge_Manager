@@ -37,15 +37,17 @@ The desktop backend enforces native gates that renderer code cannot grant to
 itself. Follow issue #117: <https://github.com/Janlhin/AsciiDoc_Knowledge_Manager/issues/117>.
 
 - **Credential store unlock is window- and idle-scoped.** `SECRETS_UNLOCKED`
-  (`src-tauri/src/commands/secret.rs`) starts locked and resets when the last
-  application window closes or after 15 minutes of inactivity. `secret_unlock`
-  shows a native confirmation dialog; `secret_is_unlocked` reports the current
-  backend state on every access, and the renderer triggers `secret_unlock`
-  again after a reset (including when a command reports that access is locked).
-  While locked, `secret_get`, `secret_set`, and `secret_delete` all refuse with
-  a clear error. Overwriting an existing stored credential and deleting a
-  credential each require a second native confirmation; a brand-new entry does
-  not.
+  (`src-tauri/src/commands/secret.rs`) starts locked and resets when the main
+  window closes (auxiliary preview windows do not end the session) or after
+  15 minutes without secret access. There is no background timer: the timeout
+  is cleared lazily on the next unlock-state check, and all accesses share the
+  same gate decision. `secret_unlock` shows a native confirmation dialog;
+  `secret_is_unlocked` reports the current backend state on every access, and
+  the renderer triggers `secret_unlock` again after a reset (including when a
+  command reports that access is locked). While locked, `secret_get`,
+  `secret_set`, and `secret_delete` all refuse with a clear error. Overwriting
+  an existing stored credential and deleting a credential each require a second
+  native confirmation; a brand-new entry does not.
 - **Plugin trust is enforced by a persisted backend allowlist.** External
   scripts under `<vault>/.geode/plugins/` are identified as `name@hash`
   (filename plus content hash) and approved through `plugin_trust_prompt`
@@ -53,12 +55,15 @@ itself. Follow issue #117: <https://github.com/Janlhin/AsciiDoc_Knowledge_Manage
   Already-approved identities pass without another dialog; new or changed
   scripts require a fresh confirmation. Requests with an empty pending list are
   denied, not approved, and large pending sets are confirmed in batches so
-  every approved identity is actually shown to the user. In the Tauri webview,
-  `loadExternal` (`src/core/plugins.ts`) confirms the backend allowlist before
-  evaluating even a file recorded as trusted in renderer localStorage, so a
-  forged local record cannot bypass the gate; declining the prompt leaves the
-  script unloaded. In a plain browser (dev server), localStorage trust remains
-  the degraded fallback.
+  every approved identity is actually shown to the user. Each batch is persisted
+  as it is confirmed: if a later batch is declined, earlier approved batches
+  stay on the backend and will not prompt again on the next load, while the
+  renderer's pending list marks the declined batch and subsequent entries as
+  untrusted. In the Tauri webview, `loadExternal` (`src/core/plugins.ts`)
+  confirms the backend allowlist before evaluating even a file recorded as
+  trusted in renderer localStorage, so a forged local record cannot bypass the
+  gate; declining the prompt leaves the script unloaded. In a plain browser
+  (dev server), localStorage trust remains the degraded fallback.
 - **Backup targets are approved by native picker and referenced by opaque
   token.** The renderer never passes an absolute write or delete target. A
   backup directory is chosen through a native folder picker and added to the

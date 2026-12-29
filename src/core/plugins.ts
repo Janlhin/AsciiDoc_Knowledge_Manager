@@ -301,6 +301,9 @@ function externalTrustId(name: string, hash: string): string {
   return `${name}@${hash}`;
 }
 
+/** Matches the backend's native confirmation batch size so partial approvals stay aligned. */
+const TRUST_PROMPT_BATCH_SIZE = 5;
+
 function readTrustMap(): Record<string, string[]> {
   try {
     const parsed: unknown = JSON.parse(localStorage.getItem(TRUST_KEY) ?? "{}");
@@ -789,28 +792,46 @@ export class PluginManager {
 
     // A renderer-side trust record is not a backend approval: confirm the same
     // `name@hash` identities against the persisted allowlist before evaluation so
-    // a forged localStorage entry cannot bypass the native trust gate.
+    // a forged localStorage entry cannot bypass the native trust gate. Confirm in
+    // the backend's batch size so a declined batch only marks that batch (and
+    // anything after it) as untrusted, leaving approved batches trusted.
     if (isTauri()) {
-      const ids = new Set(
-        trusted.map(({ file, hash }) => externalTrustId(file.name, hash)),
-      );
-      let approved = false;
-      try {
-        const { invoke } = await import("@tauri-apps/api/core");
-        approved = await invoke<boolean>("plugin_trust_prompt", {
-          names: [...ids],
-        });
-      } catch (err) {
-        console.error("[plugins] plugin_trust_prompt failed", err);
-      }
-      if (!approved) {
-        this.pendingExternal.update((list) =>
-          list.map((p) =>
-            ids.has(externalTrustId(p.name, p.hash)) ? { ...p, trusted: false } : p,
-          ),
+      const { invoke } = await import("@tauri-apps/api/core");
+      for (let i = 0; i < trusted.length; i += TRUST_PROMPT_BATCH_SIZE) {
+        const batch = trusted.slice(i, i + TRUST_PROMPT_BATCH_SIZE);
+        const ids = new Set(
+          batch.map(({ file, hash }) => externalTrustId(file.name, hash)),
         );
-        return;
+        let approved = false;
+        try {
+          approved = await invoke<boolean>("plugin_trust_prompt", {
+            names: [...ids],
+          });
+        } catch (err) {
+          console.error("[plugins] plugin_trust_prompt failed", err);
+        }
+        if (!approved) {
+          const denied = new Set(
+            trusted
+              .slice(i)
+              .map(({ file, hash }) => externalTrustId(file.name, hash)),
+          );
+          this.pendingExternal.update((list) =>
+            list.map((p) =>
+              denied.has(externalTrustId(p.name, p.hash)) ? { ...p, trusted: false } : p,
+            ),
+          );
+          return;
+        }
+        for (const { file } of batch) {
+          try {
+            await this.evaluateExternalFile(file, root, false);
+          } catch (err) {
+            console.error(`[plugins] failed to load trusted ${file.name}`, err);
+          }
+        }
       }
+      return;
     }
 
     for (const { file } of trusted) {

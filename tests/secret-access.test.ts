@@ -86,6 +86,23 @@ it("re-runs the unlock gate when a command reports that access is locked", async
   expect(invoke.mock.calls.filter(([cmd]) => cmd === "secret_get")).toHaveLength(2);
 });
 
+it("does not re-trigger unlock for a keyring error that merely mentions locked", async () => {
+  setTauri(true);
+  invoke.mockImplementation((cmd: string) => {
+    if (cmd === "secret_is_unlocked") return Promise.resolve(true);
+    if (cmd === "secret_get") {
+      return Promise.reject(new Error("secret_get: keyring credential is locked"));
+    }
+    throw new Error(`unexpected command ${cmd}`);
+  });
+
+  await expect(secretGet("llm:openai")).rejects.toThrow(
+    "secret_get: keyring credential is locked",
+  );
+  expect(invoke.mock.calls.filter(([cmd]) => cmd === "secret_unlock")).toHaveLength(0);
+  expect(invoke.mock.calls.filter(([cmd]) => cmd === "secret_get")).toHaveLength(1);
+});
+
 it("throws when the native unlock is declined", async () => {
   setTauri(true);
   invoke.mockImplementation((cmd: string) => {

@@ -74,8 +74,12 @@ async function ensureSecretAccess(): Promise<void> {
   if (!ok) throw new Error("Access to stored API keys was not approved");
 }
 
+/** Only the backend's own gate error, never a keyring/provider error mentioning "locked". */
 function isLockedError(err: unknown): boolean {
-  return err instanceof Error && /locked/i.test(err.message);
+  return (
+    err instanceof Error &&
+    /^secret_(get|set|delete): access is locked\b/.test(err.message)
+  );
 }
 
 /** Handle a relock that happens between the gate check and the command itself. */

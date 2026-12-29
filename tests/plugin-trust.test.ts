@@ -19,7 +19,12 @@ declare global {
   interface Window {
     __ADKM_EVIL_TOP_LEVEL__?: boolean;
     __ADKM_EVIL_ONLOAD__?: boolean;
+    __ADKM_LOADED_IDS__?: string[];
   }
+}
+
+function batchScript(id: string): string {
+  return `window.__ADKM_LOADED_IDS__ = [...(window.__ADKM_LOADED_IDS__ ?? []), "${id}"]; geode.registerPlugin({ id: "${id}", name: "${id}", onload() {} });`;
 }
 
 function harness(
@@ -61,6 +66,7 @@ describe("external vault plugins (restricted mode)", () => {
     invoke.mockReset();
     delete window.__ADKM_EVIL_TOP_LEVEL__;
     delete window.__ADKM_EVIL_ONLOAD__;
+    delete window.__ADKM_LOADED_IDS__;
   });
 
   it("discovers but never evaluates an untrusted script on vault open", async () => {
@@ -179,7 +185,7 @@ describe("external vault plugins (restricted mode)", () => {
     expect(manager.pendingExternal.get()[0].trusted).toBe(false);
   });
 
-  it("submits every trusted name@hash identity in one batch", async () => {
+  it("submits every trusted name@hash identity in order", async () => {
     setTauri(true);
     invoke.mockResolvedValue(true);
     const second = `geode.registerPlugin({ id: "good", name: "Good", onload() {} });`;
@@ -200,5 +206,33 @@ describe("external vault plugins (restricted mode)", () => {
     });
     expect(window.__ADKM_EVIL_TOP_LEVEL__).toBe(true);
     expect(manager.isEnabled("good")).toBe(true);
+  });
+
+  it("keeps approved batches trusted when a later batch is declined", async () => {
+    setTauri(true);
+    const files = Array.from({ length: 6 }, (_, i) => ({
+      name: `p${i + 1}.js`,
+      content: batchScript(`p${i + 1}`),
+    }));
+    const ids = files.map((f) => `${f.name}@${hashPluginContent(f.content)}`);
+    invoke.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+
+    const { vault, manager } = harness(files);
+    rememberLocalTrust("C:/test-vault", ids);
+    await manager.loadExternal(vault);
+
+    expect(invoke.mock.calls).toEqual([
+      ["plugin_trust_prompt", { names: ids.slice(0, 5) }],
+      ["plugin_trust_prompt", { names: ids.slice(5) }],
+    ]);
+    expect(window.__ADKM_LOADED_IDS__).toEqual(["p1", "p2", "p3", "p4", "p5"]);
+    expect(manager.pendingExternal.get().map((p) => p.trusted)).toEqual([
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+    ]);
   });
 });
