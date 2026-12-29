@@ -1,5 +1,5 @@
 /**
- * Isolated iframe plugin host (issue #236, phase 1).
+ * Isolated iframe plugin host (issue #236).
  *
  * The host runs an external plugin inside a sandboxed iframe whose document
  * has its own strict CSP and an opaque origin. Nothing in the main thread is
@@ -7,36 +7,115 @@
  * `postMessage` envelope with a per-instance channel token, a request id, and
  * an explicit capability check aligned with ADR-0008.
  *
- * The main thread exposes only four narrow service functions chosen by the
- * caller. It never exposes `window`, the raw `Vault`, `vault.adapter`,
+ * The main thread exposes only narrow service functions chosen by the caller.
+ * It never exposes `window`, the raw `Vault`, `vault.adapter`,
  * `fetch`, `XMLHttpRequest`, the clipboard object, or the privileged `geode`
  * handle used by the in-process plugin path.
  */
 import { createCapabilityGate, CapabilityDeniedError } from "./pluginCapabilities";
-import type { PluginPermission } from "./pluginPermissions";
+import { PLUGIN_PERMISSIONS, type PluginPermission } from "./pluginPermissions";
 import type { HttpRequestParams, HttpResponseData } from "./net";
 
 /** The request type constant shared by host and guest bootstrap. */
 export const SANDBOX_MESSAGE_TYPE = "adkm-plugin-sandbox";
 
-/** Methods the guest bootstrap may call on the host. */
+/** Read-only event names whose plain payloads may cross into the frame. */
+export const SANDBOX_EVENT_WHITELIST: readonly string[] = [
+  "vault:changed",
+  "file:modified",
+  "file:created",
+  "file:deleted",
+  "file:renamed",
+  "file:external-modified",
+  "vault:external-changed",
+  "metadata:updated",
+  "active-file:changed",
+  "theme:changed",
+];
+
+const SANDBOX_EVENT_SET: ReadonlySet<string> = new Set(SANDBOX_EVENT_WHITELIST);
+
+/** Whether `event` is on the read-only event whitelist. */
+export function isAllowedSandboxEvent(event: unknown): event is string {
+  return typeof event === "string" && SANDBOX_EVENT_SET.has(event);
+}
+
+/**
+ * Methods the guest bootstrap may call on the host. `command.invoke` travels
+ * in the opposite direction (host to guest) and is listed here so both sides
+ * share one method vocabulary.
+ */
 export type SandboxMethod =
   | "ready"
   | "vault.read"
   | "vault.write"
+  | "vault.listFiles"
   | "requestUrl"
-  | "clipboard.writeText";
+  | "clipboard.writeText"
+  | "commands.register"
+  | "commands.unregister"
+  | "statusBar.setText"
+  | "statusBar.remove"
+  | "events.subscribe"
+  | "events.unsubscribe"
+  | "command.invoke";
 
-/** Capability required for each method (`ready` needs none). */
+/**
+ * Capability required for each method (`ready`, command/status-bar facades and
+ * event subscriptions need none; command execution checks the capability
+ * declared for that command at registration time).
+ */
 export const SANDBOX_METHOD_CAPABILITIES: Readonly<
   Record<SandboxMethod, PluginPermission | null>
 > = {
   ready: null,
   "vault.read": "vault.read",
   "vault.write": "vault.write",
+  "vault.listFiles": "vault.read",
   requestUrl: "network",
   "clipboard.writeText": "clipboard",
+  "commands.register": null,
+  "commands.unregister": null,
+  "statusBar.setText": null,
+  "statusBar.remove": null,
+  "events.subscribe": null,
+  "events.unsubscribe": null,
+  "command.invoke": null,
 };
+
+/** Plain metadata for a command proxy registered by the guest. */
+export interface SandboxCommandMeta {
+  name: string;
+}
+
+/**
+ * Namespace prefix applied to every host-visible command and status bar id
+ * owned by one sandbox instance. `pluginId` is encoded so different plugin
+ * identities cannot collide on the separator character.
+ */
+export function sandboxIdPrefix(pluginId: string): string {
+  return `sandbox:${encodeURIComponent(pluginId)}:`;
+}
+
+/** Map a guest-local id into this instance's namespace. */
+function resolveSandboxId(prefix: string, id: string): string {
+  if (typeof id !== "string" || id === "" || id.trim() !== id) {
+    throw new SandboxProtocolError("sandbox id must be a non-empty string without surrounding whitespace");
+  }
+  if (/^sandbox:/i.test(id) || id.includes("..") || /[\u0000-\u001f]/.test(id)) {
+    throw new SandboxProtocolError("sandbox id contains a reserved prefix or unsafe characters");
+  }
+  return `${prefix}${id}`;
+}
+
+/** Reject absolute paths and parent-directory traversal before a vault call. */
+function assertVaultRelativePath(method: string, path: string): void {
+  if (path === "" || path === "." || path === ".." || path.startsWith("/") ||
+      path.startsWith("\\") || /^[A-Za-z]:[\\/]/.test(path) ||
+      path.split(/[\\/]/).includes("..") || /[\u0000-\u001f]/.test(path)) {
+    throw new SandboxProtocolError(`${method} requires a relative path inside the vault`);
+  }
+}
 
 /** Narrow, capability-scoped services the main thread opts into handing over. */
 export interface SandboxCoreServices {
@@ -44,6 +123,18 @@ export interface SandboxCoreServices {
   writeVaultFile(path: string, content: string): Promise<void>;
   requestUrl(params: HttpRequestParams): Promise<HttpResponseData>;
   clipboardWriteText(text: string): Promise<void>;
+  /** Register a host-side command proxy; may return a disposer. */
+  registerCommand?(id: string, meta: SandboxCommandMeta): (() => void) | void;
+  /** Unregister a host-side command proxy when no disposer was returned. */
+  unregisterCommand?(id: string): void;
+  /** Set (or update) a scoped status bar item. */
+  setStatusBarItem?(id: string, text: string): void;
+  /** Remove a scoped status bar item. */
+  removeStatusBarItem?(id: string): void;
+  /** Read-only list of vault file paths. Must return plain strings. */
+  listVaultFiles?(): Promise<string[]> | string[];
+  /** Subscribe to a whitelisted read-only event with a narrow handler. */
+  subscribeEvent?(event: string, handler: (payload: unknown) => void): () => void;
 }
 
 export interface SandboxHostOptions {
@@ -75,7 +166,7 @@ export interface SandboxEnvelope {
   type: typeof SANDBOX_MESSAGE_TYPE;
   channel: string;
   id: string;
-  direction: "request" | "response";
+  direction: "request" | "response" | "event";
   method?: SandboxMethod | string;
   params?: unknown;
   ok?: boolean;
@@ -177,19 +268,27 @@ export function assertStructuredCloneable(value: unknown): void {
   }
 }
 
-/** Return a plain object when `value` is a valid envelope, otherwise null. */
-export function parseSandboxEnvelope(value: unknown): SandboxEnvelope | null {
+/** Envelope shape check without validation of the payload's cloneability. */
+function asEnvelopeShape(value: unknown): SandboxEnvelope | null {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
-  try {
-    assertStructuredCloneable(value);
-  } catch {
-    return null;
-  }
   const obj = value as Record<string, unknown>;
   if (obj["type"] !== SANDBOX_MESSAGE_TYPE) return null;
   if (typeof obj["channel"] !== "string" || typeof obj["id"] !== "string") return null;
-  if (obj["direction"] !== "request" && obj["direction"] !== "response") return null;
+  if (obj["direction"] !== "request" && obj["direction"] !== "response" &&
+      obj["direction"] !== "event") return null;
   return obj as unknown as SandboxEnvelope;
+}
+
+/** Return a plain object when `value` is a valid envelope, otherwise null. */
+export function parseSandboxEnvelope(value: unknown): SandboxEnvelope | null {
+  const shape = asEnvelopeShape(value);
+  if (!shape) return null;
+  try {
+    assertStructuredCloneable(shape);
+  } catch {
+    return null;
+  }
+  return shape;
 }
 
 /** Own-method check only: `in` would also accept Object.prototype keys. */
@@ -218,11 +317,11 @@ function generateChannel(): string {
  * frames, objects, form submission and dynamic code evaluation; the frame is
  * additionally isolated by `sandbox="allow-scripts"` (no `allow-same-origin`).
  *
- * The guest receives only `globalThis.geode.call(method, params)` — a frozen
- * facade returning a Promise of structured-clone data, with its own timeout
- * and request-id correlation. The channel token identifies this frame
- * instance against unrelated frames; the security boundary is the capability
- * gate on the host, not secrecy of the token from code already inside the frame.
+ * The guest receives a frozen `geode` facade: `call(method, params)` for
+ * structured-cloned host RPC, plus `registerCommand` / `unregisterCommand` and
+ * `onEvent` / `offEvent` for keeping handlers inside the frame. Host-initiated
+ * `command.invoke` requests call those local handlers and return cloned data;
+ * no guest function handle ever crosses the boundary.
  */
 export function buildSandboxDocument(options: {
   channel: string;
@@ -238,27 +337,136 @@ export function buildSandboxDocument(options: {
   var TYPE = ${JSON.stringify(SANDBOX_MESSAGE_TYPE)};
   var seq = 0;
   var pending = Object.create(null);
+  var guestCommands = Object.create(null);
+  var guestEvents = Object.create(null);
   // Best-effort reduction of ambient globals; the frame CSP is the primary guard.
   ["fetch", "XMLHttpRequest", "WebSocket", "EventSource", "Worker", "SharedWorker"]
     .forEach(function (name) { try { delete globalThis[name]; } catch (_) {} });
+  function checkCloneable(value) {
+    if (typeof globalThis.structuredClone === "function") {
+      globalThis.structuredClone(value);
+      return;
+    }
+    var seen = new WeakSet();
+    (function visit(v, depth) {
+      if (depth > 32) throw new TypeError("payload nesting exceeds 32 levels");
+      if (v === null || v === undefined) return;
+      var t = typeof v;
+      if (t === "string" || t === "number" || t === "boolean" || t === "bigint") return;
+      if (t === "function" || t === "symbol") throw new TypeError("payload contains non-cloneable " + t);
+      if (t !== "object") throw new TypeError("payload contains an unsupported value");
+      if (seen.has(v)) return;
+      seen.add(v);
+      if (typeof v.nodeType === "number") throw new TypeError("payload contains a DOM node");
+      var proto = Object.getPrototypeOf(v);
+      var plain = proto === Object.prototype || proto === null || proto === Array.prototype ||
+        proto === Date.prototype || proto === RegExp.prototype || proto === Map.prototype ||
+        proto === Set.prototype || v instanceof ArrayBuffer || ArrayBuffer.isView(v);
+      if (!plain) throw new TypeError("payload contains a non-plain host object");
+      if (v instanceof Map) {
+        v.forEach(function (entry, key) { visit(key, depth + 1); visit(entry, depth + 1); });
+        return;
+      }
+      if (v instanceof Set) { v.forEach(function (entry) { visit(entry, depth + 1); }); return; }
+      Object.keys(v).forEach(function (key) { visit(v[key], depth + 1); });
+    })(value, 0);
+  }
+  function respond(id, ok, result, error) {
+    var response = { type: TYPE, channel: CHANNEL, id: id, direction: "response", ok: ok };
+    if (ok) response.result = result;
+    else response.error = error;
+    try {
+      if (ok) checkCloneable(result);
+      window.parent.postMessage(response, "*");
+    } catch (err) {
+      window.parent.postMessage({
+        type: TYPE, channel: CHANNEL, id: id, direction: "response", ok: false,
+        error: {
+          name: (err && err.name) || "TypeError",
+          message: String((err && err.message) || err)
+        }
+      }, "*");
+    }
+  }
+  function handleHostCommand(data) {
+    var params = (data.params && typeof data.params === "object") ? data.params : {};
+    var id = params.id;
+    if (typeof id !== "string" || !Object.prototype.hasOwnProperty.call(guestCommands, id)) {
+      respond(data.id, false, undefined, {
+        name: "SandboxProtocolError",
+        message: 'unknown guest command "' + String(id) + '"'
+      });
+      return;
+    }
+    var handler = guestCommands[id];
+    var settled = false;
+    var timer = setTimeout(function () {
+      finish(false, undefined, {
+        name: "SandboxTimeoutError",
+        message: 'guest command "' + id + '" timed out after ' + TIMEOUT + 'ms'
+      });
+    }, TIMEOUT);
+    function finish(ok, result, error) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      respond(data.id, ok, result, error);
+    }
+    Promise.resolve().then(function () {
+      return handler(params.params);
+    }).then(function (value) {
+      finish(true, value);
+    }, function (err) {
+      finish(false, undefined, {
+        name: (err && err.name) || "Error",
+        message: (err && err.message) || String(err)
+      });
+    });
+  }
+  function resetGuest() {
+    Object.keys(pending).forEach(function (id) {
+      var entry = pending[id];
+      clearTimeout(entry.timer);
+      entry.reject(new Error("sandbox disposed"));
+    });
+    pending = Object.create(null);
+    guestCommands = Object.create(null);
+    guestEvents = Object.create(null);
+  }
   window.addEventListener("message", function (event) {
     if (event.source !== window.parent) return;
     var data = event.data;
     if (!data || typeof data !== "object" || data.type !== TYPE) return;
-    if (data.channel !== CHANNEL || data.direction !== "response") return;
-    var entry = pending[data.id];
-    if (!entry) return;
-    delete pending[data.id];
-    clearTimeout(entry.timer);
-    if (data.ok) entry.resolve(data.result);
-    else {
-      var err = new Error((data.error && data.error.message) || "sandbox request failed");
-      err.name = (data.error && data.error.name) || "Error";
-      entry.reject(err);
+    if (data.channel !== CHANNEL) return;
+    if (data.direction === "response") {
+      var entry = pending[data.id];
+      if (!entry) return;
+      delete pending[data.id];
+      clearTimeout(entry.timer);
+      if (data.ok) entry.resolve(data.result);
+      else {
+        var err = new Error((data.error && data.error.message) || "sandbox request failed");
+        err.name = (data.error && data.error.name) || "Error";
+        entry.reject(err);
+      }
+      return;
+    }
+    if (data.direction === "request") {
+      if (data.method === "guest.dispose") { resetGuest(); return; }
+      if (data.method === "command.invoke") handleHostCommand(data);
+      return;
+    }
+    if (data.direction === "event") {
+      var eventParams = data.params || {};
+      var listener = guestEvents[eventParams.subscriptionId];
+      if (typeof listener === "function") {
+        try { listener(eventParams.payload); } catch (_) {}
+      }
     }
   });
   function call(method, params) {
     if (typeof method !== "string") return Promise.reject(new TypeError("method must be a string"));
+    try { checkCloneable(params); } catch (err) { return Promise.reject(err); }
     var id = "g:" + (++seq);
     return new Promise(function (resolve, reject) {
       var timer = setTimeout(function () {
@@ -280,8 +488,56 @@ export function buildSandboxDocument(options: {
       }
     });
   }
+  function registerCommand(id, handler, meta) {
+    if (typeof id !== "string" || id === "") return Promise.reject(new TypeError("command id must be a non-empty string"));
+    if (typeof handler !== "function") return Promise.reject(new TypeError("command handler must be a function"));
+    if (Object.prototype.hasOwnProperty.call(guestCommands, id)) {
+      return Promise.reject(new Error('guest command "' + id + '" already registered'));
+    }
+    guestCommands[id] = handler;
+    var payload = { id: id, name: (meta && typeof meta.name === "string" && meta.name) ? meta.name : id };
+    if (meta && meta.requiredPermission !== undefined && meta.requiredPermission !== null) {
+      payload.requiredPermission = meta.requiredPermission;
+    }
+    return call("commands.register", payload).then(function () {
+      return Object.freeze({ unregister: function () { return unregisterCommand(id); } });
+    }, function (err) {
+      delete guestCommands[id];
+      throw err;
+    });
+  }
+  function unregisterCommand(id) {
+    if (typeof id !== "string" || id === "") return Promise.reject(new TypeError("command id must be a non-empty string"));
+    return call("commands.unregister", { id: id }).then(function () {
+      delete guestCommands[id];
+    });
+  }
+  function onEvent(event, handler) {
+    if (typeof event !== "string" || typeof handler !== "function") {
+      return Promise.reject(new TypeError("event name and handler are required"));
+    }
+    return call("events.subscribe", { event: event }).then(function (result) {
+      var id = result && result.id;
+      if (typeof id !== "string") throw new TypeError("invalid subscription id");
+      guestEvents[id] = handler;
+      return id;
+    });
+  }
+  function offEvent(id) {
+    if (typeof id !== "string" || id === "") return Promise.reject(new TypeError("subscription id must be a non-empty string"));
+    return call("events.unsubscribe", { id: id }).then(function () {
+      delete guestEvents[id];
+    });
+  }
+  var core = Object.freeze({ call: call });
   Object.defineProperty(globalThis, "geode", {
-    value: Object.freeze({ call: call }),
+    value: Object.freeze({
+      call: core.call,
+      registerCommand: registerCommand,
+      unregisterCommand: unregisterCommand,
+      onEvent: onEvent,
+      offEvent: offEvent
+    }),
     writable: false,
     configurable: false
   });
@@ -300,6 +556,11 @@ interface PendingCall {
   timer: ReturnType<typeof setTimeout>;
 }
 
+interface RegisteredCommand {
+  requiredPermission: PluginPermission | null;
+  disposer?: () => void;
+}
+
 /**
  * Main-thread host for one sandboxed iframe instance.
  *
@@ -311,6 +572,7 @@ export class SandboxHost {
   readonly iframe: HTMLIFrameElement;
   readonly channel: string;
   readonly effective: ReadonlySet<PluginPermission>;
+  readonly idPrefix: string;
 
   private readonly expectedOrigin: string;
   private readonly timeoutMs: number;
@@ -320,13 +582,19 @@ export class SandboxHost {
   private readonly onRejected?: (reason: string) => void;
   private readonly gate: ReturnType<typeof createCapabilityGate>;
   private readonly pending = new Map<string, PendingCall>();
+  private readonly registeredCommands = new Map<string, RegisteredCommand>();
+  private readonly statusBarIds = new Set<string>();
+  private readonly eventSubscriptions = new Map<string, () => void>();
   private seq = 0;
+  private eventSubSeq = 0;
+  private eventMsgSeq = 0;
   private started = false;
   private disposed = false;
   private readonly listener: (event: MessageEvent) => void;
 
   constructor(private readonly options: SandboxHostOptions) {
     this.channel = options.channel ?? generateChannel();
+    this.idPrefix = sandboxIdPrefix(options.pluginId);
     this.expectedOrigin = options.expectedOrigin ?? "null";
     if (!isAllowedSandboxOrigin(this.expectedOrigin, this.expectedOrigin)) {
       throw new SandboxProtocolError("invalid expected sandbox origin");
@@ -370,7 +638,7 @@ export class SandboxHost {
     this.messageWindow.addEventListener("message", this.listener);
   }
 
-  /** Detach the iframe, drop the listener and reject pending host calls. */
+  /** Detach the iframe and clear all pending requests and guest-side state. */
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
@@ -380,6 +648,46 @@ export class SandboxHost {
       entry.reject(new SandboxProtocolError("sandbox disposed"));
       this.pending.delete(id);
     }
+    const hadGuestState = this.registeredCommands.size > 0 ||
+      this.statusBarIds.size > 0 || this.eventSubscriptions.size > 0;
+    if (hadGuestState) {
+      try {
+        this.postToGuest({
+          type: SANDBOX_MESSAGE_TYPE,
+          channel: this.channel,
+          id: "dispose",
+          direction: "request",
+          method: "guest.dispose",
+        });
+      } catch {
+        // Iframe teardown below still releases the guest realm.
+      }
+    }
+    for (const [id, entry] of this.registeredCommands) {
+      try {
+        if (entry.disposer) entry.disposer();
+        else this.services.unregisterCommand?.(id);
+      } catch {
+        // Keep tearing down the remaining contributions.
+      }
+    }
+    this.registeredCommands.clear();
+    for (const id of this.statusBarIds) {
+      try {
+        this.services.removeStatusBarItem?.(id);
+      } catch {
+        // Keep tearing down the remaining contributions.
+      }
+    }
+    this.statusBarIds.clear();
+    for (const dispose of this.eventSubscriptions.values()) {
+      try {
+        dispose();
+      } catch {
+        // Keep tearing down the remaining contributions.
+      }
+    }
+    this.eventSubscriptions.clear();
     this.iframe.remove();
   }
 
@@ -405,6 +713,31 @@ export class SandboxHost {
     });
   }
 
+  /** Map a guest-local command or status bar id to its host-visible scoped id. */
+  scopeSandboxId(id: string): string {
+    return resolveSandboxId(this.idPrefix, id);
+  }
+
+  /**
+   * Execute a command registered by the guest on the host side. The capability
+   * declared for the command is enforced here before any message enters the
+   * frame; undeclared capabilities never reach the guest handler. `id` is the
+   * guest-local id and is resolved into this instance's namespace.
+   */
+  async invokeGuestCommand(
+    id: string,
+    params?: unknown,
+    timeoutMs = this.timeoutMs,
+  ): Promise<unknown> {
+    if (this.disposed) throw new SandboxProtocolError("sandbox disposed");
+    const scopedId = this.scopeSandboxId(id);
+    const entry = this.registeredCommands.get(scopedId);
+    if (!entry) throw new SandboxProtocolError(`unknown sandbox command "${id}"`);
+    if (entry.requiredPermission !== null) this.gate.check(entry.requiredPermission);
+    assertStructuredCloneable(params);
+    return this.callGuest("command.invoke", { id, params }, timeoutMs);
+  }
+
   /**
    * Validate and dispatch one incoming `message` event. Untrusted events are
    * dropped with an observable reason and never reach a capability handler.
@@ -424,8 +757,29 @@ export class SandboxHost {
       return;
     }
     const envelope = parseSandboxEnvelope(event.data);
-    if (!envelope || envelope.channel !== this.channel) {
+    if (!envelope) {
+      const shape = asEnvelopeShape(event.data);
+      if (shape && shape.channel === this.channel) {
+        this.onRejected?.("payload");
+        this.postToGuest({
+          type: SANDBOX_MESSAGE_TYPE,
+          channel: this.channel,
+          id: shape.id,
+          direction: "response",
+          ok: false,
+          error: { name: "TypeError", message: "payload is not structured-cloneable" },
+        });
+      } else {
+        this.onRejected?.("channel");
+      }
+      return;
+    }
+    if (envelope.channel !== this.channel) {
       this.onRejected?.("channel");
+      return;
+    }
+    if (envelope.direction === "event") {
+      this.onRejected?.("direction");
       return;
     }
     if (envelope.direction === "response") {
@@ -455,8 +809,12 @@ export class SandboxHost {
         throw new SandboxProtocolError(`unknown sandbox method "${String(envelope.method)}"`);
       }
       const method = envelope.method;
+      if (method === "command.invoke") {
+        throw new SandboxProtocolError("command.invoke is host-to-guest only");
+      }
       const capability = SANDBOX_METHOD_CAPABILITIES[method];
       if (capability !== null) this.gate.check(capability);
+      assertStructuredCloneable(envelope.params);
       const result = await this.invoke(method, envelope.params);
       assertStructuredCloneable(result);
       this.postToGuest({
@@ -482,6 +840,14 @@ export class SandboxHost {
     }
   }
 
+  private unregisterCommand(id: string): void {
+    const entry = this.registeredCommands.get(id);
+    if (!entry) return;
+    this.registeredCommands.delete(id);
+    if (entry.disposer) entry.disposer();
+    else this.services.unregisterCommand?.(id);
+  }
+
   private async invoke(method: SandboxMethod, params: unknown): Promise<unknown> {
     if (method === "ready") {
       return { effective: [...this.effective] };
@@ -494,6 +860,7 @@ export class SandboxHost {
       if (typeof path !== "string" || path === "") {
         throw new SandboxProtocolError("vault.read requires a non-empty string path");
       }
+      assertVaultRelativePath("vault.read", path);
       return this.services.readVaultFile(path);
     }
     if (method === "vault.write") {
@@ -502,8 +869,22 @@ export class SandboxHost {
       if (typeof path !== "string" || path === "" || typeof content !== "string") {
         throw new SandboxProtocolError("vault.write requires string path and content");
       }
+      assertVaultRelativePath("vault.write", path);
       await this.services.writeVaultFile(path, content);
       return null;
+    }
+    if (method === "vault.listFiles") {
+      if (params !== undefined && params !== null) {
+        throw new SandboxProtocolError("vault.listFiles takes no parameters");
+      }
+      if (!this.services.listVaultFiles) {
+        throw new SandboxProtocolError("vault file listing is unavailable");
+      }
+      const files = await this.services.listVaultFiles();
+      if (!Array.isArray(files) || !files.every((f) => typeof f === "string")) {
+        throw new SandboxProtocolError("vault.listFiles must return an array of strings");
+      }
+      return [...files];
     }
     if (method === "requestUrl") {
       const url = obj?.["url"];
@@ -519,6 +900,111 @@ export class SandboxHost {
         throw new SandboxProtocolError("clipboard.writeText requires a string text");
       }
       await this.services.clipboardWriteText(text);
+      return null;
+    }
+    if (method === "commands.register") {
+      const id = obj?.["id"];
+      const name = obj?.["name"];
+      const requiredPermission = obj?.["requiredPermission"];
+      if (typeof id !== "string" || id === "" || typeof name !== "string" || name === "") {
+        throw new SandboxProtocolError("commands.register requires string id and name");
+      }
+      if (Object.hasOwn(obj as Record<string, unknown>, "hotkey")) {
+        throw new SandboxProtocolError("commands.register does not allow global hotkeys");
+      }
+      const scopedId = this.scopeSandboxId(id);
+      let capability: PluginPermission | null = null;
+      if (requiredPermission !== undefined && requiredPermission !== null) {
+        if (typeof requiredPermission !== "string" ||
+            !(PLUGIN_PERMISSIONS as readonly string[]).includes(requiredPermission)) {
+          throw new SandboxProtocolError("commands.register requires a recognized requiredPermission");
+        }
+        capability = requiredPermission as PluginPermission;
+      }
+      if (!this.services.registerCommand) {
+        throw new SandboxProtocolError("command registration is unavailable");
+      }
+      if (this.registeredCommands.has(scopedId)) {
+        throw new SandboxProtocolError(`sandbox command "${id}" is already registered`);
+      }
+      const meta: SandboxCommandMeta = { name };
+      const disposer = this.services.registerCommand(scopedId, meta);
+      this.registeredCommands.set(scopedId, {
+        requiredPermission: capability,
+        disposer: typeof disposer === "function" ? disposer : undefined,
+      });
+      return { id };
+    }
+    if (method === "commands.unregister") {
+      const id = obj?.["id"];
+      if (typeof id !== "string" || id === "") {
+        throw new SandboxProtocolError("commands.unregister requires a non-empty string id");
+      }
+      this.unregisterCommand(this.scopeSandboxId(id));
+      return null;
+    }
+    if (method === "statusBar.setText") {
+      const id = obj?.["id"];
+      const text = obj?.["text"];
+      if (typeof id !== "string" || id === "" || typeof text !== "string") {
+        throw new SandboxProtocolError("statusBar.setText requires string id and text");
+      }
+      const scopedId = this.scopeSandboxId(id);
+      if (!this.services.setStatusBarItem) {
+        throw new SandboxProtocolError("status bar is unavailable");
+      }
+      this.services.setStatusBarItem(scopedId, text);
+      this.statusBarIds.add(scopedId);
+      return null;
+    }
+    if (method === "statusBar.remove") {
+      const id = obj?.["id"];
+      if (typeof id !== "string" || id === "") {
+        throw new SandboxProtocolError("statusBar.remove requires a non-empty string id");
+      }
+      const scopedId = this.scopeSandboxId(id);
+      this.statusBarIds.delete(scopedId);
+      this.services.removeStatusBarItem?.(scopedId);
+      return null;
+    }
+    if (method === "events.subscribe") {
+      const event = obj?.["event"];
+      if (!isAllowedSandboxEvent(event)) {
+        throw new SandboxProtocolError(`unknown sandbox event "${String(event)}"`);
+      }
+      if (!this.services.subscribeEvent) {
+        throw new SandboxProtocolError("event subscription is unavailable");
+      }
+      const subscriptionId = `s:${++this.eventSubSeq}`;
+      const disposer = this.services.subscribeEvent(event, (payload) => {
+        if (this.disposed || !this.started || !this.eventSubscriptions.has(subscriptionId)) return;
+        try {
+          assertStructuredCloneable(payload);
+          this.postToGuest({
+            type: SANDBOX_MESSAGE_TYPE,
+            channel: this.channel,
+            id: `e:${++this.eventMsgSeq}`,
+            direction: "event",
+            method: "events.notify",
+            params: { subscriptionId, event, payload },
+          });
+        } catch {
+          this.onRejected?.("event-payload");
+        }
+      });
+      this.eventSubscriptions.set(subscriptionId, disposer);
+      return { id: subscriptionId, event };
+    }
+    if (method === "events.unsubscribe") {
+      const id = obj?.["id"];
+      if (typeof id !== "string" || id === "") {
+        throw new SandboxProtocolError("events.unsubscribe requires a non-empty string id");
+      }
+      const disposer = this.eventSubscriptions.get(id);
+      if (disposer) {
+        this.eventSubscriptions.delete(id);
+        disposer();
+      }
       return null;
     }
     throw new SandboxProtocolError(`unsupported sandbox method "${method}"`);
