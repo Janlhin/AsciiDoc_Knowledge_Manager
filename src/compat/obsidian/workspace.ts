@@ -545,8 +545,8 @@ export class Workspace extends Events {
   }
 
   /**
-   * Resolve + open a wikilink linktext. A target that does not exist is
-   * reported without creating any file.
+   * Resolve + open a wikilink linktext. A target that does not exist logs a
+   * console warning without creating any file.
    */
   async openLinkText(
     linktext: string,
