@@ -1,0 +1,184 @@
+/* Issue #265 — read-only syntax reference sidebar panel. */
+.syntax-guide-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  font-size: 13px;
+}
+
+.syntax-guide-tabs {
+  display: flex;
+  gap: 2px;
+  margin: 6px 8px 2px;
+  border-bottom: 1px solid var(--border);
+}
+
+.syntax-guide-tab {
+  flex: 1;
+  padding: 5px 4px;
+  color: var(--text-muted);
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 4px 4px 0 0;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.syntax-guide-tab:hover {
+  color: var(--text-normal);
+  background: var(--bg-hover);
+}
+
+.syntax-guide-tab.is-active {
+  color: var(--text-normal);
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}
+
+.syntax-guide-format-hint {
+  margin: 6px 10px 2px;
+  color: var(--text-faint);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.syntax-guide-filter {
+  margin: 4px 8px;
+  padding: 4px 8px;
+  color: var(--text-normal);
+  background: var(--bg-active);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  font-size: 12.5px;
+  outline: none;
+}
+
+.syntax-guide-filter:focus {
+  border-color: var(--accent);
+}
+
+.syntax-guide-notice {
+  margin: 0 8px 6px;
+  padding: 5px 8px;
+  color: var(--text-normal);
+  background: var(--bg-active);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  font-size: 11.5px;
+}
+
+.syntax-guide-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 10px 16px;
+}
+
+.syntax-guide-empty {
+  padding: 28px 12px;
+  color: var(--text-faint);
+  text-align: center;
+}
+
+.syntax-guide-entry {
+  margin-bottom: 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.syntax-guide-entry-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.syntax-guide-entry-head h3 {
+  margin: 0;
+  color: var(--text-normal);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.syntax-guide-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  padding: 2px 6px;
+  color: var(--text-muted);
+  background: var(--bg-active);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.syntax-guide-copy:hover {
+  color: var(--text-normal);
+  background: var(--bg-hover);
+}
+
+.syntax-guide-desc {
+  margin: 5px 0 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.syntax-guide-code,
+.syntax-guide-diff-table pre {
+  margin: 0;
+  padding: 7px 8px;
+  color: var(--text-normal);
+  background: var(--bg-code, var(--bg-active));
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  font-family: var(--font-monospace, monospace);
+  font-size: 11.5px;
+  line-height: 1.5;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.syntax-guide-diff-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+  table-layout: fixed;
+}
+
+.syntax-guide-diff-table th,
+.syntax-guide-diff-table td {
+  padding: 6px 5px;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.syntax-guide-diff-table th {
+  color: var(--text-normal);
+  font-weight: 600;
+}
+
+.syntax-guide-diff-table td strong {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--text-normal);
+}
+
+.syntax-guide-tristate {
+  margin-top: 12px;
+  padding: 8px 10px;
+  color: var(--text-muted);
+  background: var(--bg-active);
+  border-left: 3px solid var(--accent);
+  border-radius: 3px;
+  font-size: 11.5px;
+  line-height: 1.5;
+}

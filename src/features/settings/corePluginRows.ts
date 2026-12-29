@@ -276,6 +276,15 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     defaultEnabled: true,
     pluginId: "editor",
   },
+  {
+    // #265: plugin enabled by default so the ribbon/command entry is available,
+    // while the panel itself is opt-in (not selected or auto-opened at startup).
+    id: "syntax-guide",
+    nameKey: "settings.corePlugin.syntaxGuide",
+    descKey: "settings.corePlugin.syntaxGuideDesc",
+    defaultEnabled: true,
+    pluginId: "syntax-guide",
+  },
 ];
 
 /** Map of compiled-in plugin id → default enabled flag. Unknown ids are absent
