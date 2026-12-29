@@ -85,6 +85,12 @@ export interface GeodePlugin {
    */
   permissions?: PluginPermission[];
   /**
+   * Opt-in isolated execution: the plugin runs in the iframe host with only
+   * the structured-clone capability bridge; no host-realm globals are handed
+   * to it. Only a strict `true` activates this path for external files.
+   */
+  sandbox?: boolean;
+  /**
    * ADR-0007: core services this plugin requires before `onload` runs.
    * Optional. The manager checks each declared service against the registry;
    * a missing one keeps the plugin disabled and records a `PluginIssue`.
@@ -121,6 +127,12 @@ export interface RegisterOptions {
    * When given, localStorage persistence is skipped for this record.
    */
   persistEnabled?: (enabled: boolean) => void;
+  /**
+   * Isolated iframe descriptor for external files that opt into `sandbox: true`.
+   * The host instance exists only while the record is enabled, and is disposed
+   * on disable, uninstall, unregister or reload.
+   */
+  sandbox?: { file: SandboxExternalFile };
   /**
    * R166: on-disk folder name under `.obsidian/plugins/` for community plugins.
    * The manifest id can legitimately differ from the folder name (the loader
@@ -186,6 +198,71 @@ export interface FilesMenuContext {
   source: string;
 }
 
+/** External file handed to the isolated iframe host. */
+export interface SandboxExternalFile {
+  name: string;
+  content: string;
+  permissions?: unknown;
+  /** Manifest id used for capability diagnostics; falls back to `name`. */
+  id?: string;
+  sandbox?: unknown;
+}
+
+/** Optional leading JSON manifest comment in an external `.js` file. */
+export interface ExternalPluginManifest {
+  id?: unknown;
+  name?: unknown;
+  description?: unknown;
+  version?: unknown;
+  permissions?: unknown;
+  sandbox?: unknown;
+  [key: string]: unknown;
+}
+
+const LEADING_COMMENT =
+  /^\s*(?:#![^\n]*\n\s*)?(?:\/\/[^\n]*\n\s*)*\/\*([\s\S]*?)\*\//;
+
+/**
+ * Read a leading JSON manifest comment without evaluating the file in the
+ * host realm. Accepts an optional `adkm-plugin-manifest` tag line before the
+ * JSON object. Plain scripts without such a comment return `null`.
+ */
+export function parseExternalPluginManifest(content: string): ExternalPluginManifest | null {
+  if (typeof content !== "string") return null;
+  const match = LEADING_COMMENT.exec(content);
+  if (!match) return null;
+  let body = match[1].trim();
+  const newline = body.indexOf("\n");
+  if (newline > 0) {
+    const firstLine = body.slice(0, newline).trim();
+    if (/^adkm-plugin-manifest\b/i.test(firstLine) && !firstLine.includes("{")) {
+      body = body.slice(newline + 1).trim();
+    }
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return null;
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  return parsed as ExternalPluginManifest;
+}
+
+/** Only a strict boolean `true` opts an external file into isolated execution. */
+export function isSandboxManifest(manifest: unknown): manifest is ExternalPluginManifest {
+  return (
+    manifest !== null &&
+    typeof manifest === "object" &&
+    (manifest as ExternalPluginManifest).sandbox === true
+  );
+}
+
+interface SandboxRecord {
+  file: SandboxExternalFile;
+  host?: SandboxHost;
+}
+
 interface PluginRecord {
   plugin: GeodePlugin;
   enabled: boolean;
@@ -211,6 +288,8 @@ interface PluginRecord {
   /** `disable()` arrived while `onload` was still pending. The load's tail then
    *  finishes the teardown instead of publishing the plugin as enabled. */
   cancelRequested?: boolean;
+  /** Isolated iframe host descriptor, present only for `sandbox: true` files. */
+  sandbox?: SandboxRecord;
 }
 
 /** Structural validation for plugin objects coming from user scripts. */
@@ -442,7 +521,14 @@ export class PluginManager {
       console.warn(`[plugins] duplicate plugin id: ${plugin.id}`);
       return;
     }
-    const record: PluginRecord = { plugin, enabled: false, source, options: opts, disposers: [] };
+    const record: PluginRecord = {
+      plugin,
+      enabled: false,
+      source,
+      options: opts,
+      disposers: [],
+      ...(opts?.sandbox ? { sandbox: { file: opts.sandbox.file } } : {}),
+    };
     this.records.set(plugin.id, record);
     const storedEnabled = this.loadEnabledSet()[plugin.id];
     const initiallyEnabled =
@@ -529,6 +615,30 @@ export class PluginManager {
         console.warn(`[plugins] ${id} ${record.permissionNote}`);
       }
     }
+    if (record.sandbox) {
+      if (record.cancelRequested) {
+        record.cancelRequested = false;
+        return;
+      }
+      this.startSandbox(record);
+      // An empty declaration is still a restricted execution mode; make that
+      // visible on the same issue surface used by the consent dialog.
+      if (record.permissionNote === undefined &&
+          (record.normalizedPermissions ?? []).length === 0) {
+        record.permissionNote = "none declared — running with restricted capabilities";
+      }
+      record.enabled = true;
+      this.persistRecord(record);
+      this.revision.update((n) => n + 1);
+      if (opts?.userAction) {
+        try {
+          record.plugin.onUserEnable?.();
+        } catch (err) {
+          console.error(`[plugins] ${id} onUserEnable threw`, err);
+        }
+      }
+      return;
+    }
     try {
       await record.plugin.onload(this.makeHandle(record));
     } catch (err) {
@@ -606,6 +716,35 @@ export class PluginManager {
     this.revision.update((n) => n + 1);
   }
 
+  /** Surface rejected iframe messages on the same observable issue channel. */
+  private recordSandboxRejected(record: PluginRecord, reason: string): void {
+    record.lastError = `sandbox message rejected: ${reason}`;
+    console.warn(`[plugins] ${record.plugin.id} ${record.lastError}`);
+    this.revision.update((n) => n + 1);
+  }
+
+  /** Create the isolated host for one enabled record; never leak a previous one. */
+  private startSandbox(record: PluginRecord): void {
+    const sandbox = record.sandbox;
+    if (!sandbox) return;
+    sandbox.host?.dispose();
+    sandbox.host = undefined;
+    const host = this.loadSandboxedExternal(
+      { ...sandbox.file, permissions: record.normalizedPermissions ?? [] },
+      {
+        onDenied: (err) => this.recordCapabilityDenied(record, err),
+        onRejected: (reason) => this.recordSandboxRejected(record, reason),
+      },
+    );
+    host.iframe.hidden = true;
+    host.iframe.style.display = "none";
+    sandbox.host = host;
+    record.disposers.push(() => {
+      host.dispose();
+      if (sandbox.host === host) sandbox.host = undefined;
+    });
+  }
+
   /** Run `onunload` and release everything the plugin registered. */
   private teardown(record: PluginRecord): void {
     const id = record.plugin.id;
@@ -616,6 +755,11 @@ export class PluginManager {
     }
     record.disposers.forEach((d) => d());
     record.disposers = [];
+    const sandbox = record.sandbox;
+    if (sandbox?.host) {
+      sandbox.host.dispose();
+      sandbox.host = undefined;
+    }
   }
 
   /**
@@ -707,7 +851,21 @@ export class PluginManager {
    */
   async uninstall(id: string): Promise<void> {
     const record = this.records.get(id);
-    if (!record || record.source !== "obsidian") return;
+    if (!record) return;
+    if (record.sandbox) {
+      // Isolated `.geode/plugins` scripts have no id→file map: stop the iframe
+      // runtime, drop the record and keep the plugin disabled on future loads.
+      try {
+        const map = this.loadEnabledSet();
+        map[id] = false;
+        localStorage.setItem(ENABLED_KEY, JSON.stringify(map));
+      } catch {
+        /* ignore */
+      }
+      this.removeRecord(id);
+      return;
+    }
+    if (record.source !== "obsidian") return;
     // delete the ON-DISK folder, which may differ from the manifest id (the
     // loader warns on mismatch) — using `id` here would silently miss the real
     // folder or clobber a *different* plugin whose folder == this manifest id
@@ -742,7 +900,7 @@ export class PluginManager {
   private removeRecord(id: string): void {
     const record = this.records.get(id);
     if (!record) return;
-    if (record.enabled) {
+    if (record.enabled || record.sandbox?.host) {
       this.teardown(record);
       record.enabled = false;
     }
@@ -854,6 +1012,11 @@ export class PluginManager {
     vaultRoot: string,
     userAction: boolean,
   ): Promise<void> {
+    const manifest = parseExternalPluginManifest(file.content);
+    if (isSandboxManifest(manifest)) {
+      await this.registerSandboxedExternalFile(file, manifest, userAction);
+      return;
+    }
     const collected: unknown[] = [];
     const geode = {
       registerPlugin: (p: unknown) => {
@@ -900,6 +1063,58 @@ export class PluginManager {
   }
 
   /**
+   * Register a trusted external file that opted into isolated execution.
+   * Its source is never evaluated in the host realm; the iframe bootstrap
+   * receives the raw text and the host gates every bridge call by the
+   * normalized manifest permissions.
+   */
+  private async registerSandboxedExternalFile(
+    file: { name: string; content: string },
+    manifest: ExternalPluginManifest,
+    userAction: boolean,
+  ): Promise<void> {
+    const id = typeof manifest.id === "string" && manifest.id.length > 0
+      ? manifest.id
+      : file.name.replace(/\.js$/i, "");
+    const name = typeof manifest.name === "string" && manifest.name.length > 0
+      ? manifest.name
+      : file.name;
+    if (this.records.has(id)) {
+      console.error(
+        `[plugins] ${file.name}: id "${id}" collides with an existing plugin — skipped`,
+      );
+      return;
+    }
+    const plugin: GeodePlugin = {
+      id,
+      name,
+      description: typeof manifest.description === "string" ? manifest.description : undefined,
+      version: typeof manifest.version === "string" ? manifest.version : undefined,
+      // Keep the raw declaration so runLoad normalizes it through the parser
+      // and records any invalid/unknown entries on the issue surface.
+      permissions: manifest.permissions as PluginPermission[] | undefined,
+      sandbox: true,
+      // The iframe bootstrap executes `content`; no host-realm onload runs.
+      onload: () => {},
+    };
+    const enabled = this.loadEnabledSet()[id] !== false;
+    await this.register(plugin, "external", {
+      enabled,
+      sandbox: {
+        file: {
+          name: file.name,
+          content: file.content,
+          permissions: manifest.permissions,
+          id,
+          sandbox: true,
+        },
+      },
+    });
+    this.externalIds.add(id);
+    if (userAction) this.enable(id, { userAction: true });
+  }
+
+  /**
    * Opt-in entry (issue #236, phase 1): run an already-trusted external plugin
    * file in an isolated iframe bridge instead of the in-process `new Function`
    * path. `loadExternal` / `trustExternalFile` never call this automatically,
@@ -909,11 +1124,11 @@ export class PluginManager {
    * Only narrow service functions are handed to the host; the raw `Vault`,
    * `vault.adapter`, `window`, `fetch`, `XHR`, clipboard and the privileged
    * `geode` handle never cross the boundary. Callers own the returned host's
-   * `dispose()` lifecycle. Shell command/UI registration from the isolated
-   * frame is deferred to a later phase.
+   * `dispose()` lifecycle. Files with a `sandbox: true` manifest are routed
+   * here by `loadExternal` / `trustExternalFile` after trust is granted.
    */
   loadSandboxedExternal(
-    file: { name: string; content: string; permissions?: unknown },
+    file: SandboxExternalFile,
     options: Pick<
       ConstructorParameters<typeof SandboxHost>[0],
       "mount" | "messageWindow" | "onDenied" | "onRejected"
@@ -938,7 +1153,7 @@ export class PluginManager {
       },
     };
     const host = new SandboxHost({
-      pluginId: file.name,
+      pluginId: typeof file.id === "string" && file.id.length > 0 ? file.id : file.name,
       declaredPermissions: parsed.permissions,
       services,
       pluginSource: file.content,

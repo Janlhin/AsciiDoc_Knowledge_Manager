@@ -314,6 +314,9 @@ export const en = {
   "settings.sourceBadgeBuiltin": "core",
   "settings.sourceBadgeExternal": "external",
   "settings.sourceBadgeObsidian": "obsidian",
+  "settings.sandboxRunningBadge": "isolated execution",
+  "settings.sandboxUninstallConfirm":
+    "Stop and remove the isolated plugin \"{name}\" from this session? Its source file in .geode/plugins is not deleted.",
   "settings.pluginFailed": "failed to load",
   "settings.pluginSkipped": "skipped",
   "settings.pluginNoDetail": "no detail recorded",
@@ -972,6 +975,9 @@ export const zh: Record<keyof typeof en, string> = {
   "settings.sourceBadgeBuiltin": "核心",
   "settings.sourceBadgeExternal": "外部",
   "settings.sourceBadgeObsidian": "obsidian",
+  "settings.sandboxRunningBadge": "隔离运行",
+  "settings.sandboxUninstallConfirm":
+    "停用并移除隔离运行的插件「{name}」？不会删除 .geode/plugins 中的源文件。",
   "settings.pluginFailed": "加载失败",
   "settings.pluginSkipped": "已跳过",
   "settings.pluginNoDetail": "未记录详细信息",
