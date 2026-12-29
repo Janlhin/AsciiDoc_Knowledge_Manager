@@ -65,6 +65,11 @@ function runFrames(steps: number) {
 }
 
 async function mount(reduced: boolean) {
+  // Fake ONLY timers (setTimeout/clearTimeout/setInterval/clearInterval) so GraphView's
+  // `window.setTimeout(rebuild, delay)` debounce fires deterministically via
+  // `vi.advanceTimersByTime` regardless of CI CPU load; `performance.now` stays mocked
+  // by `nowMs` and rAF stays driven by `runFrames`.
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
   vi.resetModules();
   reducedMotion = reduced;
   trace = { straightSegments: 0 };
@@ -168,6 +173,7 @@ async function mount(reduced: boolean) {
 }
 
 afterEach(async () => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   const react = await import("react");
   await react.act(async () => {
@@ -178,11 +184,15 @@ afterEach(async () => {
 
 async function settleGraph(act: (fn: () => Promise<void> | void) => Promise<void>) {
   await act(async () => {
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < 40; i++) {
       nowMs += 50;
+      vi.advanceTimersByTime(50);
+      await Promise.resolve();
       runFrames(4);
-      await new Promise((r) => setTimeout(r, 5));
     }
+    // One trailing frame so any draw queued by a microtask effect is painted.
+    await Promise.resolve();
+    runFrames(4);
   });
 }
 
@@ -248,8 +258,9 @@ describe("#322 folder edges persist across transitions and report updates", () =
       reportStore.set(makeReport());
       for (let i = 0; i < 25; i++) {
         nowMs += 50;
+        vi.advanceTimersByTime(50);
+        await Promise.resolve();
         runFrames(4);
-        await new Promise((r) => setTimeout(r, 5));
       }
     });
     const afterReport = camProbe().transform;
