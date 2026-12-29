@@ -19,6 +19,8 @@ import { Icon } from "@app/icons";
 import { useI18n, type I18nKey } from "@core/i18n";
 import { useStore } from "@core/store";
 import { excludedRaw, isExcluded } from "@core/excludedFiles";
+import { isTauri, toAbsolutePath } from "@core/vault";
+import { revealInSystem } from "@core/reveal";
 import type { GraphEdge, GraphNode } from "@core/types";
 import {
   applyGraphFilters,
@@ -27,6 +29,8 @@ import {
   buildTagGraph,
   circleTargetRadius,
   DEFAULT_PREFS,
+  edgeKey,
+  edgeStatusBucket,
   formatSliderValue,
   FOLDER_DEPTH_MAX,
   GRAPH_RANGES,
@@ -37,10 +41,14 @@ import {
   savePrefs,
   sliderFillPercent,
   TAG_PREFIX,
+  type GraphDegreeFilter,
+  type GraphEdgeStatus,
   type GraphForces,
   type GraphGroup,
   type GraphPrefs,
+  type GraphStatusFilter,
 } from "./graphPrefs";
+import { resolveGraphPath, type GraphPathResult } from "./graphPath";
 import { createNewNote } from "@core/newNote";
 import { isGraphEnabled } from "./graphEnabled";
 import {
@@ -131,9 +139,12 @@ interface EdgeTip {
 interface ContextMenuTarget {
   sx: number;
   sy: number;
+  /** Graph node id (note path, `tag:`/`attachment:` prefix, or `folder:` id). */
+  nodeId: string;
   folderId: string;
   label: string;
   isFolder: boolean;
+  resolved: boolean;
 }
 
 const STATUS_LABEL_KEY: Record<FolderStatus, I18nKey> = {
@@ -269,6 +280,15 @@ interface GraphState {
   /** Folder-mode: pre-sampling node total + whether the render budget capped it. */
   totalNodes: number;
   capped: boolean;
+  /** #324 P1: node-search matches (global/local), highlighted on draw. */
+  nodeMatches: ReadonlySet<string>;
+  /** #324 P1: shortest-path highlight sets (node ids + hop edge keys). */
+  pathNodes: ReadonlySet<string>;
+  pathEdges: ReadonlySet<string>;
+  /** #324 P1: session-only hidden node ids (not persisted, reset on reload). */
+  hiddenNodes: Set<string>;
+  /** #324 P1: session-only local-graph center override (replaces lastActiveFile). */
+  anchorOverride: string | null;
   width: number;
   height: number;
   dpr: number;
@@ -487,6 +507,17 @@ export function GraphView() {
   const [searchQuery, setSearchQuery] = useState("");
   const [edgeTip, setEdgeTip] = useState<EdgeTip | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuTarget | null>(null);
+  // #324 P1: node search (global/local) — distinct from the folder-mode directory search.
+  const [nodeQuery, setNodeQuery] = useState("");
+  // #324 P1: shortest-path query endpoints + direction + trace result.
+  const [pathStart, setPathStart] = useState("");
+  const [pathEnd, setPathEnd] = useState("");
+  const [pathDirected, setPathDirected] = useState(true);
+  const [pathResult, setPathResult] = useState<GraphPathResult | null>(null);
+  /** #324 P1: session-only local-graph center override (mirrored into stateRef). */
+  const [anchorOverrideId, setAnchorOverrideId] = useState<string | null>(null);
+  /** Bump to re-run the rebuild after a session-only hide/unhide (not a prefs change). */
+  const [hiddenBump, setHiddenBump] = useState(0);
   const [info, setInfo] = useState({
     nodes: 0,
     edges: 0,
@@ -518,8 +549,10 @@ export function GraphView() {
   /** folder-mode: simulation starter deferred until the position tween finishes */
   const pendingSimRef = useRef<(() => void) | null>(null);
 
-  // anchor only matters (and only triggers rebuilds) in local mode
-  const anchor = prefs.mode === "local" ? lastActiveFile : null;
+  // anchor only matters (and only triggers rebuilds) in local mode. A session-only
+  // right-click "set as local center" overrides the active file until another node
+  // is chosen or the view is reloaded.
+  const anchor = prefs.mode === "local" ? anchorOverrideId ?? lastActiveFile : null;
 
   useEffect(() => savePrefs(prefs), [prefs]);
 
@@ -554,6 +587,11 @@ export function GraphView() {
     tween: null,
     totalNodes: 0,
     capped: false,
+    nodeMatches: new Set<string>(),
+    pathNodes: new Set<string>(),
+    pathEdges: new Set<string>(),
+    hiddenNodes: new Set<string>(),
+    anchorOverride: null,
     width: 0,
     height: 0,
     dpr: 1,
@@ -615,6 +653,8 @@ export function GraphView() {
 
       const lit = hovered !== null && (a.id === hovered.id || b.id === hovered.id);
       const edgeHot = s.hoveredEdge === link;
+      // #324 P1: edges on the active shortest-path trace.
+      const pathLit = s.pathEdges.has(edgeKey(a.id, b.id));
       const status = link.status ?? "resolved";
       const style = edgeStyleForStatus(status);
       const count = link.count ?? 1;
@@ -645,15 +685,15 @@ export function GraphView() {
       const aggregated = link.linkKind === "folder" || link.linkKind === "doc-folder";
       const width = (aggregated
         ? disp.linkThickness * (1 + Math.min(2, Math.log10(count + 1)))
-        : lit ? disp.linkThickness * 1.6 : disp.linkThickness) * (edgeHot ? 1.5 : 1) / t.k;
-      ctx.strokeStyle = lit || edgeHot
+        : lit || pathLit ? disp.linkThickness * 1.6 : disp.linkThickness) * (edgeHot ? 1.5 : 1) / t.k;
+      ctx.strokeStyle = lit || edgeHot || pathLit
         ? p.accent
         : style.tone === "broken"
           ? p.broken
           : style.tone === "unresolved"
             ? p.unresolved
             : p.borderStrong;
-      ctx.globalAlpha = lit || edgeHot ? 0.95 : aggregated ? 0.7 : dimAlpha;
+      ctx.globalAlpha = lit || edgeHot || pathLit ? 0.95 : aggregated ? 0.7 : dimAlpha;
       ctx.lineWidth = width;
       // Broken edges render dashed in the broken palette colour; unresolved edges
       // render dotted in the unresolved colour; resolved / anchor-missing edges keep
@@ -775,6 +815,32 @@ export function GraphView() {
       ctx.strokeStyle = p.accent;
       ctx.lineWidth = 2 / t.k;
       ctx.stroke();
+    }
+
+    // #324 P1: shortest-path nodes get a thick accent ring; search matches a thin
+    // dashed accent ring. Folder nodes are ringed by their own pass below.
+    for (const n of s.nodes) {
+      if (n.nodeKind === "folder" || hovered?.id === n.id) continue;
+      const x = n.x ?? 0;
+      const y = n.y ?? 0;
+      if (!inView(x, y)) continue;
+      if (s.pathNodes.has(n.id)) {
+        ctx.globalAlpha = 1;
+        ctx.beginPath();
+        ctx.arc(x, y, drawRadius(n, s.prefs.mode, disp.nodeSize) + 3.5 / t.k, 0, Math.PI * 2);
+        ctx.strokeStyle = p.accent;
+        ctx.lineWidth = 2.2 / t.k;
+        ctx.stroke();
+      } else if (s.nodeMatches.has(n.id)) {
+        ctx.globalAlpha = 1;
+        ctx.beginPath();
+        ctx.arc(x, y, drawRadius(n, s.prefs.mode, disp.nodeSize) + 2.5 / t.k, 0, Math.PI * 2);
+        ctx.strokeStyle = p.accent;
+        ctx.lineWidth = 1.2 / t.k;
+        ctx.setLineDash([3 / t.k, 3 / t.k]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
     }
 
     // #271: folder-mode nodes = directory colour band + `docs / subdirs` badge.
@@ -1104,6 +1170,24 @@ export function GraphView() {
     [cancelCameraTween, requestDraw],
   );
 
+  /** #324 P1: move the camera so a node sits at the viewport centre (keeps zoom). */
+  const centerOnNode = useCallback(
+    (nodeId: string) => {
+      const s = stateRef.current;
+      const n = s.nodes.find((x) => x.id === nodeId);
+      if (!n) return;
+      const to: Transform = {
+        x: s.width / 2 - (n.x ?? 0) * s.transform.k,
+        y: s.height / 2 - (n.y ?? 0) * s.transform.k,
+        k: s.transform.k,
+      };
+      animateToTransform(to);
+      interactedRef.current = true; // a manual locate owns the viewport
+      autoFitRef.current = false;
+    },
+    [animateToTransform],
+  );
+
   /** Toolbar "fit" / explicit reset: an instant, user-owned camera fit. */
   const fitToView = useCallback(() => {
     const to = fitTransform();
@@ -1214,10 +1298,29 @@ export function GraphView() {
     // R84 (㊵): client-side filters (orphans / existing-files-only) applied to the
     // full graph BEFORE local-BFS + degree sampling, so both see the filtered set.
     const raw = app.metadata.getGraph();
+    // #324 P1: session-only hidden nodes are excluded up front (not persisted).
+    const hidden = s.hiddenNodes;
     // R96: drop excluded-files nodes + any edge touching them, before the R84 filters
-    const exKept = new Set(raw.nodes.filter((n) => !isExcluded(n.id)).map((n) => n.id));
+    const exKept = new Set(
+      raw.nodes.filter((n) => !isExcluded(n.id) && !hidden.has(n.id)).map((n) => n.id),
+    );
     let exNodes = raw.nodes.filter((n) => exKept.has(n.id));
     let exEdges = raw.edges.filter((e) => exKept.has(e.source) && exKept.has(e.target));
+
+    // #324 P1: per-edge three-state verdict for the CPU global/local graph. Built
+    // from the reference report when present; plain getGraph edges fall back to
+    // their `kind` in edgeStatusBucket. (Folder mode keeps its own ref-level model.)
+    const edgeStatus = new Map<string, GraphEdgeStatus>();
+    if (report) {
+      for (const e of report.entries) {
+        const resolved = app.metadata.resolveByKind(
+          { target: e.target, kind: e.kind ?? "wikilink", from: 0, to: 0 },
+          e.path,
+        );
+        const targetId = resolved ?? `unresolved:${e.target.toLowerCase()}`;
+        edgeStatus.set(edgeKey(e.path, targetId), edgeStatusBucket(e.status, undefined));
+      }
+    }
     // R99 (㊵ 续续续): merge tag nodes + note→tag edges (client-side, only when on) so
     // the existing exclude/filter/sample pipeline treats them like any other node
     if (prefs.display.tags) {
@@ -1235,7 +1338,7 @@ export function GraphView() {
       exNodes = exNodes.concat(attNodes);
       exEdges = exEdges.concat(attEdges);
     }
-    const data = applyGraphFilters(exNodes, exEdges, prefs.filters);
+    const data = applyGraphFilters(exNodes, exEdges, prefs.filters, edgeStatus);
     const buildStart = performance.now();
 
     // ---- folder mode: folders are graph nodes; folding swaps nodes in place ----
@@ -1284,6 +1387,10 @@ export function GraphView() {
       });
       s.focusRoot = visibility.focusRoot;
       s.matchedFolders = matchingFolders(folderGraph, s.searchQuery);
+      // folder mode owns its own directory search + edge model; clear CPU-mode highlights.
+      s.nodeMatches = new Set<string>();
+      s.pathNodes = new Set<string>();
+      s.pathEdges = new Set<string>();
       const focusDepth = folderGraph.folders.get(visibility.focusRoot)?.depth ?? 0;
 
       const prev = new Map(s.nodes.map((n) => [n.id, n]));
@@ -1612,6 +1719,47 @@ export function GraphView() {
     // R110 (㊵ 续): neighbor-links OFF (local mode) drops edges between two non-anchor nodes.
     const renderedEdges = localEdges(data.edges, keptIds, anchorId, prefs.neighborLinks);
 
+    // #324 P1: three-state tally over the rendered edges (drives the legend, kept
+    // consistent with the status filter above).
+    let effectiveEdges = 0;
+    let brokenEdges = 0;
+    let unresolvedEdges = 0;
+    const renderedStatus = new Map<string, GraphEdgeStatus>();
+    for (const e of renderedEdges) {
+      const st = edgeStatus.get(edgeKey(e.source, e.target)) ?? edgeStatusBucket(undefined, e.kind);
+      renderedStatus.set(edgeKey(e.source, e.target), st);
+      if (st === "broken") brokenEdges += 1;
+      else if (st === "unresolved") unresolvedEdges += 1;
+      else effectiveEdges += 1;
+    }
+
+    // #324 P1: node-search matches (label or vault-relative path, case-insensitive).
+    const q = nodeQuery.trim().toLowerCase();
+    s.nodeMatches = q
+      ? new Set(
+          picked
+            .filter(
+              (n) =>
+                n.label.toLowerCase().includes(q) || n.id.toLowerCase().includes(q),
+            )
+            .map((n) => n.id),
+        )
+      : new Set<string>();
+
+    // #324 P1: shortest-path trace over the rendered edges; null when unreachable.
+    const pathEdgesForTrace = renderedEdges.map((e) => ({
+      source: e.source,
+      target: e.target,
+      status: renderedStatus.get(edgeKey(e.source, e.target)),
+    }));
+    const nextPath =
+      pathStart && pathEnd
+        ? resolveGraphPath(pathEdgesForTrace, pathStart, pathEnd, { directed: pathDirected })
+        : null;
+    s.pathNodes = nextPath ? new Set(nextPath.nodes) : new Set<string>();
+    s.pathEdges = nextPath ? new Set(nextPath.edges) : new Set<string>();
+    setPathResult((prev) => (prev === nextPath ? prev : nextPath));
+
     // R276: circular-layout parameters for deterministic new-node placement.
     const nodeCount = picked.length;
     const maxDegree = nodeCount > 0 ? Math.max(...picked.map((n) => n.degree)) : 0;
@@ -1634,8 +1782,12 @@ export function GraphView() {
       const dist = baseRadius * (0.55 + 0.45 * ((h % 1000000) / 1000000));
       return { ...n, x: Math.cos(angle) * dist, y: Math.sin(angle) * dist };
     });
-    const links: SimLink[] = renderedEdges.map((e) => ({ source: e.source, target: e.target, kind: e.kind }));
-    const brokenEdges = renderedEdges.filter((e) => e.kind === "broken").length;
+    const links: SimLink[] = renderedEdges.map((e) => ({
+      source: e.source,
+      target: e.target,
+      kind: e.kind,
+      status: renderedStatus.get(edgeKey(e.source, e.target)),
+    }));
 
     s.sim?.stop();
     let sim: Simulation<SimNode, SimLink> | null = null;
@@ -1690,12 +1842,12 @@ export function GraphView() {
       totalNodes,
       capped,
       localEmpty,
-      effectiveEdges: renderedEdges.length - brokenEdges,
+      effectiveEdges,
       brokenEdges,
-      unresolvedEdges: 0,
+      unresolvedEdges,
       folderMaxDepth: 1,
       breadcrumb: [{ id: ROOT_FOLDER_ID, label: "Root" }],
-      searchMatches: 0,
+      searchMatches: s.nodeMatches.size,
     });
     // re-anchor gets its single auto-fit at settle (armed at rebuild start),
     // avoiding the pre-fit → settle-fit double jump (#256).
@@ -1719,11 +1871,19 @@ export function GraphView() {
     prefs.showAll,
     prefs.filters.orphans,
     prefs.filters.existingOnly,
+    prefs.filters.statusFilter,
+    prefs.filters.degreeFilter,
     prefs.display.tags,
     prefs.display.attachments,
     excluded,
     report,
     anchor,
+    nodeQuery,
+    pathStart,
+    pathEnd,
+    pathDirected,
+    hiddenBump,
+    anchorOverrideId,
   ]);
 
   useEffect(() => {
@@ -1772,6 +1932,119 @@ export function GraphView() {
     },
     [app],
   );
+
+  /* ---------- #324 P1: context-menu actions + node search + shortest path ---------- */
+
+  /** Real vault-relative path for a node; `null` for tag nodes (no file on disk). */
+  const realNodePath = (node: SimNode): string | null => {
+    if (node.id.startsWith(TAG_PREFIX)) return null;
+    if (node.id.startsWith(ATTACHMENT_PREFIX)) return node.id.slice(ATTACHMENT_PREFIX.length);
+    return node.id;
+  };
+
+  const copyText = useCallback(async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch (err) {
+      console.error("[graph] copy to clipboard failed", err);
+    }
+  }, []);
+
+  /** Absolute local path for a vault-relative note (desktop only; null in browser). */
+  const localAbsolutePath = (rel: string): string | null => {
+    const root = app.vault.getVaultPath();
+    if (!root) return null;
+    return toAbsolutePath(root, rel);
+  };
+
+  const openNodeInNewTab = useCallback(
+    (node: SimNode) => {
+      const rel = realNodePath(node);
+      if (!rel) {
+        openNode(node); // tag → search; unresolved ghost → create flow
+        return;
+      }
+      app.workspace.openFile(rel, { newTab: true });
+    },
+    [app, openNode],
+  );
+
+  /** Anchor the local graph to this note (session-only; not persisted). */
+  const setLocalCenter = useCallback(
+    (node: SimNode) => {
+      const rel = realNodePath(node);
+      if (!rel || !node.resolved) return;
+      stateRef.current.anchorOverride = rel;
+      setAnchorOverrideId(rel);
+      setPrefs((p) => (p.mode === "local" ? p : { ...p, mode: "local" }));
+      setContextMenu(null);
+    },
+    [app],
+  );
+
+  const copyVaultPath = useCallback(
+    (node: SimNode) => {
+      const rel = realNodePath(node);
+      if (rel) void copyText(rel);
+    },
+    [copyText],
+  );
+
+  const copyLocalPath = useCallback(
+    (node: SimNode) => {
+      const rel = realNodePath(node);
+      if (!rel) return;
+      const abs = localAbsolutePath(rel);
+      if (abs) void copyText(abs);
+    },
+    [app, copyText],
+  );
+
+  const revealNode = useCallback(
+    (node: SimNode) => {
+      const rel = realNodePath(node);
+      if (!rel) return;
+      const root = app.vault.getVaultPath();
+      if (root) void revealInSystem(root, rel);
+    },
+    [app],
+  );
+
+  const hideNode = useCallback((node: SimNode) => {
+    const s = stateRef.current;
+    s.hiddenNodes.add(node.id);
+    // drop any trace that referenced the hidden node
+    s.pathNodes = new Set();
+    s.pathEdges = new Set();
+    setPathResult(null);
+    setContextMenu(null);
+    setHiddenBump((b) => b + 1);
+  }, []);
+
+  const unhideAll = useCallback(() => {
+    const s = stateRef.current;
+    s.hiddenNodes = new Set();
+    setHiddenBump((b) => b + 1);
+  }, []);
+
+  /** Visible nodes offered to the path-picker selects (label + vault-relative id). */
+  const pathPickerNodes = stateRef.current.nodes.map((n) => ({ id: n.id, label: n.label }));
+  const labelOfNode = (id: string) => pathPickerNodes.find((n) => n.id === id)?.label ?? id;
+
+  const searchQueryText = nodeQuery.trim().toLowerCase();
+  const searchResults = searchQueryText
+    ? pathPickerNodes.filter(
+        (n) => n.label.toLowerCase().includes(searchQueryText) || n.id.toLowerCase().includes(searchQueryText),
+      )
+    : [];
+
+  const clearPath = useCallback(() => {
+    setPathStart("");
+    setPathEnd("");
+    stateRef.current.pathNodes = new Set();
+    stateRef.current.pathEdges = new Set();
+    setPathResult(null);
+  }, []);
 
   /* ---------- folder-mode interactions ---------- */
 
@@ -1893,6 +2166,75 @@ export function GraphView() {
     };
   }, [openNode]);
 
+  // #324 P1: CPU global/local probe — open the doc context menu by node id and
+  // read the rendered node/edge/path state (canvas has no DOM nodes in tests).
+  useEffect(() => {
+    const g = globalThis as unknown as {
+      __geodeGraphCpuMenu?: (id: string) => void;
+      __geodeGraphCpuState?: () => Record<string, unknown>;
+      __geodeGraphNodeSearch?: (q: string) => void;
+      __geodeGraphPathStart?: (id: string) => void;
+      __geodeGraphPathEnd?: (id: string) => void;
+      __geodeGraphPathDirected?: (b: boolean) => void;
+      __geodeGraphPathClear?: () => void;
+      __geodeGraphCpuFilter?: (key: string, value: string) => void;
+    };
+    g.__geodeGraphCpuMenu = (id: string) => {
+      const node = stateRef.current.nodes.find((n) => n.id === id);
+      if (!node) return;
+      setEdgeTip(null);
+      setContextMenu({
+        sx: 0,
+        sy: 0,
+        nodeId: node.id,
+        folderId: node.folderId ?? "",
+        label: node.label,
+        isFolder: false,
+        resolved: node.resolved,
+      });
+    };
+    g.__geodeGraphCpuState = () => ({
+      nodes: stateRef.current.nodes.map((n) => ({
+        id: n.id,
+        label: n.label,
+        resolved: n.resolved,
+      })),
+      links: stateRef.current.links.map((l) => ({
+        source: typeof l.source === "object" ? l.source.id : l.source,
+        target: typeof l.target === "object" ? l.target.id : l.target,
+        status: l.status,
+      })),
+      path: pathResult ? { nodes: pathResult.nodes, edges: pathResult.edges } : null,
+      hidden: stateRef.current.hiddenNodes.size,
+      matches: [...stateRef.current.nodeMatches],
+      mode: prefs.mode,
+      anchor: stateRef.current.anchorOverride,
+    });
+    g.__geodeGraphNodeSearch = (q: string) => setNodeQuery(q);
+    g.__geodeGraphPathStart = (id: string) => setPathStart(id);
+    g.__geodeGraphPathEnd = (id: string) => setPathEnd(id);
+    g.__geodeGraphPathDirected = (b: boolean) => setPathDirected(b);
+    g.__geodeGraphPathClear = () => {
+      setPathStart("");
+      setPathEnd("");
+      stateRef.current.pathNodes = new Set();
+      stateRef.current.pathEdges = new Set();
+      setPathResult(null);
+    };
+    g.__geodeGraphCpuFilter = (key, value) =>
+      setPrefs((p) => ({ ...p, filters: { ...p.filters, [key]: value } }));
+    return () => {
+      delete g.__geodeGraphCpuMenu;
+      delete g.__geodeGraphCpuState;
+      delete g.__geodeGraphNodeSearch;
+      delete g.__geodeGraphPathStart;
+      delete g.__geodeGraphPathEnd;
+      delete g.__geodeGraphPathDirected;
+      delete g.__geodeGraphPathClear;
+      delete g.__geodeGraphCpuFilter;
+    };
+  }, [pathResult, prefs]);
+
   // Folder-mode probe: read the LOD folder/doc set + selection, and drive the
   // hierarchy/navigation controls by id (canvas has no DOM folders in tests).
   useEffect(() => {
@@ -2000,9 +2342,11 @@ export function GraphView() {
         setContextMenu({
           sx: 0,
           sy: 0,
+          nodeId: node.id,
           folderId,
           label: node.label,
           isFolder: node.nodeKind === "folder",
+          resolved: node.resolved,
         });
       }
     };
@@ -2308,21 +2652,40 @@ export function GraphView() {
 
     const onContextMenu = (e: MouseEvent) => {
       const s = stateRef.current;
-      if (s.prefs.mode !== "folder") return;
       const [sx, sy] = localPoint(e);
       const [gx, gy] = toGraph(s.transform, sx, sy);
-      const node = pickNode(s, gx, gy) ?? pickToggle(s, gx, gy);
+      const node =
+        s.prefs.mode === "folder"
+          ? pickNode(s, gx, gy) ?? pickToggle(s, gx, gy)
+          : pickNode(s, gx, gy);
       if (!node) return;
-      const folderId = node.folderId;
-      if (!folderId || folderId === PSEUDO_FOLDER_ID) return;
+      if (s.prefs.mode === "folder") {
+        const folderId = node.folderId;
+        if (!folderId || folderId === PSEUDO_FOLDER_ID) return;
+        e.preventDefault();
+        setEdgeTip(null);
+        setContextMenu({
+          sx,
+          sy,
+          nodeId: node.id,
+          folderId,
+          label: node.label,
+          isFolder: node.nodeKind === "folder",
+          resolved: node.resolved,
+        });
+        return;
+      }
+      // CPU global/local modes: context menu on doc / aux nodes (never on empty canvas).
       e.preventDefault();
       setEdgeTip(null);
       setContextMenu({
         sx,
         sy,
-        folderId,
+        nodeId: node.id,
+        folderId: node.folderId ?? "",
         label: node.label,
-        isFolder: node.nodeKind === "folder",
+        isFolder: false,
+        resolved: node.resolved,
       });
     };
 
@@ -2388,6 +2751,14 @@ export function GraphView() {
   // R84 (㊵): filter change — alters the rendered node/edge SET, so it must
   // rebuild (prefs.filters.* is in rebuild's deps → the rebuild effect re-fires).
   const setFilter = (key: keyof GraphPrefs["filters"], v: boolean) => {
+    setPrefs((p) => ({ ...p, filters: { ...p.filters, [key]: v } }));
+  };
+  // #324 P1: select-valued filter (status / degree) — alters the rendered set, so
+  // it rebuilds through the prefs dependency (same as setFilter above).
+  const setFilterValue = <K extends keyof GraphPrefs["filters"]>(
+    key: K,
+    v: GraphPrefs["filters"][K],
+  ) => {
     setPrefs((p) => ({ ...p, filters: { ...p.filters, [key]: v } }));
   };
   // R90 (㊵): colour groups — only change node fill COLOUR (draw), not the node
@@ -2526,6 +2897,52 @@ export function GraphView() {
             />
           </>
         )}
+        {prefs.mode !== "folder" && (
+          <div className="graph-node-search" data-testid="graph-node-search-wrap">
+            <input
+              type="search"
+              className="graph-folder-search"
+              data-testid="graph-node-search"
+              value={nodeQuery}
+              placeholder={t("graph.nodeSearchPlaceholder")}
+              aria-label={t("graph.nodeSearchAria")}
+              spellCheck={false}
+              onChange={(e) => setNodeQuery(e.target.value)}
+            />
+            {nodeQuery.trim() !== "" && (
+              <div className="graph-node-search-results" data-testid="graph-node-search-results">
+                {searchResults.slice(0, 8).map((n, i) => (
+                  <div className="graph-node-search-row" key={n.id}>
+                    <button
+                      type="button"
+                      data-testid={`graph-node-search-item-${i}`}
+                      title={n.id}
+                      onClick={() => centerOnNode(n.id)}
+                    >
+                      {n.label}
+                    </button>
+                    <button
+                      type="button"
+                      className="graph-node-search-open"
+                      data-testid={`graph-node-search-open-${i}`}
+                      aria-label={t("graph.menuOpen")}
+                      title={t("graph.menuOpen")}
+                      onClick={() => {
+                        const node = stateRef.current.nodes.find((x) => x.id === n.id);
+                        if (node) openNode(node);
+                      }}
+                    >
+                      <Icon name="external-link" size={12} />
+                    </button>
+                  </div>
+                ))}
+                {searchResults.length === 0 && (
+                  <div className="graph-node-search-empty">{t("graph.nodeSearchEmpty")}</div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
         <button
           type="button"
           className="graph-fit-btn"
@@ -2571,6 +2988,96 @@ export function GraphView() {
               </button>
             </span>
           ))}
+        </div>
+      )}
+      {prefs.mode !== "folder" && (
+        <div className="graph-path-panel" data-testid="graph-path-panel">
+          <div className="graph-path-row">
+            <label className="graph-path-field">
+              <span>{t("graph.pathStart")}</span>
+              <select
+                data-testid="graph-path-start"
+                value={pathStart}
+                onChange={(e) => setPathStart(e.target.value)}
+              >
+                <option value="" />
+                {pathPickerNodes.map((n) => (
+                  <option key={n.id} value={n.id}>
+                    {n.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="graph-path-field">
+              <span>{t("graph.pathEnd")}</span>
+              <select
+                data-testid="graph-path-end"
+                value={pathEnd}
+                onChange={(e) => setPathEnd(e.target.value)}
+              >
+                <option value="" />
+                {pathPickerNodes.map((n) => (
+                  <option key={n.id} value={n.id}>
+                    {n.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="graph-toggle" title={t("graph.pathDirected")}>
+              <input
+                type="checkbox"
+                data-testid="graph-path-directed"
+                checked={pathDirected}
+                onChange={(e) => setPathDirected(e.target.checked)}
+              />
+              <span>{t("graph.pathDirected")}</span>
+            </label>
+            <button
+              type="button"
+              className="graph-fit-btn"
+              data-testid="graph-path-clear"
+              onClick={clearPath}
+            >
+              {t("graph.pathClear")}
+            </button>
+          </div>
+          <div className="graph-path-status" role="status" data-testid="graph-path-status">
+            {!pathStart || !pathEnd
+              ? t("graph.pathEmpty")
+              : !pathResult
+                ? t("graph.pathUnreachable")
+                : t("graph.pathHops", { count: String(pathResult.nodes.length - 1) })}
+          </div>
+          {pathResult && (
+            <ol className="graph-path-hops" data-testid="graph-path-hops">
+              {pathResult.nodes.map((id, i) => {
+                const edgeKeyHere = pathResult.edges[i - 1];
+                const st = edgeKeyHere ? pathResult.statuses.get(edgeKeyHere) : undefined;
+                return (
+                  <li key={id}>
+                    {i > 0 && <span className="graph-path-arrow">→</span>}
+                    <button type="button" onClick={() => centerOnNode(id)}>
+                      {labelOfNode(id)}
+                    </button>
+                    {st && (
+                      <span
+                        className={`graph-path-hop-status graph-path-hop-${st}`}
+                        data-testid={`graph-path-hop-status-${i}`}
+                      >
+                        {t(
+                          st === "broken"
+                            ? "graph.filterStatusBroken"
+                            : st === "unresolved"
+                              ? "graph.filterStatusUnresolved"
+                              : "graph.filterStatusResolved",
+                        )}
+                      </span>
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+          )}
         </div>
       )}
       {settingsOpen && (
@@ -2695,6 +3202,40 @@ export function GraphView() {
             />
             <span>{t("graph.filterOrphans")}</span>
           </label>
+          {prefs.mode !== "folder" && (
+            <>
+              <label className="graph-select-field">
+                <span>{t("graph.filterStatus")}</span>
+                <select
+                  data-testid="graph-filter-status"
+                  value={prefs.filters.statusFilter}
+                  onChange={(e) =>
+                    setFilterValue("statusFilter", e.target.value as GraphStatusFilter)
+                  }
+                >
+                  <option value="all">{t("graph.filterStatusAll")}</option>
+                  <option value="resolved">{t("graph.filterStatusResolved")}</option>
+                  <option value="broken">{t("graph.filterStatusBroken")}</option>
+                  <option value="unresolved">{t("graph.filterStatusUnresolved")}</option>
+                </select>
+              </label>
+              <label className="graph-select-field">
+                <span>{t("graph.filterDegree")}</span>
+                <select
+                  data-testid="graph-filter-degree"
+                  value={prefs.filters.degreeFilter}
+                  onChange={(e) =>
+                    setFilterValue("degreeFilter", e.target.value as GraphDegreeFilter)
+                  }
+                >
+                  <option value="all">{t("graph.degreeAll")}</option>
+                  <option value="outgoing">{t("graph.degreeOutgoing")}</option>
+                  <option value="incoming">{t("graph.degreeIncoming")}</option>
+                  <option value="orphan">{t("graph.degreeOrphan")}</option>
+                </select>
+              </label>
+            </>
+          )}
 
           {/* R90: colour groups — each = a query + a colour; matching nodes are filled */}
           <div className="graph-settings-group">{t("graph.groups")}</div>
@@ -2763,37 +3304,36 @@ export function GraphView() {
               count: fmt(info.edges),
             })}
           </span>
-          {prefs.mode === "folder" ? (
-            <span className="graph-legend-states" data-testid="graph-legend-states">
-              <span className="graph-legend-sep">·</span>
-              <span className="graph-legend-resolved">
-                <span className="graph-legend-resolved-line" />
-                {t("graph.legendResolved")} {fmt(info.effectiveEdges)}
-              </span>
-              <span className="graph-legend-broken" data-testid="graph-legend-broken">
-                <span className="graph-legend-broken-line" />
-                {t("graph.legendBroken")} {fmt(info.brokenEdges)}
-              </span>
-              <span className="graph-legend-unresolved">
-                <span className="graph-legend-unresolved-line" />
-                {t("graph.legendUnresolved")} {fmt(info.unresolvedEdges)}
-              </span>
+          <span className="graph-legend-states" data-testid="graph-legend-states">
+            <span className="graph-legend-sep">·</span>
+            <span className="graph-legend-resolved">
+              <span className="graph-legend-resolved-line" />
+              {t("graph.legendResolved")} {fmt(info.effectiveEdges)}
             </span>
-          ) : (
-            info.brokenEdges > 0 && (
-              <>
-                <span className="graph-legend-sep">·</span>
-                <span className="graph-legend-broken" data-testid="graph-legend-broken">
-                  <span className="graph-legend-broken-line" />
-                  {t("graph.legendBroken")}
-                </span>
-              </>
-            )
-          )}
-          {prefs.mode === "folder" && info.searchMatches > 0 && (
+            <span className="graph-legend-broken" data-testid="graph-legend-broken">
+              <span className="graph-legend-broken-line" />
+              {t("graph.legendBroken")} {fmt(info.brokenEdges)}
+            </span>
+            <span className="graph-legend-unresolved">
+              <span className="graph-legend-unresolved-line" />
+              {t("graph.legendUnresolved")} {fmt(info.unresolvedEdges)}
+            </span>
+          </span>
+          {info.searchMatches > 0 && (
             <span className="graph-legend-sep" data-testid="graph-search-matches">
               {t("graph.folderSearchMatches", { count: fmt(info.searchMatches) })}
             </span>
+          )}
+          {stateRef.current.hiddenNodes.size > 0 && (
+            <button
+              type="button"
+              className="graph-legend-btn"
+              data-testid="graph-unhide-all"
+              onClick={unhideAll}
+            >
+              {t("graph.hiddenNodes", { count: fmt(stateRef.current.hiddenNodes.size) })}
+              · {t("graph.unhideAll")}
+            </button>
           )}
           {info.totalNodes > RENDER_CAP && (
             <button
@@ -2881,22 +3421,91 @@ export function GraphView() {
             top: Math.max(4, Math.min(contextMenu.sy, (containerRef.current?.clientHeight ?? 480) - 90)),
           }}
         >
-          {contextMenu.isFolder && (
-            <button
-              type="button"
-              data-testid="graph-folder-enter"
-              onClick={() => focusFolder(contextMenu.folderId)}
-            >
-              {t("graph.folderEnter")}
-            </button>
+          {contextMenu.isFolder ? (
+            <>
+              <button
+                type="button"
+                data-testid="graph-folder-enter"
+                onClick={() => focusFolder(contextMenu.folderId)}
+              >
+                {t("graph.folderEnter")}
+              </button>
+              <button
+                type="button"
+                data-testid="graph-folder-reveal"
+                onClick={() => revealFolderById(contextMenu.folderId)}
+              >
+                {t("graph.folderReveal")}
+              </button>
+            </>
+          ) : (
+            (() => {
+              const node = stateRef.current.nodes.find((x) => x.id === contextMenu.nodeId) ?? null;
+              const isTag = contextMenu.nodeId.startsWith(TAG_PREFIX);
+              const hasFile = !!node && !isTag;
+              const desktop = isTauri();
+              const act = (fn: (n: SimNode) => void) => {
+                if (node) fn(node);
+              };
+              return (
+                <>
+                  <button
+                    type="button"
+                    data-testid="graph-menu-open"
+                    onClick={() => act(openNode)}
+                  >
+                    {t("graph.menuOpen")}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="graph-menu-open-new-tab"
+                    onClick={() => act(openNodeInNewTab)}
+                  >
+                    {t("graph.menuOpenNewTab")}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="graph-menu-set-local-center"
+                    disabled={!contextMenu.resolved || isTag}
+                    onClick={() => act(setLocalCenter)}
+                  >
+                    {t("graph.menuSetLocalCenter")}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="graph-menu-copy-vault-path"
+                    disabled={!hasFile}
+                    onClick={() => act(copyVaultPath)}
+                  >
+                    {t("graph.menuCopyVaultPath")}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="graph-menu-copy-local-path"
+                    disabled={!hasFile || !desktop}
+                    onClick={() => act(copyLocalPath)}
+                  >
+                    {t("graph.menuCopyLocalPath")}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="graph-menu-reveal"
+                    disabled={!hasFile || !desktop}
+                    onClick={() => act(revealNode)}
+                  >
+                    {t("graph.menuReveal")}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="graph-menu-hide"
+                    onClick={() => act(hideNode)}
+                  >
+                    {t("graph.menuHideNode")}
+                  </button>
+                </>
+              );
+            })()
           )}
-          <button
-            type="button"
-            data-testid="graph-folder-reveal"
-            onClick={() => revealFolderById(contextMenu.folderId)}
-          >
-            {t("graph.folderReveal")}
-          </button>
         </div>
       )}
     </div>
