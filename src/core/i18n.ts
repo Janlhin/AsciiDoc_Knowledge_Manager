@@ -8,9 +8,10 @@ import * as dictQuery from "./i18n/dict.query";
 import * as dictReaderTts from "./i18n/dict.readerTts";
 import * as dictSlides from "./i18n/dict.slides";
 import * as dictViews from "./i18n/dict.views";
+import * as dictZhHant from "./i18n/dict.zhHant";
 
 /**
- * i18n (R8) — centralized UI strings, en/zh.
+ * i18n (R8) — centralized UI strings, en/zh/zh-Hant.
  *
  * Dictionaries are merged from per-agent fragment files (core/i18n/dict.*.ts);
  * keys are namespaced ("explorer.newNote"). `t()` resolves against the current
@@ -20,12 +21,12 @@ import * as dictViews from "./i18n/dict.views";
  * (one React hook, no components).
  *
  * ADKM: 语言「偏好」与「生效语言」分离。`localePref` 是用户可选项（含
- * 「跟随系统」），`locale` 始终是解析后的具体语言（"en" | "zh"），因此
+ * 「跟随系统」），`locale` 始终是解析后的具体语言（"en" | "zh" | "zh-Hant"），因此
  * 50+ 处消费方无需感知 "system"。未来做完整 I18N 改造时，扩展 `Locale`
  * 联合类型并只改 `resolveLocale()` 即可，其余调用链保持不变。
  */
 
-export type Locale = "en" | "zh";
+export type Locale = "en" | "zh" | "zh-Hant";
 /** ADKM: 用户可选的偏好；"system" 为默认值 */
 export type LocalePref = "system" | Locale;
 
@@ -52,15 +53,24 @@ const zh: Record<string, string> = {
   ...dictBlockRef.zh,
 };
 
+/** Compile-time parity gate: every en key must have a zh-Hant translation. */
+const zhHant = {
+  ...dictZhHant.zhHant,
+} satisfies Record<keyof typeof en, string>;
+
 export type I18nKey = keyof typeof en;
 
 const STORAGE_KEY = "geode.locale";
+
+/** Browser language tags that resolve to Traditional Chinese (#269). */
+const TRADITIONAL_ZH_PREFIXES = ["zh-hant", "zh-tw", "zh-hk", "zh-mo"] as const;
 
 /** ADKM: 系统语言 → 当前支持的具体语言。未来新增语种只改这里。 */
 export function resolveLocale(pref: LocalePref): Locale {
   if (pref !== "system") return pref;
   try {
     const lang = (navigator.language ?? "").toLowerCase();
+    if (TRADITIONAL_ZH_PREFIXES.some((prefix) => lang.startsWith(prefix))) return "zh-Hant";
     return lang.startsWith("zh") ? "zh" : "en";
   } catch {
     // 非浏览器环境（测试 / SSR）
@@ -73,7 +83,7 @@ function detectInitialPref(): LocalePref {
     const stored = localStorage.getItem(STORAGE_KEY);
     // 历史值 "en" / "zh" 仍有效（用户显式选过则尊重）；
     // 没有存储时默认跟随系统，不再硬编码任何语言。
-    if (stored === "en" || stored === "zh" || stored === "system") return stored;
+    if (stored === "en" || stored === "zh" || stored === "zh-Hant" || stored === "system") return stored;
   } catch {
     // storage unavailable — fall through to system detection
   }
@@ -88,7 +98,7 @@ export const locale = new Store<Locale>(resolveLocale(localePref.get()));
 
 export function setLocale(pref: LocalePref): void {
   const next: LocalePref =
-    pref === "en" || pref === "zh" || pref === "system" ? pref : "system";
+    pref === "en" || pref === "zh" || pref === "zh-Hant" || pref === "system" ? pref : "system";
   localePref.set(next);
   locale.set(resolveLocale(next));
   try {
@@ -113,7 +123,8 @@ export function watchSystemLocale(): void {
 /** Translate a key: current locale → en fallback → the key itself.
  *  `params` interpolate "{name}"-style placeholders. */
 export function t(key: I18nKey, params?: Record<string, string | number>): string {
-  const primary = locale.get() === "zh" ? zh[key] : undefined;
+  const active = locale.get();
+  const primary = active === "zh" ? zh[key] : active === "zh-Hant" ? zhHant[key] : undefined;
   let text = primary ?? (en as Record<string, string>)[key] ?? String(key);
   if (params) {
     for (const [k, v] of Object.entries(params)) {

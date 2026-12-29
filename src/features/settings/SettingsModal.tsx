@@ -3352,6 +3352,7 @@ function AboutSection() {
           <option value="system">{t("settings.languageSystem")}</option>
           <option value="en">English</option>
           <option value="zh">中文</option>
+          <option value="zh-Hant">繁體中文</option>
         </select>
       </div>
     </section>
