@@ -16,6 +16,7 @@ export const SECTION_IDS = [
   "editor",
   "files-and-links",
   "appearance",
+  "sidebar",
   "startup",
   "backup",
   "hotkeys",
@@ -84,6 +85,7 @@ export const NAV_GROUPS: readonly SettingsNavGroup[] = [
     testid: "settings-navgroup-appearance",
     items: [
       { id: "appearance", labelKey: "settings.section.appearance", icon: "sun" },
+      { id: "sidebar", labelKey: "settings.section.sidebar", icon: "panel-right" },
     ],
   },
   {
@@ -146,6 +148,13 @@ export const DISPLAY_SETTING_TESTIDS = [
   "settings-readable-toggle",
   "settings-readable-width",
   "settings-detect-extensions-toggle",
+] as const;
+
+/** Sidebar controls consolidated under their own Appearance & display section. */
+export const SIDEBAR_SETTING_TESTIDS = [
+  "settings-right-sidebar-toggle",
+  "settings-default-right-panel",
+  "settings-sidebar-panel-list",
 ] as const;
 
 /** Single core-plugin list container (merged into PluginsSection). */

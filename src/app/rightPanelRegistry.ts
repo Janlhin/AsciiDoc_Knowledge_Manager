@@ -38,7 +38,7 @@ export const RIGHT_PANEL_FALLBACK_ORDER: readonly string[] = [
 ];
 
 /** Builtin right-panel ids recognized by the shell (the non-owned panels included). */
-const KNOWN_BUILTIN_PANELS: ReadonlySet<string> = new Set([
+export const KNOWN_BUILTIN_PANELS: ReadonlySet<string> = new Set([
   "outline",
   "outgoinglinks",
   "footnotes",
@@ -94,4 +94,28 @@ export function resolveRightPanel(
   return (
     RIGHT_PANEL_FALLBACK_ORDER.find((id) => isPanelAvailable(id, isEnabled)) ?? null
   );
+}
+
+/** Panels that can be selected as the default right-sidebar panel right now:
+ *  every known builtin panel whose owning plugin is enabled. */
+export function selectableRightPanels(
+  isEnabled: (pluginId: string) => boolean,
+): readonly string[] {
+  return RIGHT_PANEL_FALLBACK_ORDER.filter((id) => isPanelAvailable(id, isEnabled));
+}
+
+/** Unique plugin ids that own right-sidebar panels, in display order.
+ *  The sidebar settings list derives from this so it never duplicates a
+ *  plugin's toggle or drifts from the shell's registry. */
+export function rightPanelPluginIds(): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const panelId of RIGHT_PANEL_FALLBACK_ORDER) {
+    const pluginId = RIGHT_PANEL_PLUGIN[panelId];
+    if (pluginId !== undefined && !seen.has(pluginId)) {
+      seen.add(pluginId);
+      out.push(pluginId);
+    }
+  }
+  return out;
 }

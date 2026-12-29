@@ -76,6 +76,11 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   { id: "heavy-load-auto", sectionId: "startup", kind: "setting", nameKey: "settings.heavyLoad.auto", descKey: "settings.heavyLoad.autoDesc", targetTestId: "settings-heavy-load-auto" },
   { id: "heavy-load-on-demand", sectionId: "startup", kind: "setting", nameKey: "settings.heavyLoad.onDemand", descKey: "settings.heavyLoad.onDemandDesc", targetTestId: "settings-heavy-load-onDemand" },
 
+  // ---- Sidebar ----
+  { id: "sidebar-show-right", sectionId: "sidebar", kind: "setting", nameKey: "settings.showRightSidebar", descKey: "settings.showRightSidebarDesc", extraKeys: ["settings.section.sidebar"], targetTestId: "settings-right-sidebar-toggle" },
+  { id: "sidebar-default-panel", sectionId: "sidebar", kind: "setting", nameKey: "settings.defaultRightPanel", descKey: "settings.defaultRightPanelDesc", extraKeys: ["settings.section.sidebar"], targetTestId: "settings-default-right-panel" },
+  { id: "sidebar-panel-list", sectionId: "sidebar", kind: "setting", nameKey: "settings.rightPanels", descKey: "settings.rightPanelsDesc", extraKeys: ["settings.section.sidebar"], targetTestId: "settings-sidebar-panel-list" },
+
   // ---- Appearance ----
   { id: "appearance-base-color", sectionId: "appearance", kind: "setting", nameKey: "settings.baseColor", descKey: "settings.baseColorDesc", extraKeys: ["settings.theme", "settings.themeSystem", "settings.themeLight", "settings.themeDark"], targetTestId: "settings-theme-select" },
   { id: "appearance-accent-color", sectionId: "appearance", kind: "setting", nameKey: "settings.accentColor", descKey: "settings.accentColorDesc", extraKeys: ["settings.accentReset"], targetTestId: "settings-accent-color" },
