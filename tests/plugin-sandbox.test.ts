@@ -228,6 +228,24 @@ describe("capability whitelist gating", () => {
     expect(h.services.readVaultFile).not.toHaveBeenCalled();
     h.host.dispose();
   });
+
+  it("rejects Object.prototype keys as protocol errors, never as capability denials", async () => {
+    const h = makeHost([]);
+    for (const [index, method] of ["toString", "constructor", "__proto__", "hasOwnProperty"].entries()) {
+      await guestRequest(h, `g:${index + 1}`, method, {});
+    }
+    expect(h.outgoing.map((m) => m.error?.name)).toEqual([
+      "SandboxProtocolError",
+      "SandboxProtocolError",
+      "SandboxProtocolError",
+      "SandboxProtocolError",
+    ]);
+    expect(h.denied).toHaveLength(0);
+    expect(Object.keys(h.services).every((key) =>
+      (h.services[key] as unknown as ReturnType<typeof vi.fn>).mock.calls.length === 0,
+    )).toBe(true);
+    h.host.dispose();
+  });
 });
 
 describe("structured clone and no raw-object leakage", () => {
@@ -318,6 +336,46 @@ describe("correlation, timeout and error handling", () => {
     h.host.dispose();
     await assertion;
     expect(() => h.host.start()).toThrow(SandboxProtocolError);
+  });
+
+  it("ignores messages before start() and after dispose()", async () => {
+    const services = makeServices();
+    const rejected: string[] = [];
+    const host = new SandboxHost({
+      pluginId: "unstarted",
+      declaredPermissions: ["vault.read"],
+      services,
+      channel: "guard-channel",
+      onRejected: (reason) => rejected.push(reason),
+    });
+    const envelope: SandboxEnvelope = {
+      type: SANDBOX_MESSAGE_TYPE,
+      channel: host.channel,
+      id: "g:1",
+      direction: "request",
+      method: "vault.read",
+      params: { path: "a.adoc" },
+    };
+    // An unattached iframe has no contentWindow in jsdom; the guard must drop
+    // the message before any source/origin/handler work regardless.
+    await host.handleMessage(new MessageEvent("message", { origin: "null", data: envelope }));
+    expect(rejected).toEqual(["not-started"]);
+    expect(services.readVaultFile).not.toHaveBeenCalled();
+
+    host.start();
+    const child = host.iframe.contentWindow;
+    if (!child) throw new Error("missing child window");
+    const postToGuest = vi.spyOn(child, "postMessage").mockImplementation((() => {}) as typeof child.postMessage);
+    const event = new MessageEvent("message", { origin: "null", source: child, data: envelope });
+    await host.handleMessage(event);
+    expect(services.readVaultFile).toHaveBeenCalledWith("a.adoc");
+    expect(postToGuest).toHaveBeenCalledTimes(1);
+
+    host.dispose();
+    await host.handleMessage(event);
+    expect(rejected).toEqual(["not-started", "not-started"]);
+    expect(services.readVaultFile).toHaveBeenCalledTimes(1);
+    expect(postToGuest).toHaveBeenCalledTimes(1);
   });
 });
 

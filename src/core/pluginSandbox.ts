@@ -192,6 +192,11 @@ export function parseSandboxEnvelope(value: unknown): SandboxEnvelope | null {
   return obj as unknown as SandboxEnvelope;
 }
 
+/** Own-method check only: `in` would also accept Object.prototype keys. */
+function isSandboxMethod(method: string): method is SandboxMethod {
+  return Object.hasOwn(SANDBOX_METHOD_CAPABILITIES, method);
+}
+
 /** Escape a script body so it cannot terminate its own `<script>` element. */
 function escapeInlineScript(source: string): string {
   return source.replace(/<\/script/gi, "<\\/script");
@@ -405,7 +410,10 @@ export class SandboxHost {
    * dropped with an observable reason and never reach a capability handler.
    */
   async handleMessage(event: MessageEvent): Promise<void> {
-    if (this.disposed) return;
+    if (!this.started || this.disposed) {
+      this.onRejected?.("not-started");
+      return;
+    }
     const source = this.iframe.contentWindow;
     if (!source || event.source !== source) {
       this.onRejected?.("source");
@@ -443,10 +451,10 @@ export class SandboxHost {
   private async handleRequest(envelope: SandboxEnvelope): Promise<void> {
     const id = envelope.id;
     try {
-      if (typeof envelope.method !== "string" || !(envelope.method in SANDBOX_METHOD_CAPABILITIES)) {
+      if (typeof envelope.method !== "string" || !isSandboxMethod(envelope.method)) {
         throw new SandboxProtocolError(`unknown sandbox method "${String(envelope.method)}"`);
       }
-      const method = envelope.method as SandboxMethod;
+      const method = envelope.method;
       const capability = SANDBOX_METHOD_CAPABILITIES[method];
       if (capability !== null) this.gate.check(capability);
       const result = await this.invoke(method, envelope.params);
