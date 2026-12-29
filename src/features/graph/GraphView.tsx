@@ -69,6 +69,13 @@ import {
   type RepresentativeRef,
 } from "./folderGraph";
 import { useFolderEdgeSync } from "./folderEdgeSync";
+import {
+  centroid,
+  isEditableTarget,
+  pickFocusDirection,
+  pickTabStep,
+  type FocusDirection,
+} from "./graphInteraction";
 import "./graph.scss";
 
 /** Apply the current force prefs to a (possibly running) simulation in place. */
@@ -226,6 +233,23 @@ interface TweenState {
   leaving: TweenEntry[];
 }
 
+/**
+ * FLIP-style migration tween for nodes that ENTER after a mode / filter /
+ * display switch (#323 follow-up). Survivors keep their old position and the
+ * force layout eases them to the new arrangement; entering nodes slide in from
+ * the previous cluster centroid over {@link MIGRATE_MS} instead of popping onto
+ * the annulus. A user pan / wheel / drag cancels the tween and lands the entries
+ * on their targets immediately.
+ */
+interface MigrationTween {
+  raf: number;
+  start: number;
+  entries: TweenEntry[];
+}
+
+/** Migration tween duration (#323 follow-up): 200–240ms ease-out. */
+const MIGRATE_MS = 220;
+
 /** One-shot eased camera move for settle-time auto-fit (#256). */
 interface CameraTween {
   raf: number;
@@ -306,6 +330,10 @@ interface GraphState {
   matchedFolders: ReadonlySet<string>;
   /** Folder-mode: representative edge currently hovered (highlight on draw). */
   hoveredEdge: SimLink | null;
+  /** Keyboard-focused node (arrow/Tab navigation); null when focus is on the canvas only. */
+  focused: SimNode | null;
+  /** FLIP migration tween for nodes entering after a mode/filter switch (null when idle). */
+  migration: MigrationTween | null;
   /** Folder-mode: running expand/collapse position transition (null when idle). */
   tween: TweenState | null;
   /** Folder-mode: pre-sampling node total + whether the render budget capped it. */
@@ -537,6 +565,8 @@ export function GraphView() {
   const [searchQuery, setSearchQuery] = useState("");
   const [edgeTip, setEdgeTip] = useState<EdgeTip | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuTarget | null>(null);
+  /** Aggregated edge drill-down detail panel (folder-mode representative edges). */
+  const [edgeDetail, setEdgeDetailState] = useState<SimLink | null>(null);
   const [info, setInfo] = useState({
     nodes: 0,
     edges: 0,
@@ -569,6 +599,12 @@ export function GraphView() {
   const pendingSimRef = useRef<(() => void) | null>(null);
   /** #323: timer that cools the simulation after a dragged node is released. */
   const releaseTimerRef = useRef<number | null>(null);
+  /** Mirror of {@link edgeDetail} so the rebuild closure can drop a stale panel. */
+  const edgeDetailRef = useRef<SimLink | null>(null);
+  const setEdgeDetail = useCallback((link: SimLink | null) => {
+    edgeDetailRef.current = link;
+    setEdgeDetailState(link);
+  }, []);
 
   // anchor only matters (and only triggers rebuilds) in local mode
   const anchor = prefs.mode === "local" ? lastActiveFile : null;
@@ -605,6 +641,8 @@ export function GraphView() {
     searchQuery: "",
     matchedFolders: new Set<string>(),
     hoveredEdge: null,
+    focused: null,
+    migration: null,
     tween: null,
     totalNodes: 0,
     capped: false,
@@ -635,7 +673,7 @@ export function GraphView() {
 
     // #323: the focus target is the pointer-hovered node, the node being dragged,
     // or the selected folder — whichever is active.
-    const focusNode = s.hovered ?? s.dragNode ?? s.selectedFolder;
+    const focusNode = s.hovered ?? s.dragNode ?? s.selectedFolder ?? s.focused;
     const hovered = focusNode;
     const anchorNode = s.anchorNode;
     const neighbors = hovered ? s.adjacency.get(hovered.id) : undefined;
@@ -1114,6 +1152,16 @@ export function GraphView() {
       }
       s.tween = null;
     }
+    if (s.migration) {
+      cancelAnimationFrame(s.migration.raf);
+      for (const m of s.migration.entries) {
+        m.node.x = m.toX;
+        m.node.y = m.toY;
+        m.node.vx = 0;
+        m.node.vy = 0;
+      }
+      s.migration = null;
+    }
     pendingSimRef.current = null;
     pendingTweenRef.current = null;
     if (releaseTimerRef.current !== null) {
@@ -1121,6 +1169,76 @@ export function GraphView() {
       releaseTimerRef.current = null;
     }
   }, []);
+
+  /**
+   * Cancel a running FLIP migration tween and land entering nodes on their
+   * targets. Invoked on the user's first pan / zoom / drag so a manual gesture
+   * never fights the migration easing.
+   */
+  const cancelMigration = useCallback(() => {
+    const s = stateRef.current;
+    if (s.migration) {
+      cancelAnimationFrame(s.migration.raf);
+      for (const m of s.migration.entries) {
+        m.node.x = m.toX;
+        m.node.y = m.toY;
+        m.node.vx = 0;
+        m.node.vy = 0;
+      }
+      s.migration = null;
+    }
+  }, []);
+
+  /**
+   * Start the 220ms ease-out migration for nodes that entered after a mode /
+   * filter / display switch. Reduced motion lands them directly on the annulus
+   * target (the same snap the fold tween uses). Survivors already kept their
+   * old positions and the force layout eases them onward.
+   */
+  const startMigration = useCallback(
+    (entries: TweenEntry[]) => {
+      const s = stateRef.current;
+      if (entries.length === 0) return;
+      if (prefersReducedMotion()) {
+        for (const m of entries) {
+          m.node.x = m.toX;
+          m.node.y = m.toY;
+          m.node.vx = 0;
+          m.node.vy = 0;
+        }
+        requestDraw();
+        return;
+      }
+      const started = performance.now();
+      const mig: MigrationTween = { raf: 0, start: started, entries };
+      s.migration = mig;
+      const step = () => {
+        const cur = stateRef.current.migration;
+        if (cur !== mig) return; // superseded by another rebuild
+        const t = Math.min(1, (performance.now() - started) / MIGRATE_MS);
+        const e = 1 - Math.pow(1 - t, 3); // ease-out
+        for (const m of entries) {
+          m.node.x = m.fromX + (m.toX - m.fromX) * e;
+          m.node.y = m.fromY + (m.toY - m.fromY) * e;
+        }
+        requestDraw();
+        if (t < 1) {
+          mig.raf = requestAnimationFrame(step);
+          return;
+        }
+        stateRef.current.migration = null;
+        for (const m of entries) {
+          m.node.x = m.toX;
+          m.node.y = m.toY;
+          m.node.vx = 0;
+          m.node.vy = 0;
+        }
+        requestDraw();
+      };
+      mig.raf = requestAnimationFrame(step);
+    },
+    [requestDraw],
+  );
 
   /* ---------- fit to view ---------- */
 
@@ -1566,6 +1684,8 @@ export function GraphView() {
       s.anchorNode = null;
       s.hoveredEdge = null;
       if (s.hovered && !nodes.includes(s.hovered)) s.hovered = null;
+      if (s.focused && !nodes.includes(s.focused)) s.focused = null;
+      if (edgeDetailRef.current && !links.includes(edgeDetailRef.current)) setEdgeDetail(null);
       // Match by folder key: global / local mode drops folder nodes, so coming back
       // creates new node objects for the same folders.
       if (s.selectedFolder) s.selectedFolder = folderNode.get(s.selectedFolder.folderId ?? "") ?? null;
@@ -1729,6 +1849,23 @@ export function GraphView() {
     const links: SimLink[] = renderedEdges.map((e) => ({ source: e.source, target: e.target, kind: e.kind }));
     const brokenEdges = renderedEdges.filter((e) => e.kind === "broken").length;
 
+    // #323 follow-up: nodes that entered after a mode / filter / display switch
+    // slide in from the old cluster centroid instead of popping onto the annulus.
+    // Survivors already kept their old positions above; the force layout eases
+    // them to the new arrangement. Reduced motion lands them directly (startMigration).
+    const migrationEntries: TweenEntry[] = [];
+    if (prev.size > 0) {
+      const entering = nodes.filter((n) => !prev.has(n.id));
+      const from = centroid([...prev.values()]);
+      for (const n of entering) {
+        const toX = n.x ?? 0;
+        const toY = n.y ?? 0;
+        n.x = from.x;
+        n.y = from.y;
+        migrationEntries.push({ node: n, fromX: from.x, fromY: from.y, toX, toY });
+      }
+    }
+
     s.sim?.stop();
     let sim: Simulation<SimNode, SimLink> | null = null;
     if (nodes.length > 0) {
@@ -1776,6 +1913,9 @@ export function GraphView() {
     s.sim = sim;
     s.anchorNode = anchorId !== null ? nodes.find((n) => n.id === anchorId) ?? null : null;
     if (s.hovered && !nodes.includes(s.hovered)) s.hovered = null;
+    if (s.focused && !nodes.includes(s.focused)) s.focused = null;
+    if (edgeDetailRef.current && !links.includes(edgeDetailRef.current)) setEdgeDetail(null);
+    startMigration(migrationEntries);
     setInfo({
       nodes: nodes.length,
       edges: links.length,
@@ -1799,6 +1939,7 @@ export function GraphView() {
     autoFitToView,
     startTween,
     cancelTween,
+    startMigration,
     prefs.mode,
     prefs.depth,
     prefs.outgoing,
@@ -2045,6 +2186,23 @@ export function GraphView() {
         breadcrumb: folderPathSegments(s.folderGraph, s.focusRoot),
         searchQuery: s.searchQuery,
         matched: [...s.matchedFolders],
+        focused: s.focused?.id ?? null,
+        migrating: s.migration !== null,
+        edgeDetail: (() => {
+          const ed = edgeDetailRef.current;
+          if (!ed || !ed.detail) return null;
+          return {
+            source: typeof ed.source === "object" ? ed.source.label : String(ed.source),
+            target: typeof ed.target === "object" ? ed.target.label : String(ed.target),
+            count: ed.detail.refs.length,
+            statusCounts: ed.detail.statusCounts,
+            refs: ed.detail.refs.map((r) => ({
+              source: r.source,
+              target: r.resolvedTarget ?? r.target,
+              status: r.status,
+            })),
+          };
+        })(),
         tweening: s.tween !== null,
         rendered: s.nodes.length,
         totalNodes: s.totalNodes,
@@ -2206,11 +2364,13 @@ export function GraphView() {
     };
     g.__geodeGraphInteraction = () => {
       const s = stateRef.current;
-      const focus = s.hovered ?? s.dragNode ?? s.selectedFolder;
+      const focus = s.hovered ?? s.dragNode ?? s.selectedFolder ?? s.focused;
       const neighbors = focus ? [...(s.adjacency.get(focus.id) ?? [])] : [];
       return {
         dragging: s.dragNode !== null,
         focusId: focus?.id ?? null,
+        focused: s.focused?.id ?? null,
+        migrating: s.migration !== null,
         focusAlpha: s.focusAlpha,
         neighbors,
         alphaTarget: s.sim ? Number(s.sim.alphaTarget()) : null,
@@ -2286,6 +2446,7 @@ export function GraphView() {
     const onPointerDown = (e: PointerEvent) => {
       if (e.button !== 0) return;
       setContextMenu(null);
+      cancelMigration(); // a manual gesture interrupts any layout migration
       const s = stateRef.current;
       const [sx, sy] = localPoint(e);
       const [gx, gy] = toGraph(s.transform, sx, sy);
@@ -2399,6 +2560,13 @@ export function GraphView() {
           if (d.node.nodeKind === "folder") selectFolder(d.node);
           else openNode(d.node);
         }
+      } else if (!d.moved) {
+        // Empty-canvas click: a hit on a folder-mode representative edge opens
+        // its drill-down detail panel (the hover tooltip stays read-only).
+        const [sx, sy] = localPoint(e);
+        const [gx, gy] = toGraph(s.transform, sx, sy);
+        const hit = s.prefs.mode === "folder" ? pickEdge(s, gx, gy) : null;
+        if (hit?.detail) setEdgeDetail(hit);
       }
       requestDraw();
     };
@@ -2424,6 +2592,7 @@ export function GraphView() {
       interactedRef.current = true; // user zoom suppresses auto-fit
       autoFitRef.current = false;
       cancelCameraTween();
+      cancelMigration();
       // zoom toward the cursor
       t.x = mx - ((mx - t.x) / t.k) * k2;
       t.y = my - ((my - t.y) / t.k) * k2;
@@ -2490,7 +2659,69 @@ export function GraphView() {
         releaseTimerRef.current = null;
       }
     };
-  }, [cancelCameraTween, requestDraw, openNode, selectFolder, revealFolder, toggleFolder, focusFolder]);
+  }, [cancelCameraTween, cancelMigration, requestDraw, openNode, selectFolder, revealFolder, toggleFolder, focusFolder]);
+
+  /* ---------- keyboard navigation (#324) ---------- */
+
+  // The canvas is one focusable element: arrows walk the visible node set by
+  // projection, Tab / Shift+Tab step by stable id order, Enter activates, Esc
+  // clears focus. Text inputs, settings controls and menu buttons own their
+  // own shortcuts, so the handler bails on any editable/control target.
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (isEditableTarget(e.target)) return;
+      const s = stateRef.current;
+      if (e.key === "Escape") {
+        s.focused = null;
+        setEdgeDetail(null);
+        setEdgeTip(null);
+        setContextMenu(null);
+        requestDraw();
+        return;
+      }
+      const nodes = s.nodes;
+      if (nodes.length === 0) return;
+      let next: SimNode | null = null;
+      if (
+        e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "ArrowLeft" || e.key === "ArrowRight"
+      ) {
+        e.preventDefault();
+        const dir: FocusDirection =
+          e.key === "ArrowUp" ? "up" : e.key === "ArrowDown" ? "down" : e.key === "ArrowLeft" ? "left" : "right";
+        next = (pickFocusDirection(nodes, s.focused, dir) as SimNode | null) ?? null;
+      } else if (e.key === "Tab") {
+        e.preventDefault();
+        next = (pickTabStep(nodes, s.focused, !e.shiftKey) as SimNode | null) ?? null;
+      } else if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        if (!s.focused) return;
+        if (s.focused.nodeKind === "folder" && !s.focused.pseudo) selectFolder(s.focused);
+        else openNode(s.focused);
+        return;
+      } else {
+        return;
+      }
+      if (next) {
+        s.focused = next;
+        requestDraw();
+      }
+    };
+    canvas.addEventListener("keydown", onKey);
+    return () => canvas.removeEventListener("keydown", onKey);
+  }, [requestDraw, openNode, selectFolder, setEdgeDetail, setEdgeTip, setContextMenu]);
+
+  // dismiss the aggregated-edge detail panel on Escape even when focus sits on
+  // the panel itself (the canvas keydown listener only sees canvas-focused keys).
+  useEffect(() => {
+    if (!edgeDetail) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setEdgeDetail(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [edgeDetail, setEdgeDetail]);
 
   // dismiss the folder right-click menu on Escape or a click elsewhere
   useEffect(() => {
@@ -2598,7 +2829,14 @@ export function GraphView() {
 
   return (
     <div className="graph-view" data-testid="graph-view" ref={containerRef}>
-      <canvas ref={canvasRef} className="graph-canvas" data-testid="graph-canvas" />
+      <canvas
+        ref={canvasRef}
+        className="graph-canvas"
+        data-testid="graph-canvas"
+        tabIndex={0}
+        role="application"
+        aria-label={t("graph.canvasAria")}
+      />
       <div className="graph-toolbar" data-testid="graph-toolbar">
         <div className="graph-mode-toggle">
           <button
@@ -3044,6 +3282,61 @@ export function GraphView() {
             )}
           </ul>
         </div>
+      )}
+      {/* Aggregated edge drill-down detail (#323 follow-up): full source→target
+          reference list + three-state breakdown, kept separate from the hover tooltip. */}
+      {edgeDetail && edgeDetail.detail && (
+        <aside
+          className="graph-edge-detail"
+          data-testid="graph-edge-detail"
+          role="dialog"
+          aria-label={t("graph.edgeDetailTitle")}
+        >
+          <header className="graph-edge-detail-header">
+            <div className="graph-edge-detail-title">
+              {typeof edgeDetail.source === "object" ? edgeDetail.source.label : String(edgeDetail.source)}
+              {" → "}
+              {typeof edgeDetail.target === "object" ? edgeDetail.target.label : String(edgeDetail.target)}
+            </div>
+            <button
+              type="button"
+              className="graph-edge-detail-close"
+              data-testid="graph-edge-detail-close"
+              aria-label={t("graph.edgeDetailClose")}
+              onClick={() => setEdgeDetail(null)}
+            >
+              <Icon name="x" size={12} />
+            </button>
+          </header>
+          <div className="graph-edge-detail-count">
+            {t("graph.edgeFolded", { count: fmt(edgeDetail.detail.refs.length) })}
+          </div>
+          <div className="graph-edge-detail-states">
+            {(() => {
+              const c = threeStateCounts(edgeDetail.detail!.statusCounts);
+              return (
+                <>
+                  {c.effective > 0 && <span>{t("graph.edgeEffective", { count: c.effective })}</span>}
+                  {c.broken > 0 && <span>{t("graph.edgeBroken", { count: c.broken })}</span>}
+                  {c.unresolved > 0 && <span>{t("graph.edgeUnresolved", { count: c.unresolved })}</span>}
+                </>
+              );
+            })()}
+          </div>
+          {typeof edgeDetail.target === "object" && edgeDetail.target.pseudo && (
+            <div className="graph-edge-detail-pseudo">{t("graph.edgeDetailPseudo")}</div>
+          )}
+          <ul className="graph-edge-detail-refs">
+            {edgeDetail.detail.refs.map((r, i) => (
+              <li key={i} className={`graph-edge-detail-ref is-${r.status}`}>
+                <span className="graph-edge-detail-ref-src">{r.source}</span>
+                <span className="graph-edge-detail-ref-arrow">→</span>
+                <span className="graph-edge-detail-ref-tgt">{r.resolvedTarget ?? r.target}</span>
+                <span className="graph-edge-detail-ref-status">{t(STATUS_LABEL_KEY[r.status])}</span>
+              </li>
+            ))}
+          </ul>
+        </aside>
       )}
       {contextMenu && (
         <div
