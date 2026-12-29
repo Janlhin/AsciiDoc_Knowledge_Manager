@@ -72,6 +72,16 @@ const GUEST_SOURCE = `
     cookie: safe(function () { return document.cookie; }),
     geodeFrozen: Object.isFrozen(globalThis.geode),
     geodeKeys: Object.keys(globalThis.geode),
+    hiddenBridgeKeys: Object.getOwnPropertyNames(globalThis.geode).filter(function (k) {
+      return Object.keys(globalThis.geode).indexOf(k) < 0;
+    }),
+    hiddenBridgeFrozen: ["vault", "network", "clipboard", "ui"].every(function (k) {
+      return Object.getOwnPropertyDescriptor(globalThis.geode, k)?.enumerable === false &&
+        Object.isFrozen(globalThis.geode[k]);
+    }),
+    hiddenBridgeCallable: typeof globalThis.geode?.vault?.read === "function" &&
+      typeof globalThis.geode?.network?.requestUrl === "function" &&
+      typeof globalThis.geode?.ui?.handleMessage === "function",
     fetchGlobal: typeof fetch,
     xhrGlobal: typeof XMLHttpRequest,
     workerGlobal: typeof Worker
@@ -147,6 +157,25 @@ const GUEST_SOURCE = `
 })();
 `;
 
+/** Hidden non-enumerable phase 3 bridge APIs installed before the facade is frozen. */
+const PHASE3_GUEST_BOOTSTRAP = `
+  var phase3Disposed = false;
+  var phase3WriteApi = Object.freeze({ read: function (path) { return core.call("vault.write.read", { path: path }); }, dispose: function () { phase3Disposed = true; } });
+  var phase3NetworkApi = Object.freeze({ requestUrl: function (params) { return core.call("requestUrl", params); }, dispose: function () { phase3Disposed = true; } });
+  var phase3ClipboardApi = Object.freeze({ writeText: function (text) { return core.call("clipboard.writeText", { text: text }); } });
+  var phase3UiApi = Object.freeze({ handleMessage: function (envelope) { return Promise.resolve(envelope && envelope.method === "ui.timer.fire"); }, disposeAll: function () { phase3Disposed = true; } });
+  var phase3ResetGuest = resetGuest;
+  resetGuest = function () { phase3Disposed = true; phase3ResetGuest(); };
+  ["vault", "network", "clipboard", "ui"].forEach(function (key) {
+    Object.defineProperty(geodeFacade, key, {
+      value: key === "vault" ? phase3WriteApi
+        : key === "network" ? phase3NetworkApi
+        : key === "clipboard" ? phase3ClipboardApi : phase3UiApi,
+      enumerable: false, writable: false, configurable: false
+    });
+  });
+`;
+
 const hostPage = `<!doctype html><html><head><meta charset="utf-8"></head><body>
 <div id="host">WebView2 sandbox contract host</div>
 <script type="module">
@@ -196,6 +225,7 @@ window.__contract = async function () {
     declaredPermissions: ["vault.read"],
     services,
     pluginSource: GUEST_SOURCE,
+    guestBridgeBootstrap: ${JSON.stringify(PHASE3_GUEST_BOOTSTRAP)},
     timeoutMs: 3000,
     onDenied: (e) => denied.push({ name: e.name, message: e.message }),
     onRejected: (r) => rejected.push(r),
@@ -381,11 +411,17 @@ try {
   const FACADE_WHITELISTS = {
     phase1: ["call"],
     phase2: ["call", "registerCommand", "unregisterCommand", "onEvent", "offEvent"],
+    phase3: ["call", "registerCommand", "unregisterCommand", "onEvent", "offEvent"],
   };
+  const HIDDEN_BRIDGE_WHITELIST = ["vault", "network", "clipboard", "ui"];
   const sameKeySet = (actual, expected) =>
     Array.isArray(actual) && actual.length === expected.length && expected.every((k) => actual.includes(k));
   const facadeKeys = g?.isolation.geodeKeys;
-  const facadePhase = Object.entries(FACADE_WHITELISTS).find(([, keys]) => sameKeySet(facadeKeys, keys))?.[0] ?? "unexpected";
+  const hasPhase3Bridges = sameKeySet(g?.isolation.hiddenBridgeKeys, HIDDEN_BRIDGE_WHITELIST) &&
+    g?.isolation.hiddenBridgeFrozen === true && g?.isolation.hiddenBridgeCallable === true;
+  const facadePhase = hasPhase3Bridges ? "phase3"
+    : Object.entries(FACADE_WHITELISTS).find(([phase, keys]) => phase !== "phase3" && sameKeySet(facadeKeys, keys))?.[0]
+      ?? "unexpected";
   result.facade = { keys: facadeKeys, phase: facadePhase, whitelists: FACADE_WHITELISTS };
   const checks = {
     "iframe-loads-under-current-csp-and-coep": result.host.observed.isConnected && !!g,
@@ -394,7 +430,7 @@ try {
     "no-parent-dom": g?.isolation.parentDocument === "ERR:SecurityError" && g?.isolation.topDocument === "ERR:SecurityError",
     "no-localstorage": g?.isolation.localStorage === "ERR:SecurityError" && g?.isolation.sessionStorage === "ERR:SecurityError",
     "no-cookie": g?.isolation.cookie === "ERR:SecurityError" || g?.isolation.cookie === "",
-    "geode-frozen": g?.isolation.geodeFrozen === true && facadePhase !== "unexpected",
+    "geode-frozen": g?.isolation.geodeFrozen === true && facadePhase === "phase3",
     "ambient-network-globals-removed": g?.isolation.fetchGlobal === "undefined" && g?.isolation.xhrGlobal === "undefined" && g?.isolation.workerGlobal === "undefined",
     "meta-csp-blocks-eval": g?.csp.eval === "ERR:EvalError" || g?.csp.eval === "ERR:SecurityError",
     "meta-csp-blocks-connect-src": result.cspProbeHits === 0 && g?.csp.violations?.some((v) => v.effectiveDirective === "connect-src"),

@@ -33,10 +33,33 @@ import { confirmAction } from "@core/confirm";
 import { t } from "@core/i18n";
 import { persistEnabledId, readEnabledIds, type ObsidianPluginReport } from "./loader";
 import { buildObsidianGuestSource } from "./sandboxGuest";
+import {
+  composePhase3SandboxBridges,
+  handlePhase3UiEnvelope,
+  resolvePhase3Permissions,
+} from "./sandboxComposition";
 import { apiVersion, semverCompare } from "./util";
 
 /** Read-only permissions available to this isolated Obsidian tier. */
 const READONLY_PERMISSIONS: ReadonlySet<PluginPermission> = new Set(["vault.read"]);
+
+/** Plugin ids explicitly configured to stay on the legacy in-process path. */
+export const sandboxInProcessFallbackIds = new Store<ReadonlySet<string>>(new Set());
+
+/** Update the user/settings-controlled in-process fallback list. */
+export function setSandboxInProcessFallbackIds(ids: readonly string[]): void {
+  sandboxInProcessFallbackIds.set(new Set(ids));
+}
+
+function bridgeChannelToken(): string {
+  const bytes = new Uint8Array(8);
+  if (typeof globalThis.crypto?.getRandomValues === "function") {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 const OBSERVABLE_REJECTIONS: ReadonlySet<string> = new Set([
   "origin",
@@ -131,7 +154,7 @@ export async function loadSandboxedObsidianPlugin(
     parsedPerms.issues.length > 0
       ? parsedPerms.issues.map((issue) => issue.message).join("; ")
       : undefined;
-  const declaredPermissions = resolveReadOnlyPermissions(raw);
+  const declaredPermissions = resolvePhase3Permissions(raw);
   let minAppWarning: string | undefined;
   if (isNonEmptyString(raw.minAppVersion) && semverCompare(raw.minAppVersion, apiVersion) > 0) {
     minAppWarning = `requires app ${raw.minAppVersion} (ADKM reports ${apiVersion})`;
@@ -180,6 +203,7 @@ export async function loadSandboxedObsidianPlugin(
     manifest,
     permissions: declaredPermissions,
     vaultName: "",
+    phase3: true,
   });
 
   let host: SandboxHost | undefined;
@@ -213,23 +237,7 @@ export async function loadSandboxedObsidianPlugin(
       const localIdOf = (scopedId: string): string =>
         scopedId.startsWith(prefix) ? scopedId.slice(prefix.length) : "";
 
-      const services: Partial<SandboxCoreServices> = {
-        // Read-only batch: no backend side effects on any unbridged method.
-        writeVaultFile: async () => {
-          throw new SandboxProtocolError("vault writes are not bridged in the read-only Obsidian sandbox");
-        },
-        requestUrl: async () => {
-          throw new SandboxProtocolError("network requests are not bridged in the read-only Obsidian sandbox");
-        },
-        clipboardWriteText: async () => {
-          throw new SandboxProtocolError("clipboard access is not bridged in the read-only Obsidian sandbox");
-        },
-        setStatusBarItem: () => {
-          throw new SandboxProtocolError("status bar is not bridged in the read-only Obsidian sandbox");
-        },
-        removeStatusBarItem: () => {
-          throw new SandboxProtocolError("status bar is not bridged in the read-only Obsidian sandbox");
-        },
+      const coreServices: Partial<SandboxCoreServices> = {
         registerCommand: (scopedId, meta) => {
           const localId = localIdOf(scopedId);
           if (localId === "") {
@@ -280,6 +288,15 @@ export async function loadSandboxedObsidianPlugin(
         },
       };
 
+      const composed = composePhase3SandboxBridges({
+        app,
+        pluginId: id,
+        declaredPermissions,
+        coreServices,
+        channel: bridgeChannelToken(),
+        onDenied: (err) => recordIssue(id, `capability denied: ${err.message}`),
+        onError: (err, handleId) => recordIssue(id, `ui handle ${handleId}: ${err.message}`),
+      });
       host = plugins.loadSandboxedExternal(
         {
           name: `${source.dir}/main.js`,
@@ -289,13 +306,20 @@ export async function loadSandboxedObsidianPlugin(
           sandbox: true,
         },
         {
-          services,
+          services: composed.services,
+          methodCapabilities: composed.methodCapabilities,
+          uiMessageType: composed.uiMessageType,
+          uiMessageHandler: (envelope) => handlePhase3UiEnvelope(composed.uiServices, envelope),
+          disposeHooks: composed.disposeHooks,
+          guestBridgeBootstrap: composed.guestBridgeBootstrap,
           onDenied: (err) => recordIssue(id, `capability denied: ${err.message}`),
           onRejected: (reason) => {
             if (OBSERVABLE_REJECTIONS.has(reason)) recordIssue(id, `sandbox message rejected: ${reason}`);
           },
         },
       );
+      composed.attachHost(host);
+      plugins.setSandboxHost(id, host);
       hostRef.current = host;
       host.iframe.hidden = true;
       host.iframe.style.display = "none";
@@ -311,6 +335,7 @@ export async function loadSandboxedObsidianPlugin(
       try {
         host?.dispose();
       } finally {
+        plugins.setSandboxHost(id, undefined);
         host = undefined;
         removeStyles();
       }
@@ -391,4 +416,40 @@ export async function loadSandboxedObsidianPlugins(
     report.push(await loadSandboxedObsidianPlugin(app, vault, source, { enabledIds }));
   }
   return report;
+}
+
+/**
+ * Install the composed phase 3 bridges on `PluginManager`'s isolated external
+ * file path (`.geode/plugins/*.js` with `sandbox: true`). Untrusted messages
+ * stay silent; only observable denials and protocol rejections are recorded.
+ */
+export function installPhase3SandboxBridgeDefaults(
+  app: Omit<AppHandle, "ui"> & { plugins: PluginManager },
+  plugins: PluginManager = app.plugins,
+): void {
+  plugins.setSandboxBridgeOptionsFactory((record) => {
+    const id = record.plugin.id;
+    const declaredPermissions = record.normalizedPermissions ?? record.plugin.permissions ?? [];
+    const composed = composePhase3SandboxBridges({
+      app,
+      pluginId: id,
+      declaredPermissions,
+      channel: bridgeChannelToken(),
+      onDenied: (err) => recordIssue(id, `capability denied: ${err.message}`),
+      onError: (err, handleId) => recordIssue(id, `ui handle ${handleId}: ${err.message}`),
+    });
+    // Phase 2 six callbacks live in PluginManager.startSandbox and are merged
+    // with these bridge services by loadSandboxedExternal.
+    const { services, ...hostOptions } = composed;
+    return {
+      ...hostOptions,
+      services: {
+        requestUrl: services.requestUrl,
+        clipboardWriteText: services.clipboardWriteText,
+        writeBridge: services.writeBridge,
+        uiBridge: services.uiBridge,
+        disposeBridges: services.disposeBridges,
+      },
+    };
+  });
 }

@@ -295,7 +295,27 @@ interface PluginRecord {
   cancelRequested?: boolean;
   /** Isolated iframe host descriptor, present only for `sandbox: true` files. */
   sandbox?: SandboxRecord;
+  /** Active isolated host attached by a compat loader; drives the `sandboxed` derivation. */
+  sandboxHost?: SandboxHost;
 }
+
+/** Options forwarded from a bridge composer to `SandboxHost`. */
+export type SandboxHostBridgeOptions = Pick<
+  ConstructorParameters<typeof SandboxHost>[0],
+  | "mount"
+  | "messageWindow"
+  | "onDenied"
+  | "onRejected"
+  | "methodCapabilities"
+  | "uiMessageType"
+  | "uiMessageHandler"
+  | "disposeHooks"
+  | "guestBridgeBootstrap"
+> & {
+  services?: Partial<SandboxCoreServices>;
+  /** Optional hook invoked once the isolated host is constructed. */
+  attachHost?: (host: SandboxHost) => void;
+};
 
 /** Structural validation for plugin objects coming from user scripts. */
 function isGeodePlugin(value: unknown): value is GeodePlugin {
@@ -437,6 +457,11 @@ export class PluginManager {
   private filesMenuProvider: ((ctx: FilesMenuContext) => MenuContribution[]) | null = null;
 
   private records = new Map<string, PluginRecord>();
+  /** Optional bridge composer installed by the compat layer for isolated external files. */
+  private sandboxBridgeOptionsFactory?: (record: {
+    plugin: GeodePlugin;
+    normalizedPermissions?: readonly PluginPermission[];
+  }) => SandboxHostBridgeOptions;
   /** ids of plugins loaded from <vault>/.geode/plugins — unloaded on every reload */
   private externalIds = new Set<string>();
   /** Issue #72: compiled-in plugin id → default enabled flag, supplied by the
@@ -865,22 +890,50 @@ export class PluginManager {
       },
     };
 
+    const composed = this.sandboxBridgeOptionsFactory?.(record) ?? {};
+    const { services: bridgeServices, attachHost, ...bridgeHostOptions } = composed;
     const host = this.loadSandboxedExternal(
       { ...sandbox.file, permissions: record.normalizedPermissions ?? [] },
       {
-        services,
-        onDenied: (err) => this.recordCapabilityDenied(record, err),
-        onRejected: (reason) => this.recordSandboxRejected(record, reason),
+        ...bridgeHostOptions,
+        services: { ...services, ...bridgeServices },
+        onDenied: (err) => {
+          bridgeHostOptions.onDenied?.(err);
+          this.recordCapabilityDenied(record, err);
+        },
+        onRejected: (reason) => {
+          bridgeHostOptions.onRejected?.(reason);
+          this.recordSandboxRejected(record, reason);
+        },
       },
     );
+    attachHost?.(host);
     hostRef.current = host;
     host.iframe.hidden = true;
     host.iframe.style.display = "none";
     sandbox.host = host;
+    this.setSandboxHost(record.plugin.id, host);
     record.disposers.push(() => {
       host.dispose();
       if (sandbox.host === host) sandbox.host = undefined;
+      if (record.sandboxHost === host) record.sandboxHost = undefined;
     });
+  }
+
+  /** Install a bridge composer for isolated external files (injected by the compat layer). */
+  setSandboxBridgeOptionsFactory(
+    factory: ((record: {
+      plugin: GeodePlugin;
+      normalizedPermissions?: readonly PluginPermission[];
+    }) => SandboxHostBridgeOptions) | undefined,
+  ): void {
+    this.sandboxBridgeOptionsFactory = factory;
+  }
+
+  /** Attach/detach the active isolated host for a compat-owned record. */
+  setSandboxHost(id: string, host?: SandboxHost): void {
+    const record = this.records.get(id);
+    if (record) record.sandboxHost = host;
   }
 
   /** Run `onunload` and release everything the plugin registered. */
@@ -898,6 +951,7 @@ export class PluginManager {
       sandbox.host.dispose();
       sandbox.host = undefined;
     }
+    record.sandboxHost = undefined;
   }
 
   /**
@@ -1262,10 +1316,7 @@ export class PluginManager {
    */
   loadSandboxedExternal(
     file: SandboxExternalFile,
-    options: Pick<
-      ConstructorParameters<typeof SandboxHost>[0],
-      "mount" | "messageWindow" | "onDenied" | "onRejected"
-    > & { services?: Partial<SandboxCoreServices> } = {},
+    options: SandboxHostBridgeOptions = {},
   ): SandboxHost {
     const parsed = parsePluginPermissions(file);
     if (parsed.issues.length > 0) {
@@ -1376,7 +1427,7 @@ export class PluginManager {
       plugin: r.plugin,
       enabled: r.enabled,
       source: r.source,
-      sandboxed: r.sandbox !== undefined,
+      sandboxed: r.sandbox !== undefined || r.sandboxHost !== undefined,
     }));
   }
 

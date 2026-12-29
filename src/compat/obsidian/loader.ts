@@ -38,8 +38,10 @@ import type { Plugin as ObsidianPlugin, PluginManifest } from "./plugin";
 import {
   loadSandboxedObsidianPlugin,
   loadSandboxedObsidianPlugins as loadSandboxedObsidianPluginsFrom,
+  sandboxInProcessFallbackIds,
   unloadSandboxedObsidianPlugins,
 } from "./sandboxLoader";
+import { shouldUseSandboxByDefault } from "./sandboxComposition";
 import { apiVersion, moment, semverCompare } from "./util";
 
 /* ---------------- host require map ---------------- */
@@ -416,9 +418,10 @@ async function runLoad(
       plugins.recordConsent(root, consentKey);
     }
 
-    /* 1c. explicit isolated opt-in: evaluate main.js inside the iframe guest
-       runtime instead of the host CommonJS path (trust/consent above unchanged). */
-    if (raw.sandbox === true) {
+    /* 1c. default isolated execution: manifests declaring supported capabilities
+       (or explicitly opting in) run inside the iframe guest runtime; a declared
+       `sandbox: false` or an explicit fallback id keeps the legacy in-process path. */
+    if (shouldUseSandboxByDefault(raw, sandboxInProcessFallbackIds.get())) {
       return {
         ...(await loadSandboxedObsidianPlugin(app, vault, source, {
           manifest,

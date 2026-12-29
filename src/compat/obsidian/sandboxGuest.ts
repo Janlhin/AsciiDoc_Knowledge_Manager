@@ -27,6 +27,8 @@ export interface ObsidianGuestOptions {
   permissions: readonly string[];
   /** Optional plain vault name string for `app.vault.getName()`. */
   vaultName?: string;
+  /** Install the composed phase 3 write / network / UI guest APIs. */
+  phase3?: boolean;
 }
 
 /** Build the iframe-side source injected into `buildSandboxDocument`. */
@@ -38,6 +40,7 @@ export function buildObsidianGuestSource(options: ObsidianGuestOptions): string 
     vaultName: options.vaultName ?? "",
     hostEvents: [...SANDBOX_EVENT_WHITELIST],
     messageType: SANDBOX_MESSAGE_TYPE,
+    phase3: options.phase3 === true,
   };
   return String.raw`(function () {
   "use strict";
@@ -76,6 +79,12 @@ export function buildObsidianGuestSource(options: ObsidianGuestOptions): string 
   }
   function deny(api) {
     throw protocolError("unbridged API \"" + api + "\" is not available in the isolated read-only Obsidian runtime");
+  }
+  function uiDeny(api) {
+    var err = new Error("\"" + api + "\" constructs or requires live DOM/host objects and is not bridged across the iframe boundary");
+    err.name = "SandboxUiProtocolError";
+    err.code = "UNBRIDGED_DOM_API";
+    throw err;
   }
   function mapEvent(map, name) {
     if (typeof name !== "string") throw protocolError("event name must be a string");
@@ -256,13 +265,33 @@ export function buildObsidianGuestSource(options: ObsidianGuestOptions): string 
     "registerEditorExtension", "registerMarkdownPostProcessor", "registerCodeBlockProcessor",
     "registerEditorSuggest", "registerHoverLinkSource", "registerInterval",
     "registerObsidianProtocolHandler", "registerCustomEditorSource", "registerGlobalCss",
-    "loadData", "saveData"
+    "createEl", "createDiv", "createSpan", "createFragment", "createSvg"
   ].forEach(function (name) {
+    SandboxPlugin.prototype[name] = function () {
+      if (CONFIG.phase3) uiDeny("Plugin." + name);
+      else deny("Plugin." + name);
+    };
+  });
+  ["loadData", "saveData"].forEach(function (name) {
     SandboxPlugin.prototype[name] = function () { deny("Plugin." + name); };
   });
+  if (CONFIG.phase3) {
+    SandboxPlugin.prototype.addStatusBarItem = function (text) {
+      return GEODE.ui.addStatusBarItem(text ?? "");
+    };
+    SandboxPlugin.prototype.setStatusBarText = function (id, text) {
+      return GEODE.ui.setStatusBarText(id, text);
+    };
+    SandboxPlugin.prototype.removeStatusBarItem = function (id) {
+      return GEODE.ui.removeStatusBarItem(id);
+    };
+    SandboxPlugin.prototype.registerInterval = function (callback, intervalMs) {
+      return GEODE.ui.registerInterval(callback, intervalMs);
+    };
+  }
 
   var vaultEvents = makeHostEvents(VAULT_EVENT_MAP, "app.vault");
-  var vaultFacade = readOnlyFacade(Object.freeze({
+  var vaultMembers = {
     read: function (file) { return GEODE.call("vault.read", { path: pathOf(file) }); },
     cachedRead: function (file) { return GEODE.call("vault.read", { path: pathOf(file) }); },
     getFiles: function () { return GEODE.call("vault.listFiles"); },
@@ -277,7 +306,19 @@ export function buildObsidianGuestSource(options: ObsidianGuestOptions): string 
     offref: vaultEvents.offref,
     offall: vaultEvents.offall,
     trigger: vaultEvents.trigger
-  }), "app.vault");
+  };
+  if (CONFIG.phase3) {
+    vaultMembers.getBaseline = function (file) { return GEODE.vault.getBaseline(pathOf(file)); };
+    vaultMembers.create = function (file, content) { return GEODE.vault.create(pathOf(file), content); };
+    vaultMembers.modify = function (file, content, baseline) {
+      return GEODE.vault.modify(pathOf(file), content, baseline);
+    };
+    vaultMembers.rename = function (file, newPath) { return GEODE.vault.rename(pathOf(file), newPath); };
+    vaultMembers.delete = function (file) { return GEODE.vault.delete(pathOf(file)); };
+    vaultMembers.createFolder = function (path) { return GEODE.vault.createFolder(path); };
+    vaultMembers.readStructured = function (file) { return GEODE.vault.read(pathOf(file)); };
+  }
+  var vaultFacade = readOnlyFacade(Object.freeze(vaultMembers), "app.vault");
 
   var workspaceEvents = makeHostEvents(WORKSPACE_EVENT_MAP, "app.workspace");
   var workspaceFacade = readOnlyFacade(Object.freeze({
@@ -297,7 +338,7 @@ export function buildObsidianGuestSource(options: ObsidianGuestOptions): string 
     trigger: metadataEvents.trigger
   }), "app.metadataCache");
 
-  var appFacade = readOnlyFacade(Object.freeze({
+  var appMembers = {
     vault: vaultFacade,
     workspace: workspaceFacade,
     metadataCache: metadataFacade,
@@ -305,16 +346,27 @@ export function buildObsidianGuestSource(options: ObsidianGuestOptions): string 
     plugins: Object.freeze({ enabledPlugins: new Set(), getPlugin: function () { return null; } }),
     isDarkMode: function () { return themeDark; },
     lastEvent: null
-  }), "app");
+  };
+  if (CONFIG.phase3) {
+    appMembers.requestUrl = function (request) { return GEODE.network.requestUrl(request); };
+  }
+  var appFacade = readOnlyFacade(Object.freeze(appMembers), "app");
 
-  var obsidianModule = new Proxy(Object.freeze({
+  var obsidianMembers = {
     Plugin: SandboxPlugin,
     Component: SandboxComponent,
     Events: SandboxEvents,
     normalizePath: function (path) {
       return typeof path === "string" ? path.replace(/\\/g, "/").replace(/^\/+/, "") : "";
     }
-  }), {
+  };
+  if (CONFIG.phase3) {
+    obsidianMembers.requestUrl = function (request) { return GEODE.network.requestUrl(request); };
+    obsidianMembers.Notice = function (message) {
+      return GEODE.ui.showNotice(String(message));
+    };
+  }
+  var obsidianModule = new Proxy(Object.freeze(obsidianMembers), {
     get: function (obj, prop, receiver) {
       if (typeof prop !== "string") return undefined;
       if (Object.prototype.hasOwnProperty.call(obj, prop)) return Reflect.get(obj, prop, receiver);
@@ -327,6 +379,11 @@ export function buildObsidianGuestSource(options: ObsidianGuestOptions): string 
     if (data && data.type === CONFIG.messageType && data.direction === "request" &&
         data.method === "guest.dispose") {
       subscriptions = Object.create(null);
+      if (CONFIG.phase3) {
+        try { GEODE.vault.dispose(); } catch (_) {}
+        try { GEODE.network.dispose(); } catch (_) {}
+        try { Promise.resolve(GEODE.ui.disposeAll()).catch(function () {}); } catch (_) {}
+      }
     }
   });
 

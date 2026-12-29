@@ -11,6 +11,7 @@ import { loadRecentVaults, pushRecentVault, removeRecentVault } from "@core/rece
 import { renameHeadingAt, type HeadingChange } from "@core/renameHeading";
 import { AppContext, GeodeApp } from "@app/AppContext";
 import { loadObsidianPlugins, obsidianLoadReport } from "@compat/obsidian/loader";
+import { installPhase3SandboxBridgeDefaults } from "@compat/obsidian/sandboxLoader";
 import {
   initObsidianCss,
   obsidianCssState,
@@ -239,6 +240,8 @@ async function bootstrap() {
       setSnippet: setObsidianSnippet,
     },
   };
+
+  installPhase3SandboxBridgeDefaults(app, plugins);
 
   workspace.applyDocumentEffects();
   workspace.watchSystemTheme(); // R79: re-resolve "system" theme on OS scheme flip
