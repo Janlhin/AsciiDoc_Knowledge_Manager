@@ -79,9 +79,9 @@ import {
   saveBackupSettings,
   tauriBackupIO,
 } from "@core/backup";
-import { gitBackupSettings, REMOTE_KINDS } from "@core/gitBackup";
+import { gitBackupSettings, REMOTE_KINDS } from "@core/backup/gitBackup";
 import { requestBackupRunAll, requestSettingsSection } from "@core/settingsNav";
-import { decideReapproveNotice, evaluateSchedule, type ReapproveNotice } from "@core/backupSchedule";
+import { decideReapproveNotice, evaluateSchedule, type ReapproveNotice } from "@core/backup/backupSchedule";
 import { useI18n, locale } from "@core/i18n";
 import { PRODUCT } from "@core/product";
 import { pluginSafeMode } from "@core/pluginSafeMode";

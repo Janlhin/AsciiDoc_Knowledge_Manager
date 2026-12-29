@@ -25,11 +25,11 @@
  * current content (forced) BEFORE overwriting — never lose unsaved edits or the
  * pre-restore state.
  */
-import type { DocumentManager } from "./documents";
-import type { EventBus } from "./events";
-import { isEditableTextPath } from "./attachments";
-import { Store } from "./store";
-import type { Vault } from "./vault";
+import type { DocumentManager } from "../documents";
+import type { EventBus } from "../events";
+import { isEditableTextPath } from "../attachments";
+import { Store } from "../store";
+import type { Vault } from "../vault";
 
 const SNAP_DIR = "snapshots";
 const MAX_PER_FILE = 25;

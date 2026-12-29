@@ -21,8 +21,8 @@
  * ever listed or deleted, and that guard is enforced in Rust as well.
  */
 import JSZip from "jszip";
-import { isEditableTextPath } from "./attachments";
-import { Store } from "./store";
+import { isEditableTextPath } from "../attachments";
+import { Store } from "../store";
 import { normalizeSchedule } from "./backupSchedule";
 import type { BackupSchedule } from "./backupSchedule";
 import { decryptArchive, encryptArchive, isEncryptedArchive } from "./backupCrypto";
@@ -33,7 +33,7 @@ import {
   type BackupDiff,
   type BackupManifest,
 } from "./backupManifest";
-import type { Vault } from "./vault";
+import type { Vault } from "../vault";
 
 const STORAGE_KEY = "adkm.backup";
 export const BACKUP_PREFIX = "adkm-backup-";

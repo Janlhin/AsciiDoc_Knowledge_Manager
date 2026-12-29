@@ -30,7 +30,7 @@ import {
   type RemoteRunInput,
   type RemoteRunResult,
   type RepoApi,
-} from "@core/gitBackup";
+} from "@core/backup/gitBackup";
 
 const TOKEN = "ghp_superSecretTokenValue123";
 

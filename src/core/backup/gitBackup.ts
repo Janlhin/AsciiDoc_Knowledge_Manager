@@ -24,7 +24,7 @@
  * Everything that needs the outside world (git process, HTTP, secrets) is
  * injected, so the whole flow is unit-testable without Tauri or a network.
  */
-import { Store } from "./store";
+import { Store } from "../store";
 
 export type RemoteKind = "github" | "gitlab" | "huggingface";
 

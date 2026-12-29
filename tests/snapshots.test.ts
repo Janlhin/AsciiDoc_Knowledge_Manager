@@ -14,7 +14,7 @@ import {
   listSnapshots,
   recordSnapshot,
   restoreSnapshot,
-} from "@core/snapshots";
+} from "@core/backup/snapshots";
 import type { Vault } from "@core/vault";
 
 const MAX = 512 * 1024;
