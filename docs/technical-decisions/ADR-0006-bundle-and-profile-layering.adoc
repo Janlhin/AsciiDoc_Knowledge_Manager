@@ -1,19 +1,19 @@
 = ADR-0006：bundle / profile 分层（核心内核 · 随包插件集合 · 社区插件）
-:revnumber: 0.1.0
-:revdate: 2026-12-24
-:status: proposed
+:revnumber: 0.2.0
+:revdate: 2026-12-29
+:status: accepted
 :toc:
 :toclevels: 2
 
 == 状态
 
-提议中（proposed）。本 ADR 对应 issue #70「everything-is-a-plugin」批次的分层设计切片：只落设计文档，**不改生产代码**；待裁决点见 §待裁决，落地范围与名单以维护者拍板后的新任务为准。
+已采纳（accepted）。本 ADR 对应 issue #70「everything-is-a-plugin」批次的分层设计切片；issue #234 已对 D1–D7 逐条拍板，阶段 1 的表数据、解析与设置入口已落地。
 
 == 背景
 
 issue #70 要求把每个功能拆成可开关的真插件。本批次集成基线（`origin/feat/issue-70-pluginify-integration`）已经把一批内置功能包成 `GeodePlugin`，设置页核心插件行与插件机制对照见 link:../PLUGINS-MECHANISM-MAP.adoc[PLUGINS-MECHANISM-MAP.adoc]，插件对外用法见 link:../PLUGINS.adoc[PLUGINS.adoc]。
 
-当前插件体系只有**「来源（source）」一个分组维度**：`builtin`（编译进产物）、`external`（库内 `.geode/plugins/*.js` 脚本）、`obsidian`（`.obsidian/plugins/` 兼容层加载的社区插件）。内置插件在 `src/plugins/index.ts` 里是一个**扁平硬编码数组**，设置页 21 行也是扁平列表，默认启用态由 `CORE_PLUGIN_ROWS` 行定义里的 `defaultEnabled` 供给。
+当前插件体系只有**「来源（source）」一个分组维度**：`builtin`（编译进产物）、`external`（库内 `.geode/plugins/*.js` 脚本）、`obsidian`（`.obsidian/plugins/` 兼容层加载的社区插件）。内置插件在 `src/plugins/index.ts` 里是一个**扁平硬编码数组**，设置页 35 行也是扁平列表，默认启用态由 `CORE_PLUGIN_ROWS` 行定义里的 `defaultEnabled` 供给。
 
 由此缺三类语义：
 
@@ -35,7 +35,7 @@ issue #70 要求把每个功能拆成可开关的真插件。本批次集成基�
 . 不设计插件市场、远程下载与运行时装载；远程分发沿用 link:../DISTRIBUTION.adoc[DISTRIBUTION.adoc] 既有的签名与自动更新链路；
 . 不做权限沙箱、能力代理或权限强制执行（现状 `permissions` 仅登记展示）；
 . 不实现插件间依赖图解析与加载拓扑排序；服务级依赖声明见同批次并行 PR 的注入设计（ADR-0007，尚未合入基线，本 ADR 仅作展望引用，不假定其落地）；
-. 本轮不写任何生产代码、不改测试与配置。
+. 阶段 0（原提议稿范围）不写生产代码；阶段 1 代码落地范围见 §影响范围。
 
 == 现状取证（基于基线代码）
 
@@ -54,7 +54,7 @@ issue #70 要求把每个功能拆成可开关的真插件。本批次集成基�
 |`src/plugins/index.ts`、`src/main.tsx`（启动注册循环）
 
 |默认值来源
-|`CORE_PLUGIN_ROWS` 共 21 行；`builtinDefaultEnabledMap()` 把行上的 `defaultEnabled`（含 `pluginId` / `resetPluginIds`）汇总成 id → 默认态映射，交给 `PluginManager.setBuiltinDefaults()`；`resetToDefaults()` 只动内置记录，不碰用户笔记与外部脚本
+|`CORE_PLUGIN_ROWS` 共 35 行（27 行默认开、5 行默认关的可操作进阶项、3 行未实现占位）；`builtinDefaultEnabledMap()` 把行上的 `defaultEnabled`（含 `pluginId` / `resetPluginIds`）汇总成 id → 默认态映射，交给 `PluginManager.setBuiltinDefaults()`；`resetToDefaults()` 只动内置记录，不碰用户笔记与外部脚本
 |`src/features/settings/corePluginRows.ts`、`src/core/plugins.ts`（`setBuiltinDefaults` / `resetToDefaults`）
 
 |外部脚本
@@ -78,7 +78,7 @@ issue #70 要求把每个功能拆成可开关的真插件。本批次集成基�
 |`src/core/plugins.ts`（`ENABLED_KEY` / `TRUST_KEY`）、`src/compat/obsidian/loader.ts`
 
 |插件间依赖
-|21 行核心功能之间不存在真实硬依赖（关闭任一功能不导致其余代码路径悬空）；软耦合（命令面板是展示宿主、switcher 被合并流程复用、共享 core 纯函数与索引）留档见对照表 §3.4
+|35 行核心功能之间不存在真实硬依赖（关闭任一功能不导致其余代码路径悬空）；软耦合（命令面板是展示宿主、switcher 被合并流程复用、共享 core 纯函数与索引）留档见功能插件机制对照表
 |link:../PLUGINS-MECHANISM-MAP.adoc[PLUGINS-MECHANISM-MAP.adoc] §3.2 / §3.4
 |===
 
@@ -98,23 +98,23 @@ issue #70 要求把每个功能拆成可开关的真插件。本批次集成基�
 
 编译进产物的 `GeodePlugin`，按命名集合（bundle）分组。bundle 是**默认值与分组的描述符**，用来回答「这套随包功能默认带哪些、归在哪一组」，而不是一把锁：bundle 内成员仍允许单独覆盖开关（见 §Profile 解析顺序）。
 
-候选 bundle 仅为示例，成员名单属待裁决项（§待裁决）：
+阶段 1 的三个 bundle 均由 `CORE_PLUGIN_ROWS` 派生，成员名单与现状默认态严格对齐：
 
 [cols="a,3,3",options="header"]
 |===
-|候选 bundle |定位 |成员口径（待裁决）
+|bundle |定位 |成员口径
 
 |`default`
 |开箱即用的日常写作与浏览功能
-|对应现状 `defaultEnabled: true` 的行（note-composer、tags、outgoing-links、outline、backlinks、graph、quick-switcher、random-note、command-palette、templates、daily-notes、file-recovery、file-explorer 等）
+|现状 `defaultEnabled: true` 的 27 行（note-composer、tags、outgoing-links、outline、backlinks、graph、quick-switcher、random-note、command-palette、templates、daily-notes、file-recovery、file-explorer 等）
 
 |`power-user`
-|进阶/可选工具集，默认关闭或按需启用
-|现状默认关闭或偏进阶的功能（workspaces、slides、unique-notes、word-count、page-preview（#262）等；成员划分待裁决）
+|进阶/可选工具集，默认关闭
+|现状 `defaultEnabled: false` 且已接线的 5 行（workspaces、slides、unique-notes、word-count、page-preview（#262））
 
 |`obsidian-compat`
-|兼容层配套集合（展望）
-|现状兼容层本身走 Tier 2 加载路径；未来若把部分兼容适配件随包编译，归此 bundle，是否做、何时做待裁决
+|兼容占位集合
+|3 个未实现的占位行（canvas、publish、audio-recorder），全部维持默认关闭；兼容层适配件本期不编入，继续走 Tier 2 路径
 |===
 
 === Tier 2：社区 / 外部插件
@@ -178,9 +178,11 @@ v1 阶段 bundle 清单**编译期生成在源码里**（与现有 `CORE_PLUGIN_
 `profile` 记录一个 vault 选用的 bundle 集合，以及对成员插件的个别覆盖。
 
 - **默认 profile**：不显式选择 bundle 时，等价现状——bundle 默认值取现有行上的 `defaultEnabled`，既有 localStorage 启用标志作为覆盖；
-- **解析顺序**（高到低）：用户显式覆盖（现存 enabled 标志 / profile 覆盖项）→ 所属 bundle 的默认值 → 内核服务不可关；
+- **粒度**：全局模板 + 单库覆盖；全局模板提供新库的开箱默认，单库可单独选 bundle 或覆盖成员开关，不写用户笔记库；
+- **持久化**：localStorage `geode.pluginProfiles.v1`，按 vault root 分组（对齐现有信任表口径）；既有 `geode.plugins.enabled.v1` 保留为全局单项开关；
+- **解析顺序**（高到低）：单库 profile 覆盖 → 既有全局单项开关（`geode.plugins.enabled.v1`）→ 全局模板覆盖 → 生效 bundle 默认值 → 行默认值；
 - **与布局快照区分**：现有 `core/workspaces` 是命名布局快照（面板布局、标签页状态），profile 是插件启用集合，两者不互相替代；
-- **粒度与存储位置**属待裁决项（§待裁决）：可按库一套 profile，也可全局模板 + 库覆盖；持久化可落库内文件（如 `.obsidian/adkm/profile.json`）或 localStorage 按 vault root 分组（对齐现有信任表口径）。
+- **唯一常开项**：settings 恢复壳层保持常开，不是可开关插件；其余内置插件全部可关，靠「核心插件全量重置为默认 + 安全模式」兜底。
 
 == 加载 / 信任 / 权限 / 兼容策略
 
@@ -221,10 +223,9 @@ v1 阶段 bundle 清单**编译期生成在源码里**（与现有 `CORE_PLUGIN_
 
 各阶段独立可验收，不强制后续批次一起落地：
 
-. **阶段 0（本 ADR）**：仅设计文档，无代码改动。
-. **阶段 1**：内置插件挂 bundle 元数据（id、成员、默认态、角色）；`CORE_PLUGIN_ROWS` 与 bundle 清单同源；设置页按 bundle 分组渲染；默认行为与现状一致（回归现有 `defaultEnabled` 与 localStorage 覆盖）。
-. **阶段 2**：profile 落地——按库记录启用集合；确定解析顺序与持久化位置；给出现有 `enabled.v1` 数据的迁移口径。
-. **阶段 3**：按裁决名单拆分 `power-user` / `obsidian-compat` bundle；bundle 级开关与依赖提示（依赖解析对齐 ADR-0007 注入设计与对照表 §3.5 的级联建议）。
+. **阶段 0**：仅设计文档，无代码改动。
+. **阶段 1（本轮落地）**：`CORE_PLUGIN_ROWS` 同源派生三个 bundle 清单（id、成员、默认态、角色、只展示的 `requires`）；全局模板 + 单库覆盖解析；按 vault root 分组的 localStorage 持久化；设置页按 bundle 分组呈现并提供模板入口；默认行为与现状一致，单项覆盖优先于 bundle 默认值。兼容层适配件不编入 `obsidian-compat`。
+. **后续**：依据实际使用体验调整成员归属；bundle `requires` 解析与级联（对齐 ADR-0007 注入设计）。
 
 == 风险与取舍
 
@@ -242,20 +243,20 @@ v1 阶段 bundle 清单**编译期生成在源码里**（与现有 `CORE_PLUGIN_
 . **权限执行 / Worker RPC / 能力代理**：另立 ADR，本 ADR 只登记现状「permissions 不强制」。
 . **远程分发**：见 link:../DISTRIBUTION.adoc[DISTRIBUTION.adoc] 现有签名与自动更新链路；bundle 远程化不在本 ADR 范围。
 
-== 待裁决（需要用户拍板的分歧点）
+== 裁决结果（issue #234）
 
-. **D1 内核附属边界**：Tier 1 是否再分「不可关核心」与「可关内置 bundle」？现状 19 个内置插件里哪些属于不可关的内核附属（如命令面板、快速切换器这类宿主型插件）？
-. **D2 bundle 名单**：`default` / `power-user` / `obsidian-compat` 的具体成员划分。
-. **D3 profile 粒度**：每库一套 profile，还是全局模板 + 库覆盖。
-. **D4 profile 持久化位置**：库内文件 vs localStorage 按 vault root 分组。
-. **D5 成员覆盖口径**：bundle 内成员是否允许单独覆盖开关（推荐允许：bundle 出默认值，不出锁）。
-. **D6 依赖登记时机**：bundle 级 `requires` 在阶段 1 就登记，还是等 inject 设计合入后再挂。
-. **D7 兼容件随包**：兼容层适配件未来是否编译进 `obsidian-compat` bundle。
+. **D1 = A**：除 settings 恢复壳层为唯一常开项外，其余内置插件全部可关，不再细分不可关核心；靠「核心插件全量重置为默认 + 安全模式」兜底。
+. **D2**：照现状默认开关分三组——`default` 27 行、`power-user` 5 行、`obsidian-compat` 3 个未实现占位；全部维持现状默认关/开，后续按使用体验单独挪动，不改变默认体验。
+. **D3 = B**：全局模板 + 单库覆盖。
+. **D4 = B**：localStorage 按 vault root 分组持久化，不往笔记库写新文件。
+. **D5 = A**：bundle 只提供默认态，允许组内成员单独覆盖开关，不设锁。
+. **D6 = A**：bundle 级 `requires` 阶段 1 先登记并展示，不解析、不级联。
+. **D7 = A**：兼容层适配件本期不编入 `obsidian-compat` bundle，继续走 Tier 2 路径。
 
 == 影响范围
 
-. **本轮（本 PR）**：仅新增本 ADR 文档，更新 `docs/README.adoc` 索引表与 `AGENTS.md` 项目文档表。无生产代码、无测试、无 `package.json` / lockfile、无 `docs/plans/**` 改动；零新增依赖。
-. **下一轮代码展望（非本轮承诺）**：bundle 元数据模块、设置 UI 分组、profile 存储与解析；具体范围以 §待裁决 拍板后的新任务为准。
+. **阶段 1 落地**：`src/features/settings/pluginProfiles.ts`（bundle 清单、profile 解析与持久化）、`src/core/plugins.ts`（不写全局开关的 profile 应用入口）、`src/main.tsx`（启动与切库时应用）、`src/features/settings/SettingsModal.tsx` 及样式与三语词典、对应单元/集成测试、本 ADR 订正。
+. **零新增依赖**：无 `package.json` / lockfile 改动，不写用户笔记库。
 
 == 修订记录
 
@@ -264,4 +265,5 @@ v1 阶段 bundle 清单**编译期生成在源码里**（与现有 `CORE_PLUGIN_
 |版本 |日期 |说明
 
 |0.1.0 |2026-12-24 |初版提议稿：三层分层模型、bundle 清单形状、profile 解析规则、迁移路径与待裁决项。
+|0.2.0 |2026-12-29 |登记 D1–D7 裁决、订正行数为 35 行，并补齐阶段 1 落地口径。
 |===
