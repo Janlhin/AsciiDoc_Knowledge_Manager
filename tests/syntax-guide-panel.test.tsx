@@ -323,8 +323,9 @@ describe("opt-in panel and builtin plugin toggle (issue #265 decisions 1 & 2)", 
 
   it("App.tsx gates the ribbon, tab and body on availability", () => {
     const app = read("../src/app/App.tsx");
-    expect(app).toContain('testid="ribbon-syntax-guide"');
-    expect(app).toMatch(/rightPanelAvailable\("syntax-guide"\)[\s\S]*?testid="ribbon-syntax-guide"/);
+    const ribbon = read("../src/app/Ribbon.tsx");
+    expect(ribbon).toContain('testid="ribbon-syntax-guide"');
+    expect(ribbon).toMatch(/rightPanelAvailable\("syntax-guide"\)[\s\S]*?testid="ribbon-syntax-guide"/);
     expect(app).toMatch(/rightPanelAvailable\("syntax-guide"\)[\s\S]*?data-testid="right-tab-syntax-guide"/);
     expect(app).toMatch(/effectiveRight === "syntax-guide"[\s\S]*?<SyntaxGuidePanel \/>/);
   });
