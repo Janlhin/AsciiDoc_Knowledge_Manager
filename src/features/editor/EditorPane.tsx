@@ -70,6 +70,7 @@ import { BacklinksInDocument } from "./BacklinksInDocument";
 import { openWikilink } from "./wikilinks";
 import { ReaderTtsBar } from "@features/readerTts/ReaderTtsBar";
 import { isReaderTtsEnabled } from "@features/readerTts/readerTtsEnabled";
+import { extractSelectionBlocks, requestReadSelection } from "@core/tts/readerSelection";
 import { handleObsidianUri } from "./obsidianUriHandler";
 import { uriLinksEnabled } from "@core/obsidianUri";
 import "./editor.scss";
@@ -121,6 +122,8 @@ interface PreviewMenuState {
   y: number;
   link: PreviewMenuLink | null;
   hasSelection: boolean;
+  /** Selection captured at right-click time, before the menu click can collapse it. */
+  selectedBlocks: string[];
 }
 
 function headingLevel(el: Element): number | null {
@@ -1161,12 +1164,14 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
         }
       }
     }
-    const selection = window.getSelection()?.toString() ?? "";
+    const selection = window.getSelection();
+    const selectedBlocks = extractSelectionBlocks(previewContentRef.current, selection);
     setPreviewMenu({
       x: e.clientX,
       y: e.clientY,
       link,
-      hasSelection: selection.trim() !== "",
+      hasSelection: (selection?.toString() ?? "").trim() !== "",
+      selectedBlocks,
     });
   }, []);
 
@@ -1351,6 +1356,18 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
         disabled: !previewMenu.hasSelection,
         onAction: () => copyText(window.getSelection()?.toString() ?? ""),
       },
+      ...(readerTtsEnabled
+        ? [
+            {
+              id: "read-selection",
+              label: t("readerTts.readSelection"),
+              icon: "volume",
+              disabled: previewMenu.selectedBlocks.length === 0,
+              onAction: () =>
+                requestReadSelection(previewContentRef.current, previewMenu.selectedBlocks),
+            },
+          ]
+        : []),
       {
         id: "select-all",
         label: t("ctxMenu.selectAll"),

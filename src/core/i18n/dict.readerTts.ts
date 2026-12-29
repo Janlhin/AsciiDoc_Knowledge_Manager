@@ -4,6 +4,7 @@
  */
 export const en = {
   "readerTts.play": "Read aloud",
+  "readerTts.readSelection": "Read selection aloud",
   "readerTts.pause": "Pause",
   "readerTts.stop": "Stop",
   "readerTts.rate": "Speed",
@@ -21,6 +22,7 @@ export const en = {
 
 export const zh: Record<keyof typeof en, string> = {
   "readerTts.play": "朗读",
+  "readerTts.readSelection": "朗读所选",
   "readerTts.pause": "暂停",
   "readerTts.stop": "停止",
   "readerTts.rate": "语速",
