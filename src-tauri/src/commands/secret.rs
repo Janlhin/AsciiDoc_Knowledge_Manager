@@ -18,17 +18,25 @@ const MAX_SECRET_NAME_LEN: usize = 128;
 /// human can answer. No silent enumeration of the credential store.
 ///
 /// The gate is time-bounded: `None` is locked, `Some(last_activity)` records
-/// the last unlock or secret access. Idle for `SECRET_IDLE_TIMEOUT` and the
-/// gate relocks itself; closing the main window also relocks immediately.
+/// the last unlock or successful secret access. Expiry is cleared lazily by
+/// the shared gate check (no background timer), so all accesses see the same
+/// 15-minute idle rule; closing the main window also relocks immediately.
 pub(crate) static SECRETS_UNLOCKED: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// Maximum idle time between secret accesses before the gate relocks.
 pub(crate) const SECRET_IDLE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
+/// Poisoning is always fail-closed: recovering a poisoned mutex resets the
+/// state to locked rather than trusting a possibly stale unlocked timestamp.
+/// Clearing the poison flag afterwards lets a later native confirmation unlock
+/// again, while any access before that remains locked.
 fn unlock_state() -> MutexGuard<'static, Option<Instant>> {
-    SECRETS_UNLOCKED
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+    SECRETS_UNLOCKED.lock().unwrap_or_else(|poisoned| {
+        let mut state = poisoned.into_inner();
+        *state = None;
+        SECRETS_UNLOCKED.clear_poison();
+        state
+    })
 }
 
 /// Reset the unlock gate. Called on main-window close and by tests.
@@ -48,18 +56,43 @@ fn unlock_secrets_at(now: Instant) {
     *unlock_state() = Some(now);
 }
 
-fn touch_activity_at(now: Instant) {
-    if let Some(last_activity) = unlock_state().as_mut() {
-        *last_activity = now;
+/// Atomically check the idle window at `now` before extending it. Expired
+/// state is cleared instead of refreshed, so a slow native dialog cannot
+/// revive an unlock that already timed out.
+fn touch_activity_at(now: Instant, timeout: Duration) -> bool {
+    let mut state = unlock_state();
+    match *state {
+        Some(last_activity) if now.saturating_duration_since(last_activity) < timeout => {
+            *state = Some(now);
+            true
+        }
+        Some(_) => {
+            *state = None;
+            false
+        }
+        None => false,
     }
 }
 
-fn touch_secret_activity() {
-    touch_activity_at(Instant::now());
+fn locked_error(command: &str) -> String {
+    format!("{command}: access is locked; confirm in the native dialog first")
+}
+
+fn touch_after_success(command: &str) -> Result<(), String> {
+    touch_after_success_at(command, Instant::now(), SECRET_IDLE_TIMEOUT)
+}
+
+fn touch_after_success_at(command: &str, now: Instant, timeout: Duration) -> Result<(), String> {
+    if touch_activity_at(now, timeout) {
+        Ok(())
+    } else {
+        Err(locked_error(command))
+    }
 }
 
 /// Check the gate at an explicit instant and timeout, clearing expired state
-/// so the next access has to go through `secret_unlock` again.
+/// lazily so the next access has to go through `secret_unlock` again. There is
+/// no background timer; every access shares this same check.
 fn is_unlocked_at(now: Instant, timeout: Duration) -> bool {
     let mut state = unlock_state();
     match *state {
@@ -97,19 +130,16 @@ pub(crate) fn unlock_secrets_for_test() {
 }
 
 /// Shared unlock gate: reads, writes and deletes all refuse while the store is
-/// locked, including after idle expiry. Every successful gate pass refreshes
-/// the activity timestamp so continuous use does not get interrupted.
+/// locked, including after idle expiry. Passing the gate does not extend the
+/// idle window; only a successful operation does.
 fn require_unlocked(command: &str) -> Result<(), String> {
     require_unlocked_at(command, Instant::now(), SECRET_IDLE_TIMEOUT)
 }
 
 fn require_unlocked_at(command: &str, now: Instant, timeout: Duration) -> Result<(), String> {
     if !is_unlocked_at(now, timeout) {
-        return Err(format!(
-            "{command}: access is locked; confirm in the native dialog first"
-        ));
+        return Err(locked_error(command));
     }
-    touch_activity_at(now);
     Ok(())
 }
 
@@ -166,8 +196,7 @@ pub(crate) fn secret_set(app: tauri::AppHandle, name: String, value: String) -> 
     entry
         .set_password(&value)
         .map_err(|e| format!("secret_set: {e}"))?;
-    touch_secret_activity();
-    Ok(())
+    touch_after_success("secret_set")
 }
 
 /// Read a secret. A missing entry is `Ok(None)` — not an error, so the caller
@@ -181,11 +210,11 @@ pub(crate) fn secret_get(name: String) -> CmdResult<Option<String>> {
         keyring::Entry::new(SECRET_SERVICE, &name).map_err(|e| format!("secret_get: {e}"))?;
     match entry.get_password() {
         Ok(value) => {
-            touch_secret_activity();
+            touch_after_success("secret_get")?;
             Ok(Some(value))
         }
         Err(keyring::Error::NoEntry) => {
-            touch_secret_activity();
+            touch_after_success("secret_get")?;
             Ok(None)
         }
         Err(e) => Err(format!("secret_get: {e}")),
@@ -203,7 +232,7 @@ pub(crate) fn secret_delete(app: tauri::AppHandle, name: String) -> CmdResult<()
 
     match entry.get_password() {
         Err(keyring::Error::NoEntry) => {
-            touch_secret_activity();
+            touch_after_success("secret_delete")?;
             return Ok(()); // nothing to delete
         }
         Err(e) => return Err(format!("secret_delete: {e}")),
@@ -222,14 +251,8 @@ pub(crate) fn secret_delete(app: tauri::AppHandle, name: String) -> CmdResult<()
     }
 
     match entry.delete_credential() {
-        Ok(()) => {
-            touch_secret_activity();
-            Ok(())
-        }
-        Err(keyring::Error::NoEntry) => {
-            touch_secret_activity();
-            Ok(())
-        }
+        Ok(()) => touch_after_success("secret_delete"),
+        Err(keyring::Error::NoEntry) => touch_after_success("secret_delete"),
         Err(e) => Err(format!("secret_delete: {e}")),
     }
 }
@@ -299,23 +322,58 @@ mod gate_tests {
     }
 
     #[test]
-    fn activity_refresh_extends_unlock_window() {
+    fn successful_activity_refresh_extends_unlock_window() {
         let _guard = GATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         lock_secrets();
         let t0 = Instant::now();
         unlock_secrets_at(t0);
 
+        // Passing the gate alone must not extend the window; only a successful
+        // operation refreshes the timestamp.
         let just_before_expiry = t0 + SECRET_IDLE_TIMEOUT - Duration::from_secs(1);
         assert!(require_unlocked_at("secret_get", just_before_expiry, SECRET_IDLE_TIMEOUT).is_ok());
+        assert_eq!(*unlock_state(), Some(t0));
+        assert!(touch_activity_at(just_before_expiry, SECRET_IDLE_TIMEOUT));
         assert_eq!(*unlock_state(), Some(just_before_expiry));
 
         let extended = just_before_expiry + SECRET_IDLE_TIMEOUT - Duration::from_secs(1);
         assert!(require_unlocked_at("secret_set", extended, SECRET_IDLE_TIMEOUT).is_ok());
+        assert!(touch_activity_at(extended, SECRET_IDLE_TIMEOUT));
         assert_eq!(*unlock_state(), Some(extended));
 
         let expired = extended + SECRET_IDLE_TIMEOUT;
         assert!(require_unlocked_at("secret_delete", expired, SECRET_IDLE_TIMEOUT).is_err());
         assert!(unlock_state().is_none());
+        lock_secrets();
+    }
+
+    #[test]
+    fn slow_confirm_dialog_cannot_revive_expired_unlock() {
+        let _guard = GATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        lock_secrets();
+        let t0 = Instant::now();
+        unlock_secrets_at(t0);
+
+        // Gate passes when the native confirm dialog opens.
+        assert!(require_unlocked_at(
+            "secret_set",
+            t0 + Duration::from_secs(1),
+            SECRET_IDLE_TIMEOUT
+        )
+        .is_ok());
+        assert_eq!(*unlock_state(), Some(t0));
+
+        // The dialog stays open past the idle window: post-operation refresh
+        // must clear the expired state and require a fresh unlock.
+        let after_dialog = t0 + SECRET_IDLE_TIMEOUT + Duration::from_secs(1);
+        for command in ["secret_set", "secret_delete"] {
+            unlock_secrets_at(t0);
+            let err =
+                touch_after_success_at(command, after_dialog, SECRET_IDLE_TIMEOUT).unwrap_err();
+            assert!(err.contains("locked"), "{command}: unexpected error: {err}");
+            assert!(unlock_state().is_none());
+            assert!(require_unlocked(command).is_err());
+        }
         lock_secrets();
     }
 
@@ -352,12 +410,21 @@ mod gate_tests {
     #[test]
     fn poisoned_unlock_state_recovers_as_locked() {
         let _guard = GATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // Poison while unlocked: recovery must still fail closed to locked.
+        unlock_secrets_for_test();
+        assert!(secret_is_unlocked());
+
         let _ = std::panic::catch_unwind(|| {
             let _poison = SECRETS_UNLOCKED.lock().unwrap();
             panic!("poison the unlock state");
         });
-        lock_secrets();
+        assert!(SECRETS_UNLOCKED.is_poisoned());
+        assert!(unlock_state().is_none());
         assert!(!secret_is_unlocked());
+        assert!(require_unlocked("secret_get").is_err());
+        assert!(require_unlocked("secret_set").is_err());
+        assert!(require_unlocked("secret_delete").is_err());
+
         unlock_secrets_for_test();
         assert!(secret_is_unlocked());
         lock_secrets();
