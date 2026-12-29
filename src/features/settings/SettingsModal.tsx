@@ -185,33 +185,20 @@ import {
   type UpdateInfo,
 } from "@core/update";
 import { BackupSection } from "./BackupSection";
+import { SettingsSearchBox } from "./SettingsSearchBox";
+import {
+  buildSettingsSearchIndex,
+  matchedSectionIds,
+  NAV_GROUPS,
+  searchSettingsEntries,
+  type SettingsSearchEntry,
+} from "./settingsSearch";
 import "./settings.scss";
 
 /** Current app version — single source for the About card and the update row.
  *  ADKM: value comes from the product placeholder file; see docs/product-placeholders.adoc.
  *  Exported (R217) so app:show-debug-info reuses the same constant. */
 export const APP_VERSION: string = PRODUCT.version;
-
-type SectionId =
-  | "about"
-  | "editor"
-  | "files-and-links"
-  | "appearance"
-  | "startup"
-  | "backup"
-  | "hotkeys"
-  | "keychain"
-  | "ai"
-  | "doc-audit"
-  | "core-plugins"
-  | "plugins"
-  | "command-palette"
-  | "quick-switcher"
-  | "note-composer"
-  | "templates"
-  | "daily-notes"
-  | "unique-notes"
-  | "page-preview";
 
 /**
  * Set by the `app:check-updates` command right before it opens the settings
@@ -226,46 +213,6 @@ export function requestUpdateAutoCheck(): void {
 }
 
 
-/* G1: three-group left-nav IA (Obsidian "Options" / "Core plugins" + per-plugin tabs).
-   labels are i18n keys, resolved at render time via useI18n(). */
-const NAV_GROUPS: Array<{
-  titleKey: I18nKey;
-  testid: string;
-  items: Array<{ id: SectionId; labelKey: I18nKey; icon: string }>;
-}> = [
-  {
-    titleKey: "settings.navGroup.options",
-    testid: "settings-navgroup-options",
-    items: [
-      { id: "about", labelKey: "settings.section.about", icon: "book-open" },
-      { id: "editor", labelKey: "settings.editorHeading", icon: "file-text" },
-      { id: "files-and-links", labelKey: "settings.filesAndLinks", icon: "file-text" },
-      { id: "backup", labelKey: "settings.section.backup", icon: "arrow-down-up" },
-      { id: "appearance", labelKey: "settings.section.appearance", icon: "sun" },
-      { id: "startup", labelKey: "settings.section.startup", icon: "clock" },
-      { id: "hotkeys", labelKey: "settings.section.hotkeys", icon: "command" },
-      { id: "keychain", labelKey: "settings.section.keychain", icon: "key" },
-      { id: "ai", labelKey: "settings.section.ai", icon: "sparkles" },
-      { id: "doc-audit", labelKey: "settings.section.docAudit", icon: "list" },
-      { id: "core-plugins", labelKey: "settings.section.corePlugins", icon: "puzzle" },
-      { id: "plugins", labelKey: "settings.section.plugins", icon: "puzzle" },
-    ],
-  },
-  {
-    titleKey: "settings.navGroup.corePlugins",
-    testid: "settings-navgroup-core-plugins",
-    items: [
-      { id: "command-palette", labelKey: "settings.section.commandPalette", icon: "pin" },
-      { id: "quick-switcher", labelKey: "settings.section.quickSwitcher", icon: "search" },
-      { id: "note-composer", labelKey: "settings.section.noteComposer", icon: "files" },
-      { id: "templates", labelKey: "settings.templates", icon: "file-text" },
-      { id: "daily-notes", labelKey: "settings.dailyNotes", icon: "file-text" },
-      { id: "unique-notes", labelKey: "settings.uniqueNotes", icon: "file-text" },
-      { id: "page-preview", labelKey: "settings.pagePreviewHeading", icon: "file-text" },
-    ],
-  },
-];
-
 export function SettingsModal() {
   const app = useApp();
   const t = useI18n();
@@ -276,8 +223,12 @@ export function SettingsModal() {
     pendingAutoCheck ? "about" : (peekSettingsSection() ?? "appearance"),
   );
   const [pluginResetNotice, setPluginResetNotice] = useState<string | null>(null);
+  /* #275: global search state — filters the nav and offers jump-to-control results */
+  const [searchQuery, setSearchQuery] = useState("");
+  const [highlightTestId, setHighlightTestId] = useState<string | null>(null);
   const close = () => app.workspace.closeModal();
   const panelRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   const resetBuiltins = async () => {
     const ok = await confirmAction(
@@ -297,16 +248,87 @@ export function SettingsModal() {
   /* R163: enabled plugins that contribute a settings section → one left-nav tab each */
   useStore(app.plugins.revision); // re-render on enable/disable/register
   const settingsSections = useStore(app.plugins.settingsSections);
+  const pluginEntries = app.plugins.list();
   const enabledPluginIds = new Set(
-    app.plugins.list().filter((e) => e.enabled).map((e) => e.plugin.id),
+    pluginEntries.filter((e) => e.enabled).map((e) => e.plugin.id),
   );
   const pluginTabs = settingsSections.filter((s) => enabledPluginIds.has(s.pluginId));
   const pluginTab = pluginTabs.find((s) => `plugin:${s.id}` === section);
+
+  const descriptionByPluginId = new Map(
+    pluginEntries.map((e) => [e.plugin.id, getPluginDescription(e.plugin)]),
+  );
+  const searchIndex = buildSettingsSearchIndex(
+    pluginTabs.map((s) => ({
+      id: s.id,
+      pluginId: s.pluginId,
+      name: s.name,
+      description: descriptionByPluginId.get(s.pluginId),
+    })),
+  );
+  const searchActive = searchQuery.trim() !== "";
+  const searchResults = searchSettingsEntries(searchIndex, searchQuery);
+  const visibleSections = searchActive ? matchedSectionIds(searchIndex, searchQuery) : null;
+  const visiblePluginTabs = visibleSections === null
+    ? pluginTabs
+    : pluginTabs.filter((s) => visibleSections.has(`plugin:${s.id}`));
+
+  const jumpToSearchEntry = (entry: SettingsSearchEntry) => {
+    setSection(entry.sectionId);
+    setSearchQuery("");
+    setHighlightTestId(entry.targetTestId ?? null);
+  };
 
   /* take focus away from the editor so keystrokes don't keep editing the note behind */
   useEffect(() => {
     panelRef.current?.focus();
   }, []);
+
+  /* #275: `/` or Ctrl/Cmd+F focuses global search; Esc clears it. */
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target;
+      const inEditable =
+        target instanceof HTMLElement &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+        return;
+      }
+      if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey && !inEditable) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        return;
+      }
+      if (e.key === "Escape" && searchQuery !== "" && !inEditable) {
+        e.preventDefault();
+        setSearchQuery("");
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [searchQuery]);
+
+  /* #275: scroll the jumped-to control into view and briefly highlight it. */
+  useEffect(() => {
+    if (!highlightTestId) return;
+    const el = panelRef.current?.querySelector<HTMLElement>(`[data-testid="${highlightTestId}"]`);
+    if (!el) return;
+    el.scrollIntoView?.({ block: "center", behavior: "smooth" });
+    el.classList.add("settings-search-highlight");
+    const timer = window.setTimeout(() => {
+      el.classList.remove("settings-search-highlight");
+    }, 1800);
+    return () => {
+      window.clearTimeout(timer);
+      el.classList.remove("settings-search-highlight");
+    };
+  }, [highlightTestId, section]);
 
   /* if the open plugin tab's plugin gets disabled/uninstalled, fall back to Plugins */
   useEffect(() => {
@@ -339,33 +361,46 @@ export function SettingsModal() {
         </button>
 
         <nav className="settings-nav" aria-label={t("settings.navAria")}>
-          <div className="settings-nav-title">{t("settings.title")}</div>
+          <SettingsSearchBox
+            value={searchQuery}
+            onChange={setSearchQuery}
+            results={searchResults}
+            onSelect={jumpToSearchEntry}
+            inputRef={searchInputRef}
+          />
+          <div className="settings-nav-title settings-nav-root-title">{t("settings.title")}</div>
           {/* G1: each fixed nav group renders a sub-title then its items */}
-          {NAV_GROUPS.map((group) => (
-            <div key={group.testid}>
-              <div className="settings-nav-title settings-nav-subtitle" data-testid={group.testid}>
-                {t(group.titleKey)}
+          {NAV_GROUPS.map((group) => {
+            const items = group.items.filter(
+              (item) => visibleSections === null || visibleSections.has(item.id),
+            );
+            if (items.length === 0) return null;
+            return (
+              <div key={group.testid}>
+                <div className="settings-nav-title settings-nav-subtitle" data-testid={group.testid}>
+                  {t(group.titleKey)}
+                </div>
+                {items.map((s) => (
+                  <button
+                    key={s.id}
+                    className={`settings-nav-item${section === s.id ? " is-active" : ""}`}
+                    data-testid={`settings-nav-${s.id}`}
+                    onClick={() => setSection(s.id)}
+                  >
+                    <Icon name={s.icon} size={15} />
+                    <span>{t(s.labelKey)}</span>
+                  </button>
+                ))}
               </div>
-              {group.items.map((s) => (
-                <button
-                  key={s.id}
-                  className={`settings-nav-item${section === s.id ? " is-active" : ""}`}
-                  data-testid={`settings-nav-${s.id}`}
-                  onClick={() => setSection(s.id)}
-                >
-                  <Icon name={s.icon} size={15} />
-                  <span>{t(s.labelKey)}</span>
-                </button>
-              ))}
-            </div>
-          ))}
+            );
+          })}
           {/* R163: one left-nav entry per enabled plugin's settings tab */}
-          {pluginTabs.length > 0 && (
+          {visiblePluginTabs.length > 0 && (
             <>
               <div className="settings-nav-title settings-nav-subtitle">
                 {t("settings.pluginSettingsGroup")}
               </div>
-              {pluginTabs.map((s) => (
+              {visiblePluginTabs.map((s) => (
                 <button
                   key={s.id}
                   className={`settings-nav-item${section === `plugin:${s.id}` ? " is-active" : ""}`}
@@ -1096,7 +1131,7 @@ function EditorSection() {
         </button>
       </div>
 
-      {/* R88: show line-number gutter in the editor (default OFF) */}
+      {/* R88: show line-number gutter in the editor (default ON) */}
       <div className="setting-item">
         <div className="setting-info">
           <div className="setting-name">{t("settings.showLineNumbers")}</div>
