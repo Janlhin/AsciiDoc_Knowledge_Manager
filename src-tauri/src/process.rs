@@ -90,4 +90,15 @@ mod tests {
             .expect("spawn plain command");
         assert!(status.success());
     }
+
+    #[test]
+    fn release_main_declares_windows_gui_subsystem() {
+        // #263: a console-subsystem `adkm.exe` makes Windows allocate a visible
+        // console window on launch; guard the release-only crate attribute.
+        assert!(
+            include_str!("main.rs")
+                .contains("#![cfg_attr(not(debug_assertions), windows_subsystem = \"windows\")]"),
+            "main.rs must declare windows_subsystem = \"windows\" for release builds"
+        );
+    }
 }
