@@ -1893,6 +1893,7 @@ export function GraphView() {
       // creates new node objects for the same folders.
       if (s.selectedFolder) s.selectedFolder = folderNode.get(s.selectedFolder.folderId ?? "") ?? null;
 
+      const maxDegree = nodes.reduce((m, n) => Math.max(m, n.degree ?? 0), 0);
       const startSim = (alpha: number) => {
         s.sim?.stop();
         if (nodes.length === 0) {
@@ -1910,6 +1911,10 @@ export function GraphView() {
           )
           .force("charge", forceManyBody<SimNode>().strength(-f.repel).distanceMax(420))
           .force("center", forceCenter(0, 0).strength(f.center))
+          .force(
+            "circle",
+            forceRadial<SimNode>((d) => circleTargetRadius(d, nodes.length, maxDegree)).strength(f.circle),
+          )
           .force(
             "collide",
             forceCollide<SimNode>((d) =>

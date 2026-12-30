@@ -105,6 +105,21 @@ export function springPair(
   yt: number,
   springStrength = 1,
 ): { fx: number; fy: number } {
+  const out: ForceDelta = { fx: 0, fy: 0 };
+  springPairInto(out, linkDistance, xs, ys, xt, yt, springStrength);
+  return out;
+}
+
+/** Allocation-free spring + soft over-length constraint delta. */
+export function springPairInto(
+  out: ForceDelta,
+  linkDistance: number,
+  xs: number,
+  ys: number,
+  xt: number,
+  yt: number,
+  springStrength = 1,
+): void {
   let dx = xt - xs;
   let dy = yt - ys;
   let d2 = dx * dx + dy * dy;
@@ -116,32 +131,6 @@ export function springPair(
   }
   const d = Math.sqrt(d2);
   let f = SPRING_K * (d - linkDistance) * springStrength;
-  const softLimit = linkDistance * SOFT_EDGE_FACTOR;
-  if (d > softLimit) {
-    f += SOFT_EDGE_K * Math.min(d - softLimit, linkDistance * SOFT_EDGE_MAX_EXCESS);
-  }
-  return { fx: (dx / d) * f, fy: (dy / d) * f };
-}
-
-/** Allocation-free spring + soft over-length constraint delta. */
-export function springPairInto(
-  out: ForceDelta,
-  linkDistance: number,
-  xs: number,
-  ys: number,
-  xt: number,
-  yt: number,
-): void {
-  let dx = xt - xs;
-  let dy = yt - ys;
-  let d2 = dx * dx + dy * dy;
-  if (d2 < EPS2) {
-    dx = 1e-3;
-    dy = 1e-3;
-    d2 = EPS2;
-  }
-  const d = Math.sqrt(d2);
-  let f = SPRING_K * (d - linkDistance);
   const softLimit = linkDistance * SOFT_EDGE_FACTOR;
   if (d > softLimit) {
     f += SOFT_EDGE_K * Math.min(d - softLimit, linkDistance * SOFT_EDGE_MAX_EXCESS);

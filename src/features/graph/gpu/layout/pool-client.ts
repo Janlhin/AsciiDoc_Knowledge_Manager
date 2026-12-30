@@ -38,6 +38,7 @@ import {
 } from "./shard";
 import {
   ALPHA_MIN,
+  DAMPING_BASE,
   MAX_STEP_FACTOR,
   WAKE_ALPHA,
   WAKE_HOPS,
@@ -49,8 +50,6 @@ import type { PoolInMessage, PoolOutMessage, PoolTickMessage } from "./protocol"
 import { MainLayoutHandle } from "./main-handle";
 
 /** frame cadence driving the pool tick loop. */
-const DAMPING = 0.9;
-
 const FRAME_MS = 16;
 /** rolling sample window for tick timing statistics. */
 const SAMPLE_WINDOW = 64;
@@ -772,8 +771,8 @@ export class PoolLayoutHandle implements AsyncLayoutHandle {
           fy -= (ry / rd) * rf;
         }
       }
-      let nvx = this.vx[i] * DAMPING + fx * this.alphaVal;
-      let nvy = this.vy[i] * DAMPING + fy * this.alphaVal;
+      let nvx = this.vx[i] * DAMPING_BASE + fx * this.alphaVal;
+      let nvy = this.vy[i] * DAMPING_BASE + fy * this.alphaVal;
       const speed = Math.hypot(nvx, nvy);
       if (speed > maxStep) {
         const k = maxStep / speed;
