@@ -8,7 +8,7 @@ import { isTauri, Vault } from "./vault";
 import { Workspace } from "./workspace";
 import { parsePluginPermissions, type PluginPermission } from "./pluginPermissions";
 import { pluginSafeMode } from "./pluginSafeMode";
-import { fnv1a32 } from "./hash";
+import { sha256Hex } from "./hash";
 import { ServiceRegistry, type ServiceName } from "./pluginServices";
 import {
   CapabilityDeniedError,
@@ -399,12 +399,17 @@ export interface PendingExternalPlugin {
   trusted: boolean;
 }
 
-/** FNV-1a 32-bit short hash, used to pin trust/consent records to script content. */
+/** SHA-256 content pin for plugin trust/consent records (64 lowercase hex chars). */
 export function hashPluginContent(content: string): string {
-  return fnv1a32(content).toString(16).padStart(8, "0");
+  return sha256Hex(content);
 }
 
 const pluginHash = hashPluginContent;
+
+/** Stable `name@hash` identity shared with the native trust gate. */
+function externalTrustId(name: string, hash: string): string {
+  return `${name}@${hash}`;
+}
 
 function readTrustMap(): Record<string, string[]> {
   try {
@@ -1067,15 +1072,62 @@ export class PluginManager {
       return;
     }
     const root = vault.adapter.getVaultPath() ?? "";
-    const pending: PendingExternalPlugin[] = files.map((file) => ({
+    const entries = files.map((file) => ({ file, hash: pluginHash(file.content) }));
+    const pending: PendingExternalPlugin[] = entries.map(({ file, hash }) => ({
       name: file.name,
-      hash: pluginHash(file.content),
-      trusted: this.isTrusted(root, file.name, pluginHash(file.content)),
+      hash,
+      trusted: this.isTrusted(root, file.name, hash),
     }));
     this.pendingExternal.set(pending);
-    for (const file of files) {
-      const hash = pluginHash(file.content);
-      if (!this.isTrusted(root, file.name, hash)) continue;
+    const trusted = entries.filter(({ file, hash }) =>
+      this.isTrusted(root, file.name, hash),
+    );
+    if (trusted.length === 0) return;
+
+    // A renderer-side trust record is not a backend approval: confirm the same
+    // `name@hash` identities against the native gate before evaluation so a
+    // forged localStorage entry cannot bypass the trust prompt.
+    if (isTauri()) {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const batchSize = 5;
+      for (let i = 0; i < trusted.length; i += batchSize) {
+        const batch = trusted.slice(i, i + batchSize);
+        const ids = new Set(
+          batch.map(({ file, hash }) => externalTrustId(file.name, hash)),
+        );
+        let approved = false;
+        try {
+          approved = await invoke<boolean>("plugin_trust_prompt", {
+            names: [...ids],
+          });
+        } catch (err) {
+          console.error("[plugins] plugin_trust_prompt failed", err);
+        }
+        if (!approved) {
+          const denied = new Set(
+            trusted
+              .slice(i)
+              .map(({ file, hash }) => externalTrustId(file.name, hash)),
+          );
+          this.pendingExternal.update((list) =>
+            list.map((p) =>
+              denied.has(externalTrustId(p.name, p.hash)) ? { ...p, trusted: false } : p,
+            ),
+          );
+          return;
+        }
+        for (const { file } of batch) {
+          try {
+            await this.evaluateExternalFile(file, root, false);
+          } catch (err) {
+            console.error(`[plugins] failed to load trusted ${file.name}`, err);
+          }
+        }
+      }
+      return;
+    }
+
+    for (const { file } of trusted) {
       try {
         await this.evaluateExternalFile(file, root, false);
       } catch (err) {
@@ -1093,7 +1145,9 @@ export class PluginManager {
     const hash = pluginHash(file.content);
     if (isTauri()) {
       const { invoke } = await import("@tauri-apps/api/core");
-      const ok = await invoke<boolean>("plugin_trust_prompt", { names: [name] });
+      const ok = await invoke<boolean>("plugin_trust_prompt", {
+        names: [externalTrustId(name, hash)],
+      });
       if (!ok) return;
     }
     this.recordTrust(root, name, hash);
