@@ -308,6 +308,7 @@ export async function loadSandboxedObsidianPlugin(
         {
           services: composed.services,
           methodCapabilities: composed.methodCapabilities,
+          channel: composed.uiChannel,
           uiMessageType: composed.uiMessageType,
           uiMessageHandler: (envelope) => handlePhase3UiEnvelope(composed.uiServices, envelope),
           disposeHooks: composed.disposeHooks,
@@ -443,6 +444,7 @@ export function installPhase3SandboxBridgeDefaults(
     const { services, ...hostOptions } = composed;
     return {
       ...hostOptions,
+      channel: composed.uiChannel,
       services: {
         requestUrl: services.requestUrl,
         clipboardWriteText: services.clipboardWriteText,

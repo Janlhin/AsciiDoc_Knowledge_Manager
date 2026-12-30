@@ -106,7 +106,7 @@ export function buildObsidianGuestSource(options: ObsidianGuestOptions): string 
           var entry = subscriptions[hostId];
           delete subscriptions[hostId];
           return GEODE.offEvent(hostId);
-        });
+        }).catch(function () { return false; });
       }
     };
     pending.then(function (hostId) {
