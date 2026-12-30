@@ -1997,7 +1997,7 @@ export function GraphView() {
       return;
     }
 
-    // pick the rendered node set: local BFS subgraph, then degree sampling
+    // pick the rendered node set: local BFS subgraph, then time filter, then degree sampling
     let picked: GraphNode[] = data.nodes;
     let anchorId: string | null = null;
     let localEmpty = false;
@@ -2017,16 +2017,20 @@ export function GraphView() {
         picked = data.nodes.filter((n) => visited.has(n.id));
       }
     }
+    // #324 P3: time filter (filter mode) drops older-than-window nodes; unknown
+    // mtime nodes are kept. Color/off modes leave the set untouched. Runs before
+    // RENDER_CAP sampling (#442) so recent nodes outside the top-degree cap are
+    // still eligible; pass all edges so surviving edges are not lost to sampling.
+    const timeFiltered = filterByTime(picked, data.edges, prefs.time, Date.now());
+    picked = timeFiltered.nodes;
+    // #442: totalNodes is the time-filtered pool before degree sampling, so the
+    // legend "shown / total" and the show-all threshold match the active filter.
     const totalNodes = picked.length;
     let capped = false;
     if (picked.length > RENDER_CAP && !prefs.showAll) {
       picked = sampleByDegree(picked, RENDER_CAP, anchorId);
       capped = true;
     }
-    // #324 P3: time filter (filter mode) drops older-than-window nodes; unknown
-    // mtime nodes are kept. Color/off modes leave the set untouched.
-    const timeFiltered = filterByTime(picked, data.edges, prefs.time, Date.now());
-    picked = timeFiltered.nodes;
     const keptIds = new Set(picked.map((n) => n.id));
     // R110 (㊵ 续): neighbor-links OFF (local mode) drops edges between two non-anchor nodes.
     const renderedEdges = localEdges(timeFiltered.edges, keptIds, anchorId, prefs.neighborLinks);
