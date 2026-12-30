@@ -116,6 +116,10 @@ export interface PluginIssue {
 export interface RegisterOptions {
   /** Initial enabled state, overriding the localStorage enabled-set. */
   enabled?: boolean;
+  /** Skip writing the global enabled flag during initial registration. */
+  persist?: boolean;
+  /** Enabled state is owned by the profile store, not global localStorage. */
+  profileManaged?: boolean;
   /**
    * External persistence for the enabled flag (e.g. community-plugins.json).
    * When given, localStorage persistence is skipped for this record.
@@ -340,6 +344,9 @@ export class PluginManager {
   /** Issue #72: compiled-in plugin id → default enabled flag, supplied by the
    *  settings row definitions. Core never imports the settings feature. */
   private builtinDefaults = new Map<string, boolean>();
+  /** Ids whose enabled flag must not be written to global storage right now
+   *  (initial profile-driven registration or a vault-scoped profile application). */
+  private suppressPersist = new Set<string>();
   /** ADR-0007: typed core-service registry, seeded from the app handle. */
   readonly services = new ServiceRegistry();
 
@@ -451,10 +458,15 @@ export class PluginManager {
     const initiallyEnabled =
       opts?.enabled ??
       (storedEnabled !== undefined ? storedEnabled : (this.builtinDefaults.get(plugin.id) ?? true));
-    if (initiallyEnabled) {
-      await this.enable(plugin.id);
-    } else {
-      this.revision.update((n) => n + 1);
+    if (opts?.persist === false) this.suppressPersist.add(plugin.id);
+    try {
+      if (initiallyEnabled) {
+        await this.enable(plugin.id);
+      } else {
+        this.revision.update((n) => n + 1);
+      }
+    } finally {
+      if (opts?.persist === false) this.suppressPersist.delete(plugin.id);
     }
   }
 
@@ -687,17 +699,33 @@ export class PluginManager {
     });
   }
 
-  /** Ids of external plugins loaded without a `permissions` declaration.
-   *  They stay enabled with an empty effective capability set; the settings
-   *  page renders a localized restriction notice for each of them. */
-  getUndeclaredPermissionIds(): string[] {
-    return [...this.records.values()]
-      .filter((r) => r.undeclaredPermissions)
-      .map((r) => r.plugin.id);
+  /**
+   * Apply a resolved profile to registered builtins without writing global
+   * enabled flags: the profile state is scoped to the active vault, so a later
+   * vault switch restores the other vault's state.
+   */
+  async applyBuiltinProfile(states: Record<string, boolean>): Promise<void> {
+    const affected = new Set<string>();
+    for (const [id, record] of this.records) {
+      if (record.source !== "builtin") continue;
+      const desired = states[id];
+      if (desired === undefined || record.enabled === desired) continue;
+      affected.add(id);
+    }
+    for (const id of affected) this.suppressPersist.add(id);
+    try {
+      for (const id of affected) {
+        if (states[id]) await this.enable(id);
+        else this.disable(id);
+      }
+    } finally {
+      for (const id of affected) this.suppressPersist.delete(id);
+    }
   }
 
   /** Persist one record's enabled flag — external hook wins over localStorage. */
   private persistRecord(record: PluginRecord) {
+    if (this.suppressPersist.has(record.plugin.id) || record.options?.profileManaged) return;
     if (record.options?.persistEnabled) {
       try {
         record.options.persistEnabled(record.enabled);
@@ -1071,7 +1099,7 @@ export class PluginManager {
     // records with an external persistence hook never enter localStorage
     const map = this.loadEnabledSet();
     for (const [id, r] of this.records) {
-      if (!r.options?.persistEnabled) map[id] = r.enabled;
+      if (!r.options?.persistEnabled && !r.options?.profileManaged) map[id] = r.enabled;
     }
     try {
       localStorage.setItem(ENABLED_KEY, JSON.stringify(map));

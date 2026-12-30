@@ -127,7 +127,7 @@ import { setNewNoteLocation, setNewNoteFolder, resolveNewNoteFolder, createNewNo
 import type { ThemeKind } from "@core/types";
 import { BUILTIN_PLUGINS } from "./plugins";
 import { pagePreviewInitiallyEnabled } from "./plugins/page-preview";
-import { builtinDefaultEnabledMap } from "@features/settings/corePluginRows";
+import { createSerializedProfileApplier, resolveBuiltinStates } from "@features/settings/pluginProfiles";
 import "./styles/app.scss";
 import "./styles/motion.scss";
 import "./styles/adoc-preview.scss";
@@ -1691,20 +1691,25 @@ async function bootstrap() {
   // Awaited here; the vault:changed re-read below keeps it fresh on a vault-root switch.
   await bookmarks.init(vault);
 
-  // Issue #72: defaults come from the same CORE_PLUGIN_ROWS the settings UI
-  // renders, so a reset restores exactly what the UI calls "default".
-  plugins.setBuiltinDefaults(builtinDefaultEnabledMap());
+  // Defaults come from the same CORE_PLUGIN_ROWS the settings UI renders,
+  // resolved through the active bundle/profile for this vault.
+  const bootVaultRoot = vault.getVaultPath() ?? "";
+  const bootStates = resolveBuiltinStates(bootVaultRoot);
+  plugins.setBuiltinDefaults(bootStates);
   for (const plugin of BUILTIN_PLUGINS) {
     try {
-      // Issue #70 / #262: page-preview used to persist its own localStorage flag.
-      // Seed the plugin flag from it once so an explicit "on" preference survives
-      // pluginification while unset users stay off; afterwards the plugin registry
-      // is the single source of truth.
-      const opts =
-        plugin.id === "page-preview"
-          ? { enabled: pagePreviewInitiallyEnabled() }
-          : undefined;
-      await plugins.register(plugin, "builtin", opts);
+      // page-preview used to persist its own localStorage flag. Seed the plugin
+      // flag from it once so an explicit "on" preference survives pluginification
+      // while unset users stay off.
+      const enabled =
+        plugin.id === "page-preview" && pagePreviewInitiallyEnabled()
+          ? true
+          : bootStates[plugin.id];
+      await plugins.register(plugin, "builtin", {
+        enabled,
+        persist: false,
+        profileManaged: true,
+      });
     } catch (err) {
       console.error(`[boot] failed to register plugin "${plugin.id}"`, err);
     }
@@ -1740,8 +1745,14 @@ async function bootstrap() {
   // R22: property type registry — initial load is now AWAITED above (before plugins, R268);
   // here we only keep it fresh when the vault ROOT switches (reason "load", initObsidianCss
   // precedent: per-file events never touch .obsidian config files).
+  const applyVaultProfile = createSerializedProfileApplier(async (states) => {
+    plugins.setBuiltinDefaults(states);
+    await plugins.applyBuiltinProfile(states);
+  });
   events.on("vault:changed", ({ reason }) => {
-    if (reason === "load") void propertyTypes.init(vault);
+    if (reason !== "load") return;
+    void propertyTypes.init(vault);
+    void applyVaultProfile(resolveBuiltinStates(vault.getVaultPath() ?? ""));
   });
 
   // R27: bookmarks (.obsidian/bookmarks.json) — initial load is hoisted ABOVE the plugin block
