@@ -390,6 +390,7 @@ export const zhHant = {
   "backup.remote.reason.bad-path": "倉庫路徑不合法",
   "backup.remote.reason.empty": "請填寫倉庫地址",
   "backup.remote.reason.token-missing": "這個端還沒有令牌，請先設定",
+  "backup.remote.reason.token-denied": "已拒絕解鎖系統金鑰環——未讀取已存令牌",
   "backup.remote.reason.public": "該倉庫是公開的。請先改成私有再檢查——本次沒有推送任何內容",
   "backup.remote.reason.internal": "GitLab 的 internal 項目不夠私有，請把可見性改成 Private",
   "backup.remote.reason.not-found": "找不到倉庫（或該令牌看不到它）",

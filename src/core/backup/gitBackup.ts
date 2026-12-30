@@ -510,6 +510,7 @@ export type RemoteRunReason =
   | "bad-path"
   | "empty"
   | "token-missing"
+  | "token-denied"
   | "public"
   | "internal"
   | "not-found"
