@@ -35,6 +35,7 @@ import { useApp } from "@app/AppContext";
 import { useI18n, type I18nKey } from "@core/i18n";
 import { effectiveMotionIntensity, motionIntensity, reducedMotion } from "@core/motion";
 import { useStore } from "@core/store";
+import { usePrefersReducedMotion } from "@core/usePrefersReducedMotion";
 import { excludedRaw } from "@core/excludedFiles";
 import {
   DEFAULT_PREFS,
@@ -76,7 +77,7 @@ import {
 import { selectLabels } from "./lod";
 import { placeLabels, type LabelCandidate } from "./labelLayout";
 import { GpuGraphRenderer } from "./renderer";
-import { MotionController, WAKE_INTERPOLATION_MS, prefersReducedMotion } from "./motion";
+import { MotionController } from "./motion";
 import {
   buildBlockLayout,
   maxNodeRadius,
@@ -294,21 +295,6 @@ type DragState =
   | { kind: "node"; index: number; moved: boolean; woke: boolean; startSX: number; startSY: number }
   | { kind: "pan"; moved: boolean; startSX: number; startSY: number; origin: CameraState }
   | { kind: "box"; startSX: number; startSY: number };
-
-/** Share the platform reduced-motion preference with the global guard. */
-function usePrefersReducedMotion(): boolean {
-  const systemReduced = useStore(reducedMotion);
-  const intensity = useStore(motionIntensity);
-  useEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    const mql = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const onChange = () => reducedMotion.set(mql.matches);
-    onChange();
-    mql.addEventListener("change", onChange);
-    return () => mql.removeEventListener("change", onChange);
-  }, []);
-  return effectiveMotionIntensity(intensity, undefined, systemReduced) === "off";
-}
 
 export function GpuGraphView() {
   const app = useApp();

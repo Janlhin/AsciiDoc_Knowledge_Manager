@@ -18,6 +18,11 @@ import { useApp } from "@app/AppContext";
 import { Icon } from "@app/icons";
 import { useI18n, type I18nKey } from "@core/i18n";
 import { useStore } from "@core/store";
+import {
+  MOTION_CONSTANTS,
+  MOTION_DURATIONS,
+  prefersReducedMotion as corePrefersReducedMotion,
+} from "@core/motion";
 import { excludedRaw, isExcluded } from "@core/excludedFiles";
 import { isTauri, toAbsolutePath } from "@core/vault";
 import { revealInSystem } from "@core/reveal";
@@ -352,28 +357,26 @@ function nodeRadius(n: SimNode, scale = 1): number {
   return (Math.min(14, 4 + Math.sqrt(n.degree) * 2)) * scale;
 }
 
-/** Expand/collapse position transition, ms. */
-const TWEEN_MS = 240;
+/** Expand/collapse position transition, ms (shared `expressive` tier). */
+const TWEEN_MS = MOTION_DURATIONS.expressive.ms;
 
 /** Eased auto-fit camera transition, ms (same feel as the fold slide). */
-const FIT_EASE_MS = 240;
+const FIT_EASE_MS = MOTION_DURATIONS.expressive.ms;
 
 /** #323: per-frame ease factor for the hover/selected/drag focus highlight
  *  (≈60 fps). Reduced-motion snaps straight to the target instead of lerping. */
-const FOCUS_EASE_FACTOR = 0.22;
+const FOCUS_EASE_FACTOR = MOTION_CONSTANTS.FOCUS_EASE_FACTOR;
+
+/** Focus level within this delta of the target is treated as settled. */
+const FOCUS_SETTLE_EPSILON = MOTION_CONSTANTS.FOCUS_SETTLE_EPSILON;
 
 /** #323: after a dragged node is released, keep the simulation gently warm for
  *  this many ms so its neighbours ease back; then cool to alphaTarget 0. */
-const RELEASE_SETTLE_MS = 180;
+const RELEASE_SETTLE_MS = MOTION_CONSTANTS.RELEASE_SETTLE_MS;
 
 /** Read the platform reduced-motion preference (stubbable via `window.matchMedia`). */
 function prefersReducedMotion(): boolean {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
-  try {
-    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  } catch {
-    return false;
-  }
+  return corePrefersReducedMotion();
 }
 
 /** Folder-mode node: an ordinary graph circle sized by its member count. */
@@ -682,7 +685,7 @@ export function GraphView() {
       s.focusAlpha = focusTarget;
     } else {
       s.focusAlpha += (focusTarget - s.focusAlpha) * FOCUS_EASE_FACTOR;
-      if (Math.abs(focusTarget - s.focusAlpha) < 0.02) s.focusAlpha = focusTarget;
+      if (Math.abs(focusTarget - s.focusAlpha) < FOCUS_SETTLE_EPSILON) s.focusAlpha = focusTarget;
     }
     const fa = s.focusAlpha;
     const isDim = (id: string) =>
@@ -1064,7 +1067,7 @@ export function GraphView() {
     perfMark("graphDrawMs", performance.now() - t0);
     // #323: keep one frame in flight while the focus highlight eases — the sim may
     // already be settled, so there is no tick-driven redraw to ride on.
-    if (!prefersReducedMotion() && Math.abs(focusTarget - s.focusAlpha) > 0.02) {
+    if (!prefersReducedMotion() && Math.abs(focusTarget - s.focusAlpha) > FOCUS_SETTLE_EPSILON) {
       requestDraw();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

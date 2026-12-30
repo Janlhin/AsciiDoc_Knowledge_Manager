@@ -19,13 +19,17 @@
  *
  * This module is pure: no DOM, no WebGL, no React imports.
  */
+import {
+  MOTION_CONSTANTS,
+  MOTION_DURATIONS,
+  easeOutCubic as coreEaseOutCubic,
+  prefersReducedMotion as corePrefersReducedMotion,
+} from "@core/motion";
 
-/** Interpolation convergence window, ms. Tunable in the 120–200ms band. */
-export const INTERPOLATION_MS = 160;
-/** Shorter convergence window for `wake()` local neighbourhood easing. */
-export const WAKE_INTERPOLATION_MS = 100;
-/** First-open intro fade / scatter window, ms (hard cap 300ms). */
-export const INTRO_MS = 240;
+/** Interpolation convergence window, ms (shared `normal` tier, 120–200ms band). */
+export const INTERPOLATION_MS = MOTION_DURATIONS.normal.ms;
+/** First-open intro fade / scatter window, ms (shared `expressive` tier, ≤300ms). */
+export const INTRO_MS = MOTION_DURATIONS.expressive.ms;
 /**
  * Folder fold / expand tween window, ms. When a folder node collapses or opens,
  * its position, size and alpha cross-fade over this window; `prefers-reduced-motion`
@@ -36,7 +40,7 @@ export const FOLD_TWEEN_MS = 240;
  * Intro scatter factor: initial `from` position = target × this factor toward
  * the origin, so the cloud blooms out of the centre instead of popping in.
  */
-const INTRO_SCATTER = 0.35;
+const INTRO_SCATTER = MOTION_CONSTANTS.INTRO_SCATTER;
 
 /** Target snapshot as published by the frozen layout handle contract. */
 export interface MotionTargets {
@@ -57,8 +61,7 @@ export interface MotionOptions {
 
 /** ease-out cubic: fast start, soft settle — reads as critical damping. */
 export function easeOutCubic(t: number): number {
-  const u = Math.min(1, Math.max(0, t));
-  return 1 - Math.pow(1 - u, 3);
+  return coreEaseOutCubic(t);
 }
 
 /**
@@ -277,13 +280,5 @@ export class MotionController {
 
 /** Read the reduced-motion preference from the platform (stubbable in tests). */
 export function prefersReducedMotion(matchMedia: unknown): boolean {
-  if (typeof matchMedia !== "function") return false;
-  try {
-    const mql = (matchMedia as (query: string) => { matches: boolean })(
-      "(prefers-reduced-motion: reduce)",
-    );
-    return mql?.matches ?? false;
-  } catch {
-    return false;
-  }
+  return corePrefersReducedMotion(matchMedia);
 }
