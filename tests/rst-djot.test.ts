@@ -200,6 +200,71 @@ describe("Djot metadata and HTML rendering", () => {
   });
 });
 
+describe("issue #431: repeated footnote references", () => {
+  const cases = [
+    {
+      path: "repeat.rst",
+      src: [
+        "First [1]_, second [1]_, third [1]_ and [2]_.",
+        "",
+        ".. [1] Alpha.",
+        ".. [2] Beta.",
+      ].join("\n"),
+    },
+    {
+      path: "repeat.djot",
+      src: [
+        "First [^1], second [^1], third [^1] and [^2].",
+        "",
+        "[^1]: Alpha.",
+        "[^2]: Beta.",
+      ].join("\n"),
+    },
+  ] as const;
+
+  for (const { path, src } of cases) {
+    it(`resolves every reference of a repeated footnote in ${path}`, () => {
+      const dom = htmlDom(renderRstDjotPreview(src, path));
+      const refs = Array.from(dom.querySelectorAll<HTMLAnchorElement>("a.footnote-link"));
+      const items = Array.from(dom.querySelectorAll<HTMLLIElement>("li.footnote-item"));
+      expect(refs.map((a) => a.getAttribute("data-footnote"))).toEqual(["1", "1", "1", "2"]);
+      expect(items).toHaveLength(2);
+
+      // Every inline reference must jump to the existing footer item for its number.
+      const hrefs = refs.map((a) => a.getAttribute("href") ?? "");
+      for (const href of hrefs) {
+        expect(href.startsWith("#")).toBe(true);
+        const target = dom.querySelector(href);
+        expect(target).not.toBeNull();
+        expect(target?.classList.contains("footnote-item")).toBe(true);
+      }
+      expect(new Set(hrefs.slice(0, 3)).size).toBe(1);
+      expect(hrefs[3]).not.toBe(hrefs[0]);
+
+      // Distinct inline anchors and valid backrefs to the first reference.
+      expect(new Set(refs.map((a) => a.id)).size).toBe(refs.length);
+      const backrefs = Array.from(dom.querySelectorAll<HTMLAnchorElement>("a.footnote-backref"));
+      expect(backrefs).toHaveLength(2);
+      for (const backref of backrefs) {
+        const href = backref.getAttribute("href") ?? "";
+        expect(dom.querySelector(href)?.classList.contains("footnote-link")).toBe(true);
+      }
+    });
+
+    it(`keeps footnote DOM ids unique across separate ${path} renders`, () => {
+      const a = htmlDom(renderRstDjotPreview(src, path));
+      const b = htmlDom(renderRstDjotPreview(src, path));
+      for (const selector of ["a.footnote-link", "li.footnote-item"]) {
+        const ids = [
+          ...Array.from(a.querySelectorAll(selector)).map((el) => el.id),
+          ...Array.from(b.querySelectorAll(selector)).map((el) => el.id),
+        ];
+        expect(new Set(ids).size).toBe(ids.length);
+      }
+    });
+  }
+});
+
 describe("HTML sanitization", () => {
   it("rejects malicious tags, event handlers and javascript: URLs in both formats", () => {
     for (const [src, path] of [
