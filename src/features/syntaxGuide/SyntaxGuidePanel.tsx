@@ -18,16 +18,18 @@ import "./syntaxGuide.scss";
 const TAB_LABEL_KEY = {
   asciidoc: "syntaxGuide.tabAsciiDoc",
   markdown: "syntaxGuide.tabMarkdown",
+  rst: "syntaxGuide.tabRst",
+  djot: "syntaxGuide.tabDjot",
   differences: "syntaxGuide.tabDifferences",
 } as const;
 
 /**
- * Issue #265 — read-only built-in AsciiDoc / Markdown syntax cheat sheet.
+ * Read-only built-in syntax cheat sheet for AsciiDoc, Markdown, RST and Djot.
  *
  * Default tab follows the active file extension (.adoc → AsciiDoc, .md → Markdown,
- * AsciiDoc-first otherwise); a manual tab choice wins until the detected format
- * changes. Copy uses the Clipboard API with a localized fallback hint — no
- * document write path or CodeMirror transaction is touched.
+ * .rst → RST, .djot → Djot, AsciiDoc-first otherwise); a manual tab choice wins
+ * until the detected format changes. Copy uses the Clipboard API with a localized
+ * fallback hint — no document write path or CodeMirror transaction is touched.
  */
 export function SyntaxGuidePanel() {
   const app = useApp();
@@ -148,8 +150,8 @@ export function SyntaxGuidePanel() {
             <table className="syntax-guide-diff-table" data-testid="syntax-guide-diff-table">
               <thead>
                 <tr>
-                  <th>{t("syntaxGuide.diffColAsciiDoc")}</th>
-                  <th>{t("syntaxGuide.diffColMarkdown")}</th>
+                  <th>{t("syntaxGuide.diffColLeft")}</th>
+                  <th>{t("syntaxGuide.diffColRight")}</th>
                   <th>{t("syntaxGuide.diffColNote")}</th>
                 </tr>
               </thead>
@@ -162,10 +164,12 @@ export function SyntaxGuidePanel() {
                   >
                     <td>
                       <strong>{t(row.topicKey)}</strong>
-                      <pre>{row.adocSyntax}</pre>
+                      <strong className="syntax-guide-diff-format">{t(row.leftLabelKey)}</strong>
+                      <pre>{row.leftSyntax}</pre>
                     </td>
                     <td>
-                      <pre>{row.mdSyntax}</pre>
+                      <strong className="syntax-guide-diff-format">{t(row.rightLabelKey)}</strong>
+                      <pre>{row.rightSyntax}</pre>
                     </td>
                     <td>{t(row.noteKey)}</td>
                   </tr>

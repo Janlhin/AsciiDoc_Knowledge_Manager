@@ -47,6 +47,7 @@ export const TERM_OVERRIDES: Readonly<Record<string, string>> = {
   "控制台": "控制台",
   "着色器": "著色器",
   "其它": "其他",
+  "重复": "重複",
   "剪切": "剪下",
   "粘贴": "貼上",
   "新建": "新增",

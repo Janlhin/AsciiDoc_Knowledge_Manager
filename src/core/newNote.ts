@@ -13,8 +13,10 @@ import { Store } from "./store";
 import { parentPath, type Vault } from "./vault";
 
 export type NewNoteLocation = "root" | "current" | "folder";
-/** #258: configurable default format for newly created notes. Default ".md". */
-export type NewNoteFormat = ".md" | ".adoc";
+/** Configurable default format for newly created notes. Default ".md";
+ *  ".rst" and ".djot" are opt-in additions and never change the out-of-the-box
+ *  default format. */
+export type NewNoteFormat = ".md" | ".adoc" | ".rst" | ".djot";
 
 const LOCATION_KEY = "geode.newNoteLocation";
 const FOLDER_KEY = "geode.newNoteFolder";
@@ -35,10 +37,15 @@ function readFolder(): string {
     return "";
   }
 }
+/** Whitelist coercion for persisted and UI-supplied format values. */
+export function coerceNewNoteFormat(value: string): NewNoteFormat {
+  return value === ".adoc" || value === ".rst" || value === ".djot" || value === ".md"
+    ? value
+    : ".md";
+}
 function readFormat(): NewNoteFormat {
   try {
-    const v = localStorage.getItem(FORMAT_KEY);
-    return v === ".md" || v === ".adoc" ? v : ".md";
+    return coerceNewNoteFormat(localStorage.getItem(FORMAT_KEY) ?? "");
   } catch {
     return ".md";
   }
@@ -65,13 +72,23 @@ export function setNewNoteFolder(folder: string): void {
   persist(FOLDER_KEY, folder.trim());
 }
 export function setNewNoteFormat(format: NewNoteFormat): void {
-  newNoteFormat.set(format);
-  persist(FORMAT_KEY, format);
+  const next = coerceNewNoteFormat(format);
+  newNoteFormat.set(next);
+  persist(FORMAT_KEY, next);
 }
 
 /** Extension (without leading dot) for `Vault.uniquePath`; invalid values fall back to "md". */
-export function resolveNewNoteExtension(): "md" | "adoc" {
-  return newNoteFormat.get() === ".adoc" ? "adoc" : "md";
+export function resolveNewNoteExtension(): "md" | "adoc" | "rst" | "djot" {
+  switch (coerceNewNoteFormat(newNoteFormat.get())) {
+    case ".adoc":
+      return "adoc";
+    case ".rst":
+      return "rst";
+    case ".djot":
+      return "djot";
+    default:
+      return "md";
+  }
 }
 
 /** The folder a brand-new note should go in, per the setting. Pure (reads Stores
