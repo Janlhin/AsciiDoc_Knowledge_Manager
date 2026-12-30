@@ -121,7 +121,7 @@ import { buildTagGraph, buildAttachmentGraph } from "@features/graph/graphPrefs"
 import { isAttachmentPath, isImagePath, mediaKind, mediaMime } from "@core/attachments";
 import { blockRefAt } from "@core/blockId";
 import { sortResults } from "@features/search/SearchPanel";
-import { applyGraphFilters, nodeGroupColor, parseGraphPrefs, localSubgraph, localEdges, loadPrefs as loadGraphPrefs, type GraphPrefs } from "@features/graph/graphPrefs";
+import { applyGraphFilters, nodeGroupColor, parseGraphPrefs, localSubgraph, localEdges, loadPrefs as loadGraphPrefs, DEFAULT_PREFS, type GraphPrefs } from "@features/graph/graphPrefs";
 import { Workspace, resolveTheme, tabIdsToClose } from "@core/workspace";
 import { sortAndFilterLinks } from "@core/linkPanel";
 import { setNewNoteLocation, setNewNoteFolder, resolveNewNoteFolder, createNewNote } from "@core/newNote";
@@ -553,7 +553,7 @@ async function bootstrap() {
     ) => string[];
   };
   graphFilterHost.__geodeGraphFilter = (nodes, edges, filters) =>
-    applyGraphFilters(nodes, edges, filters).nodes.map((n) => n.id);
+    applyGraphFilters(nodes, edges, { ...DEFAULT_PREFS.filters, ...filters }).nodes.map((n) => n.id);
 
   // always-on graph-group-color probe (R90, ㊵): runs the pure nodeGroupColor over
   // a {id,label} node + groups, returning the colour the node would be filled with.

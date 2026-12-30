@@ -5,7 +5,7 @@
  * Backward compatible: an old `{mode,depth,showAll}` blob (or any missing/corrupt
  * field) falls back to the defaults below — forces/display simply default in.
  */
-import type { GraphNode, GraphEdge } from "@core/types";
+import type { GraphNode, GraphEdge, LinkRefStatus } from "@core/types";
 
 export interface GraphForces {
   /** pull toward the origin (forceCenter strength) */
@@ -33,12 +33,45 @@ export interface GraphDisplay {
   /** R101: show attachments as their own (yellow) nodes, linked to the notes referencing them */
   attachments: boolean;
 }
+/** #324 P1: three-state edge filter for the CPU global/local graph.
+ *  `resolved` folds resolved + anchor-missing (effective), matching the folder-mode
+ *  three-state legend. */
+export type GraphStatusFilter = "all" | "resolved" | "broken" | "unresolved";
+/** #324 P1: degree-based node filter. */
+export type GraphDegreeFilter = "all" | "outgoing" | "incoming" | "orphan";
+
 export interface GraphFilters {
   /** show notes with no connections (degree 0). Obsidian default: ON */
   orphans: boolean;
   /** show ONLY existing files — hide linked-but-missing (unresolved) notes.
    *  Obsidian default: OFF (non-existent linked notes are shown) */
   existingOnly: boolean;
+  /** #324 P1: keep only edges of this three-state verdict. `all` = no status filter. */
+  statusFilter: GraphStatusFilter;
+  /** #324 P1: keep only nodes matching this degree profile. `all` defers to the
+   *  `orphans` checkbox above. */
+  degreeFilter: GraphDegreeFilter;
+}
+
+/** #324 P1: edge verdict bucket shared by the CPU graph's status filter and the
+ *  shortest-path hop list. `anchor-missing` counts as effective (resolved). */
+export type GraphEdgeStatus = "resolved" | "broken" | "unresolved";
+
+/** Map a reference-check status (with the plain getGraph `kind: "broken"` fallback)
+ *  onto the three-state bucket used by the CPU graph. Pure. */
+export function edgeStatusBucket(
+  status: LinkRefStatus | undefined,
+  edgeKind: string | undefined,
+): GraphEdgeStatus {
+  if (status === "broken") return "broken";
+  if (status === "unresolved") return "unresolved";
+  if (status === "resolved" || status === "anchor-missing") return "resolved";
+  return edgeKind === "broken" ? "broken" : "resolved";
+}
+
+/** Stable map key for a (source, target) edge. */
+export function edgeKey(source: string, target: string): string {
+  return `${source}${"\u0000"}${target}`;
 }
 /** R90 (㊵): a colour group — nodes matching `query` are filled with `color`.
  *  `query` supports `path:<folder>` (folder prefix on the node path) or bare text
@@ -120,7 +153,7 @@ export const DEFAULT_PREFS: GraphPrefs = Object.freeze({
   forces: Object.freeze({ center: 0.06, circle: 0.06, repel: 200, linkForce: 0.5, linkDistance: 70 }),
   display: Object.freeze({ nodeSize: 1, linkThickness: 1, labelThreshold: 0.8, arrows: false, tags: false, attachments: false }),
   // defaults = "show everything" (zero regression vs the pre-R84 unfiltered graph)
-  filters: Object.freeze({ orphans: true, existingOnly: false }),
+  filters: Object.freeze({ orphans: true, existingOnly: false, statusFilter: "all", degreeFilter: "all" }),
   // no colour groups by default → every resolved node keeps the accent (zero regression)
   groups: Object.freeze([]) as unknown as GraphGroup[],
 }) as GraphPrefs;
@@ -167,6 +200,13 @@ export function applyDensityPreset(
 }
 
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
+
+const STATUS_FILTERS: readonly GraphStatusFilter[] = ["all", "resolved", "broken", "unresolved"];
+const DEGREE_FILTERS: readonly GraphDegreeFilter[] = ["all", "outgoing", "incoming", "orphan"];
+
+function oneOf<T extends string>(v: unknown, allowed: readonly T[], fallback: T): T {
+  return typeof v === "string" && (allowed as readonly string[]).includes(v) ? (v as T) : fallback;
+}
 
 const PREFS_KEY = "geode.graphPrefs";
 
@@ -223,6 +263,9 @@ export function parseGraphPrefs(raw: string | null): GraphPrefs {
         // default ON unless explicitly false; old blobs (no `filters`) keep "show all"
         orphans: fl.orphans !== false,
         existingOnly: fl.existingOnly === true,
+        // #324 P1: new filter dimensions default to "all" (old blobs → unfiltered)
+        statusFilter: oneOf(fl.statusFilter, STATUS_FILTERS, D.filters.statusFilter),
+        degreeFilter: oneOf(fl.degreeFilter, DEGREE_FILTERS, D.filters.degreeFilter),
       },
       // R90: keep only well-formed groups (string query + #rrggbb color); cap the
       // count so a corrupt blob can't blow up the settings list / draw batching.
@@ -284,30 +327,65 @@ export function circleTargetRadius(
 
 /**
  * R84 (㊵): pure client-side graph filtering — drop unresolved (linked-but-missing)
- * nodes when `existingOnly`, then drop orphans (degree 0 in the remaining edge set)
- * when `!orphans`. Orphan-ness is computed AFTER existingOnly so a note linked only
- * to missing notes becomes an orphan (matches Obsidian). Pure; does not mutate input.
- * Exported for the probe + unit testability.
+ * nodes when `existingOnly`, then apply the #324 P1 three-state + degree filters.
+ * Orphan-ness is computed AFTER existingOnly so a note linked only to missing notes
+ * becomes an orphan (matches Obsidian). Pure; does not mutate input.
+ *
+ * `edgeStatus` (optional) maps `edgeKey(source, target)` to the three-state verdict;
+ * edges without an entry fall back to their plain `kind` (`"broken"`). Exported
+ * for the probe + unit testability.
  */
 export function applyGraphFilters<
   N extends { id: string; resolved: boolean },
-  E extends { source: string; target: string },
->(nodes: readonly N[], edges: readonly E[], filters: GraphFilters): { nodes: N[]; edges: E[] } {
+  E extends { source: string; target: string; kind?: string },
+>(
+  nodes: readonly N[],
+  edges: readonly E[],
+  filters: GraphFilters,
+  edgeStatus?: ReadonlyMap<string, GraphEdgeStatus>,
+): { nodes: N[]; edges: E[] } {
   let n: readonly N[] = nodes;
   let e: readonly E[] = edges;
+
   if (filters.existingOnly) {
     n = n.filter((x) => x.resolved);
     const keep = new Set(n.map((x) => x.id));
     e = e.filter((x) => keep.has(x.source) && keep.has(x.target));
   }
-  if (!filters.orphans) {
-    const deg = new Map<string, number>();
-    for (const x of e) {
-      deg.set(x.source, (deg.get(x.source) ?? 0) + 1);
-      deg.set(x.target, (deg.get(x.target) ?? 0) + 1);
-    }
+
+  // #324 P1: three-state edge filter (effective / broken / unresolved).
+  if (filters.statusFilter !== "all") {
+    e = e.filter((x) => {
+      const bucket =
+        edgeStatus?.get(edgeKey(x.source, x.target)) ?? edgeStatusBucket(undefined, x.kind);
+      return bucket === filters.statusFilter;
+    });
+  }
+
+  // degree over the current kept edge set
+  const outgoing = new Set<string>();
+  const incoming = new Set<string>();
+  const deg = new Map<string, number>();
+  for (const x of e) {
+    outgoing.add(x.source);
+    incoming.add(x.target);
+    deg.set(x.source, (deg.get(x.source) ?? 0) + 1);
+    deg.set(x.target, (deg.get(x.target) ?? 0) + 1);
+  }
+
+  // #324 P1: degree-based node filter. `all` defers to the legacy `orphans` toggle.
+  if (filters.degreeFilter === "outgoing") {
+    n = n.filter((x) => outgoing.has(x.id));
+  } else if (filters.degreeFilter === "incoming") {
+    n = n.filter((x) => incoming.has(x.id));
+  } else if (filters.degreeFilter === "orphan") {
+    n = n.filter((x) => (deg.get(x.id) ?? 0) === 0);
+  } else if (!filters.orphans) {
     n = n.filter((x) => (deg.get(x.id) ?? 0) > 0); // orphans have no edges → edges stay valid
   }
+
+  const keep = new Set(n.map((x) => x.id));
+  e = e.filter((x) => keep.has(x.source) && keep.has(x.target));
   return { nodes: [...n], edges: [...e] };
 }
 
