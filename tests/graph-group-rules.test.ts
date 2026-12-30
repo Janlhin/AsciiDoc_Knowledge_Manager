@@ -6,6 +6,7 @@
 import { describe, expect, it } from "vitest";
 import {
   addRule,
+  colorInputValue,
   defaultRules,
   genRuleId,
   makePresetRule,
@@ -97,6 +98,16 @@ describe("preset factories", () => {
     expect(unresolved.color).toBe("#8b7cf680");
     const fallback = makePresetRule("status", "nope");
     expect(fallback.query).toBe("resolved");
+  });
+
+  it("#447: unresolved preset colour is shown as #rrggbb in <input type=\"color\">", () => {
+    const unresolved = makePresetRule("status", "unresolved");
+    expect(unresolved.color).toBe("#8b7cf680");
+    expect(colorInputValue(unresolved.color)).toBe("#8b7cf6");
+    expect(colorInputValue("#e06c75")).toBe("#e06c75");
+    expect(colorInputValue("#8B7CF680")).toBe("#8B7CF6");
+    expect(colorInputValue("not-a-color")).toBe("#000000");
+    expect(parseGroupRules([unresolved])[0].color).toBe("#8b7cf680");
   });
 
   it("tag preset matches tag nodes by label fragment", () => {
