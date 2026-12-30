@@ -11,6 +11,7 @@ import {
   type AdocCaptionLocale,
 } from "./asciidoctorAttributes";
 import { locale } from "./i18n";
+import { replaceShieldsBadgeImage } from "./shieldsBadge";
 // Re-exported so export/print callers can pass the current setting explicitly.
 export { restrictPassthroughSetting };
 
@@ -226,14 +227,16 @@ export interface SanitizeOptions {
 const CSP_BLOCKED_IMAGE_SRC_RE = /^(?:https?:)?\/\//i;
 
 /**
- * Replace remote images that CSP will block with an inert `<span>` carrying
- * the alt text plus a short notice. A `<span>` never triggers a network
- * request or a native broken-image icon; local and `data:` images are untouched.
+ * Handle remote images that CSP will block: static shields.io badge URLs become
+ * locally constructed SVG badges, everything else degrades to an inert `<span>`
+ * carrying the alt text plus a short notice. Neither triggers a network request
+ * or a native broken-image icon; local and `data:` images are untouched.
  */
 function degradeRemoteImages(doc: Document, notice: string): void {
   for (const img of Array.from(doc.body.querySelectorAll<HTMLImageElement>("img[src]"))) {
     const src = (img.getAttribute("src") ?? "").trim();
     if (!CSP_BLOCKED_IMAGE_SRC_RE.test(src)) continue;
+    if (replaceShieldsBadgeImage(img, doc)) continue;
     const placeholder = doc.createElement("span");
     placeholder.className = "adoc-remote-image-placeholder";
     placeholder.setAttribute("data-testid", "adoc-remote-image-placeholder");
