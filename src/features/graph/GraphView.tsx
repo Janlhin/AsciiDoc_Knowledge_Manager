@@ -2595,11 +2595,11 @@ export function GraphView() {
     g.__geodeGraphCpuFilter = (key, value) =>
       setPrefs((p) => ({ ...p, filters: { ...p.filters, [key]: value } }));
     g.__geodeGraphCluster = (enabled) => setClusters(enabled);
-    g.__geodeGraphTime = (mode, recentDays) =>
-      setPrefs((p) => ({
-        ...p,
-        time: { mode, recentDays: recentDays ?? p.time.recentDays },
-      }));
+    g.__geodeGraphTime = (mode, recentDays) => {
+      if (prefs.mode === "folder") return;
+      setTimeMode(mode);
+      if (recentDays !== undefined) setRecentDays(recentDays);
+    };
     return () => {
       delete g.__geodeGraphCpuMenu;
       delete g.__geodeGraphCpuState;
@@ -3358,12 +3358,20 @@ export function GraphView() {
   ) => {
     setPrefs((p) => ({ ...p, filters: { ...p.filters, [key]: v } }));
   };
-  const setTimeMode = (mode: GraphTimeMode) =>
+  // #449: community/time settings only apply to the CPU global/local model —
+  // ignore writes in folder mode so prefs never drift from what is rendered.
+  const setTimeMode = (mode: GraphTimeMode) => {
+    if (prefs.mode === "folder") return;
     setPrefs((p) => ({ ...p, time: { ...p.time, mode } }));
-  const setRecentDays = (recentDays: number) =>
+  };
+  const setRecentDays = (recentDays: number) => {
+    if (prefs.mode === "folder") return;
     setPrefs((p) => ({ ...p, time: { ...p.time, recentDays } }));
-  const setClusters = (enabled: boolean) =>
+  };
+  const setClusters = (enabled: boolean) => {
+    if (prefs.mode === "folder") return;
     setPrefs((p) => ({ ...p, clusters: { enabled } }));
+  };
   const toggleInsightsPanel = () =>
     setPrefs((p) => ({ ...p, insights: { ...p.insights, collapsed: !p.insights.collapsed } }));
   const insightRow = (
@@ -4309,45 +4317,56 @@ export function GraphView() {
             </button>
           </div>
 
-          {/* #324 P3: community detection (deterministic colour bands) */}
-          <div className="graph-settings-group">{t("graph.clusters")}</div>
-          <label className="graph-toggle">
-            <input
-              type="checkbox"
-              data-testid="graph-clusters"
-              checked={prefs.clusters.enabled}
-              onChange={(e) => setClusters(e.target.checked)}
-            />
-            <span>{t("graph.clustersEnabled")}</span>
-          </label>
+          {/* #449: community/time settings compute on the CPU global/local model
+              only; folder mode hides them with an explanation instead of accepting
+              prefs that never affect the canvas. */}
+          {prefs.mode === "folder" ? (
+            <div className="graph-settings-note" data-testid="graph-cpu-only-note">
+              {t("graph.folderCpuOnlyHint")}
+            </div>
+          ) : (
+            <>
+              {/* #324 P3: community detection (deterministic colour bands) */}
+              <div className="graph-settings-group">{t("graph.clusters")}</div>
+              <label className="graph-toggle">
+                <input
+                  type="checkbox"
+                  data-testid="graph-clusters"
+                  checked={prefs.clusters.enabled}
+                  onChange={(e) => setClusters(e.target.checked)}
+                />
+                <span>{t("graph.clustersEnabled")}</span>
+              </label>
 
-          {/* #324 P3: time dimension — color by recency or filter to the recent window */}
-          <div className="graph-settings-group">{t("graph.time")}</div>
-          <label className="graph-select-field">
-            <span>{t("graph.timeMode")}</span>
-            <select
-              data-testid="graph-time-mode"
-              value={prefs.time.mode}
-              onChange={(e) => setTimeMode(e.target.value as GraphTimeMode)}
-            >
-              <option value="off">{t("graph.timeOff")}</option>
-              <option value="color">{t("graph.timeColor")}</option>
-              <option value="filter">{t("graph.timeFilter")}</option>
-            </select>
-          </label>
-          <label className="graph-select-field">
-            <span>{t("graph.timeRecentDays")}</span>
-            <select
-              data-testid="graph-time-days"
-              disabled={prefs.time.mode === "off"}
-              value={prefs.time.recentDays}
-              onChange={(e) => setRecentDays(Number(e.target.value))}
-            >
-              {TIME_DAY_OPTIONS.map((d) => (
-                <option key={d} value={d}>{d}</option>
-              ))}
-            </select>
-          </label>
+              {/* #324 P3: time dimension — color by recency or filter to the recent window */}
+              <div className="graph-settings-group">{t("graph.time")}</div>
+              <label className="graph-select-field">
+                <span>{t("graph.timeMode")}</span>
+                <select
+                  data-testid="graph-time-mode"
+                  value={prefs.time.mode}
+                  onChange={(e) => setTimeMode(e.target.value as GraphTimeMode)}
+                >
+                  <option value="off">{t("graph.timeOff")}</option>
+                  <option value="color">{t("graph.timeColor")}</option>
+                  <option value="filter">{t("graph.timeFilter")}</option>
+                </select>
+              </label>
+              <label className="graph-select-field">
+                <span>{t("graph.timeRecentDays")}</span>
+                <select
+                  data-testid="graph-time-days"
+                  disabled={prefs.time.mode === "off"}
+                  value={prefs.time.recentDays}
+                  onChange={(e) => setRecentDays(Number(e.target.value))}
+                >
+                  {TIME_DAY_OPTIONS.map((d) => (
+                    <option key={d} value={d}>{d}</option>
+                  ))}
+                </select>
+              </label>
+            </>
+          )}
 
           <button type="button" className="graph-settings-reset" data-testid="graph-settings-reset" onClick={resetSettings}>
             {t("graph.resetSettings")}
@@ -4393,7 +4412,7 @@ export function GraphView() {
               {t("graph.folderSearchMatches", { count: fmt(info.searchMatches) })}
             </span>
           )}
-          {prefs.clusters.enabled && clusterCount > 0 && (
+          {prefs.mode !== "folder" && prefs.clusters.enabled && clusterCount > 0 && (
             <>
               <span className="graph-legend-sep">·</span>
               <span className="graph-legend-clusters" data-testid="graph-legend-clusters">
@@ -4405,7 +4424,7 @@ export function GraphView() {
               </span>
             </>
           )}
-          {prefs.time.mode !== "off" && (
+          {prefs.mode !== "folder" && prefs.time.mode !== "off" && (
             <>
               <span className="graph-legend-sep">·</span>
               <span className="graph-legend-time" data-testid="graph-legend-time">
