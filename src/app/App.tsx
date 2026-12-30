@@ -12,6 +12,7 @@ import {
 } from "@core/appearance";
 import type { NewTabMode } from "@core/appearance";
 import { resolveAttachmentDeletion } from "@core/attachmentDeletion";
+import { isIndexable } from "@core/parsers/indexable";
 import { resolveNewNoteExtension } from "@core/newNote";
 import { isEditableTextPath } from "@core/attachments";
 import { heavyLoadMode } from "@core/heavyLoad";
@@ -558,7 +559,7 @@ export function App() {
               // the live index still holds this note's references; the "ask" prompt runs pre-flush.
               const orphans = await resolveAttachmentDeletion(
                 app.metadata,
-                path.endsWith(".md") ? new Set([path]) : new Set(),
+                isIndexable(path) ? new Set([path]) : new Set(),
                 [path],
                 attachmentDeleteMode.get(),
               );

@@ -8,6 +8,7 @@ import { EXPLORER_MIME, findFolder, moveTargets, resolveDropTarget, wouldCollide
 import { MoveToModal } from "./MoveToModal";
 import { explorerSort, setExplorerSort, detectAllExtensions, deleteConfirm, attachmentDeleteMode } from "@core/appearance";
 import { resolveAttachmentDeletion } from "@core/attachmentDeletion";
+import { isIndexable } from "@core/parsers/indexable";
 import { setAttachmentFolder } from "@core/attachments";
 import { resolveNewNoteExtension } from "@core/newNote";
 import { excludedRaw, isExcluded } from "@core/excludedFiles";
@@ -450,14 +451,14 @@ export function Explorer() {
     setRenaming(node.path);
   };
 
-  // R244: expand the paths being deleted to the .md notes they contain — a note path is itself;
-  // a folder yields its .md descendants; a non-md file yields nothing (deleting an attachment
-  // directly does not cascade). Drives orphan-attachment detection for the delete.
+  // R244: expand the paths being deleted to the indexable notes they contain — a note path is
+  // itself; a folder yields its indexable descendants; a non-note file yields nothing (deleting
+  // an attachment directly does not cascade). Drives orphan-attachment detection for the delete.
   const notesUnderDeletion = (rootPaths: string[]): Set<string> => {
     const notes = new Set<string>();
     const mdFiles = app.vault.getIndexableFiles();
     for (const p of rootPaths) {
-      if (p.endsWith(".md")) notes.add(p);
+      if (isIndexable(p)) notes.add(p);
       else for (const f of mdFiles) if (f.path.startsWith(`${p}/`)) notes.add(f.path);
     }
     return notes;
