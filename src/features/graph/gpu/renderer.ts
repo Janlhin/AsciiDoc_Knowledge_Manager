@@ -93,6 +93,7 @@ interface EdgeStyle {
   widthScale: number;
   arrowDir: 1 | -1 | 0;
   targetDegree: number;
+  sourceDegree: number;
   hot: boolean;
 }
 
@@ -848,7 +849,9 @@ export class GpuGraphRenderer {
       const style = styles[i];
       out[base + 8] = style?.widthScale ?? 1;
       out[base + 9] = style?.arrowDir ?? 1;
-      out[base + 10] = nodeRadius(style?.targetDegree ?? 0, this.nodeScale);
+      const arrowDir = style?.arrowDir ?? 1;
+      const radiusDegree = arrowDir < 0 ? style?.sourceDegree ?? 0 : style?.targetDegree ?? 0;
+      out[base + 10] = nodeRadius(radiusDegree, this.nodeScale);
       out[base + 11] = style?.hot ? 1 : 0;
     }
     return out;
@@ -1313,6 +1316,7 @@ function collectEdgeStyles(
       }),
       arrowDir: edge.arrowDir ?? 1,
       targetDegree: graph.nodes[edge.target]?.degree ?? 0,
+      sourceDegree: graph.nodes[edge.source]?.degree ?? 0,
       hot: false,
     };
   };
