@@ -1,6 +1,7 @@
 import moment from "moment/min/moment-with-locales";
 import { Store } from "./store";
 import { resolveNewNoteExtension } from "./newNote";
+import { stripDocExtension } from "./parsers/indexable";
 import { expandTemplate } from "./templates";
 import type { Vault } from "./vault";
 import type { Workspace } from "./workspace";
@@ -80,20 +81,24 @@ export function uniqueNoteName(date: Date): string {
   return moment(date).format(effFormat());
 }
 
-/** The would-be path (effective folder + name + ".md") for `date`, BEFORE collision
- *  suffixing (vault.uniquePath handles collisions at create time). Pure → probe/preview. */
+/** The would-be path (effective folder + name + configured new-note extension) for
+ *  `date`, BEFORE collision suffixing (vault.uniquePath handles collisions at create
+ *  time). Pure → probe/preview. */
 export function uniqueNotePathPreview(date: Date): string {
   const folder = effFolder();
   const name = uniqueNoteName(date);
-  return folder ? `${folder}/${name}.md` : `${name}.md`;
+  const ext = resolveNewNoteExtension();
+  return folder ? `${folder}/${name}.${ext}` : `${name}.${ext}`;
 }
 
 /** New-note body: the configured template (expanded) if set + readable, else empty
- *  (Obsidian's unique note is blank by default). */
+ *  (Obsidian's unique note is blank by default). An explicit document extension on
+ *  the template path is honored as-is; an extension-less path uses the configured
+ *  new-note extension (issue #423). */
 async function uniqueNoteContent(vault: Vault, date: Date): Promise<string> {
   const tpl = uniqueNoteTemplate.get().trim();
   if (tpl) {
-    const tplPath = /\.md$/i.test(tpl) ? tpl : `${tpl}.md`;
+    const tplPath = stripDocExtension(tpl) === tpl ? `${tpl}.${resolveNewNoteExtension()}` : tpl;
     if (vault.fileExists(tplPath)) {
       try {
         const raw = await vault.read(tplPath);
