@@ -396,6 +396,42 @@ describe("four-bridge round-trips and denial isolation", () => {
     expect(document.querySelectorAll("iframe")).toHaveLength(0);
   });
 
+  it("normalizes non-cloneable guest payloads across write, network and UI bridges", async () => {
+    const fixture = makeApp();
+    const h = makeComposedHarness(fixture, mainJs(`
+      async onload() {
+        globalThis.__WRITE__ = await this.app.vault.modify("notes/a.md", "= X", { fn: () => {} });
+        try {
+          await this.app.requestUrl({ url: "https://example.test/x", headers: { "X-Fn": () => "no" } });
+        } catch (err) {
+          globalThis.__NETWORK__ = { name: err.name, message: err.message };
+        }
+        try {
+          await globalThis.geode.ui.registerInterval(() => 1, 20, { fn: () => {} });
+        } catch (err) {
+          globalThis.__UI__ = { name: err.name, message: err.message };
+        }
+      }
+    `), ["vault.read", "vault.write", "network"]);
+    await h.flush();
+    expect(h.guest.scope["__WRITE__"]).toMatchObject({
+      ok: false,
+      code: "INVALID_PAYLOAD",
+      message: "payload is not structured-cloneable",
+    });
+    expect(h.guest.scope["__NETWORK__"]).toMatchObject({
+      name: SANDBOX_NETWORK_ERROR_CODES.NON_CLONEABLE,
+      message: "request must be structured-cloneable data",
+    });
+    expect(h.guest.scope["__UI__"]).toEqual({
+      name: "SandboxUiProtocolError",
+      message: "guest UI request must be structured-cloneable data",
+    });
+    expect(fixture.modifySpy).not.toHaveBeenCalled();
+    expect(fixture.app.requestUrl).not.toHaveBeenCalled();
+    h.host.dispose();
+  });
+
   it("disposes all bridges synchronously and releases contributions", async () => {
     const fixture = makeApp();
     const h = makeComposedHarness(fixture, mainJs(`

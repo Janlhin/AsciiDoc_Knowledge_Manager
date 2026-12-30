@@ -67,8 +67,12 @@ export function buildPhase3GuestBridgeBootstrap(options: Phase3GuestBridgeBootst
   }
   function bridgeCloneable(value) {
     if (typeof globalThis.structuredClone === "function") {
-      globalThis.structuredClone(value);
-      return true;
+      try {
+        globalThis.structuredClone(value);
+        return true;
+      } catch {
+        return false;
+      }
     }
     return true;
   }
