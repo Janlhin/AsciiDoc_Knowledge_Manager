@@ -73,6 +73,7 @@ import {
   setLinkUseMarkdown,
 } from "@core/linkFormat";
 import { useStore } from "@core/store";
+import { coerceNewNoteFormat } from "@core/newNote";
 
 export { EditorSection, FilesAndLinksSection };
 
@@ -530,11 +531,14 @@ function FilesAndLinksSection() {
           value={newNoteFmt}
           aria-label={t("settings.newNoteFormat")}
           onChange={(e) =>
-            setNewNoteFormat(e.target.value === ".adoc" ? ".adoc" : ".md")
+            setNewNoteFormat(coerceNewNoteFormat(e.target.value))
           }
         >
-          <option value=".md">{t("settings.newNoteFormatMd")}</option>
           <option value=".adoc">{t("settings.newNoteFormatAdoc")}</option>
+          <option value=".md">{t("settings.newNoteFormatMd")}</option>
+          <option value=".rst">{t("settings.newNoteFormatRst")}</option>
+          <option value=".djot">{t("settings.newNoteFormatDjot")}</option>
+          <option value=".txt">{t("settings.newNoteFormatTxt")}</option>
         </select>
       </div>
 

@@ -42,7 +42,6 @@ import {
   WAKE_ALPHA,
   WAKE_HOPS,
   WAKE_TICKS,
-  adaptiveDamping,
   nodeCollisionRadius,
   nodeInvMass,
 } from "./physics";
@@ -50,6 +49,8 @@ import type { PoolInMessage, PoolOutMessage, PoolTickMessage } from "./protocol"
 import { MainLayoutHandle } from "./main-handle";
 
 /** frame cadence driving the pool tick loop. */
+const DAMPING = 0.9;
+
 const FRAME_MS = 16;
 /** rolling sample window for tick timing statistics. */
 const SAMPLE_WINDOW = 64;
@@ -96,6 +97,8 @@ class PositionsHolder implements LayoutState {
   readonly y: Float32Array;
   readonly vx: Float32Array;
   readonly vy: Float32Array;
+  readonly invMass: Float32Array;
+  readonly radius: Float32Array;
   options: LayoutOptions;
   private readonly alphaFn: () => number;
   private readonly settledFn: () => boolean;
@@ -114,6 +117,8 @@ class PositionsHolder implements LayoutState {
     this.y = y;
     this.vx = vx;
     this.vy = vy;
+    this.invMass = new Float32Array(x.length);
+    this.radius = new Float32Array(x.length);
     this.options = options;
     this.alphaFn = alphaFn;
     this.settledFn = settledFn;
@@ -565,6 +570,8 @@ export class PoolLayoutHandle implements AsyncLayoutHandle {
           es: this.es,
           et: this.et,
           mass: this.mass,
+          invMass: this.invMass,
+          radius: this.radius,
           opts: this.options,
           hops: WAKE_HOPS,
           x: this.x,

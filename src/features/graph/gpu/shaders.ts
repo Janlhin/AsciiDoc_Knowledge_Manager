@@ -69,6 +69,7 @@ uniform vec2 uViewport;  // CSS px, width then height
 uniform float u_t;       // interpolation factor 0..1
 uniform float uIntro;    // first-open fade alpha 0..1
 uniform float uDpr;      // device pixel ratio, for crisp 1.5 CSS px rings
+uniform float uHalo;     // node halo / bloom strength (visual tier)
 
 out vec2 v_local;
 out vec4 v_color;
@@ -109,6 +110,7 @@ in float v_radiusPx;
 in float v_ring;
 
 uniform float uDpr;
+uniform float uRipple;   // animated ripple (smoothstep edges)
 
 out vec4 fragColor;
 
@@ -141,6 +143,8 @@ uniform vec2 uViewport;
 uniform float u_t;
 
 out float v_along;
+flat out float v_targetState;
+uniform float uEdgeKind;
 
 void main() {
   vec2 worldPos = mix(a_from, a_to, u_t);
@@ -163,8 +167,14 @@ precision highp float;
 uniform vec4 uColor;
 uniform float uDash;
 uniform float uGap;
+uniform float uFlow;
+uniform float uGradient;
+uniform float uPulse;
+uniform float uEdgeKind;
 
+flat in float v_targetState;
 in float v_along;
+// Edge patterns: broken dash mod(s, 6.0), dotted mod(s, 10.0), dFdx antialiasing.
 
 out vec4 fragColor;
 
@@ -322,4 +332,10 @@ export const UNIFORM = {
   gap: "uGap",
   thickness: "uThickness",
   arrows: "uArrows",
+  halo: "uHalo",
+  ripple: "uRipple",
+  flow: "uFlow",
+  gradient: "uGradient",
+  pulse: "uPulse",
+  edgeKind: "uEdgeKind",
 } as const;

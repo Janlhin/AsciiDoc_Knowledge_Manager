@@ -207,7 +207,7 @@ describe("explorer context menu", () => {
     await openContextMenu();
     expect(host!.querySelector('[data-testid="explorerctx-copy-local-path"]')).toBeNull();
     expect(host!.querySelector('[data-testid="explorerctx-copy-path"]')).not.toBeNull();
-    expect(host!.querySelector('[data-testid="explorerctx-copy-obsidian-url"]')).not.toBeNull();
+    expect(host!.querySelector('[data-testid="explorerctx-copy-adkm-url"]')).not.toBeNull();
   });
 
   it("hides the local path button when the vault has no local path", async () => {
@@ -225,8 +225,8 @@ describe("explorer context menu", () => {
     expect(notice("link-update-notice")).toBe("已复制库内路径到剪贴板");
 
     await openContextMenu();
-    await clickMenuButton("explorerctx-copy-obsidian-url");
-    expect(writeText).toHaveBeenCalledWith("obsidian://open?vault=Blueprint&file=LICENSE.adoc");
-    expect(notice("link-update-notice")).toBe("已复制 Obsidian 链接到剪贴板");
+    await clickMenuButton("explorerctx-copy-adkm-url");
+    expect(writeText).toHaveBeenCalledWith("adkm://open?vault=Blueprint&file=LICENSE.adoc");
+    expect(notice("link-update-notice")).toBe("已复制 ADKM 链接到剪贴板");
   });
 });

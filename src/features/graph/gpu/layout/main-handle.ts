@@ -150,7 +150,7 @@ export class MainLayoutHandle implements AsyncLayoutHandle {
   }
 
   reheat(): void {
-    this.layout.reheat();
+    this.layout.reheat?.();
     this.settledFlag = false;
     this.thaw();
   }

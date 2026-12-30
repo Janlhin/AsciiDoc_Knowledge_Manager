@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import type { MouseEvent as ReactMouseEvent } from "react";
 import { useApp } from "./AppContext";
 import { useStore } from "@core/store";
 import {
-  showRibbon, showStatusBar, setShowRibbon,
+  showRibbon, showStatusBar, showTabTitleBar, setShowRibbon,
   defaultNewTabMode, setDefaultNewTabMode,
   showBacklinksInDocument, setShowBacklinksInDocument,
   quickFontZoom,
@@ -12,19 +13,44 @@ import {
 import type { NewTabMode } from "@core/appearance";
 import { resolveAttachmentDeletion } from "@core/attachmentDeletion";
 import { resolveNewNoteExtension } from "@core/newNote";
-import { findTabLeaf } from "@core/workspace";
+import { isEditableTextPath } from "@core/attachments";
+import { heavyLoadMode } from "@core/heavyLoad";
+import { MIN_PANE_FRACTION, findTabLeaf, isFilelessSingletonView } from "@core/workspace";
+import { getCommandName } from "@core/commands";
 import { startSearchIndex } from "@core/indexer";
 import { reportWindowReady } from "@core/windowReady";
 import { workerPool } from "@core/workers/workerPool";
+import type { PaneLeaf, PaneNode, PaneSplit, TabState } from "@core/types";
+import type { SidebarPanelContribution } from "@core/plugins";
 import { Icon } from "./icons";
 import { isUiMotionReduced, useFlipMotion } from "./useFlipMotion";
 import { resolveRightPanel, isPanelAvailable } from "./rightPanelRegistry";
 import { Explorer } from "@features/explorer/Explorer";
 import { resolveLeftPanel } from "@features/explorer/explorerPanel";
 import { SearchPanel } from "@features/search/SearchPanel";
+import { EditorPane } from "@features/editor/EditorPane";
+import { EditorDisabledPlaceholder } from "@features/editor/EditorDisabledPlaceholder";
+import { isEditorEnabled } from "@features/editor/editorEnabled";
+import { GraphView } from "@features/graph/GraphView";
+import { GpuGraphView } from "@features/graph/gpu/GpuGraphView";
+import { GraphDisabledPlaceholder } from "@features/graph/GraphDisabledPlaceholder";
 import { isGraphEnabled } from "@features/graph/graphEnabled";
+import { AttachmentView } from "@features/attachment/AttachmentView";
+import { AttachmentDisabledPlaceholder } from "@features/attachment/AttachmentDisabledPlaceholder";
+import { isAttachmentEnabled } from "@features/attachment/attachmentEnabled";
+import { formatPreviewer } from "@features/attachment/formatPreview";
+import {
+  DOC_AUDIT_PLUGIN_ID,
+  BILINGUAL_ALIGN_PLUGIN_ID,
+  REF_CHECK_PLUGIN_ID,
+  isToolEnabled,
+} from "@features/doc-tools/gating";
+import { DocToolDisabledPlaceholder } from "@features/doc-tools/DisabledPlaceholder";
 import { AllPropertiesPanel } from "@features/allproperties/AllPropertiesPanel";
 import { BacklinksPanel } from "@features/backlinks/BacklinksPanel";
+import { DocAuditView } from "@features/docaudit/DocAuditView";
+import { BilingualAlignView } from "@features/bilingualalign/BilingualAlignView";
+import { RefCheckView } from "@features/refcheck/RefCheckView";
 import { BookmarksPanel } from "@features/bookmarks/BookmarksPanel";
 import { OutlinePanel } from "@features/outline/OutlinePanel";
 import { AiPanel } from "@features/ai/AiPanel";
@@ -48,7 +74,8 @@ import { CloudGuardBanner } from "@features/cloud-guard/CloudGuardBanner";
 import { SlidesOverlay } from "@features/slides";
 import { HoverPreview } from "@features/hover/HoverPreview";
 import { isTauri, basename } from "@core/vault";
-import { buildOpenUri } from "@core/obsidianUri";
+import { loadRecentVaults, pushRecentVault, removeRecentVault } from "@core/recentVaults";
+import { buildAdkmOpenUri } from "@core/obsidianUri";
 import { confirmAction } from "@core/confirm";
 import { updateSupported } from "@core/update";
 import {
@@ -64,13 +91,11 @@ import { gitBackupSettings, REMOTE_KINDS } from "@core/backup/gitBackup";
 import { requestBackupRunAll, requestSettingsSection } from "@core/settingsNav";
 import { decideReapproveNotice, evaluateSchedule, type ReapproveNotice } from "@core/backup/backupSchedule";
 import { useI18n, locale } from "@core/i18n";
+import { PRODUCT } from "@core/product";
 import { pluginSafeMode } from "@core/pluginSafeMode";
 import { loadObsidianPlugins } from "@compat/obsidian/loader";
-import { TabDragContext, type TabDragState } from "./components/tabDrag";
-import { SidebarResizer, PluginElementHost, SidebarPanelHost, SidebarPanelIcon, RibbonButton, SidebarToggle } from "./components/ShellChrome";
-import { PaneTree } from "./components/PaneTree";
-import { VaultPicker, VaultSwitcherModal, openVaultFlow } from "./components/VaultFlow";
 
+const LAST_VAULT_KEY = "geode.lastVaultPath";
 
 /** R183 (G3): brief bottom toast for app-level command feedback (e.g. "copied").
  *  Mirrors the per-module local-notice convention (Explorer's showLinkUpdateNotice,
@@ -87,6 +112,39 @@ function showCommandNotice(message: string): void {
   window.setTimeout(() => el.remove(), 3000);
 }
 
+/* ---------------- tab drag & drop plumbing ---------------- */
+
+/** MIME type used to mark tab drags so foreign drags (files, text) are ignored. */
+const TAB_MIME = "application/geode-tab";
+
+type DropZone = "left" | "right" | "top" | "bottom" | "center";
+
+interface TabDragState {
+  draggingTabId: string | null;
+  setDraggingTabId: (id: string | null) => void;
+}
+
+const TabDragContext = createContext<TabDragState>({
+  draggingTabId: null,
+  setDraggingTabId: () => {},
+});
+
+function isTabDrag(e: React.DragEvent): boolean {
+  return e.dataTransfer.types.includes(TAB_MIME);
+}
+
+/** Map a pointer position inside an element to one of the 5 drop zones (25% edge bands). */
+function zoneFromEvent(e: React.DragEvent<HTMLElement>): DropZone {
+  const r = e.currentTarget.getBoundingClientRect();
+  const x = (e.clientX - r.left) / Math.max(r.width, 1);
+  const y = (e.clientY - r.top) / Math.max(r.height, 1);
+  if (x < 0.25) return "left";
+  if (x > 0.75) return "right";
+  if (y < 0.25) return "top";
+  if (y > 0.75) return "bottom";
+  return "center";
+}
+
 export function App() {
   const app = useApp();
   const t = useI18n();
@@ -98,7 +156,7 @@ export function App() {
   const sidebarPanels = useStore(app.plugins.sidebarPanels);
   /* #70: re-render the right-sidebar tabs/body and ribbon/empty-state graph
      entries when a plugin is toggled. */
-  const pluginRevision = useStore(app.plugins.revision);
+  useStore(app.plugins.revision);
   const graphAvailable = isGraphEnabled(app.plugins);
   /* R94: Obsidian "Show ribbon" — hide the left primary nav (settings stay reachable
      via Ctrl+, / the command palette) */
@@ -106,6 +164,7 @@ export function App() {
   /* R100: Obsidian "Show status bar" — hide the bottom status bar */
   const statusBarVisible = useStore(showStatusBar);
 
+  useStore(app.plugins.revision); // re-render when a builtin plugin is enabled/disabled
   /* plugin-contributed sidebar panels (compat registerView custom views) */
   const leftPanels = sidebarPanels.filter((p) => p.side === "left");
   const rightPanels = sidebarPanels.filter((p) => p.side === "right");
@@ -141,7 +200,9 @@ export function App() {
     rightPanels,
     (id) => app.plugins.isEnabled(id),
   );
+
   /* Disabling the read-aloud plugin stops any in-flight speech immediately. */
+  const pluginRevision = useStore(app.plugins.revision);
   useEffect(() => {
     readerTtsSession.setEnabled(app.plugins.isEnabled(READER_TTS_PLUGIN_ID));
   }, [pluginRevision, app]);
@@ -427,8 +488,9 @@ export function App() {
           showCommandNotice(t("debugInfo.copied"));
         },
       }),
-      // Copy the active file's ADKM link (pure read + clipboard, no vault write).
-      // The explorer copy-path commands live in the file-explorer plugin.
+      // R183 (G3 ui-only→done): "copy Obsidian URL" command on the active file
+      // (reuse buildOpenUri; pure read + clipboard, no vault write). The explorer
+      // copy-path commands live in the file-explorer plugin (Issue #70).
       commands.register({
         id: "workspace:copy-url",
         name: () => t("explorer.copyAdkmUrl"),
@@ -876,20 +938,94 @@ export function App() {
       <div ref={appBodyRef} className="app-body workspace">
         {/* ribbon (R94: hidden when showRibbon is off) */}
         {ribbonVisible && (
-          <Ribbon
-            t={t}
-            ws={ws}
-            effectiveLeft={effectiveLeft}
-            effectiveRight={effectiveRight}
-            explorerEnabled={explorerEnabled}
-            searchEnabled={searchEnabled}
-            bookmarksEnabled={bookmarksEnabled}
-            graphAvailable={graphAvailable}
-            rightPanelAvailable={rightPanelAvailable}
-            leftPanels={leftPanels}
-            ribbonItems={ribbonItems}
-            workspace={app.workspace}
+        <nav className="ribbon workspace-ribbon side-dock-ribbon mod-left" aria-label={t("app.ribbonAria")}>
+          {explorerEnabled && (
+            <RibbonButton
+              icon="files"
+              title={t("app.ribbonExplorer")}
+              active={ws.leftSidebarOpen && effectiveLeft === "explorer"}
+              onClick={() =>
+                effectiveLeft === "explorer" && ws.leftSidebarOpen
+                  ? app.workspace.toggleLeftSidebar()
+                  : app.workspace.setLeftPanel("explorer")
+              }
+            />
+          )}
+          {searchEnabled && (
+            <RibbonButton
+              icon="search"
+              title={t("app.ribbonSearch")}
+              active={ws.leftSidebarOpen && effectiveLeft === "search"}
+              onClick={() =>
+                effectiveLeft === "search" && ws.leftSidebarOpen
+                  ? app.workspace.toggleLeftSidebar()
+                  : app.workspace.setLeftPanel("search")
+              }
+            />
+          )}
+          {bookmarksEnabled && (
+            <RibbonButton
+              icon="bookmark"
+              title={t("app.ribbonBookmarks")}
+              active={ws.leftSidebarOpen && effectiveLeft === "bookmarks"}
+              onClick={() =>
+                effectiveLeft === "bookmarks" && ws.leftSidebarOpen
+                  ? app.workspace.toggleLeftSidebar()
+                  : app.workspace.setLeftPanel("bookmarks")
+              }
+            />
+          )}
+          {graphAvailable && (
+            <>
+              <RibbonButton icon="graph" title={t("app.ribbonGraph")} onClick={() => app.workspace.openGraph()} />
+              <RibbonButton icon="graph" title={t("app.ribbonGpuGraph")} onClick={() => app.workspace.openGpuGraph()} />
+            </>
+          )}
+          <RibbonButton
+            icon="command"
+            title={t("app.ribbonPalette")}
+            onClick={() => app.workspace.openModal("palette")}
           />
+          {rightPanelAvailable("syntax-guide") && (
+            <RibbonButton
+              icon="help-circle"
+              title={t("app.ribbonSyntaxGuide")}
+              testid="ribbon-syntax-guide"
+              active={ws.rightSidebarOpen && effectiveRight === "syntax-guide"}
+              onClick={() => app.workspace.setRightPanel("syntax-guide")}
+            />
+          )}
+          {/* plugin-contributed sidebar panels (compat registerView): one selector button each */}
+          {leftPanels.map((p) => (
+            <button
+              key={p.id}
+              className={`ribbon-btn${ws.leftSidebarOpen && effectiveLeft === p.id ? " is-active" : ""}`}
+              title={p.title}
+              aria-label={p.title}
+              data-testid={`sidebar-panel-btn-${p.id}`}
+              onClick={() =>
+                effectiveLeft === p.id && ws.leftSidebarOpen
+                  ? app.workspace.toggleLeftSidebar()
+                  : app.workspace.setLeftPanel(p.id)
+              }
+            >
+              <SidebarPanelIcon panel={p} />
+            </button>
+          ))}
+          {/* plugin-contributed ribbon icons (compat addRibbonIcon); els own their handlers */}
+          <PluginElementHost
+            items={ribbonItems}
+            elClassName="ribbon-btn"
+            testid="plugin-ribbon-items"
+          />
+          <div className="ribbon-spacer" />
+          <RibbonButton
+            icon={ws.theme === "dark" ? "sun" : "moon"}
+            title={t("app.ribbonTheme")}
+            onClick={() => app.workspace.toggleTheme()}
+          />
+          <RibbonButton icon="settings" title={t("app.ribbonSettings")} onClick={() => app.workspace.openModal("settings")} />
+        </nav>
         )}
 
         {/* left sidebar */}
@@ -932,6 +1068,18 @@ export function App() {
           >
             <SidebarResizer side="right" />
             <div className="right-tabs" role="tablist" aria-label={t("app.rightPanelAria")}>
+              {rightPanelAvailable("tts") && (
+                <button
+                  role="tab"
+                  aria-selected={effectiveRight === "tts"}
+                  className={`right-tab${effectiveRight === "tts" ? " is-active" : ""}`}
+                  title={t("app.tabTts")}
+                  data-testid="right-tab-tts"
+                  onClick={() => app.workspace.setRightPanel("tts")}
+                >
+                  <Icon name="volume" size={15} />
+                </button>
+              )}
               {rightPanelAvailable("backlinks") && (
                 <button
                   role="tab"
@@ -1040,18 +1188,6 @@ export function App() {
                   <Icon name="help-circle" size={15} />
                 </button>
               )}
-              {rightPanelAvailable("tts") && (
-                <button
-                  role="tab"
-                  aria-selected={effectiveRight === "tts"}
-                  className={`right-tab${effectiveRight === "tts" ? " is-active" : ""}`}
-                  title={t("app.tabTts")}
-                  data-testid="right-tab-tts"
-                  onClick={() => app.workspace.setRightPanel("tts")}
-                >
-                  <Icon name="volume" size={15} />
-                </button>
-              )}
               {/* plugin-contributed sidebar panels (compat registerView): one tab each */}
               {rightPanels.map((p) => (
                 <button
@@ -1084,12 +1220,12 @@ export function App() {
                 <TagsPanel />
               ) : effectiveRight === "ai" ? (
                 <AiPanel />
+              ) : effectiveRight === "tts" ? (
+                <ReaderTtsPanel />
               ) : effectiveRight === "backlinks" ? (
                 <BacklinksPanel />
               ) : effectiveRight === "syntax-guide" ? (
                 <SyntaxGuidePanel />
-              ) : effectiveRight === "tts" ? (
-                <ReaderTtsPanel />
               ) : (
                 <div className="right-panel-disabled" data-testid="right-panel-disabled">
                   {t("app.rightPanelDisabled")}

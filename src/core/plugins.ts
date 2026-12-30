@@ -1068,6 +1068,13 @@ export class PluginManager {
     }
   }
 
+  /** Ids of external plugins loaded without a `permissions` declaration. */
+  getUndeclaredPermissionIds(): string[] {
+    return [...this.records.values()]
+      .filter((r) => r.undeclaredPermissions)
+      .map((r) => r.plugin.id);
+  }
+
   /** Persist one record's enabled flag — external hook wins over localStorage. */
   private persistRecord(record: PluginRecord) {
     if (this.suppressPersist.has(record.plugin.id) || record.options?.profileManaged) return;

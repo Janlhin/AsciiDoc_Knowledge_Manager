@@ -553,6 +553,17 @@ export function Explorer() {
     showLinkUpdateNotice(t("explorer.copiedPath"));
   };
 
+  /** Copy the file's full local OS path (desktop only; the menu item is gated).
+   *  Shares toAbsolutePath() with the command palette entry. */
+  const copyLocalPath = (node: VaultNode) => {
+    const root = app.vault.getVaultPath();
+    if (root === null) return;
+    void navigator.clipboard.writeText(toAbsolutePath(root, node.path)).catch(() => {
+      /* clipboard unavailable (headless / denied) */
+    });
+    showLinkUpdateNotice(t("explorer.copiedAbsolutePath"));
+  };
+
   /** Copy the file's adkm://open URI. The full vault-relative path, including
    *  its extension, round-trips back to the exact file when opened. */
   const copyAdkmLink = async (node: VaultNode) => {

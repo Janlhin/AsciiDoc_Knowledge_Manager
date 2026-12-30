@@ -62,7 +62,16 @@ describe("settings search index coverage (#275)", () => {
 
   it("indexes individual setting rows with existing data-testid targets", () => {
     expect(SETTING_ROW_INDEX.length).toBeGreaterThan(70);
-    const source = read("../src/features/settings/SettingsModal.tsx");
+
+    const dir = fileURLToPath(new URL("../src/features/settings", import.meta.url));
+    const source = readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+      if (e.isFile() && e.name.endsWith(".tsx")) return [readFileSync(join(dir, e.name), "utf8")];
+      if (e.isDirectory() && e.name === "settingsSections") {
+        const sub = join(dir, e.name);
+        return readdirSync(sub).filter((f) => f.endsWith(".tsx")).map((f) => readFileSync(join(sub, f), "utf8"));
+      }
+      return [];
+    }).join("\n");
     const entries = buildSettingsSearchIndex(pluginTabs);
     for (const row of SETTING_ROW_INDEX) {
       expect(row.targetTestId).toBeDefined();

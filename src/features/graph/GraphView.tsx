@@ -54,8 +54,18 @@ import {
   type GraphPrefs,
   type GraphStatusFilter,
   type GraphTimeMode,
+  type GraphDensityPreset,
 } from "./graphPrefs";
 import { resolveGraphPath, type GraphPathResult } from "./graphPath";
+import { computeInsights, type GraphInsights } from "./graphInsights";
+import { detectCommunities, communityColor } from "./graphClusters";
+import {
+  classifyTimeNodes,
+  filterByTime,
+  timeColorForBucket,
+  tallyTimeBuckets,
+  type TimeBucket,
+} from "./graphTime";
 import {
   addRule,
   defaultRules,
@@ -610,6 +620,18 @@ export function GraphView() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [prefs, setPrefs] = useState<GraphPrefs>(loadPrefs);
+  const [nodeQuery, setNodeQuery] = useState("");
+  const [pathStart, setPathStart] = useState("");
+  const [pathEnd, setPathEnd] = useState("");
+  const [pathDirected, setPathDirected] = useState(true);
+  const [pathResult, setPathResult] = useState<GraphPathResult | null>(null);
+  const [anchorOverrideId, setAnchorOverrideId] = useState<string | null>(null);
+  const [hiddenBump, setHiddenBump] = useState(0);
+  const [snapshots, setSnapshots] = useState<GraphSnapshot[]>(loadSnapshots);
+  const [snapName, setSnapName] = useState("");
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameText, setRenameText] = useState("");
+  const [presetKind, setPresetKind] = useState<GroupRuleKind>("path");
   // Issue #299: auto-populate / refresh the report behind folder-mode edges;
   // non-blocking hint while computing, degraded hint on failure.
   const { computing: folderEdgesComputing, degraded: folderEdgesDegraded } = useFolderEdgeSync(
@@ -3336,6 +3358,65 @@ export function GraphView() {
   ) => {
     setPrefs((p) => ({ ...p, filters: { ...p.filters, [key]: v } }));
   };
+  const setTimeMode = (mode: GraphTimeMode) =>
+    setPrefs((p) => ({ ...p, time: { ...p.time, mode } }));
+  const setRecentDays = (recentDays: number) =>
+    setPrefs((p) => ({ ...p, time: { ...p.time, recentDays } }));
+  const setClusters = (enabled: boolean) =>
+    setPrefs((p) => ({ ...p, clusters: { enabled } }));
+  const toggleInsightsPanel = () =>
+    setPrefs((p) => ({ ...p, insights: { ...p.insights, collapsed: !p.insights.collapsed } }));
+  const insightRow = (
+    kind: string,
+    index: number,
+    id: string,
+    label: string,
+    meta: string,
+  ) => {
+    const openable = kind === "degree" || kind === "broken" || kind === "orphans";
+    return (
+    <div className="graph-insight-row" key={`${kind}-${id}`} data-testid={`graph-insight-${kind}-${index}`}>
+      <button
+        type="button"
+        className="graph-insight-locate"
+        title={id}
+        onClick={() => centerOnNode(id)}
+      >
+        {label}
+      </button>
+      <span className="graph-insight-meta" data-testid={`graph-insight-${kind}-meta-${index}`}>
+        {meta}
+      </span>
+      {openable && (
+        <button
+          type="button"
+          className="graph-insight-open"
+          aria-label={t("graph.menuOpen")}
+          title={t("graph.menuOpen")}
+          data-testid={`graph-insight-open-${kind}-${index}`}
+          onClick={() => {
+            const node = stateRef.current.nodes.find((x) => x.id === id);
+            if (node) openNode(node);
+          }}
+        >
+          <Icon name="external-link" size={11} />
+        </button>
+      )}
+    </div>
+    );
+  };
+  const applyPreset = (preset: GraphDensityPreset) => {
+    setPrefs((p) => applyDensityPreset(p, preset));
+    const s = stateRef.current;
+    const next = applyDensityPreset(s.prefs, preset);
+    s.prefs = next;
+    if (s.sim) {
+      applyForces(s.sim, next.forces);
+      s.sim.alpha(0.3).restart();
+    }
+    requestDraw();
+  };
+
   const resetSettings = () => {
     setPrefs((p) => ({ ...p, forces: DEFAULT_PREFS.forces, display: DEFAULT_PREFS.display }));
     const s = stateRef.current;

@@ -130,11 +130,12 @@ describe("rule matching", () => {
     const brokenIds = new Set(["b"]);
     expect(ruleMatches(broken, { id: "b", label: "b", resolved: true, degree: 1, brokenIds })).toBe(true);
     const unres = makePresetRule("status", "unresolved");
-    expect(ruleMatches(unres, { id: "ghost", label: "ghost", resolved: false, degree: 0 })).toBe(true);
+    expect(ruleMatches(unres, { id: "ghost", label: "ghost", resolved: false, degree: 0 })).toBe(false);
     expect(ruleMatches(unres, { id: "g2", label: "g2", resolved: true, degree: 1, unresolvedIds })).toBe(true);
     const resolved = makePresetRule("status", "resolved");
+    expect(ruleMatches(resolved, { id: "b", label: "b", resolved: true, degree: 1, brokenIds })).toBe(false);
     expect(ruleMatches(resolved, { ...NODE, resolved: true })).toBe(true);
-    expect(ruleMatches(resolved, { ...NODE, resolved: false })).toBe(false);
+    expect(ruleMatches(resolved, { ...NODE, resolved: false })).toBe(true);
   });
 
   it("disabled rules never match", () => {

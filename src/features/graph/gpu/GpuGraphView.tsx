@@ -33,7 +33,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useApp } from "@app/AppContext";
 import { useI18n, type I18nKey } from "@core/i18n";
-import { effectiveMotionIntensity, motionIntensity, reducedMotion } from "@core/motion";
+import { reducedMotion } from "@core/motion";
 import { useStore } from "@core/store";
 import { usePrefersReducedMotion } from "@core/usePrefersReducedMotion";
 import { excludedRaw } from "@core/excludedFiles";
@@ -76,8 +76,8 @@ import {
 } from "./camera";
 import { selectLabels } from "./lod";
 import { placeLabels, type LabelCandidate } from "./labelLayout";
-import { GpuGraphRenderer } from "./renderer";
-import { MotionController } from "./motion";
+import { GpuGraphRenderer, type VisualTier } from "./renderer";
+import { MotionController, WAKE_INTERPOLATION_MS } from "./motion";
 import {
   buildBlockLayout,
   maxNodeRadius,
@@ -296,6 +296,11 @@ type DragState =
   | { kind: "pan"; moved: boolean; startSX: number; startSY: number; origin: CameraState }
   | { kind: "box"; startSX: number; startSY: number };
 
+/** Reactive reduced-motion store hook (issue #328). */
+function useSystemReducedMotion(): boolean {
+  return useStore(reducedMotion);
+}
+
 export function GpuGraphView() {
   const app = useApp();
   const t = useI18n();
@@ -304,6 +309,8 @@ export function GpuGraphView() {
   useStore(excludedRaw);
 
   const reducedMotion = usePrefersReducedMotion();
+  const systemReduced = useSystemReducedMotion();
+
 
   const [prefs, setPrefs] = useState<GraphPrefs>(() => {
     const initial = loadPrefs();
@@ -318,6 +325,10 @@ export function GpuGraphView() {
   const [hudFps, setHudFps] = useState(0);
   const [hud, setHud] = useState<HudInfo>(EMPTY_HUD);
   const [retryTick, setRetryTick] = useState(0);
+  const visualOverrideRef = useRef<VisualTier | null>(readVisualOverride());
+  const [visualTier, setVisualTier] = useState<VisualTier>(visualOverrideRef.current ?? "A");
+  const visualTierRef = useRef<VisualTier>(visualTier);
+  visualTierRef.current = visualTier;
   const [settingsOpen, setSettingsOpen] = useState(false);
   /** Folder-mode: folders the user has unfolded (their subtree stays visible). */
   const [expandedFolders, setExpandedFolders] = useState<ReadonlySet<string>>(
@@ -411,8 +422,9 @@ export function GpuGraphView() {
     toY: Float32Array;
   } | null>(null);
   /** mirror of the reduced-motion flag for the mount-once bench effect. */
-  const reducedMotionRef = useRef(reducedMotion);
-  reducedMotionRef.current = reducedMotion;
+  const effectiveReducedMotion = reducedMotion || systemReduced;
+  const reducedMotionRef = useRef(effectiveReducedMotion);
+  reducedMotionRef.current = effectiveReducedMotion;
 
   const [graph, setGraph] = useState<GpuGraph>({ nodes: [], edges: [] });
   const displayGraphRef = useRef<GpuGraph>({ nodes: [], edges: [] });

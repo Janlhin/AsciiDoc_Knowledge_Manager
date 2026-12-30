@@ -15,6 +15,15 @@
   color-scheme: light dark;
   /* Compositor-only motion tokens: durations, easings and travel distances
      shared by sidebars, tabs, modals, split panes, theme fades and indicators. */
+  --motion-duration-instant: 0ms;
+  --motion-duration-fast: 120ms;
+  --motion-duration-normal: 160ms;
+  --motion-duration-expressive: 240ms;
+  --motion-ease-standard: cubic-bezier(0.25, 0.1, 0.25, 1);
+  --motion-ease-out: cubic-bezier(0, 0, 0.2, 1);
+  --motion-ease-out-cubic: cubic-bezier(0.33, 0.91, 0.66, 1);
+  --motion-ease-in-out: cubic-bezier(0.42, 0, 0.58, 1);
+  --motion-ease-spring: cubic-bezier(0.34, 1.3, 0.64, 1);
   --ui-motion-duration-instant: 0ms;
   --ui-motion-duration-fast: 120ms;
   --ui-motion-duration-normal: 180ms;
@@ -27,22 +36,6 @@
   --ui-motion-distance-sm: 6px;
   --ui-motion-distance-md: 12px;
 }
-
-/* Shared motion tokens (Issue #276) — theme-independent; the TS mirror lives in
-   `src/core/motion.ts` (`MOTION_CSS_VARS`). Keep the two tables in sync: a drift
-   between the custom properties below and the TS tokens fails the token test. */
-:root {
-  --motion-duration-instant: 0ms;
-  --motion-duration-fast: 120ms;
-  --motion-duration-normal: 160ms;
-  --motion-duration-expressive: 240ms;
-  --motion-ease-standard: cubic-bezier(0.25, 0.1, 0.25, 1);
-  --motion-ease-out: cubic-bezier(0, 0, 0.2, 1);
-  --motion-ease-out-cubic: cubic-bezier(0.33, 0.91, 0.66, 1);
-  --motion-ease-in-out: cubic-bezier(0.42, 0, 0.58, 1);
-  --motion-ease-spring: cubic-bezier(0.34, 1.3, 0.64, 1);
-}
-
 html[data-theme="light"] {
   color-scheme: light;
 }
@@ -1599,13 +1592,186 @@ textarea:focus {
   background: var(--border);
 }
 
-/* ============ Reduced motion (Issue #276) ============
-   Audit of every transition, keyframes and animation in the SCSS sources
-   (excluding src/compat, which is frozen). The catch-all below collapses
-   transitions and one-shot animations to near-instant; infinite/transform
-   animations that would otherwise freeze off-screen or keep pulsing are
-   switched to a static state explicitly. State-dependent instant feedback
-   (hover colour, selected/active styling) is preserved. */
+/* ============ unified UI motion (compositor-only) ============ */
+/* Every animation and transition in this section touches transform or opacity
+   only, so it stays on the compositor and never reflows the document. */
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes ui-motion-fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  @keyframes ui-motion-sidebar-left-in {
+    from {
+      opacity: 0;
+      transform: translate3d(calc(-1 * var(--ui-motion-distance-md)), 0, 0);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+    }
+  }
+
+  @keyframes ui-motion-sidebar-right-in {
+    from {
+      opacity: 0;
+      transform: translate3d(var(--ui-motion-distance-md), 0, 0);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+    }
+  }
+
+  @keyframes ui-motion-pop-in {
+    from {
+      opacity: 0;
+      transform: translate3d(0, var(--ui-motion-distance-sm), 0) scale(0.98);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0) scale(1);
+    }
+  }
+
+  @keyframes ui-motion-tab-in {
+    from {
+      opacity: 0;
+      transform: translate3d(0, var(--ui-motion-distance-sm), 0);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+    }
+  }
+
+  @keyframes ui-motion-theme-fade {
+    from {
+      opacity: 0.72;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  @keyframes ui-motion-notice-in {
+    from {
+      opacity: 0;
+      transform: translate3d(0, var(--ui-motion-distance-sm), 0);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+    }
+  }
+
+  .sidebar-left {
+    animation: ui-motion-sidebar-left-in var(--ui-motion-duration-normal) var(--ui-motion-ease-decelerate);
+    will-change: transform, opacity;
+  }
+
+  .sidebar-right {
+    animation: ui-motion-sidebar-right-in var(--ui-motion-duration-normal) var(--ui-motion-ease-decelerate);
+    will-change: transform, opacity;
+  }
+
+  .ribbon-btn,
+  .right-tab {
+    transition:
+      transform var(--ui-motion-duration-fast) var(--ui-motion-ease-standard),
+      opacity var(--ui-motion-duration-fast) var(--ui-motion-ease-standard);
+  }
+
+  .ribbon-btn:hover {
+    transform: scale(1.06);
+  }
+
+  .right-tab:hover {
+    transform: translate3d(0, -1px, 0);
+  }
+
+  /* Tab add / switch / FLIP reorder */
+  .tab-bar .tab {
+    animation: ui-motion-tab-in var(--ui-motion-duration-fast) var(--ui-motion-ease-decelerate);
+    transition:
+      transform var(--ui-motion-duration-normal) var(--ui-motion-ease-standard),
+      opacity var(--ui-motion-duration-normal) var(--ui-motion-ease-standard);
+    will-change: transform;
+  }
+
+  .tab-close,
+  .tab-new,
+  .tab-more-options,
+  .tab-nav-btn {
+    transition:
+      transform var(--ui-motion-duration-fast) var(--ui-motion-ease-standard),
+      opacity var(--ui-motion-duration-fast) var(--ui-motion-ease-standard);
+  }
+
+  .tab-close:hover,
+  .tab-new:hover,
+  .tab-more-options:hover:not(:disabled),
+  .tab-nav-btn:hover:not(:disabled) {
+    transform: scale(1.08);
+  }
+
+  /* Split drag feedback and pane reorder */
+  .pane-drop-overlay {
+    animation: ui-motion-fade-in var(--ui-motion-duration-fast) var(--ui-motion-ease-standard);
+  }
+
+  .pane-drop-zone {
+    animation: ui-motion-pop-in var(--ui-motion-duration-fast) var(--ui-motion-ease-decelerate);
+  }
+
+  .pane-split-child[data-flip-id] {
+    transition:
+      transform var(--ui-motion-duration-normal) var(--ui-motion-ease-standard),
+      opacity var(--ui-motion-duration-normal) var(--ui-motion-ease-standard);
+  }
+
+  /* Shared modal scaffolding: settings, command palette, quick switcher */
+  .modal-overlay {
+    animation: ui-motion-fade-in var(--ui-motion-duration-fast) var(--ui-motion-ease-standard);
+  }
+
+  .modal-panel {
+    animation: ui-motion-pop-in var(--ui-motion-duration-normal) var(--ui-motion-ease-spring);
+    will-change: transform, opacity;
+  }
+
+  .ui-theme-fade {
+    animation: ui-motion-theme-fade var(--ui-motion-duration-normal) var(--ui-motion-ease-standard);
+  }
+
+  /* Status and transient progress indicators */
+  .status-item {
+    transition: opacity var(--ui-motion-duration-fast) var(--ui-motion-ease-standard);
+  }
+
+  .vaultswitcher-item {
+    transition:
+      transform var(--ui-motion-duration-fast) var(--ui-motion-ease-standard),
+      opacity var(--ui-motion-duration-fast) var(--ui-motion-ease-standard);
+  }
+
+  .vaultswitcher-open:hover {
+    transform: translate3d(2px, 0, 0);
+  }
+
+  .link-update-notice,
+  .command-notice {
+    animation: ui-motion-notice-in var(--ui-motion-duration-fast) var(--ui-motion-ease-decelerate);
+  }
+}
+
+/* Full accessibility guard: covers every stylesheet in the app, including
+   compat/scoped stylesheets that are injected at runtime. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -1616,25 +1782,23 @@ textarea:focus {
     scroll-behavior: auto !important;
   }
 
-  /* Infinite pulsing skeletons / capture chips: hold a steady static state. */
-  .editor-skeleton-line {
-    animation: none;
-    opacity: 0.8;
+  .editor-skeleton-line,
+  .hotkey-chip,
+  .is-capturing,
+  .is-indeterminate,
+  .update-progress-fill {
+    animation: none !important;
   }
+}
 
-  .hotkey-chip.is-capturing {
-    animation: none;
-  }
-
-  /* Indeterminate progress bar: hold a static fill instead of sliding across. */
-  .update-progress-fill.is-indeterminate {
-    animation: none;
-    transform: none;
-  }
-
-  /* One-shot reveal flash: drop the fade-out, keep the settled end state. */
-  .cm-line.cm-reveal-flash,
-  .preview-content .preview-reveal-flash {
-    animation: none;
-  }
+html[data-motion-reduced="true"] *,
+html[data-motion-reduced="true"] *::before,
+html[data-motion-reduced="true"] *::after,
+html[data-motion-intensity="off"] *,
+html[data-motion-intensity="off"] *::before,
+html[data-motion-intensity="off"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
 }

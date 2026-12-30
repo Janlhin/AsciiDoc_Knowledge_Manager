@@ -140,6 +140,8 @@ export interface LayoutState {
   readonly y: Float32Array;
   readonly vx: Float32Array;
   readonly vy: Float32Array;
+  readonly invMass: Float32Array;
+  readonly radius: Float32Array;
   readonly options: LayoutOptions;
   /** 1 → 0 as the simulation settles */
   alpha(): number;
@@ -150,13 +152,11 @@ export interface LayoutState {
   setOptions(patch: Partial<LayoutOptions>): void;
   /** Reheat the settled/idle simulation: reset alpha to 1, clear the settled flag
    *  and resume ticking. Used when force parameters change in place. */
-  reheat(): void;
+  reheat(alpha?: number): void;
   /** one deterministic tick */
   step(): void;
   /** narrowed local tick over the given node indices; absent on lightweight holders */
   stepLocal?(active: Int32Array): void;
-  /** inject local heat for a `wake()` neighbourhood pass */
-  reheat?(alpha: number): void;
   /** restore alpha exactly after a bounded local wake window */
   setAlpha?(alpha: number): void;
   /** run `ticks` steps (capped by `maxTicks`) */

@@ -14,6 +14,7 @@ import {
   SOFT_EDGE_MAX_EXCESS,
   SPRING_K,
 } from "./physics";
+export { EPS2, SPRING_K };
 
 /** Mutable force delta written by the `*Into` helpers. */
 export interface ForceDelta {
@@ -102,7 +103,7 @@ export function springPair(
   ys: number,
   xt: number,
   yt: number,
-  strength = 1,
+  springStrength = 1,
 ): { fx: number; fy: number } {
   let dx = xt - xs;
   let dy = yt - ys;
@@ -114,7 +115,11 @@ export function springPair(
     d2 = EPS2;
   }
   const d = Math.sqrt(d2);
-  const f = SPRING_K * (strength || 1) * (d - linkDistance);
+  let f = SPRING_K * (d - linkDistance) * springStrength;
+  const softLimit = linkDistance * SOFT_EDGE_FACTOR;
+  if (d > softLimit) {
+    f += SOFT_EDGE_K * Math.min(d - softLimit, linkDistance * SOFT_EDGE_MAX_EXCESS);
+  }
   return { fx: (dx / d) * f, fy: (dy / d) * f };
 }
 

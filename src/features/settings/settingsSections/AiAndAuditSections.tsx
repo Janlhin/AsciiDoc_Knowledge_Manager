@@ -4,7 +4,7 @@ import {
 } from "react";
 import { confirmAction } from "@core/confirm";
 import { auditConfigStore, setAuditRuleEnabled, updateAuditConfig } from "@core/auditSettings";
-import { AUDIT_CATEGORIES, type AuditCategory } from "@core/docAudit";
+import { AUDIT_CATEGORIES, type AuditCategory } from "@core/audit/docAudit";
 import { useI18n } from "@core/i18n";
 import { useStore } from "@core/store";
 import { testProvider } from "@core/llm/client";

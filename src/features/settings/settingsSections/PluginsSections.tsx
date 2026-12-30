@@ -17,8 +17,18 @@ import {
   type PluginSource,
 } from "@core/plugins";
 import { pluginWarningsMuted, setPluginWarningsMuted } from "@core/pluginWarnings";
-import { pluginSafeMode, setPluginSafeMode } from "@core/pluginSafeMode";
+
 import { useStore } from "@core/store";
+import { pluginSafeMode, setPluginSafeMode } from "@core/pluginSafeMode";
+import {
+  PLUGIN_BUNDLES,
+  readProfileStore,
+  resolveBuiltinStates,
+  resolveProfile,
+  writeProfileStore,
+  type BundleId,
+  type PluginProfileStore,
+} from "../pluginProfiles";
 import {
   CORE_PLUGIN_ROWS,
   corePluginRowForBuiltin,
@@ -84,10 +94,61 @@ function PluginsSection({
   useStore(app.plugins.revision); // re-render on enable/disable/register
   const pendingExternal = useStore(app.plugins.pendingExternal);
   const obsidianReport = useStore(app.obsidianLoadReport);
-  const safeMode = useStore(pluginSafeMode);
   const warningsMuted = useStore(pluginWarningsMuted);
+  const safeMode = useStore(pluginSafeMode);
   const [coreQuery, setCoreQuery] = useState("");
+  const [profileVersion, setProfileVersion] = useState(0);
+  void profileVersion; // forces a re-render after profile writes
+  const vaultRoot = app.vault?.getVaultPath?.() ?? "";
+  const profileStore = readProfileStore();
+  const resolvedProfile = resolveProfile(vaultRoot, profileStore);
+  const globalProfile = profileStore.global;
+  const vaultProfile = Object.hasOwn(profileStore.vaults, vaultRoot)
+    ? profileStore.vaults[vaultRoot]
+    : undefined;
+  const applyProfileStore = (next: PluginProfileStore) => {
+    writeProfileStore(next);
+    const states = resolveBuiltinStates(vaultRoot, next);
+    app.plugins.setBuiltinDefaults?.(states);
+    void app.plugins.applyBuiltinProfile?.(states);
+    setProfileVersion((v) => v + 1);
+  };
+  /** Individual core-plugin toggles become profile overrides so they outrank
+   *  bundle defaults without freezing template selection or writing the legacy key. */
+  const recordOverride = (rowId: string, enabled: boolean) => {
+    const overrides = {
+      ...(vaultProfile ? vaultProfile.overrides : globalProfile.overrides),
+      [rowId]: enabled,
+    };
+    const next: PluginProfileStore = vaultProfile
+      ? {
+          ...profileStore,
+          vaults: { ...profileStore.vaults, [vaultRoot]: { ...vaultProfile, overrides } },
+        }
+      : { ...profileStore, global: { ...globalProfile, overrides } };
+    applyProfileStore(next);
+  };
+  const toggleBundle = (scope: "global" | "vault", id: BundleId) => {
+    const current =
+      scope === "global"
+        ? globalProfile
+        : (vaultProfile ?? { bundles: resolvedProfile.bundles, overrides: {} });
+    // Inherit the effective selection when bundles is null; [] stays explicit.
+    const selected = current.bundles ?? resolvedProfile.bundles;
+    const bundles = selected.includes(id)
+      ? selected.filter((b) => b !== id)
+      : [...selected, id];
+    const next: PluginProfileStore = {
+      ...profileStore,
+      [scope === "global" ? "global" : "vaults"]:
+        scope === "global"
+          ? { ...globalProfile, bundles }
+          : { ...profileStore.vaults, [vaultRoot]: { ...current, bundles } },
+    };
+    applyProfileStore(next);
+  };
   const entries = app.plugins.list();
+  const undeclaredPermissions = new Set(app.plugins.getUndeclaredPermissionIds?.() ?? []);
   const entryById = new Map(entries.map((e) => [e.plugin.id, e]));
   const builtin = entries.filter((e) => e.source === "builtin");
   const external = entries.filter((e) => e.source === "external");
@@ -161,106 +222,165 @@ function PluginsSection({
         />
       </div>
       <div className="settings-card core-plugin-list" data-testid="settings-core-plugin-list">
-        {coreRows.map((row) => {
-          const entry = row.pluginId ? entryById.get(row.pluginId) : undefined;
-          const enabled = entry ? entry.enabled : row.defaultEnabled;
-          // 真插件化 step 1: only rows backed by a registered plugin have a working
-          // toggle. The rest are always-on / not-yet-pluginified features whose toggle
-          // is shown (Obsidian parity) but disabled — honest non-operable state rather
-          // than a phantom switch. Future rounds wire each feature as a real plugin.
-          const wired = !!entry;
-          return (
-            <div
-              className="core-plugin-row"
-              key={row.id}
-              data-testid={`core-plugin-${row.id}`}
-              title={row.noteKey ? t(row.noteKey) : undefined}
-            >
-              <div className="plugin-info">
-                <div className="plugin-name">{t(row.nameKey)}</div>
-                <div className="plugin-desc">{t(row.descKey)}</div>
-                {row.noteKey && (
-                  <div className="plugin-desc" data-testid={`core-plugin-note-${row.id}`}>
-                    {t(row.noteKey)}
-                  </div>
-                )}
-              </div>
-              <div className="core-plugin-actions">
-                <button
-                  className="core-plugin-icon-btn"
-                  type="button"
-                  disabled={!row.settingsSection}
-                  aria-label={t("settings.corePluginSettings")}
-                  title={t("settings.corePluginSettings")}
-                  data-testid={`core-plugin-settings-${row.id}`}
-                  onClick={() => {
-                    if (row.settingsSection) setSection(resolveSettingsSection(row.settingsSection));
-                  }}
-                >
-                  <Icon name="settings" size={15} />
-                </button>
-                <button
-                  className="core-plugin-icon-btn"
-                  type="button"
-                  disabled
-                  aria-label={t("settings.corePluginAdd")}
-                  title={t("settings.corePluginAdd")}
-                >
-                  <Icon name="plus" size={15} />
-                </button>
-                <button
-                  className={`settings-toggle${enabled ? " is-on" : ""}`}
-                  role="switch"
-                  aria-checked={enabled}
-                  aria-label={t(enabled ? "settings.disablePlugin" : "settings.enablePlugin", {
-                    name: t(row.nameKey),
-                  })}
-                  data-testid={`core-plugin-toggle-${row.id}`}
-                  disabled={!wired}
-                  aria-disabled={!wired}
-                  onClick={() => {
-                    const id = row.pluginId;
-                    if (!entry || !id) return;
-                    if (!entry.enabled) {
-                      void app.plugins.enable(id, { userAction: true });
-                      return;
-                    }
-                    // Issue #71: only compiled-in plugins get the dependency
-                    // warning. External/compat plugins keep their own UX.
-                    if (entry.source !== "builtin" || pluginWarningsMuted.get()) {
-                      app.plugins.disable(id);
-                      return;
-                    }
-                    const impactKey = corePluginRowForBuiltin(id)?.descKey;
-                    void confirmAction(
-                      t("settings.pluginDisableWarning", {
-                        name: getPluginName(entry.plugin),
-                        impact: impactKey ? t(impactKey) : t("settings.corePluginGenericImpact"),
-                      }),
-                      t("settings.pluginDisableWarningTitle"),
-                    ).then((ok) => {
-                      if (ok) app.plugins.disable(id);
-                    });
-                  }}
-                >
-                  <span className="settings-toggle-thumb" />
-                </button>
-              </div>
-            </div>
+        {PLUGIN_BUNDLES.flatMap((bundle) => {
+          const groupRows = coreRows.filter((row) =>
+            bundle.members.some((member) => member.id === row.id),
           );
+          if (groupRows.length === 0) return [];
+          return [
+            <div
+              key={`bundle-${bundle.id}`}
+              className="settings-bundle-header"
+              data-testid={`settings-bundle-group-${bundle.id}`}
+            >
+              <div className="settings-bundle-title">{t(bundle.titleKey)}</div>
+              <div className="setting-desc">{t(bundle.descKey)}</div>
+              <div className="settings-bundle-meta" data-testid={`settings-bundle-requires-${bundle.id}`}>
+                {t("settings.bundleMembers", { n: groupRows.length })}
+                {bundle.requires.length > 0 &&
+                  ` · ${t("settings.bundleRequires", { list: bundle.requires.join(", ") })}`}
+              </div>
+            </div>,
+            ...groupRows.map((row) => {
+              const entry = row.pluginId ? entryById.get(row.pluginId) : undefined;
+              const enabled = entry ? entry.enabled : row.defaultEnabled;
+              // Only rows backed by a registered plugin have a working toggle.
+              // Placeholder rows keep a disabled switch rather than a phantom one.
+              const wired = !!entry;
+              return (
+                <div
+                  className="core-plugin-row"
+                  key={row.id}
+                  data-testid={`core-plugin-${row.id}`}
+                  title={row.noteKey ? t(row.noteKey) : undefined}
+                >
+                  <div className="plugin-info">
+                    <div className="plugin-name">{t(row.nameKey)}</div>
+                    <div className="plugin-desc">{t(row.descKey)}</div>
+                    {row.noteKey && (
+                      <div className="plugin-desc" data-testid={`core-plugin-note-${row.id}`}>
+                        {t(row.noteKey)}
+                      </div>
+                    )}
+                  </div>
+                  <div className="core-plugin-actions">
+                    <button
+                      className="core-plugin-icon-btn"
+                      type="button"
+                      disabled={!row.settingsSection}
+                      aria-label={t("settings.corePluginSettings")}
+                      title={t("settings.corePluginSettings")}
+                      data-testid={`core-plugin-settings-${row.id}`}
+                      onClick={() => {
+                        if (row.settingsSection) setSection(resolveSettingsSection(row.settingsSection));
+                      }}
+                    >
+                      <Icon name="settings" size={15} />
+                    </button>
+                    <button
+                      className="core-plugin-icon-btn"
+                      type="button"
+                      disabled
+                      aria-label={t("settings.corePluginAdd")}
+                      title={t("settings.corePluginAdd")}
+                    >
+                      <Icon name="plus" size={15} />
+                    </button>
+                    <button
+                      className={`settings-toggle${enabled ? " is-on" : ""}`}
+                      role="switch"
+                      aria-checked={enabled}
+                      aria-label={t(enabled ? "settings.disablePlugin" : "settings.enablePlugin", {
+                        name: t(row.nameKey),
+                      })}
+                      data-testid={`core-plugin-toggle-${row.id}`}
+                      disabled={!wired}
+                      aria-disabled={!wired}
+                      onClick={() => {
+                        const id = row.pluginId;
+                        if (!entry || !id) return;
+                        if (!entry.enabled) {
+                          recordOverride(row.id, true);
+                          return;
+                        }
+                        // Only compiled-in plugins get the dependency warning.
+                        if (entry.source !== "builtin" || pluginWarningsMuted.get()) {
+                          recordOverride(row.id, false);
+                          return;
+                        }
+                        const impactKey = corePluginRowForBuiltin(id)?.descKey;
+                        void confirmAction(
+                          t("settings.pluginDisableWarning", {
+                            name: getPluginName(entry.plugin),
+                            impact: impactKey ? t(impactKey) : t("settings.corePluginGenericImpact"),
+                          }),
+                          t("settings.pluginDisableWarningTitle"),
+                        ).then((ok) => {
+                          if (ok) recordOverride(row.id, false);
+                        });
+                      }}
+                    >
+                      <span className="settings-toggle-thumb" />
+                    </button>
+                  </div>
+                </div>
+              );
+            }),
+          ];
         })}
       </div>
 
-      <h3 className="settings-subheader" data-testid="settings-subheader-plugins">
-        {t("settings.pluginGroupExternal")}
-      </h3>
-      <p className="settings-note">
-        {t("settings.pluginsNotePre")}
-        <code>window.geode.registerPlugin</code>
-        {t("settings.pluginsNotePost")}
-      </p>
-
-      <div className="setting-item settings-plugin-warning-row">
+      <div className="settings-card settings-bundle-panel" data-testid="settings-bundle-panel">
+        <div className="setting-name">{t("settings.bundleTemplates")}</div>
+        <div className="setting-desc">{t("settings.bundleTemplatesDesc")}</div>
+        <div className="settings-bundle-row" data-testid="settings-global-template">
+          <span className="settings-bundle-label">{t("settings.bundleGlobalTemplate")}</span>
+          {PLUGIN_BUNDLES.map((bundle) => (
+            <label key={bundle.id} className="settings-bundle-choice">
+              <input
+                type="checkbox"
+                checked={globalProfile.bundles?.includes(bundle.id) ?? false}
+                data-testid={`settings-global-bundle-${bundle.id}`}
+                onChange={() => toggleBundle("global", bundle.id)}
+              />
+              {t(bundle.titleKey)}
+            </label>
+          ))}
+        </div>
+        <div className="settings-bundle-row" data-testid="settings-vault-profile">
+          <span className="settings-bundle-label">{t("settings.bundleVaultProfile")}</span>
+          {PLUGIN_BUNDLES.map((bundle) => (
+            <label key={bundle.id} className="settings-bundle-choice">
+              <input
+                type="checkbox"
+                checked={resolvedProfile.bundles.includes(bundle.id)}
+                data-testid={`settings-vault-bundle-${bundle.id}`}
+                onChange={() => toggleBundle("vault", bundle.id)}
+              />
+              {t(bundle.titleKey)}
+            </label>
+          ))}
+          {vaultProfile ? (
+            <button
+              className="settings-action-btn"
+              type="button"
+              data-testid="settings-vault-clear-profile"
+              onClick={() => {
+                const vaults = { ...profileStore.vaults };
+                delete vaults[vaultRoot];
+                applyProfileStore({ ...profileStore, vaults });
+              }}
+            >
+              {t("settings.bundleClearVault")}
+            </button>
+          ) : (
+            <span className="setting-desc" data-testid="settings-vault-inherits-global">
+              {t("settings.bundleUseGlobal")}
+            </span>
+          )}
+        </div>
+      </div>
+      <div className="setting-item">
         <div className="setting-info">
           <div className="setting-name">{t("settings.pluginSafeMode")}</div>
           <div className="setting-desc">{t("settings.pluginSafeModeDesc")}</div>
@@ -280,7 +400,7 @@ function PluginsSection({
       <div className="plugin-group-header">
         <h3 className="plugin-group-title">{t("settings.pluginGroupBuiltin")}</h3>
       </div>
-      <PluginList entries={builtin} group="builtin" />
+      <PluginList entries={builtin} group="builtin" undeclaredPermissions={undeclaredPermissions} />
 
       <div className="plugin-group-header">
         <h3 className="plugin-group-title">{t("settings.pluginGroupExternal")}</h3>
@@ -319,7 +439,7 @@ function PluginsSection({
         <code>docs/PLUGINS.adoc</code>
         {t("settings.pluginPathHint4")}
       </p>
-      <PluginList entries={external} group="external" />
+      <PluginList entries={external} group="external" undeclaredPermissions={undeclaredPermissions} />
       {pendingExternal.filter((p) => !p.trusted).length > 0 && (
         <div className="plugin-list" data-testid="settings-untrusted-plugins">
           <p className="settings-note">
@@ -354,7 +474,7 @@ function PluginsSection({
         <code>&lt;vault&gt;/.obsidian/plugins/</code>
         {t("settings.obsidianHintPost")}
       </p>
-      <PluginList entries={obsidian} group="obsidian" warnings={obsidianWarnings} />
+      <PluginList entries={obsidian} group="obsidian" warnings={obsidianWarnings} undeclaredPermissions={undeclaredPermissions} />
       {/* R163: per-plugin settings moved OUT of this group into left-nav tabs */}
 
       {obsidianIssues.length > 0 && (
@@ -422,11 +542,14 @@ function PluginList({
   entries,
   group,
   warnings,
+  undeclaredPermissions,
 }: {
   entries: ReturnType<PluginManager["list"]>;
   group: PluginSource;
   /** plugin id -> manifest warning (e.g. minAppVersion exceeds apiVersion) */
   warnings?: ReadonlyMap<string, string>;
+  /** ids of external plugins loaded without a permissions declaration */
+  undeclaredPermissions?: ReadonlySet<string>;
 }) {
   const app = useApp();
   const t = useI18n();
@@ -441,7 +564,7 @@ function PluginList({
 
   return (
     <div className="plugin-list" data-testid={`settings-plugin-list-${group}`}>
-      {entries.map(({ plugin, enabled, source }) => {
+      {entries.map(({ plugin, enabled, source, sandboxed }) => {
         const description = getPluginDescription(plugin);
         return (
         <div className="plugin-item" key={plugin.id} data-testid={`plugin-item-${plugin.id}`}>
@@ -455,6 +578,14 @@ function PluginList({
               >
                 {t(SOURCE_LABEL_KEY[source])}
               </span>
+              {sandboxed && (
+                <span
+                  className="plugin-source-badge plugin-source-sandbox"
+                  data-testid="plugin-sandbox-badge"
+                >
+                  {t("settings.sandboxRunningBadge")}
+                </span>
+              )}
             </div>
             {description && <div className="plugin-desc">{description}</div>}
             {warnings?.has(plugin.id) && (
@@ -465,11 +596,19 @@ function PluginList({
                 {warnings.get(plugin.id)}
               </div>
             )}
+            {undeclaredPermissions?.has(plugin.id) && (
+              <div
+                className="plugin-warning"
+                data-testid={`plugin-undeclared-permissions-${plugin.id}`}
+              >
+                {t("settings.pluginUndeclaredPermissions", { name: getPluginName(plugin) })}
+              </div>
+            )}
           </div>
           <div className="plugin-actions">
             {/* R166 (B1): uninstall — community (obsidian) plugins only; builtin is
                 packaged, external (.geode dev scripts) has no id→file map (deferred) */}
-            {source === "obsidian" && (
+            {(source === "obsidian" || sandboxed) && (
               <button
                 className="plugin-uninstall-btn"
                 aria-label={t("settings.uninstallPlugin", { name: getPluginName(plugin) })}

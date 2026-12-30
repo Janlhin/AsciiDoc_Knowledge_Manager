@@ -413,6 +413,13 @@ export class GpuGraphRenderer {
       UNIFORM.gap,
       UNIFORM.thickness,
       UNIFORM.arrows,
+      UNIFORM.halo,
+      UNIFORM.ripple,
+      UNIFORM.flow,
+      UNIFORM.gradient,
+      UNIFORM.pulse,
+      UNIFORM.edgeKind,
+      UNIFORM.unresolvedTint,
     ]) {
       uniforms[name] = gl.getUniformLocation(program, name);
     }
@@ -857,6 +864,8 @@ export class GpuGraphRenderer {
     if (dashLoc) gl.uniform1f(dashLoc, dash);
     const gapLoc = program.uniforms[UNIFORM.gap];
     if (gapLoc) gl.uniform1f(gapLoc, gap);
+    const kindLoc = program.uniforms[UNIFORM.edgeKind];
+    if (kindLoc) gl.uniform1f(kindLoc, dash > 0 ? 1 : 0);
     gl.bindVertexArray(this.vaos.edge);
     if (endBuffer) {
       gl.bindBuffer(gl.ARRAY_BUFFER, endBuffer);
@@ -1019,6 +1028,8 @@ export class GpuGraphRenderer {
     if (dashLoc) gl.uniform1f(dashLoc, dash);
     const gapLoc = program.uniforms[UNIFORM.gap];
     if (gapLoc) gl.uniform1f(gapLoc, gap);
+    const kindLoc = program.uniforms[UNIFORM.edgeKind];
+    if (kindLoc) gl.uniform1f(kindLoc, dash > 0 ? 1 : 0);
     const thicknessLoc = program.uniforms[UNIFORM.thickness];
     if (thicknessLoc) gl.uniform1f(thicknessLoc, this.edgeThickness);
     const arrowsLoc = program.uniforms[UNIFORM.arrows];
@@ -1324,6 +1335,23 @@ export class GpuGraphRenderer {
     if (introLoc) gl.uniform1f(introLoc, this.introAlpha);
     const dprLoc = program.uniforms[UNIFORM.dpr];
     if (dprLoc) gl.uniform1f(dprLoc, this.view.dpr);
+    const unresolvedLoc = program.uniforms[UNIFORM.unresolvedTint];
+    if (unresolvedLoc) {
+      const c = hexToRgba(this.palette.broken);
+      gl.uniform4f(unresolvedLoc, c[0], c[1], c[2], c[3]);
+    }
+    const prof = this.profile;
+    for (const [key, value] of [
+      [UNIFORM.halo, prof.halo],
+      [UNIFORM.ripple, prof.ripple],
+      [UNIFORM.flow, prof.flow],
+      [UNIFORM.gradient, prof.gradient],
+      [UNIFORM.pulse, prof.pulse],
+      [UNIFORM.dpr, prof.dprCap],
+    ] as const) {
+      const loc = program.uniforms[key];
+      if (loc) gl.uniform1f(loc, value);
+    }
   }
 
   private attachContextListeners(): void {

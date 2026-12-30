@@ -129,6 +129,12 @@ export interface GraphPrefs {
   groups: GraphGroup[];
   /** #324 P2: colour-group rules (preset + custom). Legacy `groups` migrates in. */
   groupRules: GraphGroupRule[];
+  /** #324 P3: time dimension (color by recency / recent-window filter). */
+  time: GraphTimePrefs;
+  /** #324 P3: deterministic community/color-band detection. */
+  clusters: GraphClusterPrefs;
+  /** #324 P3: statistics insights panel. */
+  insights: GraphInsightsPrefs;
 }
 
 
@@ -192,6 +198,9 @@ export const DEFAULT_PREFS: GraphPrefs = Object.freeze({
   // no colour groups by default → every resolved node keeps the accent (zero regression)
   groups: Object.freeze([]) as unknown as GraphGroup[],
   groupRules: Object.freeze([]) as unknown as GraphGroupRule[],
+  time: Object.freeze({ mode: "off", recentDays: 30 }),
+  clusters: Object.freeze({ enabled: false }),
+  insights: Object.freeze({ collapsed: false, topN: 10 }),
 }) as GraphPrefs;
 
 /** #323 visual-density preset: a one-shot bundle of force + display tuning.
@@ -280,6 +289,16 @@ export function parseGraphPrefs(raw: string | null): GraphPrefs {
           .slice(0, 24)
       : [];
     return {
+      // #324 P3: old blobs have no time/clusters/insights → defaults (off / off / expanded)
+      time: {
+        mode: oneOf(tm.mode, TIME_MODES, D.time.mode),
+        recentDays: Math.round(num(tm.recentDays, D.time.recentDays, GRAPH_TIME_RANGES.recentDays)),
+      },
+      clusters: { enabled: cl.enabled === true },
+      insights: {
+        collapsed: insp.collapsed === true,
+        topN: Math.round(num(insp.topN, D.insights.topN, GRAPH_TIME_RANGES.topN)),
+      },
       mode: p.mode === "local" ? "local" : p.mode === "folder" ? "folder" : "global",
       // R103: depth 1–5 (old blobs stored 1|2; clamp + round any out-of-range value)
       depth: typeof p.depth === "number" && Number.isFinite(p.depth)

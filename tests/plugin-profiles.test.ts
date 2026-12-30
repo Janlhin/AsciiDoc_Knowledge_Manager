@@ -99,8 +99,8 @@ afterEach(() => {
 
 describe("bundle catalog derived from the settings rows", () => {
   it("matches CORE_PLUGIN_ROWS defaults exactly on a fresh profile", () => {
-    expect(CORE_PLUGIN_ROWS).toHaveLength(35);
-    expect(CORE_PLUGIN_ROWS.filter((row) => row.defaultEnabled)).toHaveLength(27);
+    expect(CORE_PLUGIN_ROWS).toHaveLength(34);
+    expect(CORE_PLUGIN_ROWS.filter((row) => row.defaultEnabled)).toHaveLength(26);
     expect(BUNDLE_IDS).toEqual(["default", "power-user", "obsidian-compat"]);
     expect(resolveBuiltinStates(VAULT_A)).toEqual(builtinDefaultEnabledMap());
     expect(resolveProfile(VAULT_A).bundles).toEqual(DEFAULT_PROFILE.bundles);
@@ -109,9 +109,9 @@ describe("bundle catalog derived from the settings rows", () => {
   });
 
   it("partitions rows into 27 / 5 / 3 with no overlap or omission", () => {
-    expect(PLUGIN_BUNDLES.map((b) => b.members.length)).toEqual([27, 5, 3]);
+    expect(PLUGIN_BUNDLES.map((b) => b.members.length)).toEqual([26, 5, 3]);
     const ids = PLUGIN_BUNDLES.flatMap((b) => b.members.map((m) => m.id));
-    expect(new Set(ids).size).toBe(35);
+    expect(new Set(ids).size).toBe(34);
     expect(ids.sort()).toEqual(CORE_PLUGIN_ROWS.map((r) => r.id).sort());
     expect(getBundle("power-user")?.members.map((m) => m.id)).toEqual([
       "workspaces",

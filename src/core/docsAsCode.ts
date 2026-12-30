@@ -165,7 +165,7 @@ function decodePathTarget(raw: string): string {
 }
 
 /** Exact lookup, optionally retrying with a document extension appended. */
-function lookupPath(candidate: string, index: DocIndex): string | null {
+function lookupPath(candidate: string, index: DocIndex, fromPath: string): string | null {
   const hit = index.lower.get(candidate.toLowerCase());
   if (hit !== undefined) return hit;
   if (/\.[A-Za-z0-9]+$/.test(candidate)) return null;
@@ -256,7 +256,7 @@ export function resolveInclude(
   const candidate = includePath.startsWith("/")
     ? includePath.slice(1)
     : joinVaultPath(dirOf(fromPath), includePath);
-  const hit = lookupPath(candidate, index);
+  const hit = lookupPath(candidate, index, fromPath);
   if (hit !== null) {
     return { status: "resolved", path: hit, via: includePath.startsWith("/") ? "root" : "relative" };
   }

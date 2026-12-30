@@ -8,7 +8,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppContext } from "@app/AppContext";
-import { buildBilingualReport, digestDocument, type DocInput } from "@core/bilingualAlign";
+import { buildBilingualReport, digestDocument, type DocInput } from "@core/audit/bilingualAlign";
 import { CommandRegistry } from "@core/commands";
 import { EventBus } from "@core/events";
 import { setLocale, t, type I18nKey } from "@core/i18n";

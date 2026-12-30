@@ -14,8 +14,8 @@
  * `{ path, content }` text. The runner (bilingualAlignRunner) owns the only
  * impure step — reading notes off disk — then hands plain data here.
  */
-import { parseDocument, parseFrontmatter, fmField } from "./metadata";
-import { formatOfPath } from "./parsers/indexable";
+import { parseDocument, parseFrontmatter, fmField } from "../metadata";
+import { formatOfPath } from "../parsers/indexable";
 
 /** Known two-letter language tags (plus common region variants) that a `-xx`
  *  filename suffix is allowed to match. Kept small on purpose: a stem like

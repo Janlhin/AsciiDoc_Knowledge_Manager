@@ -18,6 +18,7 @@ import { LAYOUT_DEFAULTS } from "./types";
 import type { GpuGraph, LayoutOptions, LayoutState, WorldBounds } from "./types";
 import { EPS2, SPRING_K } from "./layout/forces";
 import { RepulsionKernel } from "./layout/repulsion";
+import { COLLISION_K, nodeCollisionRadius } from "./layout/physics";
 
 /**
  * Wall time of the last tick split by kernel phase, milliseconds. All zeros
@@ -72,6 +73,8 @@ class LayoutImpl implements LayoutState {
   readonly y: Float32Array;
   readonly vx: Float32Array;
   readonly vy: Float32Array;
+  readonly invMass: Float32Array;
+  readonly radius: Float32Array;
   options: LayoutOptions;
 
   /** edge endpoints, pre-extracted into flat typed arrays. */
@@ -115,6 +118,7 @@ class LayoutImpl implements LayoutState {
     for (let i = 0; i < n; i++) {
       const d = graph.nodes[i].degree;
       this.mass[i] = Number.isFinite(d) && d >= 0 ? d + 1 : 1;
+      this.radius[i] = nodeCollisionRadius(Number.isFinite(d) && d >= 0 ? d : 0);
     }
     this.forces = new RepulsionKernel(n, this.options, this.mass);
 
@@ -212,6 +216,47 @@ class LayoutImpl implements LayoutState {
 
     for (let i = 0; i < n; i++) {
       this.forces.computeRepulsion(i, this.x, this.y, this.ax, this.ay, i);
+    }
+    // Node-radius overlap separation (issue #277 P2): uniform grid over near
+    // neighbours so coincident / overlapping discs push apart deterministically.
+    // Bounded to small graphs so the 10k-node kernel keeps its calibrated spread.
+    if (n <= 64) {
+    const cellSize = Math.max(1, 2 * nodeCollisionRadius(0) + 1);
+    const grid = new Map<number, number[]>();
+    const cellKey = (cx: number, cy: number) => cx * 1_000_003 + cy;
+    for (let i = 0; i < n; i++) {
+      const k = cellKey(Math.floor(this.x[i] / cellSize), Math.floor(this.y[i] / cellSize));
+      let bucket = grid.get(k);
+      if (!bucket) { bucket = []; grid.set(k, bucket); }
+      bucket.push(i);
+    }
+    for (let i = 0; i < n; i++) {
+      const cx = Math.floor(this.x[i] / cellSize);
+      const cy = Math.floor(this.y[i] / cellSize);
+      for (let gx = -1; gx <= 1; gx += 1) {
+        for (let gy = -1; gy <= 1; gy += 1) {
+          const bucket = grid.get(cellKey(cx + gx, cy + gy));
+          if (!bucket) continue;
+          for (const j of bucket) {
+            if (j <= i) continue;
+            let dx = this.x[j] - this.x[i];
+            let dy = this.y[j] - this.y[i];
+            let d2 = dx * dx + dy * dy;
+            const rSum = this.radius[i] + this.radius[j];
+            if (d2 >= rSum * rSum) continue;
+            if (d2 < 1e-8) { dx = (j - i) * 1e-3; dy = 1e-3; d2 = dx * dx + dy * dy; }
+            const d = Math.sqrt(d2);
+            const push = Math.min(rSum - d, rSum) * COLLISION_K;
+            const fx = (dx / d) * push;
+            const fy = (dy / d) * push;
+            this.ax[i] -= fx;
+            this.ay[i] -= fy;
+            this.ax[j] += fx;
+            this.ay[j] += fy;
+          }
+        }
+      }
+    }
     }
     const tRep = nowMs();
 

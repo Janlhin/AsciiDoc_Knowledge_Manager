@@ -28,6 +28,9 @@ import {
 
 /** Interpolation convergence window, ms (shared `normal` tier, 120–200ms band). */
 export const INTERPOLATION_MS = MOTION_DURATIONS.normal.ms;
+
+/** Local wake interpolation window, ms (issue #277 P2). */
+export const WAKE_INTERPOLATION_MS = 100;
 /** First-open intro fade / scatter window, ms (shared `expressive` tier, ≤300ms). */
 export const INTRO_MS = MOTION_DURATIONS.expressive.ms;
 /**

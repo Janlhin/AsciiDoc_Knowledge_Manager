@@ -17,6 +17,7 @@
 import { LAYOUT_DEFAULTS } from "../types";
 import type { LayoutOptions } from "../types";
 import { springPair } from "./forces";
+import { SOFT_EDGE_FACTOR, SOFT_EDGE_MAX_EXCESS, nodeCollisionRadius } from "./physics";
 import { RepulsionKernel } from "./repulsion";
 import type { PoolInMessage, PoolTickMessage } from "./protocol";
 
@@ -88,8 +89,8 @@ function runStep(st: WorkerState, wakeSet: Int32Array | undefined): PoolTickMess
   const tRep = nowMs();
 
   const link = st.opts.linkDistance;
-  const softLimit = link * SOFT_EDGE_FACTOR;
-  const maxExcess = link * SOFT_EDGE_MAX_EXCESS;
+  const _softLimit = link * SOFT_EDGE_FACTOR;
+  const _maxExcess = link * SOFT_EDGE_MAX_EXCESS;
   let remoteLen = 0;
   for (let k = st.edgeStart[st.workerId]; k < st.edgeStart[st.workerId + 1]; k++) {
     const e = st.edgeByShard[k];
