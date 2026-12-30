@@ -1002,6 +1002,7 @@ export const zhHant = {
   "settings.pluginConsentTitle": "是否載入該社區外掛？",
   "settings.pluginConsentBody": "允許來自 {source} 的「{name}」載入？聲明的權限：{permissions}。社區外掛可完整訪問當前倉庫。",
   "settings.pluginNoDeclaredPermissions": "未聲明",
+  "settings.pluginUndeclaredPermissions": "{name} 未聲明 permissions，受限能力將被拒絕。",
   "settings.resetCorePlugins": "重置官方外掛為預設",
   "settings.pluginResetConfirmTitle": "重置官方外掛",
   "settings.pluginResetConfirm": "將所有官方外掛恢復到預設啟用狀態？不會刪除筆記、外部外掛或 Obsidian 兼容外掛。",

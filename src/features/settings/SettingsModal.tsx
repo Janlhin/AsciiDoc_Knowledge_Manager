@@ -2658,6 +2658,7 @@ function PluginsSection({
   const warningsMuted = useStore(pluginWarningsMuted);
   const [coreQuery, setCoreQuery] = useState("");
   const entries = app.plugins.list();
+  const undeclaredPermissionIds = new Set(app.plugins.getUndeclaredPermissionIds?.() ?? []);
   const entryById = new Map(entries.map((e) => [e.plugin.id, e]));
   const builtin = entries.filter((e) => e.source === "builtin");
   const external = entries.filter((e) => e.source === "external");
@@ -2889,7 +2890,11 @@ function PluginsSection({
         <code>docs/PLUGINS.adoc</code>
         {t("settings.pluginPathHint4")}
       </p>
-      <PluginList entries={external} group="external" />
+      <PluginList
+        entries={external}
+        group="external"
+        undeclaredPermissions={undeclaredPermissionIds}
+      />
       {pendingExternal.filter((p) => !p.trusted).length > 0 && (
         <div className="plugin-list" data-testid="settings-untrusted-plugins">
           <p className="settings-note">
@@ -2992,11 +2997,14 @@ function PluginList({
   entries,
   group,
   warnings,
+  undeclaredPermissions,
 }: {
   entries: ReturnType<PluginManager["list"]>;
   group: PluginSource;
   /** plugin id -> manifest warning (e.g. minAppVersion exceeds apiVersion) */
   warnings?: ReadonlyMap<string, string>;
+  /** external plugins loaded with an empty permissions declaration */
+  undeclaredPermissions?: ReadonlySet<string>;
 }) {
   const app = useApp();
   const t = useI18n();
@@ -3033,6 +3041,14 @@ function PluginList({
                 data-testid={`plugin-minapp-warning-${plugin.id}`}
               >
                 {warnings.get(plugin.id)}
+              </div>
+            )}
+            {undeclaredPermissions?.has(plugin.id) && (
+              <div
+                className="plugin-warning"
+                data-testid={`plugin-undeclared-permissions-${plugin.id}`}
+              >
+                {t("settings.pluginUndeclaredPermissions", { name: getPluginName(plugin) })}
               </div>
             )}
           </div>
