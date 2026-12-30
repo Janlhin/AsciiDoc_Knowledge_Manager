@@ -66,6 +66,8 @@ export function detectCommunities(
   }
 
   // Order: largest first; tie-break by smallest member id ascending.
+  // Community indices are assigned in this order; hue uses a fixed golden-angle
+  // step per index so adjacent communities keep distinct colors.
   components.sort(
     (a, b) => b.length - a.length || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0),
   );

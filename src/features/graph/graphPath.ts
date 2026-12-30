@@ -103,8 +103,12 @@ export function resolveGraphPath(
   for (let i = 0; i < nodes.length - 1; i += 1) {
     const s = nodes[i];
     const t = nodes[i + 1];
-    const hit = edges.find((e) => e.source === s && e.target === t);
-    const key = edgeKey(s, t);
+    const hit = edges.find(
+      (e) =>
+        e.source === s && e.target === t ||
+        (opts.directed === false && e.source === t && e.target === s),
+    );
+    const key = hit ? edgeKey(hit.source, hit.target) : edgeKey(s, t);
     edgeKeys.push(key);
     if (hit?.status) statuses.set(key, hit.status);
   }
