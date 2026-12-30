@@ -882,9 +882,13 @@ export class MetadataIndex {
     // basename keeps resolveLink's shortest-path/basename behavior.
     const stripped = href.trim().split("#")[0].split("?")[0];
     if (stripped.startsWith("/") || stripped.startsWith("./") || stripped.startsWith("../")) {
-      const base = stripDocExtension(p);
+      // An explicit document suffix is authoritative (as in resolveLink):
+      // probe the exact path only, never strip it and try another extension.
+      if (isIndexable(p)) {
+        return this.lowerPathToPath.get(p.toLowerCase()) ?? this.resolveAttachment(p, fromPath);
+      }
       for (const ext of resolveExtensionOrder(fromPath)) {
-        const exact = this.lowerPathToPath.get((base + ext).toLowerCase());
+        const exact = this.lowerPathToPath.get((p + ext).toLowerCase());
         if (exact) return exact;
       }
       return this.resolveAttachment(p, fromPath);

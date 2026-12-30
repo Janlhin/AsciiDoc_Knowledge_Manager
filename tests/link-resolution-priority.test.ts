@@ -170,6 +170,38 @@ describe("extension-less link resolution order", () => {
     expect(index.resolveLink("a/Note", "a/src.adoc")).toBe("a/Note.md");
     expect(index.resolveLink("Note", "a/src.adoc")).toBe("a/Note.md");
   });
+
+  it("honours explicit document suffixes in position-bearing markdown hrefs (#426)", async () => {
+    const index = makeIndex({
+      "a/from.md": "# From\n",
+      "a/sub/Note.adoc": "= Adoc\n",
+      "a/sub/Note.md": "# Md\n",
+      "sub/Note.adoc": "= Root Adoc\n",
+      "sub/Note.md": "# Root Md\n",
+      "a/assets/diagram.svg": "<svg/>\n",
+    });
+    await index.rebuildAll();
+    // Explicit suffix is authoritative: never strip it and probe the extension order.
+    expect(index.resolveMarkdownLink("./sub/Note.adoc", "a/from.md")).toBe("a/sub/Note.adoc");
+    expect(index.resolveMarkdownLink("./sub/Note.md", "a/from.md")).toBe("a/sub/Note.md");
+    expect(index.resolveMarkdownLink("/sub/Note.adoc", "a/from.md")).toBe("sub/Note.adoc");
+    expect(index.resolveMarkdownLink("/sub/Note.md", "a/from.md")).toBe("sub/Note.md");
+    expect(index.resolveMarkdownLink("../sub/Note.adoc", "a/from.md")).toBe("sub/Note.adoc");
+    // Anchors, queries and percent-encoding must not bypass exact suffix lookup.
+    expect(index.resolveMarkdownLink("./sub/Note.adoc#intro", "a/from.md")).toBe("a/sub/Note.adoc");
+    expect(index.resolveMarkdownLink("/sub/Note.adoc?v=1", "a/from.md")).toBe("sub/Note.adoc");
+    expect(index.resolveMarkdownLink("./sub/Note%2Eadoc", "a/from.md")).toBe("a/sub/Note.adoc");
+    expect(index.resolveMarkdownLink("./sub/Note.ADOC", "a/from.md")).toBe("a/sub/Note.adoc");
+    // Missing explicit suffix never falls back to another document extension.
+    expect(index.resolveMarkdownLink("./sub/Note.rst", "a/from.md")).toBeNull();
+    expect(index.resolveMarkdownLink("/sub/Note.txt", "a/from.md")).toBeNull();
+    // Attachment fallback and extension-less probing still work.
+    expect(index.resolveMarkdownLink("./assets/diagram.svg", "a/from.md")).toBe(
+      "a/assets/diagram.svg",
+    );
+    expect(index.resolveMarkdownLink("./sub/Note", "a/from.md")).toBe("a/sub/Note.md");
+    expect(index.resolveMarkdownLink("/sub/Note", "a/from.md")).toBe("sub/Note.md");
+  });
 });
 
 describe("cross-format three-state verdicts", () => {
