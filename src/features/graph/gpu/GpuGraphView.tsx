@@ -1830,24 +1830,28 @@ export function GpuGraphView() {
               <span>
                 {t("app.gpuFps")}: {hudFps}
               </span>
-              <span data-testid="gpu-hud-layout">
+              <span data-testid="gpu-hud-layout" className="gpu-hud-detail gpu-hud-detail-layout">
                 workers {hud.workers} · 核 {hud.cores} · SAB {sabText} · WASM {wasmText} ·{" "}
                 {hud.tier}
                 {hud.tierReason ? ` (${hud.tierReason})` : ""}
               </span>
-              <span data-testid="gpu-hud-frametime">
+              <span data-testid="gpu-hud-frametime" className="gpu-hud-detail gpu-hud-detail-frametime">
                 med {hud.medianMs.toFixed(1)} / p95 {hud.p95Ms.toFixed(1)} / p99{" "}
                 {hud.p99Ms.toFixed(1)} / 1% {hud.onePercentLowMs.toFixed(1)} ms · visible{" "}
                 {hud.visible}/{hud.total}
               </span>
-              <span data-testid="gpu-hud-visible-edges">
+              <span data-testid="gpu-hud-visible-edges" className="gpu-hud-detail gpu-hud-detail-frametime">
                 edges visible {hud.visibleEdges}/{hud.totalEdges}
               </span>
               {prefs.mode === "folder" && folderEdgeSync.computing && (
-                <span data-testid="gpu-folder-computing">{t("graph.folderEdgesComputing")}</span>
+                <span data-testid="gpu-folder-computing" className="gpu-hud-detail gpu-hud-detail-frametime">
+                  {t("graph.folderEdgesComputing")}
+                </span>
               )}
               {boxed.length > 0 && (
-                <span>{t("app.gpuBoxCount", { n: String(boxed.length) })}</span>
+                <span className="gpu-hud-detail gpu-hud-detail-frametime">
+                  {t("app.gpuBoxCount", { n: String(boxed.length) })}
+                </span>
               )}
             </div>
           </div>

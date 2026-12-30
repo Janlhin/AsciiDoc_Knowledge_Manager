@@ -28,14 +28,27 @@
   position: absolute;
   top: 10px;
   left: 12px;
+  /* #378: bound to the view with horizontal scroll so narrow panes never
+     squeeze button labels into vertical character stacks. */
+  max-width: calc(100% - 24px);
   display: flex;
   align-items: center;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
   gap: 6px;
   user-select: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
 }
 
 .graph-mode-toggle {
   display: flex;
+  flex-shrink: 0;
+  white-space: nowrap;
   overflow: hidden;
   background: var(--bg-panel);
   border: 1px solid var(--border);
@@ -45,6 +58,8 @@
 .graph-mode-toggle button {
   padding: 3px 10px;
   font-size: 11.5px;
+  white-space: nowrap;
+  flex-shrink: 0;
   color: var(--text-muted);
   background: transparent;
   border: none;
@@ -64,6 +79,8 @@
 .graph-depth-select {
   padding: 2px 4px;
   font-size: 11.5px;
+  white-space: nowrap;
+  flex-shrink: 0;
   color: var(--text-muted);
   background: var(--bg-panel);
   border: 1px solid var(--border);
@@ -74,6 +91,8 @@
 .graph-fit-btn {
   padding: 3px 10px;
   font-size: 11.5px;
+  white-space: nowrap;
+  flex-shrink: 0;
   color: var(--text-muted);
   background: var(--bg-panel);
   border: 1px solid var(--border);
@@ -513,6 +532,8 @@
   width: 150px;
   padding: 3px 7px;
   font-size: 11.5px;
+  white-space: nowrap;
+  flex-shrink: 0;
   color: var(--text-normal);
   background: var(--bg-panel);
   border: 1px solid var(--border);
