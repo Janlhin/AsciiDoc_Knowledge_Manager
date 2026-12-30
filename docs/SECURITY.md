@@ -33,66 +33,37 @@ Helpful details include:
 
 ## Current trust model and known boundaries (tracked in #117)
 
-This section records the known trade-offs raised in issue #117
-(<https://github.com/Janlhin/AsciiDoc_Knowledge_Manager/issues/117>). The
-bullets below describe how the current code behaves, not a target design.
-Issue #117 chooses **Option B: register the trade-offs in writing only, with
-no behavior change**; the backend-hardening option (A) is left for a separate
-decision and PR.
+The desktop backend enforces native gates that renderer code cannot grant to
+itself. Follow issue #117: <https://github.com/Janlhin/AsciiDoc_Knowledge_Manager/issues/117>.
 
-### Root cause: one WebView, no script-origin distinction
-
-The renderer application script and vault plugin scripts run in the same Tauri
-WebView. The backend cannot distinguish "app code" from plugin code in that
-WebView, and the CSP allows `script-src 'unsafe-eval'` (see
-"Renderer Content Security Policy (CSP)" below) so user-owned plugins are
-evaluated with `new Function(...)` in the same context.
-
-Therefore the native dialogs described here are **not enforcement gates**: the
-backend only supplies a dialog, while the renderer decides when to call it,
-what arguments to pass, and whether to trust or evaluate a script. This layer
-guards against accidental misuse, not against a malicious vault or plugin that
-deliberately manipulates the renderer's call path or skips it.
-
-### Plugin trust: dialog only, approval decided by the renderer
-
-- `plugin_trust_prompt` (`src-tauri/src/commands/plugins.rs`, registered in
-  `src-tauri/src/main.rs`) shows a native confirm and returns a single boolean
-  for the whole `names` slice supplied by the renderer. The backend keeps no
-  approved-plugin list, does not verify which files will actually be evaluated,
-  and cannot enforce that a prompt was shown for every file.
-- The original behavior reported in #117 returned `true` for an empty list
-  (no dialog, effectively approved). That specific defect has since been fixed:
-  an empty list now returns `false` (deny). The trust boundary itself is still
-  the same — the renderer (`src/core/plugins.ts`) decides which files are
-  pending, holds the trust records on the renderer side per vault root plus
-  file hash, and decides whether to call `plugin_trust_prompt` before
-  `evaluateExternalFile`.
-- The dialog displays at most the first 20 names (`names.iter().take(20)`).
-  Approval is a single yes/no for the entire list passed in by the caller, not
-  per-file batched confirmation: a caller passing more than 20 names gets a
-  truncated display but an all-or-nothing approval.
-
-### Credential unlock: once unlocked, valid for the process lifetime
-
-- `SECRETS_UNLOCKED` (`src-tauri/src/commands/secret.rs`) is a single global
-  `AtomicBool`. `secret_unlock` shows a native confirmation dialog and sets it
-  to `true` on approval; while locked, `secret_get`, `secret_set`, and
-  `secret_delete` all refuse with a clear error. Overwriting an existing stored
-  credential and deleting a credential each require a second native
-  confirmation; a brand-new entry does not.
-- Nothing sets the flag back to `false`: there is no timer, no window-close
-  relock (see `on_window_event` in `src-tauri/src/main.rs`), and no session-end
-  reset. It stays `true` until the process exits. Any vault plugin loaded
-  afterwards (`.geode/plugins/*.js`, read by `vault_plugin_files` and evaluated
-  by the renderer) can then call `secret_get` and read all stored API keys in
-  the `adkm` credential namespace.
-- This is an explicit compatibility trade-off, documented in the root-cause
-  comment at `src-tauri/src/commands/secret.rs`: renderer script cannot be
-  distinguished from app code in one WebView.
-
-### Other boundaries
-
+- **Credential store unlock is window- and idle-scoped.** `SECRETS_UNLOCKED`
+  (`src-tauri/src/commands/secret.rs`) starts locked and resets when the main
+  window closes (auxiliary preview windows do not end the session) or after
+  15 minutes without secret access. There is no background timer: the timeout
+  is cleared lazily on the next unlock-state check, and all accesses share the
+  same gate decision. `secret_unlock` shows a native confirmation dialog;
+  `secret_is_unlocked` reports the current backend state on every access, and
+  the renderer triggers `secret_unlock` again after a reset (including when a
+  command reports that access is locked). While locked, `secret_get`,
+  `secret_set`, and `secret_delete` all refuse with a clear error. Overwriting
+  an existing stored credential and deleting a credential each require a second
+  native confirmation; a brand-new entry does not.
+- **Plugin trust is enforced by a persisted backend allowlist.** External
+  scripts under `<vault>/.geode/plugins/` are identified as `name@hash`
+  (filename plus content hash) and approved through `plugin_trust_prompt`
+  (`src-tauri/src/commands/plugins.rs`), which persists approved identities.
+  Already-approved identities pass without another dialog; new or changed
+  scripts require a fresh confirmation. Requests with an empty pending list are
+  denied, not approved, and large pending sets are confirmed in batches so
+  every approved identity is actually shown to the user. Each batch is persisted
+  as it is confirmed: if a later batch is declined, earlier approved batches
+  stay on the backend and will not prompt again on the next load, while the
+  renderer's pending list marks the declined batch and subsequent entries as
+  untrusted. In the Tauri webview, `loadExternal` (`src/core/plugins.ts`)
+  confirms the backend allowlist before evaluating even a file recorded as
+  trusted in renderer localStorage, so a forged local record cannot bypass the
+  gate; declining the prompt leaves the script unloaded. In a plain browser
+  (dev server), localStorage trust remains the degraded fallback.
 - **Backup targets are approved by native picker and referenced by opaque
   token.** The renderer never passes an absolute write or delete target. A
   backup directory is chosen through a native folder picker and added to the
@@ -104,29 +75,14 @@ deliberately manipulates the renderer's call path or skips it.
   is created through a native folder picker; `restore_confirm` is a required
   native confirmation before any write. Existing files are counted as skipped
   and are never overwritten; traversal and absolute paths are refused.
-
-### Decision, Option A direction, and review conditions
-
-- **Decision (#117, Option B):** document the two trade-offs above; do not
-  change runtime behavior in this issue. The risk is unchanged, but it is no
-  longer implicit. Resolving it requires a separate frontend-contract change
-  (plugin loading flow and AI settings), so it is out of scope for a backend
-  refactor.
-- **Option A (not implemented here):**
-  - *Plugin trust:* persist an approved-plugin list in the backend (together
-    with the trusted-vault state in `security-state.json`, or in a dedicated
-    file), make the trust decision in the backend, never treat an empty list as
-    approval, and confirm in batches instead of truncating to 20 names and
-    approving the whole list.
-  - *Secret unlock:* reset the unlock on window close / session end or after a
-    timeout, or require a fresh native confirmation on every `secret_get` read
-    (with renderer-side caching to keep the user-visible cost low).
-- **Review conditions:** revisit this section when maintainers decide whether
-  to accept the current model or open Option A (including which half to do
-  first — secret relock is cheaper than backend-ifying plugin trust — and where
-  the approved list should live), when plugin or credential surfaces expand
-  (e.g. automatic loading of third-party plugins or new commands reading
-  secrets), or when a report shows the dialog-only boundary being bypassed.
+- **Remaining boundary: code provenance inside one WebView.** The allowlist
+  decides *which* local plugin scripts may be approved, not how they are
+  isolated. Approved plugins still run as unsandboxed JavaScript in the same
+  WebView as the application, so process-internal application code and plugin
+  code cannot be separated by an OS process boundary, and a compromised
+  renderer or approved plugin shares that context. Isolating plugin execution
+  in a sandboxed iframe is tracked separately in issue #236
+  (<https://github.com/Janlhin/AsciiDoc_Knowledge_Manager/issues/236>).
 
 ## Renderer Content Security Policy (CSP)
 

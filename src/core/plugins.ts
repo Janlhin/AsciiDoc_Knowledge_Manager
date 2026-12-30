@@ -413,10 +413,13 @@ export function hashPluginContent(content: string): string {
 
 const pluginHash = hashPluginContent;
 
-/** Stable `name@hash` identity shared with the native trust gate. */
+/** Identity shared by the renderer trust record and the backend approval list. */
 function externalTrustId(name: string, hash: string): string {
   return `${name}@${hash}`;
 }
+
+/** Matches the backend's native confirmation batch size so partial approvals stay aligned. */
+const TRUST_PROMPT_BATCH_SIZE = 5;
 
 function readTrustMap(): Record<string, string[]> {
   try {
@@ -1135,13 +1138,14 @@ export class PluginManager {
     if (trusted.length === 0) return;
 
     // A renderer-side trust record is not a backend approval: confirm the same
-    // `name@hash` identities against the native gate before evaluation so a
-    // forged localStorage entry cannot bypass the trust prompt.
+    // `name@hash` identities against the persisted allowlist before evaluation so
+    // a forged localStorage entry cannot bypass the native trust gate. Confirm in
+    // the backend's batch size so a declined batch only marks that batch (and
+    // anything after it) as untrusted, leaving approved batches trusted.
     if (isTauri()) {
       const { invoke } = await import("@tauri-apps/api/core");
-      const batchSize = 5;
-      for (let i = 0; i < trusted.length; i += batchSize) {
-        const batch = trusted.slice(i, i + batchSize);
+      for (let i = 0; i < trusted.length; i += TRUST_PROMPT_BATCH_SIZE) {
+        const batch = trusted.slice(i, i + TRUST_PROMPT_BATCH_SIZE);
         const ids = new Set(
           batch.map(({ file, hash }) => externalTrustId(file.name, hash)),
         );
@@ -1212,7 +1216,7 @@ export class PluginManager {
   }
 
   private isTrusted(root: string, name: string, hash: string): boolean {
-    return this.hasTrustRecord(root, `${name}@${hash}`);
+    return this.hasTrustRecord(root, externalTrustId(name, hash));
   }
 
   private rememberTrust(root: string, key: string): void {
@@ -1226,7 +1230,7 @@ export class PluginManager {
   }
 
   private recordTrust(root: string, name: string, hash: string): void {
-    this.rememberTrust(root, `${name}@${hash}`);
+    this.rememberTrust(root, externalTrustId(name, hash));
   }
 
   /**
