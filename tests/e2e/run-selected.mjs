@@ -8,8 +8,9 @@
  *   node tests/e2e/run-selected.mjs --manifest=other.json  # 使用自定义清单
  *   node tests/e2e/run-selected.mjs --check --suite=...    # 只校验清单/前置条件，不执行脚本
  *
- * 每个用例记录 PASS / FAIL / SKIP，写入 tests/e2e/evidence/，有 FAIL 时非零退出。
- * SKIP 必须带原因（清单显式 skip、缺文件、缺前置条件），不允许静默跳过。
+ * 每个用例记录 PASS / FAIL / SKIP，写入 tests/e2e/evidence/，有 FAIL 或某套件全部 SKIP 时非零退出。
+ * SKIP 必须带原因（清单显式 skip、缺文件、缺前置条件），不允许静默跳过；
+ * --check 模式只校验清单与前置条件，不因全 SKIP 失败。
  * 尚未合入 main 的用例用 `skip` 字段写明 TODO，runner 不引用不存在的文件。
  */
 import { readFileSync, writeFileSync, mkdirSync, existsSync, statSync } from "node:fs";
@@ -40,6 +41,7 @@ const MANIFEST = path.resolve(REPO_ROOT, arg("--manifest") || DEFAULT_MANIFEST);
 const DEV_SERVER_URL = process.env.ADKM_E2E_BASE_URL || "http://localhost:1420";
 const CDP_PORT = Number(process.env.ADKM_E2E_CDP_PORT || 9222);
 const EXE_ENV = process.env.ADKM_EXE || process.env.GEODE_EXE || "";
+const VAULT_ENV = process.env.ADKM_E2E_VAULT || "";
 
 const LIMIT = Math.max(1, Number(process.env.ADKM_E2E_LOG_LIMIT || 4000));
 
@@ -83,10 +85,25 @@ function findReleaseExe() {
   };
 }
 
+function findE2eVault() {
+  if (!VAULT_ENV) {
+    return {
+      ok: false,
+      detail: "ADKM_E2E_VAULT 未设置（gpu-graph.e2e.mjs 需要图谱夹具 vault 目录）",
+    };
+  }
+  const ok = existsSync(VAULT_ENV) && statSync(VAULT_ENV).isDirectory();
+  return {
+    ok,
+    detail: `ADKM_E2E_VAULT=${VAULT_ENV}${ok ? "" : "（目录不存在）"}`,
+  };
+}
+
 const PREREQUISITES = {
   "dev-server": async () => ({ ok: await httpUp(DEV_SERVER_URL), detail: `dev server ${DEV_SERVER_URL}` }),
   "release-exe": async () => findReleaseExe(),
   cdp: async () => ({ ok: await tcpUp(CDP_PORT), detail: `CDP :${CDP_PORT}` }),
+  "e2e-vault": async () => findE2eVault(),
 };
 
 /* ------------------------------------------------------------------ */
@@ -291,6 +308,11 @@ async function main() {
   const passed = results.filter((r) => r.status === "PASS").length;
   const failed = results.filter((r) => r.status === "FAIL").length;
   const skipped = results.filter((r) => r.status === "SKIP").length;
+  // 套件全部 SKIP 时不能算绿：否则缺夹具的 GPU 套件会让 CI 永久通过。
+  const noRunSuites = SUITES.filter(
+    (name) => !results.some((r) => r.suite === name && (r.status === "PASS" || r.status === "FAIL")),
+  );
+  const noRun = !CHECK_ONLY && noRunSuites.length > 0;
   const report = {
     schema: "adkm-e2e-selected/v1",
     startedAt,
@@ -312,9 +334,14 @@ async function main() {
   writeFileSync(lastFile, json, "utf8");
 
   console.log(`\n汇总: ${passed} PASS / ${failed} FAIL / ${skipped} SKIP（共 ${results.length}）`);
+  if (noRun) {
+    console.error(
+      `[run-selected] ${noRunSuites.join(", ")} 未执行任何用例（全部 SKIP）；拒绝全绿退出，请补齐缺失的前置条件/夹具。`,
+    );
+  }
   console.log(`证据文件: ${outFile}`);
   console.log(`证据文件: ${lastFile}`);
-  process.exit(failed ? 1 : 0);
+  process.exit(failed || noRun ? 1 : 0);
 }
 
 main();
