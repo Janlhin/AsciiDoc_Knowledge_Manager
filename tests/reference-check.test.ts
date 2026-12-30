@@ -284,6 +284,29 @@ describe("T-070 report engine — three states end to end", () => {
     expect(attr?.reason).toBe("attribute");
   });
 
+  it("resolves an xref whose attribute is defined in the body before the link", async () => {
+    const files: Record<string, string> = {
+      "chapter.adoc": "= Chapter\n",
+      "index.adoc": [
+        "= Index",
+        "",
+        "Intro paragraph.",
+        "",
+        ":target: chapter.adoc",
+        "xref:{target}[Go]",
+      ].join("\n"),
+    };
+    const { metadata } = await makeVault(files);
+    const report = buildReferenceReport(notesOf(files), {
+      resolveByKind: (link, p) => metadata.resolveByKind(link, p),
+      files: Object.keys(files),
+    });
+    const resolved = report.entries.find((e) => e.path === "index.adoc");
+    expect(resolved?.target).toBe("chapter.adoc");
+    expect(resolved?.status).toBe("resolved");
+    expect(report.byReason.attribute).toBe(0);
+  });
+
   it("classifies an include escaping the root as unresolved", async () => {
     const { metadata } = await makeVault(VAULT);
     const report = buildReferenceReport(notesOf(VAULT), {
