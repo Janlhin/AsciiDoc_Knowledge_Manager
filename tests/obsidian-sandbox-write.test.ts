@@ -30,6 +30,7 @@ import {
   type SandboxVaultWriteApi,
   type SandboxWriteTransport,
 } from "@compat/obsidian/sandboxWriteBridge";
+import { buildPhase3GuestBridgeBootstrap } from "@compat/obsidian/sandboxGuestBridgeBootstrap";
 
 const ADOC = ":spec: target.adoc\n\nxref:{spec}[]\ninclude::parts/a.adoc[]\n";
 
@@ -459,5 +460,164 @@ describe("sandbox bootstrap compatibility", () => {
     expect(html).toContain("window.parent.postMessage");
     expect(html).toContain("checkCloneable");
     expect(html).toContain('"geode"');
+  });
+});
+
+/** Issue #406: reserved dot-directories must never be reachable from the write bridge. */
+const RESERVED_PATHS = [
+  ".obsidian",
+  ".obsidian/community-plugins.json",
+  ".obsidian/plugins/evil/main.js",
+  ".obsidian/appearance.json",
+  ".OBSIDIAN/appearance.json",
+  "./.obsidian/community-plugins.json",
+  "././.obsidian/plugins/evil/main.js",
+  ".obsidian/./appearance.json",
+  ".obsidian//appearance.json",
+  "notes/.obsidian/plugins/evil/main.js",
+  ".Obsidian\\appearance.json",
+  ".obsidian.",
+  ".trash",
+  ".trash/old.md",
+  "./.TRASH/old.md",
+  "notes/.trash/old.md",
+];
+
+describe("issue #406 reserved dot-directory guard", () => {
+  it("rejects normalized .obsidian/.trash paths across host services and the dispatcher", async () => {
+    const { vault, services, dispatcher, denied } = await makeHarness({
+      "notes/a.md": "seed",
+      ".obsidian/community-plugins.json": "[]",
+    });
+    const calls = {
+      create: vi.spyOn(vault, "create"),
+      modify: vi.spyOn(vault, "modify"),
+      writeFileChecked: vi.spyOn(vault, "writeFileChecked"),
+      rename: vi.spyOn(vault, "rename"),
+      remove: vi.spyOn(vault, "remove"),
+      createFolder: vi.spyOn(vault, "createFolder"),
+      read: vi.spyOn(vault, "read"),
+    };
+
+    for (const path of RESERVED_PATHS) {
+      expect(await services.readFile(path), `readFile ${path}`).toMatchObject({
+        ok: false,
+        code: "INVALID_PATH",
+      });
+      expect(await services.getBaseline(path), `getBaseline ${path}`).toMatchObject({
+        ok: false,
+        code: "INVALID_PATH",
+      });
+      expect(await services.createFile({ path, content: "{}" }), `createFile ${path}`).toMatchObject({
+        ok: false,
+        code: "INVALID_PATH",
+      });
+      expect(await services.modifyFile({ path, content: "{}" }), `modifyFile ${path}`).toMatchObject({
+        ok: false,
+        code: "INVALID_PATH",
+      });
+      expect(await services.deleteFile({ path }), `deleteFile ${path}`).toMatchObject({
+        ok: false,
+        code: "INVALID_PATH",
+      });
+      expect(await services.createFolder({ path }), `createFolder ${path}`).toMatchObject({
+        ok: false,
+        code: "INVALID_PATH",
+      });
+      expect(await services.renameFile({ oldPath: path, newPath: "notes/ok.md" }), `rename from ${path}`)
+        .toMatchObject({ ok: false, code: "INVALID_PATH" });
+      expect(await services.renameFile({ oldPath: "notes/a.md", newPath: path }), `rename to ${path}`)
+        .toMatchObject({ ok: false, code: "INVALID_PATH" });
+      expect(await dispatcher.handle("vault.write.create", { path, content: "{}" }), `dispatcher ${path}`)
+        .toMatchObject({ ok: false, code: "INVALID_PATH" });
+    }
+
+    for (const spy of Object.values(calls)) expect(spy).not.toHaveBeenCalled();
+    expect(denied).toHaveLength(0);
+    expect(await vault.read(".obsidian/community-plugins.json")).toBe("[]");
+    expect(await vault.read("notes/a.md")).toBe("seed");
+  });
+
+  it("rejects reserved paths in the guest facade before any RPC", async () => {
+    const { api, calls } = await makeHarness({ "notes/a.md": "seed" });
+    for (const path of RESERVED_PATHS) {
+      expect(await api.read(path), `read ${path}`).toMatchObject({ ok: false, code: "INVALID_PATH" });
+      expect(await api.getBaseline(path), `getBaseline ${path}`).toMatchObject({
+        ok: false,
+        code: "INVALID_PATH",
+      });
+      expect(await api.create(path, "{}"), `create ${path}`).toMatchObject({
+        ok: false,
+        code: "INVALID_PATH",
+      });
+      expect(await api.modify(path, "{}"), `modify ${path}`).toMatchObject({
+        ok: false,
+        code: "INVALID_PATH",
+      });
+      expect(await api.delete(path), `delete ${path}`).toMatchObject({
+        ok: false,
+        code: "INVALID_PATH",
+      });
+      expect(await api.createFolder(path), `createFolder ${path}`).toMatchObject({
+        ok: false,
+        code: "INVALID_PATH",
+      });
+      expect(await api.rename(path, "notes/ok.md"), `rename from ${path}`).toMatchObject({
+        ok: false,
+        code: "INVALID_PATH",
+      });
+      expect(await api.rename("notes/a.md", path), `rename to ${path}`).toMatchObject({
+        ok: false,
+        code: "INVALID_PATH",
+      });
+    }
+    expect(calls).toHaveLength(0);
+
+    // Non-reserved paths that merely contain the reserved names as substrings remain usable.
+    expect(await api.create("notes/.obsidian-notes/a.md", "ok")).toEqual({ ok: true });
+    expect(await api.create("notes/my.trash/a.md", "ok")).toEqual({ ok: true });
+  });
+
+  it("blocks reserved paths in the composed iframe guest bootstrap before core.call", async () => {
+    const fragment = buildPhase3GuestBridgeBootstrap({
+      uiChannel: "c",
+      effectivePermissions: ["vault.read", "vault.write"],
+    });
+    const call = vi.fn(async () => ({ ok: true }));
+    const run = new Function(
+      "core", "window", "globalThis", "geodeFacade", "resetGuest",
+      `${fragment}\nreturn writeApi;`,
+    ) as (
+      core: unknown,
+      win: unknown,
+      globals: unknown,
+      geodeFacade: unknown,
+      resetGuest: unknown,
+    ) => SandboxVaultWriteApi;
+    const api = run(
+      { call },
+      { addEventListener: () => undefined },
+      globalThis,
+      {},
+      () => undefined,
+    );
+
+    for (const path of RESERVED_PATHS) {
+      expect(await api.create(path, "{}"), `bootstrap create ${path}`).toMatchObject({
+        ok: false,
+        code: "INVALID_PATH",
+      });
+      expect(await api.rename("notes/a.md", path), `bootstrap rename ${path}`).toMatchObject({
+        ok: false,
+        code: "INVALID_PATH",
+      });
+      expect(await api.createFolder(path), `bootstrap createFolder ${path}`).toMatchObject({
+        ok: false,
+        code: "INVALID_PATH",
+      });
+    }
+    expect(call).not.toHaveBeenCalled();
+    expect(await api.create("notes/a.md", "ok")).toEqual({ ok: true });
+    expect(call.mock.calls.map(([method]) => method)).toEqual(["ready", "vault.write.create"]);
   });
 });

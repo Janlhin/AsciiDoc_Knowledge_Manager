@@ -13,7 +13,7 @@
  */
 import { SANDBOX_UI_HANDLE_CONTRACT, SANDBOX_UI_MESSAGE_TYPE, SANDBOX_UI_METHOD_CAPABILITIES } from "./sandboxUiBridge";
 import { SANDBOX_NETWORK_ERROR_CODES } from "./sandboxNetworkBridge";
-import { SANDBOX_WRITE_API_METHOD_MAP } from "./sandboxWriteBridge";
+import { SANDBOX_RESERVED_DOT_DIRS, SANDBOX_WRITE_API_METHOD_MAP } from "./sandboxWriteBridge";
 
 /** Error codes carried by the structured write-bridge results. */
 export const SANDBOX_WRITE_GUEST_ERROR_CODES = Object.freeze({
@@ -45,6 +45,7 @@ export function buildPhase3GuestBridgeBootstrap(options: Phase3GuestBridgeBootst
     effective: [...options.effectivePermissions],
     writeMethods: Object.values(SANDBOX_WRITE_API_METHOD_MAP),
     writeCodes: SANDBOX_WRITE_GUEST_ERROR_CODES,
+    reservedDirs: [...SANDBOX_RESERVED_DOT_DIRS],
     netCodes: SANDBOX_NETWORK_ERROR_CODES,
     uiMethods: Object.keys(SANDBOX_UI_METHOD_CAPABILITIES),
     uiCapabilities: SANDBOX_UI_METHOD_CAPABILITIES,
@@ -150,6 +151,11 @@ export function buildPhase3GuestBridgeBootstrap(options: Phase3GuestBridgeBootst
         path[0] === "/" || path[0] === "\\" || /^[A-Za-z]:[\\/]/.test(path) ||
         path.split(/[\\/]/).indexOf("..") >= 0 || /[\u0000-\u001f\u007f]/.test(path)) {
       return false;
+    }
+    var segments = path.split(/[\\/]/);
+    for (var i = 0; i < segments.length; i++) {
+      var normalized = segments[i].replace(/[.\s]+$/g, "").toLowerCase();
+      if (BRIDGE.reservedDirs.indexOf(normalized) >= 0) return false;
     }
     return true;
   }

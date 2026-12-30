@@ -196,11 +196,29 @@ function failure(code: SandboxWriteErrorCode, message: string): SandboxWriteFail
   return { ok: false, code, message };
 }
 
-/** Reject absolute paths, traversal and control characters before any vault call. */
+/**
+ * Vault dot-directories reserved for host configuration and trash. Sandboxed
+ * plugins must never write, delete or rename into them: `.obsidian/plugins/`
+ * holds host-executed community plugin scripts and `.obsidian/appearance.json`
+ * injects theme CSS into the unsandboxed host.
+ */
+export const SANDBOX_RESERVED_DOT_DIRS = Object.freeze([".obsidian", ".trash"]);
+
+/** Normalize path segments (case, `./` prefixes, trailing dots/spaces) before comparison. */
+function isReservedDotDirPath(path: string): boolean {
+  return path.split(/[\\/]/).some((segment) =>
+    (SANDBOX_RESERVED_DOT_DIRS as readonly string[]).includes(
+      segment.replace(/[.\s]+$/g, "").toLowerCase(),
+    ),
+  );
+}
+
+/** Reject absolute paths, traversal, reserved dot-directories and control chars. */
 function checkRelativePath(path: unknown): string | null {
   if (typeof path !== "string" || path === "" || path === "." || path === ".." ||
       path.startsWith("/") || path.startsWith("\\") || /^[A-Za-z]:[\\/]/.test(path) ||
-      path.split(/[\\/]/).includes("..") || /[\u0000-\u001f\u007f]/.test(path)) {
+      path.split(/[\\/]/).includes("..") || /[\u0000-\u001f\u007f]/.test(path) ||
+      isReservedDotDirPath(path)) {
     return null;
   }
   return path;
