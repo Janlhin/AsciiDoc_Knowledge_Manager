@@ -22,7 +22,7 @@ import { HighlightStyle, LanguageSupport, foldService, indentUnit, syntaxHighlig
 import { languages } from "@codemirror/language-data";
 import { search, searchKeymap } from "@codemirror/search";
 import {
-  type Compartment,
+  Compartment,
   EditorState,
   Prec,
   StateEffect,
@@ -653,6 +653,92 @@ function markdownSansHeaderFold(): Extension {
   return new LanguageSupport(md.language, support);
 }
 
+/** T-067 / #266: base language slice for one format (reconfigurable on rename). */
+export function languageSupportFor(format: DocFormat): Extension {
+  return format === "adoc"
+    ? asciiDocLanguageSupport()
+    : format === "rst"
+      ? rstLanguageSupport()
+      : format === "djot"
+        ? djotLanguageSupport()
+        : markdownSansHeaderFold();
+}
+
+/** T-071 / #266: fold service slice for one format (reconfigurable on rename). */
+export function foldServiceFor(format: DocFormat, foldHeadingOn: boolean): Extension {
+  return format === "adoc"
+    ? adocFoldService(foldHeadingOn)
+    : format === "rst" || format === "djot"
+      ? rstDjotFoldService(format, foldHeadingOn)
+      : markdownFoldService(foldHeadingOn);
+}
+
+/**
+ * #421: reconfigure effects for every format-dependent CM slice. Emitted by
+ * EditorPane when `file:renamed` changes a file's extension in place (same
+ * DocumentHandle, same EditorView — no teardown of selection/scroll/history).
+ * `autocompletion` needs no reconfigure: adocCompletionSource reads
+ * `formatOfPath(getPath())` on each completion request.
+ */
+export function formatReconfigureEffects(opts: {
+  app: GeodeApp;
+  getPath: () => string;
+  mode: "live" | "source";
+  format: DocFormat;
+  hideReferenceMarks: boolean;
+  autoPairMarkdown: boolean;
+  smartLists: boolean;
+  foldHeading: boolean;
+  modeCompartment: Compartment;
+  languageCompartment: Compartment;
+  markdownWrapCompartment: Compartment;
+  adocAssistCompartment: Compartment;
+  smartListCompartment: Compartment;
+  foldServiceCompartment: Compartment;
+  formatExtrasCompartment: Compartment;
+}): StateEffect<unknown>[] {
+  const {
+    app,
+    getPath,
+    mode,
+    format,
+    hideReferenceMarks,
+    autoPairMarkdown,
+    smartLists,
+    foldHeading,
+    modeCompartment,
+    languageCompartment,
+    markdownWrapCompartment,
+    adocAssistCompartment,
+    smartListCompartment,
+    foldServiceCompartment,
+    formatExtrasCompartment,
+  } = opts;
+  const isAdoc = format === "adoc";
+  const isMarkdownAssist = markdownAssistFormat(format);
+  return [
+    modeCompartment.reconfigure(
+      editorModeExtensions(app, getPath, mode, hideReferenceMarks && isMarkdownAssist, format),
+    ),
+    languageCompartment.reconfigure(languageSupportFor(format)),
+    markdownWrapCompartment.reconfigure(
+      isMarkdownAssist ? markdownWrapExtension(autoPairMarkdown) : [],
+    ),
+    adocAssistCompartment.reconfigure(isAdoc ? adocAssistExtensions(autoPairMarkdown) : []),
+    smartListCompartment.reconfigure(
+      isMarkdownAssist
+        ? smartListExtension(smartLists)
+        : isAdoc
+          ? adocSmartListExtension(smartLists)
+          : [],
+    ),
+    foldServiceCompartment.reconfigure(foldServiceFor(format, foldHeading)),
+    formatExtrasCompartment.reconfigure(
+      isAdoc ? [...adocXrefExtensions(app, getPath), adocChecklistWidgetExtensions()] : [],
+    ),
+  ];
+}
+
 export function buildEditorExtensions(opts: {
   app: GeodeApp;
   /** live path accessor — file:renamed retargets without a view rebuild */
@@ -684,13 +770,14 @@ export function buildEditorExtensions(opts: {
   languageCompartment: Compartment;
   /** T-067 / #266: format of the open file; drives language, folding and syntax assists */
   format: DocFormat;
+  /** #421: owned by EditorPane — AsciiDoc-only xref/checklist slice, reconfigured on rename */
+  formatExtrasCompartment?: Compartment;
   /** stable container for the React PropertiesPanel portal (R22) */
   propertiesHost?: HTMLElement;
 }): Extension[] {
-  const { app, getPath, mode, modeCompartment, lineNumberCompartment, indentCompartment, closeBracketsCompartment, markdownWrapCompartment, smartListCompartment, adocAssistCompartment, vimCompartment, foldServiceCompartment, compatExtensionCompartment, languageCompartment, format } =
+  const { app, getPath, mode, modeCompartment, lineNumberCompartment, indentCompartment, closeBracketsCompartment, markdownWrapCompartment, smartListCompartment, adocAssistCompartment, vimCompartment, foldServiceCompartment, compatExtensionCompartment, languageCompartment, format, formatExtrasCompartment = new Compartment() } =
     opts;
   const isAdoc = format === "adoc";
-  const isRstDjot = format === "rst" || format === "djot";
   const isMarkdownAssist = markdownAssistFormat(format);
   return [
     // R33 — route command hotkeys through the app command layer (R32) while the
@@ -736,15 +823,7 @@ export function buildEditorExtensions(opts: {
     // lang-markdown support (header-fold service stripped as before); `.adoc`,
     // `.rst` and `.djot` get hand-written StreamLanguage lexers. Lives in a
     // compartment so the slice can be swapped without rebuilding the view.
-    languageCompartment.of(
-      isAdoc
-        ? asciiDocLanguageSupport()
-        : format === "rst"
-          ? rstLanguageSupport()
-          : format === "djot"
-            ? djotLanguageSupport()
-            : markdownSansHeaderFold(),
-    ),
+    languageCompartment.of(languageSupportFor(format)),
     // Smart-list behaviour is format-specific: Markdown keeps its bundled
     // keymap, AsciiDoc uses list-marker continuation, other formats get none.
     smartListCompartment.of(
@@ -819,7 +898,9 @@ export function buildEditorExtensions(opts: {
     // so the Markdown click path is unchanged.
     // A7: adoc-only source-mode checklist checkboxes; gated by %interactive in
     // the scanner, and likewise empty for `.md`.
-    ...(isAdoc ? [...adocXrefExtensions(app, getPath), adocChecklistWidgetExtensions()] : []),
+    formatExtrasCompartment.of(
+      isAdoc ? [...adocXrefExtensions(app, getPath), adocChecklistWidgetExtensions()] : [],
+    ),
     // R17 — base list, NOT the mode compartment: fold state lives in the
     // EditorState and must survive live<->source reconfigures
     attachmentIngest(app, getPath),
@@ -828,13 +909,7 @@ export function buildEditorExtensions(opts: {
     // markdownFolding so it survives live↔source; EditorPane reconfigures it on toggle.
     // T-071 / #266: `.adoc` installs the scanner-based adoc service, `.rst` /
     // `.djot` their own scanner-based service, `.md` keeps the markdown one.
-    foldServiceCompartment.of(
-      isAdoc
-        ? adocFoldService(foldHeading.get())
-        : isRstDjot
-          ? rstDjotFoldService(format, foldHeading.get())
-          : markdownFoldService(foldHeading.get()),
-    ),
+    foldServiceCompartment.of(foldServiceFor(format, foldHeading.get())),
     // R29 — capture fold state to localStorage (base list like markdownFolding:
     // must survive live<->source reconfigures); restore happens in EditorPane
     foldPersistence(getPath),
