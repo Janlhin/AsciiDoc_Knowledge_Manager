@@ -119,18 +119,25 @@ describe("pickTabStep", () => {
     expect(pickTabStep(nodes, null, true)?.id).toBe("a");
     expect(pickTabStep(nodes, null, false)?.id).toBe("c");
     expect(pickTabStep(nodes, nodes[1], true)?.id).toBe("b");
-    expect(pickTabStep(nodes, nodes[1], false)?.id).toBe("c");
+    expect(pickTabStep(nodes, nodes[2], false)?.id).toBe("a");
+    // nodes[1] is "a", the first in id order: Shift+Tab exits rather than wraps.
+    expect(pickTabStep(nodes, nodes[1], false)).toBeNull();
   });
 
-  it("wraps around the ends", () => {
-    const nodes = [node("a"), node("b")];
-    expect(pickTabStep(nodes, nodes[1], true)?.id).toBe("a");
-    expect(pickTabStep(nodes, nodes[0], false)?.id).toBe("b");
+  it("returns null at either end so the browser can move focus out of the canvas (#438)", () => {
+    const nodes = [node("a"), node("b"), node("c")];
+    expect(pickTabStep(nodes, nodes[2], true)).toBeNull();
+    expect(pickTabStep(nodes, nodes[0], false)).toBeNull();
+    // Interior steps still walk the id-ordered ring.
+    expect(pickTabStep(nodes, nodes[1], true)?.id).toBe("c");
+    expect(pickTabStep(nodes, nodes[1], false)?.id).toBe("a");
   });
 
-  it("stays on the single node when there is only one", () => {
+  it("enters the single node from an unfocused canvas, then exits at both ends (#438)", () => {
     const only = [node("a")];
     expect(pickTabStep(only, null, true)?.id).toBe("a");
-    expect(pickTabStep(only, only[0], false)?.id).toBe("a");
+    expect(pickTabStep(only, null, false)?.id).toBe("a");
+    expect(pickTabStep(only, only[0], true)).toBeNull();
+    expect(pickTabStep(only, only[0], false)).toBeNull();
   });
 });
