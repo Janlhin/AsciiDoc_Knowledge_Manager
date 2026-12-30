@@ -26,10 +26,11 @@
 /** External / inert schemes that must never be touched by path resolution. */
 const SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
 const IMAGE_BLOCK_RE = /^image::([^\[]*)\[(.*)\]\s*$/;
-const IMAGE_INLINE_RE = /image:([^\[\s]*)\[(.*)\]/g;
+const IMAGE_INLINE_RE = /image:([^\[\s]*)\[([^\]]*)\]/g;
 const RAW_IMG_RE = /(<img\b[^>]*\bsrc=)("|')([^"']*)\2/gi;
 /** AsciiDoc document attribute declaration: `:imagesdir: images` or `:imagesdir!:`. */
 const IMAGESDIR_ATTR_RE = /^\s*:imagesdir(!?):\s*(.*?)\s*$/i;
+const VERBATIM_DELIMITER_RE = /^(?:-{4,}|\.{4,}|\/{4,}|\${4})\s*$/;
 
 /**
  * Normalize an image target against the directory of `fromPath`.
@@ -127,15 +128,17 @@ export function resolveAdocImageTarget(
 
 /**
  * Rewrite one image target (macro or raw `<img src>`) to its vault form.
- * When imagesdir joined the target, emit a vault-root-absolute path so the
- * converter does not prepend imagesdir a second time (#147); without an
- * imagesdir the existing vault-relative form is kept.
+ * When imagesdir joined the target (or any imagesdir is active), emit a
+ * vault-root-absolute path so the converter does not prepend imagesdir a
+ * second time (#147, #428); without an imagesdir the existing vault-relative
+ * form is kept, except for root-absolute targets which retain their leading `/`
+ * so `:imagesdir:` cannot turn `/assets/x.png` into `images/assets/x.png`.
  */
 function rewriteTarget(rawTarget: string, imagesdir: string | null, fromPath: string): string {
   const target = rawTarget.trim();
   const normalized = resolveAdocImageTarget(target, imagesdir, fromPath);
   if (normalized === null) return target;
-  return composeImagesdir(target, imagesdir) !== null ? `/${normalized}` : normalized;
+  return imagesdir !== null || target.startsWith("/") ? `/${normalized}` : normalized;
 }
 
 /**
@@ -149,7 +152,7 @@ export function rewriteAdocImageSources(source: string, fromPath: string): strin
   let fence: string | null = null;
   const out = lines.map((line) => {
     // Literal examples and comments are source text, not active image macros.
-    const delimiter = /^(?:-{4,}|\.{4,}|\/{4,}|\${4})\s*$/.exec(line);
+    const delimiter = VERBATIM_DELIMITER_RE.exec(line);
     if (fence !== null) {
       if (line.trimEnd() === fence) fence = null;
       return line;
@@ -175,6 +178,33 @@ export function rewriteAdocImageSources(source: string, fromPath: string): strin
     return rawImg;
   });
   return out.join("\n");
+}
+
+/**
+ * Neutralize `:imagesdir:` declarations in an expanded source whose image
+ * targets were already rewritten per file. Asciidoctor would otherwise apply
+ * the root document's imagesdir a second time to an included partial's target
+ * (#428). Verbatim blocks stay verbatim; sources that still reference
+ * `{imagesdir}` keep their declarations for the converter's substitution.
+ */
+export function stripConsumedImagesdir(source: string): string {
+  if (/\{imagesdir\}/i.test(source)) return source;
+  let fence: string | null = null;
+  return source
+    .split("\n")
+    .map((line) => {
+      const delimiter = VERBATIM_DELIMITER_RE.exec(line);
+      if (fence !== null) {
+        if (line.trimEnd() === fence) fence = null;
+        return line;
+      }
+      if (delimiter) {
+        fence = line.trimEnd();
+        return line;
+      }
+      return IMAGESDIR_ATTR_RE.test(line) ? "" : line;
+    })
+    .join("\n");
 }
 
 /** Caller-supplied attachment resolution + image URL providers (editor passes the shared cache). */

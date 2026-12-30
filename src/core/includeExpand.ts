@@ -30,7 +30,7 @@ import {
   type IncludeEdge,
 } from "./docsAsCode";
 import { includeEscapesVaultRoot } from "./referenceStatus";
-import { rewriteAdocImageSources } from "./adocImages";
+import { rewriteAdocImageSources, stripConsumedImagesdir } from "./adocImages";
 
 /** One non-fatal expansion warning, carried back to the preview caller. */
 export interface IncludeWarning {
@@ -305,7 +305,9 @@ export async function expandIncludes(opts: ExpandOptions): Promise<ExpandedSourc
   };
 
   const rootRaw = opts.source ?? await opts.read(opts.fromPath);
-  const text = await expandText(rootRaw, opts.fromPath, 0, [], state);
+  // Each file's imagesdir was consumed while rewriting its image targets;
+  // removing the declarations prevents a second join after include expansion.
+  const text = stripConsumedImagesdir(await expandText(rootRaw, opts.fromPath, 0, [], state));
 
   // Static cycle report: every cycle reachable from the gathered edges, once.
   for (const cycle of findIncludeCycles(state.edges)) {
