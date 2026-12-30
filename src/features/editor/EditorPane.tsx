@@ -70,7 +70,7 @@ import { adocFoldService, markdownFoldService, rstDjotFoldService } from "./fold
 import { PropertiesPanel } from "./PropertiesPanel";
 import { BacklinksInDocument } from "./BacklinksInDocument";
 import { openWikilink } from "./wikilinks";
-import { ReaderTtsBar } from "@features/readerTts/ReaderTtsBar";
+import { readerTtsSession } from "@core/tts/readerTtsSession";
 import { isReaderTtsEnabled } from "@features/readerTts/readerTtsEnabled";
 import { extractSelectionBlocks, requestReadSelection } from "@core/tts/readerSelection";
 import { handleObsidianUri } from "./obsidianUriHandler";
@@ -1095,6 +1095,40 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
     // apply to SUBSEQUENT renders, not retroactively to an already-open view.
   }, [app, tab.mode, handle, previewHtml]);
 
+  /* Attach the reading view's DOM to the shared TTS session. Content refreshes
+     and plugin re-enables call attach(), which deduplicates unchanged docs and
+     blocks; no toolbar is rendered inside the reading body. */
+  useEffect(() => {
+    if (!isPreview || !handle || !readerTtsEnabled) return;
+    readerTtsSession.attach({
+      docPath: handle.path,
+      contentKey: previewHtml,
+      contentRef: previewContentRef,
+      scrollerRef: previewScrollRef,
+    });
+  }, [
+    isPreview,
+    handle,
+    handle?.path,
+    previewHtml,
+    previewContentRef,
+    previewScrollRef,
+    readerTtsEnabled,
+  ]);
+
+  /* Detach only when leaving reading view, switching documents, disabling the
+     plugin or unmounting this pane. Preview HTML refreshes keep the shared
+     session alive and let attach() recapture the updated reading blocks. */
+  useEffect(() => {
+    if (!isPreview || !handle || !readerTtsEnabled) return;
+    const attached = {
+      docPath: handle.path,
+      contentRef: previewContentRef,
+      scrollerRef: previewScrollRef,
+    };
+    return () => readerTtsSession.detach(attached);
+  }, [isPreview, handle?.path, previewContentRef, previewScrollRef, readerTtsEnabled]);
+
   /* ---------- one-shot reveal consumption (R14 editor / R15 preview) ---------- */
 
   useEffect(() => {
@@ -1536,14 +1570,6 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
             renders nothing when every include expanded cleanly. */}
         {isAsciiDocPath(handle.path) && adocResult && (
           <IncludeWarningBar warnings={adocResult.warnings} />
-        )}
-        {readerTtsEnabled && (
-          <ReaderTtsBar
-            scrollerRef={previewScrollRef}
-            contentRef={previewContentRef}
-            docPath={handle.path}
-            contentKey={previewHtml}
-          />
         )}
         <div
           className={
