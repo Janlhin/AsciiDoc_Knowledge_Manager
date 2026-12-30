@@ -72,7 +72,10 @@ export function useFolderEdgeSync(
     const missing = report === null;
     const stale = report !== null && reportRev >= 0 && reportRev !== rev;
     if ((!missing && !stale) || askedRevRef.current === rev) {
-      if (mountedRef.current) setComputing(false);
+      if (mountedRef.current) {
+        setComputing(false);
+        if (report !== null) setDegraded(false);
+      }
       return;
     }
     // Do not block the first folder-mode frame: the fallback edges render now,
