@@ -19,6 +19,7 @@ import {
   type GraphPrefs,
 } from "../graphPrefs";
 import type { GpuEdge, GpuGraph, GpuNode } from "./types";
+import { FOLDER_NODE_PREFIX } from "./folderModel";
 
 /** Inputs the view hands to the adapter; maps are optional (test fixtures omit them). */
 export interface GpuGraphInput {
@@ -52,13 +53,15 @@ function labelOf(node: GraphNode): string {
 
 /**
  * True when the id names a plain vault note (openable via `openFile`). Tag /
- * attachment / unresolved ids are not files and must never open a phantom tab.
+ * attachment / unresolved / folder super-node ids are not files and must never
+ * open a phantom tab.
  */
 export function isNoteNodeId(id: string): boolean {
   return (
     !id.startsWith(TAG_PREFIX) &&
     !id.startsWith(ATTACHMENT_PREFIX) &&
-    !id.startsWith("unresolved:")
+    !id.startsWith("unresolved:") &&
+    !id.startsWith(FOLDER_NODE_PREFIX)
   );
 }
 

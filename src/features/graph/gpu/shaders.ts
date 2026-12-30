@@ -200,6 +200,103 @@ void main() {
 }
 `;
 
+/**
+ * Thick-edge vertex shader: instanced screen-space strips + optional filled
+ * arrowheads. Unlike the `GL_LINES` edge path (whose `lineWidth` ANGLE clamps
+ * to 1 CSS px on desktop), every edge is a real quad whose world-space half
+ * width is derived from the CSS thickness pref so zoom and DPR stay crisp.
+ *
+ * Per-vertex geometry (`a_corner`, `a_role`):
+ *   strip quad:  (x = 0..1 along, y = -1..1 side), role 0
+ *   arrow head:  (0,0) tip, (-1,±1) base, role 1
+ * Per-instance edge data:
+ *   a_from  = [from source xy, from target xy]
+ *   a_to    = [to source xy,   to target xy]
+ *   a_style = [width countScale, arrowDir (-1/0/1), targetRadius, hot]
+ */
+export const THICK_EDGE_VERTEX_SRC = `#version 300 es
+layout(location = 0) in vec2 a_corner;
+layout(location = 1) in float a_role;
+layout(location = 3) in vec4 a_from;
+layout(location = 4) in vec4 a_to;
+layout(location = 5) in vec4 a_style;
+
+uniform vec3 uCamera;
+uniform vec2 uViewport;
+uniform float u_t;
+uniform float uThickness;
+uniform float uArrows;
+uniform float uIntro;
+
+out float v_along;
+out float v_isArrow;
+out float v_alpha;
+
+void main() {
+  vec2 s = mix(a_from.xy, a_to.xy, u_t);
+  vec2 e = mix(a_from.zw, a_to.zw, u_t);
+  vec2 d = e - s;
+  float len = length(d);
+  vec2 dir = len > 1e-4 ? d / len : vec2(1.0, 0.0);
+  vec2 perp = vec2(-dir.y, dir.x);
+  float widthCss = max(1.0, uThickness * max(a_style.x, 0.01)) * (a_style.w > 0.5 ? 1.5 : 1.0);
+  float halfWorld = widthCss * 0.5 / max(uCamera.z, 1e-4);
+
+  vec2 world;
+  v_isArrow = a_role;
+  if (a_role < 0.5) {
+    vec2 p = mix(s, e, a_corner.x);
+    world = p + perp * a_corner.y * halfWorld;
+    v_along = a_corner.x * len * uCamera.z;
+  } else {
+    if (uArrows < 0.5 || abs(a_style.y) < 0.5) {
+      gl_Position = vec4(2.0, 2.0, 0.0, 1.0);
+      v_along = 0.0;
+      return;
+    }
+    float dirSign = a_style.y;
+    vec2 tipSide = dirSign >= 0.0 ? e : s;
+    vec2 away = dirSign >= 0.0 ? -dir : dir;
+    vec2 tip = tipSide + away * max(a_style.z, 0.0);
+    float sizeWorld = max(7.0, widthCss * 3.0) / max(uCamera.z, 1e-4);
+    float splay = sizeWorld * 0.5;
+    // a_corner.x is 0 at the tip and -1 at the base.
+    world = tip + away * (-a_corner.x) * sizeWorld + perp * a_corner.y * splay;
+    v_along = 0.0;
+  }
+
+  vec2 screen = (world - uCamera.xy) * uCamera.z + uViewport * 0.5;
+  vec2 clip = (screen / uViewport * 2.0 - 1.0) * vec2(1.0, -1.0);
+  gl_Position = vec4(clip, 0.0, 1.0);
+  v_alpha = uIntro;
+}
+`;
+
+/** Thick-edge fragment shader: shared colour + broken-edge dash, arrows solid. */
+export const THICK_EDGE_FRAGMENT_SRC = `#version 300 es
+precision mediump float;
+
+uniform vec4 uColor;
+uniform float uDash;
+uniform float uGap;
+
+in float v_along;
+in float v_isArrow;
+in float v_alpha;
+
+out vec4 fragColor;
+
+void main() {
+  if (v_isArrow < 0.5 && uDash > 0.0) {
+    float phase = mod(v_along, uDash + uGap);
+    if (phase > uDash) {
+      discard;
+    }
+  }
+  fragColor = vec4(uColor.rgb, uColor.a * v_alpha);
+}
+`;
+
 /** Attribute names, kept in one place so VAO setup and shaders never drift. */
 export const ATTR = {
   corner: "a_corner",
@@ -223,4 +320,6 @@ export const UNIFORM = {
   dpr: "uDpr",
   dash: "uDash",
   gap: "uGap",
+  thickness: "uThickness",
+  arrows: "uArrows",
 } as const;

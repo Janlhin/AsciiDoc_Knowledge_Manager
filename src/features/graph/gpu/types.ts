@@ -11,6 +11,13 @@
  * - screen: CSS px inside the canvas element (top-left origin, y down).
  */
 
+/**
+ * Three-state reference status, mirrored from `@core/types` `LinkRefStatus` so the
+ * GPU contract stays dependency-free for the scripts tsconfig (which has no `@core`
+ * path alias). Keep the union in sync with the core status engine.
+ */
+export type GpuLinkStatus = "resolved" | "broken" | "anchor-missing" | "unresolved";
+
 /** One graph node after the adapter has normalised `GraphData`. */
 export interface GpuNode {
   /** stable id: file path, or `unresolved:<name>`, or `tag:` / `attachment:` */
@@ -22,7 +29,20 @@ export interface GpuNode {
   degree: number;
   /** optional colour group override (`#rrggbb`), resolved by the adapter */
   groupColor?: string;
+  /** Folder-mode only: this is a folder super-node; value is the normalized folder key. */
+  folderId?: string;
+  /** Folder-mode only: number of docs aggregated under this folder node. */
+  docCount?: number;
+  /** Folder-mode only: number of direct child folders under this node. */
+  childFolders?: number;
+  /** Folder-mode only: depth relative to the focus root (root = 0). */
+  depth?: number;
+  /** Folder-mode only: the unattributable-target pseudo bucket. */
+  pseudo?: boolean;
 }
+
+/** Folder-mode representative edge kind, mirrors the Canvas2D folder edge model. */
+export type GpuEdgeKind = "doc" | "folder" | "doc-folder" | "internal";
 
 /** One edge addressed by node indices so the renderer never touches strings. */
 export interface GpuEdge {
@@ -30,6 +50,16 @@ export interface GpuEdge {
   target: number;
   /** T-070 broken edge: points at a missing / unresolved target */
   broken: boolean;
+  /** Folder-mode representative edge kind (absent on ordinary doc edges). */
+  edgeKind?: GpuEdgeKind;
+  /** References folded into this representative edge (1 on a plain doc edge). */
+  count?: number;
+  /** Folder-mode three-state status; defaults to `resolved` on plain edges. */
+  status?: GpuLinkStatus;
+  /** Folder-mode: source and target are the same visible folder (internal loop). */
+  internal?: boolean;
+  /** Arrow direction: 1 = source→target, -1 = target→source, 0 / absent = none. */
+  arrowDir?: 1 | -1 | 0;
 }
 
 /** What the renderer consumes. */
