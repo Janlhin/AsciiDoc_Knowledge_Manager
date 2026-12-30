@@ -3,6 +3,7 @@
  * nearest neighbour, `boxSelect` matches a linear scan, radii stay in band.
  */
 import { describe, expect, it } from "vitest";
+import { META_STRIDE, nodeRadius, packNodeInstances } from "@features/graph/gpu/geometry";
 import { createLayout } from "@features/graph/gpu/layout";
 import { createPickIndex } from "@features/graph/gpu/picking";
 import type { GpuEdge, GpuGraph, GpuNode } from "@features/graph/gpu/types";
@@ -105,12 +106,42 @@ describe("gpu graph picking — spatial index", () => {
     }
   });
 
-  it("radiusOf stays in the 4–18 world-unit band", () => {
+  it("radiusOf stays in the 4–14 world-unit band", () => {
     for (let i = 0; i < layout.count; i++) {
       const r = index.radiusOf(i);
       expect(r).toBeGreaterThanOrEqual(4);
-      expect(r).toBeLessThanOrEqual(18);
+      expect(r).toBeLessThanOrEqual(14);
     }
+  });
+
+  it("radiusOf matches the rendered meta radius for high-degree hubs (degree >= 26)", () => {
+    const degrees = [0, 4, 25, 26, 100, 400];
+    const hubGraph: GpuGraph = {
+      nodes: degrees.map((degree, i) => ({
+        id: `n${i}`,
+        label: `n${i}`,
+        resolved: true,
+        degree,
+      })),
+      edges: [],
+    };
+    const nodeSize = 1.5;
+    const positions = {
+      count: degrees.length,
+      x: new Float32Array(degrees.map((_, i) => i * 100)),
+      y: new Float32Array(degrees.length),
+    };
+    const hubIndex = createPickIndex(positions, hubGraph, nodeSize);
+    const pack = packNodeInstances(hubGraph);
+    // Mirror GpuGraphRenderer's meta refill: [0] is the rendered radius.
+    for (let i = 0; i < hubGraph.nodes.length; i++) {
+      pack.meta[i * META_STRIDE] = nodeRadius(hubGraph.nodes[i].degree, nodeSize);
+    }
+    for (let i = 0; i < hubGraph.nodes.length; i++) {
+      expect(hubIndex.radiusOf(i)).toBe(pack.meta[i * META_STRIDE]);
+    }
+    expect(hubIndex.radiusOf(3)).toBe(14 * nodeSize);
+    expect(hubIndex.radiusOf(5)).toBe(14 * nodeSize);
   });
 
   it("pickAt returns -1 outside reachable radius", () => {
