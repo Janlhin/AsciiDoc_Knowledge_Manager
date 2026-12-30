@@ -1,5 +1,5 @@
 = ADR-0010：外部插件 iframe 真隔离与分阶段 API 桥接
-:revnumber: 1.1.1
+:revnumber: 1.2.0
 :revdate: 2026-12-30
 :status: accepted
 :toc:
@@ -100,6 +100,10 @@ ADR-0008 落地了 `permissions` 在核心受管表面的分级强制：内置�
 |`node scripts/verify-sandbox-webview2.mjs --cdp-port=9247 --http-port=1447 --extra-browser-args="--no-sandbox --disable-gpu"`（阶段 2 门面扩展树实测）
 |0
 |28/28 通过，`facadePhase=phase2`；`globalThis.geode` 冻结且键集合精确匹配阶段 2 白名单。
+
+|`node scripts/verify-sandbox-webview2.mjs --cdp-port=9251 --http-port=1451 --extra-browser-args="--no-sandbox --disable-gpu"`（阶段 3 组合门面实测）
+|0
+|28/28 通过，`facadePhase=phase3`；`globalThis.geode` 冻结，可枚举键集合仍精确匹配阶段 2 白名单，另有 `vault` / `network` / `clipboard` / `ui` 四个不可枚举且冻结的桥接 API；`hiddenBridgeFrozen=true`、`hiddenBridgeCallable=true`。
 |===
 
 guest 门面按阶段精确校验：脚本对 `Object.keys(globalThis.geode)` 做集合级白名单比较，阶段 1 接受 `["call"]`，阶段 2 接受 `["call", "registerCommand", "unregisterCommand", "onEvent", "offEvent"]`，其余组合一律失败；阶段 2 的新增门面方法均经 `call` 走宿主能力门，不向 iframe 传递宿主活引用。CDP 调试来源由 `*` 收紧为宿主页同源 `http://localhost:<httpPort>`。
@@ -133,6 +137,17 @@ guest 门面按阶段精确校验：脚本对 `Object.keys(globalThis.geode)` �
 - 验收：`npm run verify` 退出 0；新增 17 条单测覆盖 iframe 求值、只读往返、能力拒绝、命名空间、事件白名单、未桥接拒绝、不可克隆负载、consent 复用、生命周期清理与既有进程内路径零回归。
 - 后续批次待桥接：单文件写入与写冲突结构化返回、网络与剪贴板、DOM/UI 与复杂状态回调。
 
+=== 阶段 3 组合完成：四桥接入与默认隔离路径
+
+在四个独立批次（#350 只读命令与 iframe CommonJS 求值、#347 单文件写入、#348 网络与剪贴板、#349 UI 句柄桥）之上完成组合接线，issue #236 的阶段 3 收束：
+
+- 方法到能力映射合并为单一宿主表：核心方法、写桥 `vault.write.*`、网络桥与 UI 桥 `ui.*` 全部按 `Object.hasOwn` 归并，原型链键永不进入能力表；`hasCompleteSandboxPhase3CapabilityMapping()` 校验映射完整性。网络桥映射与核心表一致，UI 桥仅要求结构化描述与宿主托管渲染，不索取 vault 权限。
+- 错误形状统一：传输/协议/能力拒绝经信封 `ok:false` 与 `{name,message}` 返回，写桥方法的能力拒绝在信封中与结构化 `{ok:false,code:"CAPABILITY_DENIED",message}` 使用同一代码；写桥业务结果（如 `CONFLICT`、`FORMAT_CONTRACT`）保持结构化 `{ok,code,message}`，信封 `ok:true` 仅表示 RPC 完成，两层语义不互相矛盾。旧 `vault.write` 方法仍返回 `null` 并沿用 `CapabilityDeniedError`，与 `vault.write.*` 的结构化返回并存，既有阶段 1/2 合同零回归。
+- 宿主服务合并：`createSandboxWriteServices`、`createSandboxNetworkServices`、`createSandboxUiServices` 与阶段 2 六回调合入单一 `SandboxCoreServices`；`SANDBOX_UI_MESSAGE_TYPE` 信封经同源源、窗口身份、channel 与克隆校验后分流到 `ui.timer.result` 定时器结果处理；`dispose()` 同步调用四桥释放并清理挂起请求、命令、事件订阅与 iframe。
+- guest bootstrap 组合：在冻结 `geode` 构造前安装只读 `obsidian` 运行时及写/网络/UI 桥接 API；四桥共享 `geode.call("ready")` 能力探测口径。桥接 API 以不可枚举只读属性挂在冻结门面上，`Object.keys(globalThis.geode)` 仍为阶段 2 的 5 个键，不泄漏宿主函数、DOM 节点或核心单例；iframe 仍为 `sandbox="allow-scripts"`（无 `allow-same-origin`），文档 CSP 禁止外联与动态求值。
+- 默认路径切换：声明受支持能力（`vault.read` / `vault.write` / `network` / `clipboard`）或显式 `sandbox: true` 的 Obsidian 兼容插件默认进入 iframe；manifest `sandbox: false` 或显式回退列表保留进程内路径。未声明能力在宿主侧拒绝且无后端副作用；未桥接 DOM/UI API 以 `SandboxUiProtocolError("UNBRIDGED_DOM_API")` 明确拒绝，不存在静默降级。`PluginManager.list()` 的 `sandboxed` 由宿主描述符派生，设置页「隔离运行」标识与卸载语义保持不变。
+- 验收：`npm run verify` 与 `npm run verify:doc-links` 退出 0；新增组合回归测试覆盖四桥能力合并、拒绝无副作用、dispose 全清理、默认切换与回退、guest 无原始对象泄漏；真实 WebView2 Runtime 契约复核 28/28 通过，`facadePhase=phase3`。
+
 == 已知边界
 
 - 阶段 1 仅提供桥接骨架与四个窄能力方法，未桥接命令注册、事件订阅、DOM/UI 贡献、定时任务与 `vault.adapter`；因此阶段 1 的 opt-in 入口不替代现有外部插件的完整运行路径。阶段 2 已冻结门面扩展至命令注册/注销与事件订阅/退订（全部经 `call` 走宿主能力门），但 DOM/UI 贡献、定时任务与 `vault.adapter` 仍未桥接；该扩展的 WebView2 契约已按阶段白名单实测通过。
@@ -141,9 +156,9 @@ guest 门面按阶段精确校验：脚本对 `Object.keys(globalThis.geode)` �
 - 能力声明是权限上限，不是路径级授权：`vault.read` / `vault.write` 仍由宿主侧核心路径校验（如越界路径防护）把关。
 - 本阶段不构建 NSIS 安装包，不合并或批准任何其他 PR，不触碰 `main` / `integration/all-prs`。
 - 阶段 2 WebView 实测使用最小 WebView2 宿主与自动化会话所需的浏览器进程参数 `--no-sandbox --disable-gpu`；该参数不代表最终桌面运行的进程沙箱配置，也不覆盖 Tauri 窗口的插件注册与 consent 流程。
-- 阶段 3 兼容层迁移前的 WebView 待办：
-. 在常规桌面会话（不带浏览器进程 `--no-sandbox --disable-gpu`）复核真实 Tauri 窗口内的隔离契约，确认安装包响应头注入路径与 harness 一致。
-. 命令/状态栏 RPC 门面与 manifest `sandbox: true` 接入后，在真实桌面窗口验证 opt-in 加载、命令注册/注销与既有 consent 弹窗语义；阶段 2 门面白名单的 WebView2 契约已在扩展树实测 28/28 通过，真实 Tauri 窗口内的验证仍待完成。
+- 阶段 3 已明确拒绝的宿主依赖面（按协议返回 `UNBRIDGED_DOM_API` 或 `SandboxProtocolError`，不提供静默降级）：真实 DOM 构造与元素代理（`createEl` / `createDiv` / `createSpan` / `createFragment` / `createSvg`）、视图工厂与真实 `PluginSettingTab` 实例（`registerView` / `addSettingTab`）、交互式设置页、菜单与 popup、ribbon 图标、编辑器建议与 Markdown 后处理器、`data.json`（`loadData` / `saveData`）。结构化 UI 桥仅承载纯数据描述与宿主托管渲染，不交出 DOM 节点或函数句柄。
+- 阶段 3 后仍待完成的 WebView 待办：
+. 在常规桌面会话（不带浏览器进程 `--no-sandbox --disable-gpu`）复核真实 Tauri 窗口内的隔离契约，确认安装包响应头注入路径与 harness 一致：真实 Tauri 窗口 opt-in/consent 端到端 `not_run`（无预构建桌面可执行文件，且本阶段禁止构建 NSIS 安装包）。同一 WebView2 Runtime、相同 CSP/COOP/COEP 响应头与宿主页的最小 harness 实测已 28/28 通过。
 . 若后续由 `srcdoc` 改用 `blob:` URL 加载插件文档，需实测 `frame-src 'self' blob:`、`script-src 'self' 'unsafe-inline' 'unsafe-eval'` 与 `COEP: require-corp` 组合对 `blob:` 资源的影响，再决定是否调整 `src-tauri/tauri.conf.json`。
 . 兼容层事件订阅、回调与 UI 贡献只能以结构化克隆数据与宿主托管渲染实现；保持 `expectedOrigin` 默认 `"null"`、`event.source` 与 channel 三项入站校验，以及不可克隆负载的显式拒绝。
 
@@ -210,4 +225,5 @@ guest 门面按阶段精确校验：脚本对 `Object.keys(globalThis.geode)` �
 |1.0.0 |2026-12-29 |登记维护者 D 档裁决、阶段 1 隔离宿主骨架与验收口径、CSP/WebView 约束、后续迁移清单与判定条件。
 |1.1.0 |2026-12-29 |阶段 2 WebView2 契约复核：新增可复现 harness 与实测证据（28/28 通过）、`frame-src` 诊断结论、COEP/COOP 影响、not_run 说明与阶段 3 迁移前 WebView 待办；配置文件无需调整。
 |1.1.1 |2026-12-30 |对齐阶段 2 冻结门面：断言改为按阶段精确白名单集合比较，CDP 来源收紧为宿主页同源；记录阶段 1 基线与阶段 2 扩展树各 28/28 实测结果。
+|1.2.0 |2026-12-30 |记录阶段 3 四桥组合接线、默认隔离路径与回退、统一错误与能力口径、组合回归测试、WebView2 阶段 3 门面 28/28 实测及已知边界。
 |===

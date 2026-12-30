@@ -117,6 +117,24 @@ function assertVaultRelativePath(method: string, path: string): void {
   }
 }
 
+/** Plain result returned by a composed structured UI bridge request. */
+export interface SandboxUiBridgeResult {
+  readonly ok: boolean;
+  readonly result?: unknown;
+  readonly error?: { readonly name: string; readonly message: string };
+}
+
+/** Narrow UI bridge surface composed into `SandboxCoreServices`. */
+export interface SandboxUiBridgeSurface {
+  handleRequest(method: string, params?: unknown): SandboxUiBridgeResult;
+  notifyTimerResult(
+    fireId: string,
+    ok: boolean,
+    error?: { name: string; message: string },
+  ): boolean;
+  disposeAll(): number;
+}
+
 /** Narrow, capability-scoped services the main thread opts into handing over. */
 export interface SandboxCoreServices {
   readVaultFile(path: string): Promise<string>;
@@ -135,6 +153,12 @@ export interface SandboxCoreServices {
   listVaultFiles?(): Promise<string[]> | string[];
   /** Subscribe to a whitelisted read-only event with a narrow handler. */
   subscribeEvent?(event: string, handler: (payload: unknown) => void): () => void;
+  /** Structured write-bridge methods keyed by RPC method name (composed bridges). */
+  readonly writeBridge?: Readonly<Record<string, (params: unknown) => Promise<unknown>>>;
+  /** Structured UI-bridge request / timer-result surface (composed bridges). */
+  readonly uiBridge?: SandboxUiBridgeSurface;
+  /** Synchronous release of composed bridge resources on `dispose()`. */
+  disposeBridges?(): void;
 }
 
 export interface SandboxHostOptions {
@@ -160,6 +184,16 @@ export interface SandboxHostOptions {
   onDenied?: (err: CapabilityDeniedError) => void;
   /** Observability hook for rejected untrusted messages. */
   onRejected?: (reason: string) => void;
+  /** Extra method→capability entries merged into the host's method table via `Object.hasOwn`. */
+  methodCapabilities?: Readonly<Record<string, PluginPermission | null>>;
+  /** Distinct envelope type for the structured UI bridge (e.g. `ui.timer.result`). */
+  uiMessageType?: string;
+  /** Handler for authenticated UI-channel envelopes arriving from the frame. */
+  uiMessageHandler?: (envelope: SandboxEnvelope) => void;
+  /** Synchronous bridge disposers invoked before iframe teardown. */
+  disposeHooks?: ReadonlyArray<() => void>;
+  /** Guest-side inline bootstrap defining hidden non-enumerable bridge APIs. */
+  guestBridgeBootstrap?: string;
 }
 
 export interface SandboxEnvelope {
@@ -269,10 +303,13 @@ export function assertStructuredCloneable(value: unknown): void {
 }
 
 /** Envelope shape check without validation of the payload's cloneability. */
-function asEnvelopeShape(value: unknown): SandboxEnvelope | null {
+function asEnvelopeShape(
+  value: unknown,
+  type: string = SANDBOX_MESSAGE_TYPE,
+): SandboxEnvelope | null {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
   const obj = value as Record<string, unknown>;
-  if (obj["type"] !== SANDBOX_MESSAGE_TYPE) return null;
+  if (obj["type"] !== type) return null;
   if (typeof obj["channel"] !== "string" || typeof obj["id"] !== "string") return null;
   if (obj["direction"] !== "request" && obj["direction"] !== "response" &&
       obj["direction"] !== "event") return null;
@@ -287,8 +324,9 @@ function asEnvelopeShape(value: unknown): SandboxEnvelope | null {
 export function parseSandboxEnvelope(
   value: unknown,
   expectedChannel?: string,
+  type: string = SANDBOX_MESSAGE_TYPE,
 ): SandboxEnvelope | null {
-  const shape = asEnvelopeShape(value);
+  const shape = asEnvelopeShape(value, type);
   if (!shape) return null;
   if (expectedChannel !== undefined && shape.channel !== expectedChannel) return null;
   try {
@@ -299,9 +337,34 @@ export function parseSandboxEnvelope(
   return shape;
 }
 
-/** Own-method check only: `in` would also accept Object.prototype keys. */
-function isSandboxMethod(method: string): method is SandboxMethod {
-  return Object.hasOwn(SANDBOX_METHOD_CAPABILITIES, method);
+/** Merge own method→capability entries only; prototype keys are never accepted. */
+function mergeMethodCapabilities(
+  extra?: Readonly<Record<string, PluginPermission | null>>,
+): Readonly<Record<string, PluginPermission | null>> {
+  const merged: Record<string, PluginPermission | null> = Object.create(null);
+  for (const key of Object.keys(SANDBOX_METHOD_CAPABILITIES)) {
+    if (Object.hasOwn(SANDBOX_METHOD_CAPABILITIES, key)) {
+      merged[key] = SANDBOX_METHOD_CAPABILITIES[key as SandboxMethod];
+    }
+  }
+  if (extra) {
+    for (const key of Object.keys(extra)) {
+      if (Object.hasOwn(extra, key)) merged[key] = extra[key];
+    }
+  }
+  return Object.freeze(merged);
+}
+
+/** Normalize a bridge/protocol error into a plain `{ name, message }` envelope error. */
+function toEnvelopeError(err: unknown): { name: string; message: string } {
+  if (err && typeof err === "object") {
+    const obj = err as Record<string, unknown>;
+    const code = typeof obj["code"] === "string" ? obj["code"] : "";
+    const name = typeof obj["name"] === "string" ? obj["name"] : "";
+    const message = typeof obj["message"] === "string" ? obj["message"] : String(err);
+    return { name: code || name || "Error", message };
+  }
+  return { name: "Error", message: String(err) };
 }
 
 /** Escape a script body so it cannot terminate its own `<script>` element. */
@@ -335,6 +398,7 @@ export function buildSandboxDocument(options: {
   channel: string;
   timeoutMs: number;
   pluginSource?: string;
+  guestBridgeBootstrap?: string;
 }): string {
   const channel = JSON.stringify(options.channel);
   const timeoutMs = JSON.stringify(options.timeoutMs);
@@ -538,14 +602,17 @@ export function buildSandboxDocument(options: {
     });
   }
   var core = Object.freeze({ call: call });
+  var geodeFacade = {
+    call: core.call,
+    registerCommand: registerCommand,
+    unregisterCommand: unregisterCommand,
+    onEvent: onEvent,
+    offEvent: offEvent
+  };
+  ${options.guestBridgeBootstrap ?? ""}
+  Object.freeze(geodeFacade);
   Object.defineProperty(globalThis, "geode", {
-    value: Object.freeze({
-      call: core.call,
-      registerCommand: registerCommand,
-      unregisterCommand: unregisterCommand,
-      onEvent: onEvent,
-      offEvent: offEvent
-    }),
+    value: geodeFacade,
     writable: false,
     configurable: false
   });
@@ -581,6 +648,7 @@ export class SandboxHost {
   readonly channel: string;
   readonly effective: ReadonlySet<PluginPermission>;
   readonly idPrefix: string;
+  readonly methodCapabilities: Readonly<Record<string, PluginPermission | null>>;
 
   private readonly expectedOrigin: string;
   private readonly timeoutMs: number;
@@ -617,6 +685,7 @@ export class SandboxHost {
       (err) => this.onDenied?.(err),
     );
     this.effective = this.gate.effective;
+    this.methodCapabilities = mergeMethodCapabilities(options.methodCapabilities);
 
     const iframe = globalThis.document.createElement("iframe");
     iframe.setAttribute("sandbox", "allow-scripts");
@@ -627,6 +696,7 @@ export class SandboxHost {
         channel: this.channel,
         timeoutMs: this.timeoutMs,
         pluginSource: options.pluginSource,
+        guestBridgeBootstrap: options.guestBridgeBootstrap,
       }),
     );
     this.iframe = iframe;
@@ -651,6 +721,18 @@ export class SandboxHost {
     if (this.disposed) return;
     this.disposed = true;
     this.messageWindow.removeEventListener("message", this.listener);
+    for (const dispose of this.options.disposeHooks ?? []) {
+      try {
+        dispose();
+      } catch {
+        // Keep tearing down the remaining bridges.
+      }
+    }
+    try {
+      this.services.disposeBridges?.();
+    } catch {
+      // Keep tearing down the remaining resources.
+    }
     for (const [id, entry] of this.pending) {
       clearTimeout(entry.timer);
       entry.reject(new SandboxProtocolError("sandbox disposed"));
@@ -761,6 +843,12 @@ export class SandboxHost {
     // The host window sees all page traffic. Ignore anything that is not this
     // bridge's protocol before recording any rejection reason, so unrelated
     // messages cannot overwrite the plugin's current diagnostics.
+    const uiType = this.options.uiMessageType;
+    if (uiType && event.data !== null && typeof event.data === "object" &&
+        (event.data as Record<string, unknown>)["type"] === uiType) {
+      this.handleUiMessage(event, uiType);
+      return;
+    }
     const shape = asEnvelopeShape(event.data);
     if (!shape) return;
     const foreignChannel = shape.channel !== this.channel;
@@ -807,6 +895,46 @@ export class SandboxHost {
     await this.handleRequest(envelope);
   }
 
+  /**
+   * Authenticate a structured UI-bridge envelope with the same source, origin,
+   * channel and cloneability checks as the core protocol before dispatching it.
+   */
+  private handleUiMessage(event: MessageEvent, uiType: string): void {
+    const shape = asEnvelopeShape(event.data, uiType);
+    if (!shape) return;
+    if (!this.started || this.disposed) {
+      this.onRejected?.("not-started");
+      return;
+    }
+    const source = this.iframe.contentWindow;
+    if (!source || event.source !== source) {
+      if (shape.channel === this.channel) this.onRejected?.("source");
+      return;
+    }
+    if (!isAllowedSandboxOrigin(event.origin, this.expectedOrigin)) {
+      this.onRejected?.("origin");
+      return;
+    }
+    if (shape.channel !== this.channel) {
+      this.onRejected?.("channel");
+      return;
+    }
+    const envelope = parseSandboxEnvelope(event.data, this.channel, uiType);
+    if (!envelope) {
+      this.onRejected?.("payload");
+      this.postToGuest({
+        type: SANDBOX_MESSAGE_TYPE,
+        channel: this.channel,
+        id: shape.id,
+        direction: "response",
+        ok: false,
+        error: { name: "TypeError", message: "payload is not structured-cloneable" },
+      });
+      return;
+    }
+    this.options.uiMessageHandler?.(envelope);
+  }
+
   private resolvePending(envelope: SandboxEnvelope): void {
     const entry = this.pending.get(envelope.id);
     if (!entry) return;
@@ -823,14 +951,14 @@ export class SandboxHost {
   private async handleRequest(envelope: SandboxEnvelope): Promise<void> {
     const id = envelope.id;
     try {
-      if (typeof envelope.method !== "string" || !isSandboxMethod(envelope.method)) {
+      if (typeof envelope.method !== "string" || !this.isSandboxMethod(envelope.method)) {
         throw new SandboxProtocolError(`unknown sandbox method "${String(envelope.method)}"`);
       }
       const method = envelope.method;
       if (method === "command.invoke") {
         throw new SandboxProtocolError("command.invoke is host-to-guest only");
       }
-      const capability = SANDBOX_METHOD_CAPABILITIES[method];
+      const capability = this.methodCapabilities[method];
       if (capability !== null) this.gate.check(capability);
       assertStructuredCloneable(envelope.params);
       const result = await this.invoke(method, envelope.params);
@@ -844,9 +972,15 @@ export class SandboxHost {
         result,
       });
     } catch (err) {
-      const error = err instanceof Error
-        ? { name: err.name, message: err.message }
-        : { name: "Error", message: String(err) };
+      const error = toEnvelopeError(err);
+      // Composed bridge methods use the bridge error-code vocabulary in both
+      // envelope errors and structured `{ ok: false, code, message }` results.
+      if (err instanceof CapabilityDeniedError &&
+          typeof envelope.method === "string" &&
+          Object.hasOwn(this.methodCapabilities, envelope.method) &&
+          !Object.hasOwn(SANDBOX_METHOD_CAPABILITIES, envelope.method)) {
+        error.name = "CAPABILITY_DENIED";
+      }
       this.postToGuest({
         type: SANDBOX_MESSAGE_TYPE,
         channel: this.channel,
@@ -858,6 +992,11 @@ export class SandboxHost {
     }
   }
 
+  /** Own-method check against the merged core + composed bridge capability table. */
+  private isSandboxMethod(method: string): boolean {
+    return Object.hasOwn(this.methodCapabilities, method);
+  }
+
   private unregisterCommand(id: string): void {
     const entry = this.registeredCommands.get(id);
     if (!entry) return;
@@ -866,7 +1005,32 @@ export class SandboxHost {
     else this.services.unregisterCommand?.(id);
   }
 
-  private async invoke(method: SandboxMethod, params: unknown): Promise<unknown> {
+  private async invoke(method: string, params: unknown): Promise<unknown> {
+    const writeBridge = this.services.writeBridge;
+    if (writeBridge && Object.hasOwn(this.methodCapabilities, method) &&
+        !Object.hasOwn(SANDBOX_METHOD_CAPABILITIES, method)) {
+      const handler = Object.hasOwn(writeBridge, method) ? writeBridge[method] : undefined;
+      if (handler) {
+        const outcome = await handler(params);
+        // Structured business outcomes stay as `{ ok, code, message }` results;
+        // transport/capability failures become plain envelope errors with the
+        // same code in `name`, so the two shapes never contradict each other.
+        if (outcome && typeof outcome === "object" && (outcome as { ok?: unknown }).ok === false) {
+          const code = (outcome as { code?: unknown }).code;
+          if (code === "CAPABILITY_DENIED" || code === "UNKNOWN_METHOD") {
+            throw toEnvelopeError(outcome);
+          }
+        }
+        return outcome;
+      }
+    }
+    const uiBridge = this.services.uiBridge;
+    if (uiBridge && Object.hasOwn(this.methodCapabilities, method) &&
+        !Object.hasOwn(SANDBOX_METHOD_CAPABILITIES, method)) {
+      const response = uiBridge.handleRequest(method, params);
+      if (!response.ok) throw toEnvelopeError(response.error ?? new Error("sandbox UI request failed"));
+      return response.result ?? null;
+    }
     if (method === "ready") {
       return { effective: [...this.effective] };
     }
@@ -1036,6 +1200,14 @@ export class SandboxHost {
     assertStructuredCloneable(envelope);
     // An opaque-origin frame cannot be targeted by a specific origin; incoming
     // messages are still strictly checked for source, origin and channel.
+    const targetOrigin = this.expectedOrigin === "null" ? "*" : this.expectedOrigin;
+    this.iframe.contentWindow?.postMessage(envelope, targetOrigin);
+  }
+
+  /** Send a structured UI-bridge envelope (e.g. `ui.timer.fire`) into the frame. */
+  postToGuestUi(envelope: unknown): void {
+    if (this.disposed) return;
+    assertStructuredCloneable(envelope);
     const targetOrigin = this.expectedOrigin === "null" ? "*" : this.expectedOrigin;
     this.iframe.contentWindow?.postMessage(envelope, targetOrigin);
   }
