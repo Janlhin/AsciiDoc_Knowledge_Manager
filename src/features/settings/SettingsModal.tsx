@@ -1464,7 +1464,7 @@ function FilesAndLinksSection() {
         </div>
       )}
 
-      {/* Default format for new notes (.md / .adoc / .rst / .djot, default .md) */}
+      {/* Default format for new notes (.adoc default; .md / .rst / .djot / .txt optional) */}
       <div className="setting-item">
         <div className="setting-info">
           <div className="setting-name">{t("settings.newNoteFormat")}</div>
@@ -1477,10 +1477,11 @@ function FilesAndLinksSection() {
           aria-label={t("settings.newNoteFormat")}
           onChange={(e) => setNewNoteFormat(coerceNewNoteFormat(e.target.value))}
         >
-          <option value=".md">{t("settings.newNoteFormatMd")}</option>
           <option value=".adoc">{t("settings.newNoteFormatAdoc")}</option>
+          <option value=".md">{t("settings.newNoteFormatMd")}</option>
           <option value=".rst">{t("settings.newNoteFormatRst")}</option>
           <option value=".djot">{t("settings.newNoteFormatDjot")}</option>
+          <option value=".txt">{t("settings.newNoteFormatTxt")}</option>
         </select>
       </div>
 

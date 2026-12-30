@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 /**
- * Issue #258 — configurable default format for new notes (`.md` / `.adoc`).
+ * Configurable default format for newly created notes (AsciiDoc by default,
+ * with Markdown, reStructuredText, Djot and plain text as user choices).
  *
- * Pins the Store + localStorage persistence contract (default `.md`, invalid
- * values fall back to `.md`), the unified `resolveNewNoteExtension()` used by
- * `createNewNote` and the entry-point commands, and collision-safe naming.
+ * Pins the Store + localStorage persistence contract (default `.adoc`, invalid
+ * values fall back to `.adoc`), the unified `resolveNewNoteExtension()` used by
+ * `createNewNote` and every entry-point command, and collision-safe naming.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -13,10 +14,10 @@ import { CommandRegistry } from "@core/commands";
 import { EventBus } from "@core/events";
 import { MemoryVaultAdapter, Vault } from "@core/vault";
 import { setLocale, t } from "@core/i18n";
+import { zhHant } from "@core/i18n/dict.zhHant";
 import {
+  coerceNewNoteFormat,
   createNewNote,
-  newNoteFormat,
-  resolveNewNoteExtension,
   setNewNoteFormat,
   setNewNoteFolder,
   setNewNoteLocation,
@@ -25,6 +26,13 @@ import { registerExplorerCommands, type ExplorerApp } from "@features/explorer/e
 
 const FORMAT_KEY = "geode.newNoteFormat";
 const read = (p: string) => readFileSync(join(process.cwd(), p), "utf8");
+const ALL_FORMATS = [
+  [".adoc", "adoc"],
+  [".md", "md"],
+  [".rst", "rst"],
+  [".djot", "djot"],
+  [".txt", "txt"],
+] as const;
 
 async function freshVault(): Promise<Vault> {
   const vault = new Vault(new MemoryVaultAdapter({}), new EventBus());
@@ -34,58 +42,71 @@ async function freshVault(): Promise<Vault> {
 
 beforeEach(() => {
   localStorage.clear();
-  setNewNoteFormat(".md");
+  setNewNoteFormat(".adoc");
   setNewNoteLocation("root");
   setNewNoteFolder("");
 });
 
-describe("#258 new-note format setting", () => {
-  it("defaults to .md when no value is persisted", async () => {
+describe("new-note format setting", () => {
+  it("defaults to .adoc on a fresh install with no persisted value", async () => {
     localStorage.clear();
     vi.resetModules();
     const fresh = await import("@core/newNote");
-    expect(fresh.newNoteFormat.get()).toBe(".md");
-    expect(fresh.resolveNewNoteExtension()).toBe("md");
+    expect(fresh.newNoteFormat.get()).toBe(".adoc");
+    expect(fresh.resolveNewNoteExtension()).toBe("adoc");
+    expect(fresh.coerceNewNoteFormat("")).toBe(".adoc");
     expect(localStorage.getItem(FORMAT_KEY)).toBeNull();
   });
 
-  it("persists .adoc to localStorage and restores it on a fresh module load (restart)", async () => {
-    setNewNoteFormat(".adoc");
-    expect(newNoteFormat.get()).toBe(".adoc");
-    expect(resolveNewNoteExtension()).toBe("adoc");
-    expect(localStorage.getItem(FORMAT_KEY)).toBe(".adoc");
-
+  it("persists each of the five formats and restores it on a fresh module load (restart)", async () => {
     vi.resetModules();
-    const reloaded = await import("@core/newNote");
-    expect(reloaded.newNoteFormat.get()).toBe(".adoc");
-    expect(reloaded.resolveNewNoteExtension()).toBe("adoc");
-  });
+    const fresh = await import("@core/newNote");
+    for (const [format, ext] of ALL_FORMATS) {
+      fresh.setNewNoteFormat(format);
+      expect(fresh.newNoteFormat.get()).toBe(format);
+      expect(fresh.resolveNewNoteExtension()).toBe(ext);
+      expect(localStorage.getItem(FORMAT_KEY)).toBe(format);
 
-  it("falls back to .md for invalid persisted values", async () => {
-    for (const invalid of [".txt", "adoc", "MD", "", "  .adoc  "]) {
-      localStorage.setItem(FORMAT_KEY, invalid);
       vi.resetModules();
       const reloaded = await import("@core/newNote");
-      expect(reloaded.newNoteFormat.get(), `value: ${invalid}`).toBe(".md");
-      expect(reloaded.resolveNewNoteExtension(), `value: ${invalid}`).toBe("md");
+      expect(reloaded.newNoteFormat.get()).toBe(format);
+      expect(reloaded.resolveNewNoteExtension()).toBe(ext);
     }
   });
 
-  it("createNewNote honours the configured format and collision increments", async () => {
+  it("falls back to .adoc for invalid persisted or UI-supplied values", async () => {
+    const invalid = ["adoc", "MD", ".RST", ".DJOT", ".pdf", "", "  .adoc  "];
+    for (const value of invalid) {
+      expect(coerceNewNoteFormat(value), `coerce: ${value}`).toBe(".adoc");
+      localStorage.setItem(FORMAT_KEY, value);
+      vi.resetModules();
+      const reloaded = await import("@core/newNote");
+      expect(reloaded.newNoteFormat.get(), `value: ${value}`).toBe(".adoc");
+      expect(reloaded.resolveNewNoteExtension(), `value: ${value}`).toBe("adoc");
+    }
+  });
+
+  it("Vault.uniquePath defaults to adoc and keeps explicit extensions unchanged", async () => {
     const vault = await freshVault();
-    const first = await createNewNote(vault, "Untitled", null);
-    expect(first).toBe("Untitled.md");
+    expect(vault.uniquePath("", "Untitled")).toBe("Untitled.adoc");
+    expect(vault.uniquePath("Notes", "Idea")).toBe("Notes/Idea.adoc");
+    expect(vault.uniquePath("", "Readme", "md")).toBe("Readme.md");
+    expect(vault.uniquePath("", "LICENSE", "")).toBe("LICENSE");
+  });
+
+  it("createNewNote honours every configured format and collision increments", async () => {
+    const vault = await freshVault();
+    for (const [format, ext] of ALL_FORMATS) {
+      setNewNoteFormat(format);
+      const base = `Note-${ext}`;
+      expect(await createNewNote(vault, base, null)).toBe(`${base}.${ext}`);
+      expect(await createNewNote(vault, base, null)).toBe(`${base} 1.${ext}`);
+    }
 
     setNewNoteFormat(".adoc");
-    const second = await createNewNote(vault, "Untitled", null);
-    expect(second).toBe("Untitled.adoc");
-    const third = await createNewNote(vault, "Untitled", null);
-    expect(third).toBe("Untitled 1.adoc");
-
     setNewNoteLocation("folder");
     setNewNoteFolder("Notes");
-    const inFolder = await createNewNote(vault, "Idea", null);
-    expect(inFolder).toBe("Notes/Idea.adoc");
+    expect(await createNewNote(vault, "Idea", null)).toBe("Notes/Idea.adoc");
   });
 
   it("file-explorer:new-file-in-new-pane uses the configured format", async () => {
@@ -102,16 +123,14 @@ describe("#258 new-note format setting", () => {
     const cmd = commands.list().find((c) => c.id === "file-explorer:new-file-in-new-pane");
     expect(cmd).toBeDefined();
 
-    setNewNoteFormat(".adoc");
-    await cmd!.callback();
-    expect(uniquePath).toHaveBeenCalledWith("", "Untitled", "adoc");
-    expect(create).toHaveBeenCalledWith("Untitled.adoc", "");
-    expect(openFile).toHaveBeenCalledWith("Untitled.adoc", { paneId: "pane-1" });
-
-    setNewNoteFormat(".md");
-    uniquePath.mockReturnValue("Untitled.md");
-    await cmd!.callback();
-    expect(uniquePath).toHaveBeenLastCalledWith("", "Untitled", "md");
+    for (const [format, ext] of ALL_FORMATS) {
+      setNewNoteFormat(format);
+      uniquePath.mockReturnValue(`Untitled.${ext}`);
+      await cmd!.callback();
+      expect(uniquePath).toHaveBeenLastCalledWith("", "Untitled", ext);
+      expect(create).toHaveBeenLastCalledWith(`Untitled.${ext}`, "");
+      expect(openFile).toHaveBeenLastCalledWith(`Untitled.${ext}`, { paneId: "pane-1" });
+    }
   });
 
   it("every new-note entry passes resolveNewNoteExtension() to uniquePath", () => {
@@ -127,19 +146,42 @@ describe("#258 new-note format setting", () => {
     for (const entry of entries) {
       expect(read(entry)).toContain("resolveNewNoteExtension()");
     }
-    // no new-note creation call still relies on uniquePath's implicit "md" default
+    expect(read("src/core/vault.ts")).toContain('uniquePath(folder: string, base: string, ext = "adoc")');
     expect(read("src/app/App.tsx")).not.toMatch(/uniquePath\("", "Untitled"\)/);
     expect(read("src/features/explorer/Explorer.tsx")).not.toMatch(/uniquePath\(dest, "Untitled"\)/);
     expect(read("src/features/explorer/explorerCommands.ts")).not.toMatch(/uniquePath\("", "Untitled"\)/);
   });
 
-  it("has en/zh labels for the new setting", () => {
+  it("has en/zh/zh-Hant labels for all five format choices", () => {
+    const keys = [
+      "settings.newNoteFormat",
+      "settings.newNoteFormatDesc",
+      "settings.newNoteFormatAdoc",
+      "settings.newNoteFormatMd",
+      "settings.newNoteFormatRst",
+      "settings.newNoteFormatDjot",
+      "settings.newNoteFormatTxt",
+    ] as const;
     setLocale("en");
     expect(t("settings.newNoteFormat")).toBe("Default format for new notes");
-    expect(t("settings.newNoteFormatMd")).toContain(".md");
     expect(t("settings.newNoteFormatAdoc")).toContain(".adoc");
+    expect(t("settings.newNoteFormatAdoc")).toMatch(/default|recommended/i);
+    for (const [, ext] of ALL_FORMATS) {
+      const key = `settings.newNoteFormat${ext[0].toUpperCase()}${ext.slice(1)}`;
+      expect(t(key as (typeof keys)[number])).toContain(`.${ext}`);
+    }
     setLocale("zh");
     expect(t("settings.newNoteFormat")).toBe("新笔记默认格式");
+    expect(t("settings.newNoteFormatAdoc")).toContain("默认");
+    expect(t("settings.newNoteFormatAdoc")).toContain("推荐");
+    expect(t("settings.newNoteFormatTxt")).toContain(".txt");
+    for (const key of keys) {
+      expect(zhHant[key], `zh-Hant ${key}`).toBeTruthy();
+      expect(zhHant[key], `zh-Hant ${key}`).not.toBe(key);
+    }
+    expect(zhHant["settings.newNoteFormatAdoc"]).toContain("預設");
+    expect(zhHant["settings.newNoteFormatAdoc"]).toContain("推薦");
+    expect(zhHant["settings.newNoteFormatTxt"]).toContain(".txt");
     setLocale("system");
   });
 });

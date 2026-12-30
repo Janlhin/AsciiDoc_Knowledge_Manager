@@ -650,8 +650,8 @@ export class Vault {
     this.events.emit("vault:changed", { reason: "create" });
   }
 
-  /** Pick a unique path like "Untitled.md", "Untitled 1.md", ... in a folder. */
-  uniquePath(folder: string, base: string, ext = "md"): string {
+  /** Pick a unique path like "Untitled.adoc", "Untitled 1.adoc", ... in a folder. */
+  uniquePath(folder: string, base: string, ext = "adoc"): string {
     const prefix = folder ? `${folder}/` : "";
     const suffix = ext ? `.${ext}` : ""; // extensionless files (README, LICENSE) → no trailing dot
     let candidate = `${prefix}${base}${suffix}`;
