@@ -80,7 +80,7 @@ export const METRIC_BUDGETS: readonly MetricBudget[] = [
     label: "常驻内存 1,000 篇",
     limit: 500,
     unit: "MB",
-    probe: "应用进程树 OS WorkingSet64 合计（含 WebView2 子进程）",
+    probe: "应用进程树 OS WorkingSet64 合计（含启动进程本身及 WebView2 子进程）",
     requirement: "真实磁盘 vault 至少 1,000 篇可索引文档，且 OS 进程探针可用",
   },
 ];
