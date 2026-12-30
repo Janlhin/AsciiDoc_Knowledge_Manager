@@ -13,7 +13,7 @@
  *             2 no metric measured (prerequisites missing) | 3 partial run.
  */
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -535,9 +535,32 @@ async function measureAudit(cdp, expectedDocs) {
   })()`);
 }
 
+/** Strict containment: `candidate` must be a descendant of `root`, never root itself or a sibling. */
+function isWithinVault(root, candidate) {
+  const rel = path.relative(path.resolve(root), path.resolve(candidate));
+  return rel !== "" && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+/**
+ * Resolve a vault-relative write target, rejecting traversal and symlinks whose
+ * real path leaves the vault (including a symlinked vault root or parent dir).
+ */
+function resolveIncrementalTarget(vault, targetRel, realpath = realpathSync, fileExists = existsSync) {
+  const root = path.resolve(vault);
+  const candidate = path.resolve(root, targetRel);
+  if (!isWithinVault(root, candidate) || !fileExists(candidate)) return null;
+  try {
+    const realRoot = realpath(root);
+    const realTarget = realpath(candidate);
+    return isWithinVault(realRoot, realTarget) ? realTarget : null;
+  } catch {
+    return null;
+  }
+}
+
 async function measureIncremental(cdp, vault, targetRel) {
-  const target = path.resolve(vault, targetRel);
-  if (!existsSync(target) || path.dirname(target) !== path.resolve(vault)) {
+  const target = resolveIncrementalTarget(vault, targetRel);
+  if (target === null) {
     return { ok: false, reason: `未执行：增量目标不可用或越界（${targetRel}）` };
   }
   const before = readFileSync(target, "utf8");
@@ -667,7 +690,7 @@ async function measureGraph(cdp) {
 
 function defaultIncrementalTarget(corpus, vault) {
   const candidates = listFiles(vault)
-    .filter((f) => /\.(md|adoc)$/i.test(f))
+    .filter((f) => /\.(md|adoc)$/i.test(f) && resolveIncrementalTarget(vault, path.relative(vault, f)) !== null)
     .sort();
   return candidates.length > 0 ? path.relative(vault, candidates[0]).replace(/\\/g, "/") : "";
 }
@@ -1000,10 +1023,15 @@ function finish(args, machine, corpus, exe, vault, coldVault, measurements, note
   return exitCodeOf(report);
 }
 
-main().then(
-  (code) => process.exit(code),
-  (err) => {
-    console.error(err);
-    process.exit(1);
-  },
-);
+export { defaultIncrementalTarget, measureIncremental, resolveIncrementalTarget };
+
+const invokedDirectly = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (invokedDirectly) {
+  main().then(
+    (code) => process.exit(code),
+    (err) => {
+      console.error(err);
+      process.exit(1);
+    },
+  );
+}
