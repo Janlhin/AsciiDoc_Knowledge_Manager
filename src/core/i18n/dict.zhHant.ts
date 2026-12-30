@@ -979,6 +979,8 @@ export const zhHant = {
   "settings.sourceBadgeBuiltin": "核心",
   "settings.sourceBadgeExternal": "外部",
   "settings.sourceBadgeObsidian": "obsidian",
+  "settings.sandboxRunningBadge": "隔離運行",
+  "settings.sandboxUninstallConfirm": "停用並移除隔離運行的外掛「{name}」？不會刪除 .geode/plugins 中的源檔案。",
   "settings.pluginFailed": "載入失敗",
   "settings.pluginSkipped": "已跳過",
   "settings.pluginNoDetail": "未記錄詳細資訊",

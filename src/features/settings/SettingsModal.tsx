@@ -3147,7 +3147,7 @@ function PluginList({
 
   return (
     <div className="plugin-list" data-testid={`settings-plugin-list-${group}`}>
-      {entries.map(({ plugin, enabled, source }) => {
+      {entries.map(({ plugin, enabled, source, sandboxed }) => {
         const description = getPluginDescription(plugin);
         return (
         <div className="plugin-item" key={plugin.id} data-testid={`plugin-item-${plugin.id}`}>
@@ -3161,6 +3161,14 @@ function PluginList({
               >
                 {t(SOURCE_LABEL_KEY[source])}
               </span>
+              {sandboxed && (
+                <span
+                  className="plugin-source-badge plugin-source-sandbox"
+                  data-testid="plugin-sandbox-badge"
+                >
+                  {t("settings.sandboxRunningBadge")}
+                </span>
+              )}
             </div>
             {description && <div className="plugin-desc">{description}</div>}
             {warnings?.has(plugin.id) && (
@@ -3181,9 +3189,10 @@ function PluginList({
             )}
           </div>
           <div className="plugin-actions">
-            {/* R166 (B1): uninstall — community (obsidian) plugins only; builtin is
-                packaged, external (.geode dev scripts) has no id→file map (deferred) */}
-            {source === "obsidian" && (
+            {/* Uninstall is available for community (obsidian) plugins and for
+                external files opting into isolated execution; builtin is packaged,
+                other external (.geode dev scripts) have no id→file map. */}
+            {(source === "obsidian" || sandboxed) && (
               <button
                 className="plugin-uninstall-btn"
                 aria-label={t("settings.uninstallPlugin", { name: getPluginName(plugin) })}
@@ -3192,7 +3201,9 @@ function PluginList({
                 onClick={() => {
                   void (async () => {
                     const confirmed = await confirmAction(
-                      t("settings.uninstallConfirm", { name: getPluginName(plugin) }),
+                      sandboxed
+                        ? t("settings.sandboxUninstallConfirm", { name: getPluginName(plugin) })
+                        : t("settings.uninstallConfirm", { name: getPluginName(plugin) }),
                       t("settings.uninstallConfirmTitle"),
                     );
                     if (confirmed) await app.plugins.uninstall(plugin.id);
