@@ -17,6 +17,7 @@ import {
   planBackup,
   planPrune,
   runBackup,
+  runEncryptedBackup,
   type BackupIO,
 } from "@core/backup";
 import type { Vault } from "@core/vault";
@@ -273,12 +274,27 @@ describe("backup concurrency and failures", () => {
     const pending = runBackup(first, a.io, opts);
     expect(read).toHaveBeenCalledOnce();
     try {
-      expect(await runBackup(second, b.io, opts)).toMatchObject({ ok: false, reason: "io" });
+      expect(await runBackup(second, b.io, opts)).toMatchObject({ ok: false, reason: "busy" });
       expect(secondRead).not.toHaveBeenCalled();
       expect(b.io.writeBinary).not.toHaveBeenCalled();
     } finally { release(); await pending; }
     const retried = await runBackup(second, b.io, opts);
     expect(retried.ok).toBe(true);
+  });
+
+  it("reports busy (not io) when an encrypted run overlaps an in-flight backup", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const first = makeVault({ "a.md": "first" });
+    vi.spyOn(first, "readBinary").mockImplementation(async () => { await gate; return new TextEncoder().encode("first"); });
+    const a = makeIO(); const b = makeIO();
+    const pending = runBackup(first, a.io, opts);
+    try {
+      expect(await runEncryptedBackup(makeVault({ "b.md": "second" }), b.io, opts, {
+        password: "pw", recoveryCode: "code",
+      })).toMatchObject({ ok: false, reason: "busy" });
+      expect(b.io.writeBinary).not.toHaveBeenCalled();
+    } finally { release(); await pending; }
   });
 
   it("never lists or prunes after a failed write and permits retry", async () => {

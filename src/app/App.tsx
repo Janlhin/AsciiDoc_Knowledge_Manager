@@ -286,7 +286,9 @@ export function App() {
             keep: settings.keep,
             now: Date.now(),
           });
-          if (!result.ok) {
+          // A long-running backup can still be in flight on the next 30s poll:
+          // `busy` means the schedule is already being served, not a failure.
+          if (!result.ok && result.reason !== "busy") {
             showCommandNotice(t("backup.failed", { reason: result.reason }));
             if (result.message) console.error("[backup] scheduled run failed", result.message);
           }
@@ -772,7 +774,7 @@ export function App() {
               now: Date.now(),
             });
             if (!result.ok) {
-              showCommandNotice(t("backup.failed", { reason: result.reason }));
+              showCommandNotice(result.reason === "busy" ? t("backup.running") : t("backup.failed", { reason: result.reason }));
               if (result.message) console.error("[backup] failed", result.message);
               return;
             }
