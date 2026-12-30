@@ -314,6 +314,17 @@ function folderRadius(n: SimNode, scale = 1): number {
   return Math.min(22, 8 + 2.2 * Math.sqrt(members)) * scale;
 }
 
+/** Individual note dot in folder mode (#322): kept distinctly smaller than hollow folder rings. */
+function folderDocRadius(n: SimNode, scale = 1): number {
+  return (3 + 1.1 * Math.sqrt(Math.min(Math.max(n.degree, 0), 16))) * scale;
+}
+
+/** Radius matching the node's on-canvas geometry — shared by draw, hit-test, collide and fit. */
+function drawRadius(n: SimNode, mode: string, scale = 1): number {
+  if (n.nodeKind === "folder") return folderRadius(n, scale);
+  return mode === "folder" ? folderDocRadius(n, scale) : nodeRadius(n, scale);
+}
+
 /** Graph-space centre + screen-constant radius of a folder's expand/collapse badge. */
 function toggleBadge(n: SimNode, scale: number, k: number): { x: number; y: number; r: number } {
   const off = folderRadius(n, scale) * 0.72;
@@ -399,7 +410,7 @@ function pickNode(s: GraphState, gx: number, gy: number): SimNode | null {
       if (dx * dx + dy * dy <= r * r) return n;
       continue;
     }
-    const r = nodeRadius(n, s.prefs.display.nodeSize) + 3 / s.transform.k;
+    const r = drawRadius(n, s.prefs.mode, s.prefs.display.nodeSize) + 3 / s.transform.k;
     const dx = x - gx;
     const dy = y - gy;
     if (dx * dx + dy * dy <= r * r) return n;
@@ -482,7 +493,9 @@ export function GraphView() {
     totalNodes: 0,
     capped: false,
     localEmpty: false,
+    effectiveEdges: 0,
     brokenEdges: 0,
+    unresolvedEdges: 0,
     folderMaxDepth: 1,
     breadcrumb: [{ id: ROOT_FOLDER_ID, label: "Root" }] as { id: string; label: string }[],
     searchMatches: 0,
@@ -490,6 +503,8 @@ export function GraphView() {
   const firstBuild = useRef(true);
   /** user panned / zoomed / pressed fit on the current layout — suppresses its auto-fit */
   const interactedRef = useRef(false);
+  /** Camera scope (mode + local anchor) last armed for auto-fit; background report / index refreshes never change it. */
+  const lastCameraScopeRef = useRef<string | null>(null);
   /** one-shot auto-fit armed for the current layout; cleared once applied (#272 GPU parity) */
   const autoFitRef = useRef(true);
   /** eased auto-fit camera transition (null while idle) */
@@ -688,7 +703,7 @@ export function GraphView() {
       if (!inView(x, y)) continue;
       if (n.nodeKind === "folder") continue; // folder nodes drawn as circles below
       if (hovered !== null && n.id === hovered.id) continue; // drawn individually below
-      const r = nodeRadius(n, disp.nodeSize);
+      const r = drawRadius(n, s.prefs.mode, disp.nodeSize);
       const dim = isDim(n.id);
       let path: Path2D;
       if (n.resolved) {
@@ -736,7 +751,7 @@ export function GraphView() {
 
     // hovered node on top (folder nodes get their accent ring in the loop below)
     if (hovered && hovered.nodeKind !== "folder") {
-      const r = nodeRadius(hovered, disp.nodeSize);
+      const r = drawRadius(hovered, s.prefs.mode, disp.nodeSize);
       ctx.globalAlpha = 1;
       ctx.beginPath();
       ctx.arc(hovered.x ?? 0, hovered.y ?? 0, r, 0, Math.PI * 2);
@@ -756,7 +771,7 @@ export function GraphView() {
     if (anchorNode) {
       ctx.globalAlpha = 1;
       ctx.beginPath();
-      ctx.arc(anchorNode.x ?? 0, anchorNode.y ?? 0, nodeRadius(anchorNode, disp.nodeSize) + 3.5 / t.k, 0, Math.PI * 2);
+      ctx.arc(anchorNode.x ?? 0, anchorNode.y ?? 0, drawRadius(anchorNode, s.prefs.mode, disp.nodeSize) + 3.5 / t.k, 0, Math.PI * 2);
       ctx.strokeStyle = p.accent;
       ctx.lineWidth = 2 / t.k;
       ctx.stroke();
@@ -797,15 +812,6 @@ export function GraphView() {
           ctx.lineWidth = 1.2 / t.k;
           ctx.stroke();
         }
-        // doc count inside the node (folders that hold notes only)
-        const count = n.docCount ?? 0;
-        if (count > 0 && r >= 9 * disp.nodeSize) {
-          ctx.font = `${Math.max(8, Math.min(11, r * 0.6)) / t.k}px "Segoe UI", system-ui, sans-serif`;
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.fillStyle = hover || selected ? p.text : p.textMuted;
-          ctx.fillText(String(count), x, y);
-        }
       }
       // expand / collapse badge: + when folded, − when unfolded (own hit area)
       if (hasToggle(n)) {
@@ -829,7 +835,8 @@ export function GraphView() {
         }
         ctx.stroke();
       }
-      // folder label + `docCount / childFolders` badge
+      // folder label + `docCount / childFolders` badge (#322: single count badge,
+      // no duplicate docCount number inside the circle)
       ctx.font = `${10 / t.k}px "Segoe UI", system-ui, sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "top";
@@ -869,7 +876,7 @@ export function GraphView() {
           ctx.fill();
           ctx.strokeStyle = p.borderStrong;
         } else {
-          ctx.arc(x, y, nodeRadius(n, disp.nodeSize), 0, Math.PI * 2);
+          ctx.arc(x, y, drawRadius(n, s.prefs.mode, disp.nodeSize), 0, Math.PI * 2);
           ctx.fillStyle = p.accent;
           ctx.fill();
         }
@@ -903,7 +910,7 @@ export function GraphView() {
         if (!inView(x, y)) continue;
         ctx.globalAlpha = hl || isAnchor ? 1 : fadeIn * 0.9;
         ctx.fillStyle = hl || isAnchor ? p.text : p.textMuted;
-        ctx.fillText(n.label, x, y + nodeRadius(n, disp.nodeSize) + 4 / t.k);
+        ctx.fillText(n.label, x, y + drawRadius(n, s.prefs.mode, disp.nodeSize) + 4 / t.k);
       }
     }
     ctx.globalAlpha = 1;
@@ -948,6 +955,23 @@ export function GraphView() {
   const startTween = useCallback(
     (tween: TweenState) => {
       const s = stateRef.current;
+      // #322: reduced motion lands directly and resumes the simulation immediately,
+      // never holding nodes frozen for 240 ms.
+      if (prefersReducedMotion()) {
+        s.tween = null;
+        for (const m of tween.entering) {
+          m.node.x = m.toX;
+          m.node.y = m.toY;
+          m.node.vx = 0;
+          m.node.vy = 0;
+        }
+        const resume = pendingSimRef.current;
+        pendingSimRef.current = null;
+        resume?.();
+        perfMark("graphTweenMs", 0);
+        requestDraw();
+        return;
+      }
       const started = performance.now();
       tween.start = started;
       s.tween = tween;
@@ -1018,7 +1042,7 @@ export function GraphView() {
     let maxX = -Infinity;
     let maxY = -Infinity;
     for (const n of s.nodes) {
-      const r = n.nodeKind === "folder" ? folderRadius(n, s.prefs.display.nodeSize) : nodeRadius(n, s.prefs.display.nodeSize);
+      const r = drawRadius(n, s.prefs.mode, s.prefs.display.nodeSize);
       const x = n.x ?? 0;
       const y = n.y ?? 0;
       if (x - r < minX) minX = x - r;
@@ -1171,11 +1195,17 @@ export function GraphView() {
   /* ---------- (re)build simulation on index/prefs/anchor change ---------- */
 
   const rebuild = useCallback(() => {
-    // Fresh layout ⇒ fresh settled bounds: arm one auto-fit and forget any
-    // interaction with the previous layout's viewport (#272 GPU parity).
-    cancelCameraTween();
-    autoFitRef.current = true;
-    interactedRef.current = false;
+    // #322 camera ownership: only a scope change (switching view mode or hopping
+    // to a different local anchor) starts a new layout camera scope. Background
+    // reference-report refreshes, index `rev` bumps and fold/expand toggles must
+    // NOT wipe a user's manual pan/zoom or trigger a surprise auto-fit on top of it.
+    const scope = `${prefs.mode}|${anchor ?? ""}`;
+    if (lastCameraScopeRef.current !== scope) {
+      lastCameraScopeRef.current = scope;
+      cancelCameraTween();
+      autoFitRef.current = true;
+      interactedRef.current = false;
+    }
     const s = stateRef.current;
     // A pending toggle belongs to the rebuild that triggered it; any transition
     // still running (mode switch, filter change, rapid double toggle) is stale.
@@ -1350,9 +1380,14 @@ export function GraphView() {
             : a.nodeKind === "doc" && b.nodeKind === "doc"
               ? "doc"
               : "doc-folder";
+        // #322: store node OBJECTS directly (not id strings). `draw()` skips any
+        // link whose endpoints are strings, and during a fold tween `startSim()`
+        // (which resolves strings via forceLink.initialize) is deferred until the
+        // 240 ms tween finishes — string endpoints made every edge vanish on every
+        // unfold/collapse. Object endpoints render on frame 0 and throughout the tween.
         links.push({
-          source: a.id,
-          target: b.id,
+          source: a,
+          target: b,
           linkKind: edgeKind,
           status: e.status,
           count: e.count,
@@ -1363,14 +1398,15 @@ export function GraphView() {
       // layout-only membership: each rendered child keeps a spring to its hub
       for (const d of keptDocEntries) {
         const hub = folderNode.get(d.folder);
-        if (hub) links.push({ source: hub.id, target: d.id, linkKind: "member" });
+        const child = nodeById.get(d.id);
+        if (hub && child) links.push({ source: hub, target: child, linkKind: "member" });
       }
       for (const [key, fn] of folderNode) {
         if (key === ROOT_FOLDER_ID || key === PSEUDO_FOLDER_ID) continue;
         const parent = folderGraph.folders.get(key)?.parent;
         if (parent === null || parent === undefined) continue;
         const ph = folderNode.get(parent);
-        if (ph) links.push({ source: ph.id, target: fn.id, linkKind: "member" });
+        if (ph) links.push({ source: ph, target: fn, linkKind: "member" });
       }
 
       const folderDeg = new Map<string, number>();
@@ -1449,10 +1485,13 @@ export function GraphView() {
           return;
         }
         const f = s.prefs.forces;
+        // Self-loop `internal` edges are drawn as arcs only — feeding a 0-length
+        // self-link into forceLink adds a degenerate spring onto its own node.
+        const physicsLinks = links.filter((l) => l.linkKind !== "internal");
         const sim = forceSimulation<SimNode>(nodes)
           .force(
             "link",
-            forceLink<SimNode, SimLink>(links).id((d) => d.id).distance(f.linkDistance).strength(f.linkForce),
+            forceLink<SimNode, SimLink>(physicsLinks).id((d) => d.id).distance(f.linkDistance).strength(f.linkForce),
           )
           .force("charge", forceManyBody<SimNode>().strength(-f.repel).distanceMax(420))
           .force("center", forceCenter(0, 0).strength(f.center))
@@ -1504,7 +1543,15 @@ export function GraphView() {
         s.sim = sim;
       };
 
-      const brokenEdges = links.filter((l) => l.linkKind !== "member" && (l.status === "broken" || l.kind === "broken")).length;
+      // #322 ref-level three-state summary for the legend (same counts as statusCounts).
+      const stateTotals = { effective: 0, broken: 0, unresolved: 0 };
+      for (const l of links) {
+        if (l.linkKind === "member" || !l.detail) continue;
+        const t = threeStateCounts(l.detail.statusCounts);
+        stateTotals.effective += t.effective;
+        stateTotals.broken += t.broken;
+        stateTotals.unresolved += t.unresolved;
+      }
       const visibleEdgeCount = links.filter((l) => l.linkKind !== "member").length;
       const totalNodes = nodes.length - keptDocEntries.length + docEntries.length;
       s.totalNodes = totalNodes;
@@ -1516,7 +1563,9 @@ export function GraphView() {
         totalNodes,
         capped,
         localEmpty: false,
-        brokenEdges,
+        effectiveEdges: stateTotals.effective,
+        brokenEdges: stateTotals.broken,
+        unresolvedEdges: stateTotals.unresolved,
         folderMaxDepth: Math.min(FOLDER_DEPTH_MAX, Math.max(1, maxFolderDepth(folderGraph, s.focusRoot))),
         breadcrumb: folderPathSegments(folderGraph, s.focusRoot),
         searchMatches: s.matchedFolders.size,
@@ -1641,7 +1690,9 @@ export function GraphView() {
       totalNodes,
       capped,
       localEmpty,
+      effectiveEdges: renderedEdges.length - brokenEdges,
       brokenEdges,
+      unresolvedEdges: 0,
       folderMaxDepth: 1,
       breadcrumb: [{ id: ROOT_FOLDER_ID, label: "Root" }],
       searchMatches: 0,
@@ -1876,7 +1927,7 @@ export function GraphView() {
           band: n.band ?? null,
           x: n.x ?? 0,
           y: n.y ?? 0,
-          r: isFolder ? folderRadius(n, nodeSize) : nodeRadius(n, nodeSize),
+          r: drawRadius(n, s.prefs.mode, nodeSize),
           toggleX: badge?.x ?? null,
           toggleY: badge?.y ?? null,
           toggleR: badge?.r ?? null,
@@ -2717,15 +2768,15 @@ export function GraphView() {
               <span className="graph-legend-sep">·</span>
               <span className="graph-legend-resolved">
                 <span className="graph-legend-resolved-line" />
-                {t("graph.legendResolved")}
+                {t("graph.legendResolved")} {fmt(info.effectiveEdges)}
               </span>
               <span className="graph-legend-broken" data-testid="graph-legend-broken">
                 <span className="graph-legend-broken-line" />
-                {t("graph.legendBroken")}
+                {t("graph.legendBroken")} {fmt(info.brokenEdges)}
               </span>
               <span className="graph-legend-unresolved">
                 <span className="graph-legend-unresolved-line" />
-                {t("graph.legendUnresolved")}
+                {t("graph.legendUnresolved")} {fmt(info.unresolvedEdges)}
               </span>
             </span>
           ) : (

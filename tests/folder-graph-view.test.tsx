@@ -589,10 +589,14 @@ describe("folder-mode graph shell", () => {
     const snap = p.folder()!;
     const links = visibleLinks(snap);
     expect(links.length).toBeGreaterThan(0);
+    // #322: one representative edge per visible endpoint pair; broken/unresolved
+    // breakdowns stay intact in statusCounts even when merged under one primary status.
+    const pairKey = (l: (typeof links)[number]) => `${l.source}→${l.target}`;
+    expect(new Set(links.map(pairKey)).size).toBe(links.length);
     const statuses = links.map((l) => l.status);
     expect(statuses).toContain("resolved");
-    expect(statuses).toContain("broken");
-    expect(statuses).toContain("unresolved");
+    expect(links.some((l) => (l.statusCounts?.broken ?? 0) > 0)).toBe(true);
+    expect(links.some((l) => (l.statusCounts?.unresolved ?? 0) > 0)).toBe(true);
     for (const l of links) {
       expect(typeof l.linkKind).toBe("string");
       expect(l.count).toBeGreaterThanOrEqual(1);

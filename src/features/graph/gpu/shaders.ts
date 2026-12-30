@@ -8,20 +8,15 @@
  *   2  a_radius   float   instance: world-space radius
  *   3  a_color    vec4    instance: RGB + packed state in alpha (see below)
  *   4  a_pickId   float   instance: 1-based node index for the colour-ID pass
+ *   5  a_ring     float   instance: 1 = unresolved node drawn as a hollow ring
  *   6  a_to       vec2    instance: interpolation target position (latest tick)
  *
  * The vertex shader mixes `a_from` → `a_to` with the `u_t` uniform; the per-frame
  * CPU cost is one scalar upload, never a per-node JS interpolation.
  *
- * The edge VAO binds location 0 = `a_from`, location 1 = `a_to`, and location 2 =
- * `a_nodeState` (the same meta buffer's packed alpha, fetched by the edge index).
- * That lets the fragment shader distinguish resolved, unresolved and broken
- * endpoints without a third index buffer or an extra per-frame upload.
- *
- * Node state is packed into `a_color.a` so no additional VBO is needed:
- *   code    = flags * 2 + (unresolved ? 1 : 0)
- *   alpha   = code + 0.25 + opacity * 0.5
- * `opacity` (0..1) is the palette alpha; `flags` names the highlight state.
+ * The edge VAO binds location 0 = `a_from`, location 1 = `a_to`, and
+ * location 2 = `a_end` (0 at the edge's first vertex, 1 at its second) so the
+ * fragment shader can lay out screen-space dashes for broken edges.
  */
 
 /** Highlight states encoded in the node meta alpha channel. */
@@ -66,94 +61,72 @@ layout(location = 1) in vec2 a_from;
 layout(location = 2) in float a_radius;
 layout(location = 3) in vec4 a_color;
 layout(location = 4) in float a_pickId;
+layout(location = 5) in float a_ring;
 layout(location = 6) in vec2 a_to;
 
 uniform vec3 uCamera;   // x, y (world point at viewport centre), k (px per unit)
 uniform vec2 uViewport;  // CSS px, width then height
 uniform float u_t;       // interpolation factor 0..1
 uniform float uIntro;    // first-open fade alpha 0..1
-uniform float uHalo;     // halo / bloom strength 0..1
-uniform float uRipple;   // animated ripple strength 0..1
-uniform float uDpr;      // device pixel ratio
-uniform float uClock;    // animation clock in seconds
+uniform float uDpr;      // device pixel ratio, for crisp 1.5 CSS px rings
 
 out vec2 v_local;
 out vec4 v_color;
-out float v_flags;
-out float v_unresolved;
-out float v_aa;
+out float v_pickId;
+out float v_radiusPx;
+out float v_ring;
 
 void main() {
   vec2 worldPos = mix(a_from, a_to, u_t);
   vec2 screen = (worldPos - uCamera.xy) * uCamera.z + uViewport * 0.5;
-  float code = floor(a_color.a);
-  float opacity = clamp((a_color.a - code - 0.25) * 2.0, 0.0, 1.0);
-  float flags = floor(code * 0.5);
-  float unresolved = mod(code, 2.0);
-  float radiusPx = max(0.5, a_radius * uCamera.z * uDpr);
-  float expand = 1.0 + uHalo * 0.95 + uRipple * step(0.5, flags) * 1.35;
-  vec2 offset = a_corner * a_radius * expand;
+  // a_radius is world-space (matches types.ts contract, picking and Canvas2D):
+  // convert to CSS px by the same camera scale k used for positions so zooming
+  // scales nodes together with their positions instead of inflating overlaps.
+  float radiusPx = a_radius * uCamera.z;
+  vec2 offset = a_corner * radiusPx;
   vec2 clip = ((screen + offset) / uViewport * 2.0 - 1.0) * vec2(1.0, -1.0);
   gl_Position = vec4(clip, 0.0, 1.0);
-  v_local = a_corner * expand;
-  v_color = vec4(a_color.rgb, opacity * uIntro);
-  v_flags = flags;
-  v_unresolved = unresolved;
-  v_aa = clamp(1.5 / radiusPx, 0.02, 0.35);
+  v_local = a_corner;
+  v_color = vec4(a_color.rgb, a_color.a * uIntro);
+  v_pickId = a_pickId;
+  v_radiusPx = radiusPx * uDpr;
+  v_ring = a_ring;
 }
 `;
 
 /**
- * Node fragment shader: anti-aliased disc + soft halo + optional hover/selected
- * ripple. All effects collapse to a plain disc when the strength uniforms are 0.
+ * Node fragment shader: analytic antialiasing on the quad edge (Canvas2D has
+ * always antialiased its circles; a hard `discard` looked jagged and made GPU
+ * dots visibly rougher). Unresolved nodes mirror GraphView's hollow ring:
+ * a 1.5 CSS px stroke around a background-coloured interior.
  */
 export const NODE_FRAGMENT_SRC = `#version 300 es
-precision mediump float;
+precision highp float;
 
 in vec2 v_local;
 in vec4 v_color;
-in float v_flags;
-in float v_unresolved;
-in float v_aa;
+in float v_radiusPx;
+in float v_ring;
 
-uniform float uHalo;
-uniform float uRipple;
-uniform float uClock;
+uniform float uDpr;
 
 out vec4 fragColor;
 
 void main() {
   float d = length(v_local);
-  float core = 1.0 - smoothstep(1.0 - v_aa, 1.0 + v_aa * 0.5, d);
-  float opacity = v_color.a;
-
-  float halo = 0.0;
-  if (uHalo > 0.0) {
-    float t = clamp((d - 0.9) / 1.05, 0.0, 1.0);
-    halo = exp(-3.0 * t) * uHalo * (0.30 + 0.30 * step(0.5, v_flags)) * (1.0 - core);
-    if (v_unresolved > 0.5) {
-      float u = (d - 1.18) / 0.14;
-      halo += exp(-u * u) * uHalo * 0.35;
-    }
+  float aa = max(fwidth(d), 1e-5);
+  float coverage = clamp((1.0 - d) / aa + 0.5, 0.0, 1.0);
+  float alpha = coverage;
+  if (v_ring > 0.5) {
+    float strokePx = 1.5 * max(uDpr, 1.0);
+    float innerR = max(0.0, 1.0 - strokePx / max(v_radiusPx, 1e-3));
+    float innerCoverage = clamp((innerR - d) / aa + 0.5, 0.0, 1.0);
+    alpha = max(coverage - innerCoverage, 0.0);
   }
-
-  float ripple = 0.0;
-  if (v_flags > 0.5) {
-    if (uRipple > 0.0) {
-      float phase = fract(uClock * 0.75 + v_flags * 0.29);
-      float ringR = 1.2 + phase * 1.25;
-      float r = (d - ringR) / 0.10;
-      ripple = exp(-r * r) * (1.0 - phase) * uRipple * 0.9;
-    } else if (uHalo > 0.0) {
-      float s = (d - 1.42) / 0.11;
-      ripple = exp(-s * s) * uHalo * 0.42;
-    }
+  if (alpha <= 0.004) {
+    discard;
   }
-
-  float alpha = core * opacity + (halo + ripple) * opacity;
-  if (alpha < 0.004) discard;
-  vec3 rgb = v_color.rgb * (1.0 + 0.22 * step(0.5, v_flags) * core);
-  fragColor = vec4(rgb, clamp(alpha, 0.0, 1.0));
+  fragColor = vec4(v_color.rgb, v_color.a * alpha);
 }
 `;
 
@@ -161,81 +134,48 @@ void main() {
 export const EDGE_VERTEX_SRC = `#version 300 es
 layout(location = 0) in vec2 a_from;
 layout(location = 1) in vec2 a_to;
-layout(location = 2) in float a_nodeState;
+layout(location = 2) in float a_end;
 
 uniform vec3 uCamera;
 uniform vec2 uViewport;
 uniform float u_t;
 
-out vec2 v_screen;
-flat out float v_targetState;
+out float v_along;
 
 void main() {
   vec2 worldPos = mix(a_from, a_to, u_t);
   vec2 screen = (worldPos - uCamera.xy) * uCamera.z + uViewport * 0.5;
-  vec2 clip = screen / uViewport * 2.0 - 1.0;
+  // Same clip-space convention as NODE_VERTEX_SRC: screen y grows downward while
+  // clip-space y grows upward, so Y must be flipped exactly like the node shader.
+  // Missing this flip drew every edge vertically mirrored around the viewport
+  // centre, so lines looked detached from their node discs and labels.
+  vec2 clip = (screen / uViewport * 2.0 - 1.0) * vec2(1.0, -1.0);
   gl_Position = vec4(clip, 0.0, 1.0);
-  v_screen = screen;
-  // Lines use the last-vertex convention: the flat varying carries the target.
-  v_targetState = a_nodeState;
+  // Screen-space distance along this segment, used by broken-edge dashes.
+  v_along = a_end * length((a_to - a_from) * uCamera.z);
 }
 `;
 
-/**
- * Edge fragment shader: screen-space line tangent (derived per fragment, no extra
- * attributes) drives a soft gradient, directional travelling light, dashed broken
- * edges with pulse, and dotted unresolved edges. Dash/dot patterns stay legible
- * even when every animated strength is zero, so the three states never collapse.
- */
+/** Edge fragment shader: flat colour with optional screen-space dash pattern. */
 export const EDGE_FRAGMENT_SRC = `#version 300 es
 precision highp float;
 
-in vec2 v_screen;
-flat in float v_targetState;
+uniform vec4 uColor;
+uniform float uDash;
+uniform float uGap;
 
-uniform vec4 uColor;          // bucket colour (link / broken)
-uniform vec4 uUnresolvedColor; // muted colour for edges pointing at unresolved nodes
-uniform float uEdgeKind;      // 0 = normal bucket, 1 = broken bucket
-uniform float uGradient;      // 0..1 gradient strength
-uniform float uFlow;          // 0..1 directional flowing light
-uniform float uPulse;         // 0..1 broken-edge pulse amplitude
-uniform float uClock;         // animation clock in seconds
-uniform float uDpr;
-uniform float uIntro;
+in float v_along;
 
 out vec4 fragColor;
 
 void main() {
-  vec2 dx = dFdx(v_screen * uDpr);
-  vec2 dy = dFdy(v_screen * uDpr);
-  vec2 tangent = length(dx) >= length(dy) ? dx : dy;
-  float tLen = max(length(tangent), 0.0001);
-  vec2 dir = tangent / tLen;
-  float s = dot(v_screen * uDpr, dir);
-  float code = floor(v_targetState);
-  float targetUnresolved = mod(code, 2.0);
-
-  vec4 col = uColor;
-  if (uEdgeKind > 0.5) {
-    float dash = step(5.5, mod(s, 10.0));
-    if (dash < 0.5) discard;
-    float pulse = 1.0 + uPulse * 0.42 * (0.5 + 0.5 * sin(s * 0.11 - uClock * 3.2));
-    col.rgb *= pulse;
-    col.a *= 0.88 + 0.12 * uPulse;
-  } else if (targetUnresolved > 0.5) {
-    float dotOn = step(2.8, mod(s, 6.0));
-    if (dotOn < 0.5) discard;
-    col = vec4(uUnresolvedColor.rgb, max(col.a, uUnresolvedColor.a));
-  } else {
-    float grad = 0.5 + 0.5 * sin(s * 0.012 + v_screen.x * 0.002);
-    col.rgb *= mix(1.0, 0.76 + 0.42 * grad, uGradient);
-    if (uFlow > 0.0) {
-      float flow = pow(max(0.0, sin(s * 0.045 - uClock * 2.4)), 10.0);
-      col.rgb += uFlow * flow * vec3(0.38, 0.44, 0.58);
-      col.a = min(1.0, col.a + uFlow * flow * 0.25);
+  if (uDash > 0.0) {
+    float phase = mod(v_along, uDash + uGap);
+    if (phase > uDash) {
+      discard;
     }
   }
-  fragColor = vec4(col.rgb, col.a * uIntro);
+  fragColor = uColor;
 }
 `;
 
@@ -268,7 +208,8 @@ export const ATTR = {
   radius: "a_radius",
   color: "a_color",
   pickId: "a_pickId",
-  nodeState: "a_nodeState",
+  ring: "a_ring",
+  end: "a_end",
 } as const;
 
 /** Uniform names. */
@@ -279,12 +220,7 @@ export const UNIFORM = {
   unresolvedTint: "uUnresolvedColor",
   t: "u_t",
   intro: "uIntro",
-  halo: "uHalo",
-  ripple: "uRipple",
-  flow: "uFlow",
-  gradient: "uGradient",
-  pulse: "uPulse",
-  edgeKind: "uEdgeKind",
-  clock: "uClock",
   dpr: "uDpr",
+  dash: "uDash",
+  gap: "uGap",
 } as const;

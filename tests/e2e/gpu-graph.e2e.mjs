@@ -16,6 +16,7 @@ import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { sleep, waitForCdp, connectCdp } from "./cdp.mjs";
+import { decodePng, dominantColor, patchContrast, segmentInk } from "./pixel-probe.mjs";
 import {
   DEV_PORT,
   CDP_PORT,
@@ -315,6 +316,204 @@ async function main() {
         `tab count ${before.length} -> ${after.length}, no .md tab appeared (weak assertion)`,
       );
       return `weak assertion: tabs ${before.length} -> ${after.length}; titles=${JSON.stringify(after)}`;
+    });
+
+    // ---- 3b. pointer drag: node follows pointer, background pans canvas ----
+    await runCase("drag-node-and-pan-canvas", async () => {
+      // The click case above switched to the opened note tab; bring GPU back.
+      await openGpuView(c);
+      await c.waitFor(
+        `!!window.__geodeGpuGraph && window.__geodeGpuGraph()?.status === "ready"`,
+        15000,
+        "gpu view ready for drag",
+      );
+      await c
+        .waitFor(`window.__geodeGpuGraph()?.settled === true`, 20000, "gpu settle")
+        .catch(() => {});
+
+      const g0 = await c.evaluate(`(() => {
+        const g = window.__geodeGpuGraph && window.__geodeGpuGraph();
+        const el = document.querySelector('[data-testid="gpu-canvas"]');
+        if (!g || !el) return null;
+        const r = el.getBoundingClientRect();
+        return {
+          left: r.left, top: r.top, width: r.width, height: r.height,
+          camera: g.camera, size: g.size,
+          nodes: g.nodes.map((n) => ({ id: n.id, degree: n.degree, x: n.x, y: n.y })),
+          edges: g.edges.map((e) => ({ source: e.source, target: e.target, broken: e.broken })),
+        };
+      })()`);
+      assert(g0, "gpu probe or canvas unavailable");
+
+      const project = (n, camera, size) => ({
+        x: g0.left + (n.x - camera.x) * camera.k + size.width / 2,
+        y: g0.top + (n.y - camera.y) * camera.k + size.height / 2,
+      });
+      const inside = (p, margin) =>
+        p.x > g0.left + margin &&
+        p.x < g0.left + g0.width - margin &&
+        p.y > g0.top + margin &&
+        p.y < g0.top + g0.height - margin;
+
+      const mouse = async (type, x, y, extra = {}) => {
+        await c.call("Input.dispatchMouseEvent", {
+          type,
+          x,
+          y,
+          button: "left",
+          clickCount: 1,
+          ...extra,
+        });
+      };
+
+      // Pick a connected node comfortably inside the canvas with a visible long incident edge
+      // (probe edges reference node indices), then drag it +60/+42 CSS px.
+      const targetIdx = g0.nodes.findIndex((n, i) => {
+        if (n.degree < 2 || !inside(project(n, g0.camera, g0.size), 80)) return false;
+        const from = project(n, g0.camera, g0.size);
+        return g0.edges.some((e) => {
+          if (e.source !== i && e.target !== i) return false;
+          const other = g0.nodes[e.source === i ? e.target : e.source];
+          if (!other) return false;
+          const to = project(other, g0.camera, g0.size);
+          return inside(to, 30) && Math.hypot(to.x - from.x, to.y - from.y) >= 60;
+        });
+      });
+      assert(targetIdx >= 0, "no draggable node with a visible long edge in the gpu viewport");
+      const target = g0.nodes[targetIdx];
+      const start = project(target, g0.camera, g0.size);
+      const moved = { x: start.x + 60, y: start.y + 42 };
+      await mouse("mousePressed", start.x, start.y, { buttons: 1 });
+      for (let k = 1; k <= 6; k++) {
+        await mouse("mouseMoved", start.x + (60 * k) / 6, start.y + (42 * k) / 6, { buttons: 1 });
+        await sleep(20);
+      }
+      await mouse("mouseReleased", moved.x, moved.y, { buttons: 0 });
+      await sleep(1500);
+
+      const afterDrag = await c.evaluate(`(() => {
+        const g = window.__geodeGpuGraph && window.__geodeGpuGraph();
+        if (!g) return null;
+        return {
+          camera: g.camera, size: g.size,
+          nodes: g.nodes.map((n) => ({ id: n.id, x: n.x, y: n.y })),
+          edges: g.edges.map((e) => ({ source: e.source, target: e.target })),
+          viewport: { w: window.innerWidth, h: window.innerHeight },
+        };
+      })()`);
+      assert(afterDrag, "gpu probe unavailable after drag");
+      const movedIdx = afterDrag.nodes.findIndex((n) => n.id === target.id);
+      assert(movedIdx >= 0, `dragged node ${target.id} missing after drag`);
+      const afterNode = afterDrag.nodes[movedIdx];
+      const expectedWorldX =
+        g0.camera.x + (start.x - g0.left + 60 - g0.size.width / 2) / g0.camera.k;
+      const expectedWorldY =
+        g0.camera.y + (start.y - g0.top + 42 - g0.size.height / 2) / g0.camera.k;
+      const dragErrPx =
+        Math.hypot(afterNode.x - expectedWorldX, afterNode.y - expectedWorldY) * g0.camera.k;
+      assert(
+        dragErrPx < 30,
+        `dragged node did not follow pointer: ${dragErrPx.toFixed(1)}px error`,
+      );
+      assert(
+        Math.abs(afterDrag.camera.x - g0.camera.x) < 1e-3 &&
+          Math.abs(afterDrag.camera.y - g0.camera.y) < 1e-3,
+        "dragging a node panned the camera",
+      );
+
+      // Pixel-level check: the dragged node's dot and an incident edge must be painted on the
+      // expected screen projection (a flipped edge shader would draw the line at the mirrored Y).
+      const shotRes = await c.call("Page.captureScreenshot", { format: "png" });
+      const pngBuf = Buffer.from(shotRes.data, "base64");
+      writeFileSync(path.join(EVIDENCE_DIR, "e2e-gpu-after-drag.png"), pngBuf);
+      const img = decodePng(pngBuf);
+      const sx = img.width / afterDrag.viewport.w;
+      const sy = img.height / afterDrag.viewport.h;
+      const bg = dominantColor(img, {
+        x: g0.left * sx,
+        y: g0.top * sy,
+        width: g0.width * sx,
+        height: g0.height * sy,
+      });
+      const screenOf = (n) => project(n, afterDrag.camera, afterDrag.size);
+      const draggedScreen = screenOf(afterNode);
+      const dotContrast = patchContrast(
+        img,
+        draggedScreen.x * sx,
+        draggedScreen.y * sy,
+        bg,
+        Math.max(1, Math.round(2 * sx)),
+      );
+      assert(dotContrast > 30, `dragged node dot not painted at its projected position (contrast ${dotContrast.toFixed(0)})`);
+
+      let pixelEdge = null;
+      for (const e of afterDrag.edges) {
+        if (e.source !== movedIdx && e.target !== movedIdx) continue;
+        const nb = afterDrag.nodes[e.source === movedIdx ? e.target : e.source];
+        if (!nb) continue;
+        const nbScreen = screenOf(nb);
+        const len = Math.hypot(nbScreen.x - draggedScreen.x, nbScreen.y - draggedScreen.y);
+        if (!inside(nbScreen, 30) || len < 45) continue;
+        const a = { x: draggedScreen.x * sx, y: draggedScreen.y * sy };
+        const b = { x: nbScreen.x * sx, y: nbScreen.y * sy };
+        const radius = Math.max(1, Math.round(2 * sx));
+        const expected = segmentInk(img, a, b, bg, { radius, points: 7 });
+        const mirrored = segmentInk(
+          img,
+          { x: a.x, y: (2 * g0.top + g0.height) * sy - a.y },
+          { x: b.x, y: (2 * g0.top + g0.height) * sy - b.y },
+          bg,
+          { radius, points: 7 },
+        );
+        pixelEdge = { neighbor: nb.id, len, expected, mirrored };
+        break;
+      }
+      assert(pixelEdge, "no incident edge of the dragged node is inside the viewport");
+      assert(
+        pixelEdge.expected.hits >= pixelEdge.expected.total - 1,
+        `edge pixels detached from dragged node: ${pixelEdge.expected.hits}/${pixelEdge.expected.total} samples hit along expected segment (contrasts ${JSON.stringify(pixelEdge.expected.contrasts)}, bg=${bg.join(",")})`,
+      );
+
+      // Pick an empty spot far from every node, then drag the background to pan the camera.
+      let empty = null;
+      for (let gy = 0; gy < 5 && !empty; gy++) {
+        for (let gx = 0; gx < 5 && !empty; gx++) {
+          const p = {
+            x: g0.left + 24 + ((g0.width - 48) * gx) / 4,
+            y: g0.top + 24 + ((g0.height - 48) * gy) / 4,
+          };
+          const clear = afterDrag.nodes.every((n) => {
+            const sp = project(n, afterDrag.camera, afterDrag.size);
+            return Math.hypot(sp.x - p.x, sp.y - p.y) > 42;
+          });
+          if (clear) empty = p;
+        }
+      }
+      assert(empty, "no empty canvas spot to pan from");
+      const panDx = 40;
+      const panDy = -24;
+      await mouse("mousePressed", empty.x, empty.y, { buttons: 1 });
+      for (let k = 1; k <= 5; k++) {
+        await mouse("mouseMoved", empty.x + (panDx * k) / 5, empty.y + (panDy * k) / 5, {
+          buttons: 1,
+        });
+        await sleep(20);
+      }
+      await mouse("mouseReleased", empty.x + panDx, empty.y + panDy, { buttons: 0 });
+      await sleep(500);
+
+      const afterPan = await c.evaluate(`(() => {
+        const g = window.__geodeGpuGraph && window.__geodeGpuGraph();
+        return g ? { camera: g.camera } : null;
+      })()`);
+      assert(afterPan, "gpu probe unavailable after pan");
+      const movedX = (afterPan.camera.x - afterDrag.camera.x) * afterDrag.camera.k;
+      const movedY = (afterPan.camera.y - afterDrag.camera.y) * afterDrag.camera.k;
+      assert(
+        Math.abs(movedX + panDx) < 1.5 && Math.abs(movedY + panDy) < 1.5,
+        `background drag pan mismatch dx=${movedX.toFixed(2)} dy=${movedY.toFixed(2)}`,
+      );
+      return `drag ${target.id} err=${dragErrPx.toFixed(1)}px; pan dx=${movedX.toFixed(1)} dy=${movedY.toFixed(1)}; edgePixels ${pixelEdge.expected.hits}/${pixelEdge.expected.total} (contrasts ${pixelEdge.expected.contrasts.join(",")}), dotContrast=${dotContrast.toFixed(0)}, bg=${bg.join(",")}`;
     });
 
     // ---- 4. degrade: real WebGL block -> banner + plain GraphView -----------

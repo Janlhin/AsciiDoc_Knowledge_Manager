@@ -1209,6 +1209,19 @@ export class MetadataIndex {
         ) {
           continue;
         }
+        // R101 parallel (#322): a link to an EXISTING vault directory (e.g.
+        // `link:10%20Standard/`) names a folder, not a missing note — do not mint
+        // an `unresolved:` ghost node and red broken spoke for it.
+        if (resolved === null) {
+          const folderPath = this.normalizeMdHref(link.target, meta.path);
+          if (
+            folderPath !== null &&
+            typeof this.vault.folderExists === "function" &&
+            this.vault.folderExists(folderPath)
+          ) {
+            continue;
+          }
+        }
         const targetId = resolved ?? `unresolved:${link.target.toLowerCase()}`;
         if (!resolved && !nodes.has(targetId)) {
           nodes.set(targetId, { id: targetId, label: link.target, resolved: false, degree: 0 });

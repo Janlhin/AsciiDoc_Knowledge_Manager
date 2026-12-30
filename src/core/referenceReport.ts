@@ -255,19 +255,49 @@ export function buildReferenceReport(
 
       const syntax = link.syntax;
       const isInclude = syntax === "include";
+      const isXref = syntax === "xref" || syntax === "xref-short";
+      // `link:` is a URL/href macro, not an xref: route it through the product's
+      // own resolver (`resolveByKind` → `resolveMarkdownLink` for adoc `kind`),
+      // which percent-decodes, normalizes root/relative paths and falls back to
+      // basename / attachment lookup — identical to click-to-open and getGraph().
       const docResolution =
-        index !== null && (syntax === "include" || syntax === "xref" || syntax === "xref-short" || syntax === "link-macro")
-          ? (isInclude ? resolveInclude(raw, path, index, env.antora) : resolveXref(raw, path, index, env.antora))
+        index !== null && (isInclude || isXref || (syntax === "link-macro" && env.antora !== undefined))
+          ? isInclude
+            ? resolveInclude(raw, path, index, env.antora)
+            : resolveXref(raw, path, index, env.antora)
           : null;
 
-      const resolvedPath =
-        docResolution === null ? env.resolveByKind(link, path) : docResolution.path ?? null;
+      const byKindPath = env.resolveByKind(link, path);
+      let resolvedPath: string | null;
+      let effectiveDocResolution = docResolution;
+      if (isInclude) {
+        // Includes keep file-relative build semantics (no basename guessing).
+        resolvedPath = docResolution?.path ?? byKindPath;
+        if (docResolution && docResolution.status !== "resolved" && byKindPath !== null) {
+          effectiveDocResolution = null;
+        }
+      } else if (syntax === "link-macro") {
+        const antoraPath =
+          byKindPath === null && docResolution?.status === "resolved" ? (docResolution.path ?? null) : null;
+        resolvedPath = byKindPath ?? antoraPath;
+        effectiveDocResolution = null;
+      } else if (docResolution && docResolution.status === "resolved" && docResolution.path) {
+        resolvedPath = docResolution.path;
+      } else if (byKindPath !== null) {
+        // Never call a target `broken` when the product's own resolver opens an
+        // existing file for it (bare filename in a sibling folder, `./` / `../`
+        // forms handled by resolveMarkdownLink, etc.). Anchor gate still applies.
+        resolvedPath = byKindPath;
+        effectiveDocResolution = null;
+      } else {
+        resolvedPath = null;
+      }
 
       // A5: inject the anchor verdict against the target document's model.
       const parsed = parseXref(raw);
       let anchorCheck: AnchorCheck | undefined;
       if (parsed.anchor) {
-        const targetPath = parsed.anchorOnly ? path : (docResolution?.path ?? resolvedPath);
+        const targetPath = parsed.anchorOnly ? path : (resolvedPath ?? docResolution?.path ?? null);
         const targetMeta = targetPath
           ? (metaByPath.get(targetPath) as NoteMetadata | undefined)
           : (note.meta as NoteMetadata);
@@ -278,7 +308,7 @@ export function buildReferenceReport(
       let { status, reason } = classifyReferenceStatus({
         target: raw,
         resolvedPath,
-        docResolution,
+        docResolution: effectiveDocResolution,
         includeEscapesRoot: escapesRoot,
         anchorCheck,
       });

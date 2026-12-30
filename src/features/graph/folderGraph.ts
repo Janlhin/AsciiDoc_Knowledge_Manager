@@ -122,9 +122,16 @@ export const ROOT_FOLDER_ID = "";
  */
 export function normalizePath(raw: string): string {
   if (!raw) return "";
-  const flat = raw.replace(/\\/g, "/").trim().toLowerCase();
+  const flat = raw.replace(/\\/g, "/").trim();
   const out: string[] = [];
-  for (const seg of flat.split("/")) {
+  for (const rawSeg of flat.split("/")) {
+    let seg = rawSeg;
+    try {
+      seg = decodeURIComponent(rawSeg);
+    } catch {
+      /* malformed % escape — keep raw segment */
+    }
+    seg = seg.toLowerCase();
     if (seg === "" || seg === ".") continue;
     if (seg === "..") {
       out.pop();
@@ -218,9 +225,14 @@ export function buildFolderGraph(
     const segs = key.split("/");
     const parentKey = segs.length > 1 ? segs.slice(0, -1).join("/") : ROOT_FOLDER_ID;
     const parent = ensureFolder(parentKey, rawPath);
+    // #322: label from THIS folder's own directory segment (preserve casing from rawPath).
+    // Passing the full note path to folderLabel() for ancestors mislabeled parent
+    // folders with their first child subfolder's name (e.g. "10 Standard" shown as "10a Rules").
+    const rawSegs = rawPath.replace(/\\/g, "/").split("/");
+    const label = rawSegs[segs.length - 1] || folderLabel(rawPath);
     const node: FolderNode = {
       id: key,
-      label: folderLabel(rawPath),
+      label,
       depth: parent.depth + 1,
       parent: parent.id,
       childFolders: [],
@@ -265,11 +277,12 @@ export function buildFolderGraph(
       const key = normalizePath(resolved);
       if (noteKeys.has(key)) return noteIdByKey.get(key) ?? null;
     }
-    const direct = normalizePath(entry.target);
+    const pathOnly = entry.target.split("#")[0];
+    const direct = normalizePath(pathOnly);
     if (noteKeys.has(direct)) return noteIdByKey.get(direct) ?? null;
     const sourceDir = folderOfPath(entry.sourcePath);
     const joined = normalizePath(
-      sourceDir === ROOT_FOLDER_ID ? entry.target : `${sourceDir}/${entry.target}`,
+      sourceDir === ROOT_FOLDER_ID ? pathOnly : `${sourceDir}/${pathOnly}`,
     );
     if (noteKeys.has(joined)) return noteIdByKey.get(joined) ?? null;
     return null;
@@ -285,15 +298,27 @@ export function buildFolderGraph(
     }
     if (resolvedId !== null) return folderOfPath(normalizePath(resolvedId));
 
+    const pathOnly = entry.target.split("#")[0];
+    const sourceDir = folderOfPath(entry.sourcePath);
+    // A trailing-slash target names the directory itself (`link:10%20Standard/`):
+    // attribute it to that existing folder, never to Root via folderOfPath.
+    if (pathOnly.trim().endsWith("/")) {
+      const directDir = normalizePath(pathOnly);
+      if (directDir !== ROOT_FOLDER_ID && folders.has(directDir)) return directDir;
+      const sourceDirPath = normalizePath(
+        sourceDir === ROOT_FOLDER_ID ? pathOnly : `${sourceDir}/${pathOnly}`,
+      );
+      if (sourceDirPath !== ROOT_FOLDER_ID && folders.has(sourceDirPath)) return sourceDirPath;
+    }
+
     // A broken target that carries a path segment names a folder: attach to the
     // inferred owning folder only when that folder actually exists; otherwise the
     // reference stays in the pseudo bucket. A basename-only target has no folder.
-    if (entry.target.includes("/")) {
-      const vaultPrefix = folderOfPath(normalizePath(entry.target));
+    if (pathOnly.includes("/")) {
+      const vaultPrefix = folderOfPath(normalizePath(pathOnly));
       if (folders.has(vaultPrefix)) return vaultPrefix;
-      const sourceDir = folderOfPath(entry.sourcePath);
       const sourcePrefix = folderOfPath(
-        normalizePath(sourceDir === ROOT_FOLDER_ID ? entry.target : `${sourceDir}/${entry.target}`),
+        normalizePath(sourceDir === ROOT_FOLDER_ID ? pathOnly : `${sourceDir}/${pathOnly}`),
       );
       if (folders.has(sourcePrefix)) return sourcePrefix;
     }
@@ -526,6 +551,14 @@ const emptyCounts = (): FolderStatusCounts => ({
  * doc-level edge can never describe the same link twice. Every edge keeps the
  * exact status breakdown and the folded source → target references.
  */
+/** Primary edge status priority (#322): effective first, then unresolved, then broken. */
+const STATUS_PRIORITY: Record<FolderStatus, number> = {
+  resolved: 4,
+  "anchor-missing": 3,
+  unresolved: 2,
+  broken: 1,
+};
+
 export function buildRepresentativeEdges(
   graph: FolderGraph,
   visibility: FolderVisibility,
@@ -550,12 +583,17 @@ export function buildRepresentativeEdges(
       source.key === target.key &&
       source.key !== graph.pseudoId;
     if (internal && !opts.showInternal) return;
-    const key = `${endpointKey(source)}\u0000${endpointKey(target)}\u0000${status}`;
+    // #322: ONE representative edge per visible endpoint pair (never key by status,
+    // which stacked a red dashed broken edge on top of a solid resolved edge).
+    const key = `${endpointKey(source)}\u0000${endpointKey(target)}`;
     const existing = map.get(key);
     if (existing) {
       existing.count += 1;
       existing.statusCounts[status] += 1;
       existing.refs.push(detail(ref));
+      if (STATUS_PRIORITY[status] > STATUS_PRIORITY[existing.status]) {
+        existing.status = status;
+      }
       return;
     }
     const statusCounts = emptyCounts();
