@@ -523,8 +523,13 @@ export const en = {
   "preview.warnReadFailed": "Read failed",
   "preview.warnOther": "Other",
   "settings.update.installing": "Installing update…",
-  "settings.update.checkFailed": "Update check failed: {error}",
-  "settings.update.installFailed": "Update failed: {error}",
+  "settings.update.checkFailed": "Unable to check for updates right now. Please try again later.",
+  "settings.update.installFailed": "Update failed. Please try again later.",
+  "settings.update.noChannel": "Local build — no update channel is available yet (you'll be notified here after an official release).",
+  "settings.update.networkError": "Network error: cannot reach the update server. Please try again later.",
+  "settings.update.securityError": "Security warning: update signature or manifest verification failed. Installation was blocked — do not install unverified updates.",
+  "settings.update.retry": "Retry",
+  "settings.update.releaseOnly": "Automatic updates are available in official release builds only",
 
   // ---- graph view ----
   "graph.global": "Global",
@@ -1290,8 +1295,13 @@ export const zh: Record<keyof typeof en, string> = {
   "preview.warnReadFailed": "读取失败",
   "preview.warnOther": "其他",
   "settings.update.installing": "正在安装更新…",
-  "settings.update.checkFailed": "检查更新失败：{error}",
-  "settings.update.installFailed": "更新失败：{error}",
+  "settings.update.checkFailed": "暂时无法检查更新，请稍后重试。",
+  "settings.update.installFailed": "更新失败，请稍后重试。",
+  "settings.update.noChannel": "当前为本地构建，暂无可用更新通道（发布后会在此提示）",
+  "settings.update.networkError": "网络异常，无法连接更新服务器，请稍后重试",
+  "settings.update.securityError": "安全风险：更新签名或清单校验失败，已阻止安装，请勿安装未经验证的更新",
+  "settings.update.retry": "重试",
+  "settings.update.releaseOnly": "仅正式发布版支持自动更新",
 
   // ---- graph view ----
   "graph.global": "全局",
