@@ -424,7 +424,7 @@ export function wikilinkAttachmentCandidates(
   return out;
 }
 
-function wikilinkCompletionSource(app: GeodeApp, getPath: () => string) {
+export function wikilinkCompletionSource(app: GeodeApp, getPath: () => string) {
   return (ctx: CompletionContext): CompletionResult | Promise<CompletionResult | null> | null => {
     const before = ctx.matchBefore(/\[\[[^\[\]]*$/);
     if (!before) return null;
@@ -433,7 +433,7 @@ function wikilinkCompletionSource(app: GeodeApp, getPath: () => string) {
       const closing = view.state.sliceDoc(to, to + 2) === "]]" ? "" : "]]";
       view.dispatch({
         changes: { from, to, insert: text + closing },
-        selection: { anchor: from + text.length + 2 },
+        selection: { anchor: from + text.length + closing.length },
       });
     };
     // R107 (㊹ 续): `[[<note>#<query>` → complete that note's headings (insert
