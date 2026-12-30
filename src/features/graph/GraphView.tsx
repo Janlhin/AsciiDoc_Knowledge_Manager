@@ -3461,7 +3461,9 @@ export function GraphView() {
     const s = stateRef.current;
     s.prefs = next;
     requestDraw();
-    window.setTimeout(() => fitToView(), 80);
+    // #440: prefs changes rebuild via the 250ms debounce; fitting now would
+    // compute the bbox of the old layout and burn interactedRef/autoFitRef,
+    // suppressing the new layout's settle auto-fit. Let settle fit it once.
   };
   const renameSnapshotById = (id: string) => {
     setSnapshots(renameSnapshot(snapshots, id, renameText));
