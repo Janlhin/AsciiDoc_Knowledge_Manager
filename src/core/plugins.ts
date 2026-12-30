@@ -8,7 +8,7 @@ import { isTauri, Vault } from "./vault";
 import { Workspace } from "./workspace";
 import { parsePluginPermissions, type PluginPermission } from "./pluginPermissions";
 import { pluginSafeMode } from "./pluginSafeMode";
-import { fnv1a32 } from "./hash";
+import { sha256Hex } from "./hash";
 import { ServiceRegistry, type ServiceName } from "./pluginServices";
 import {
   CapabilityDeniedError,
@@ -289,9 +289,9 @@ export interface PendingExternalPlugin {
   trusted: boolean;
 }
 
-/** FNV-1a 32-bit short hash, used to pin trust/consent records to script content. */
+/** SHA-256 content pin for plugin trust/consent records (64 lowercase hex chars). */
 export function hashPluginContent(content: string): string {
-  return fnv1a32(content).toString(16).padStart(8, "0");
+  return sha256Hex(content);
 }
 
 const pluginHash = hashPluginContent;
