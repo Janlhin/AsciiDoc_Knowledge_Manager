@@ -96,7 +96,7 @@
     font-family: var(--font-monospace, monospace);
     font-size: 0.9em;
     background: var(--code-bg);
-    border-radius: 4px;
+    border-radius: var(--preview-radius-sm);
     padding: 0.12em 0.35em;
   }
   .listingblock,
@@ -109,7 +109,7 @@
     line-height: 1.5;
     background: var(--code-bg);
     border: 1px solid var(--border);
-    border-radius: 6px;
+    border-radius: var(--preview-radius-md);
     padding: 0.8em 1em;
     overflow-x: auto;
     margin: 0;
@@ -121,10 +121,12 @@
     }
   }
 
-  /* 表格 */
+  /* 表格：separate 边框 + 圆角裁剪容器 + 首末单元格补角，宽表格仍可横向滚动 */
   table.tableblock,
   table {
-    border-collapse: collapse;
+    border-collapse: separate;
+    border-spacing: 0;
+    border-radius: var(--preview-radius-md);
     margin: 0 0 1.2em;
     width: 100%;
     display: block;
@@ -140,12 +142,27 @@
       background: var(--bg-panel-alt);
       font-weight: 650;
     }
-    thead tr {
+    thead th {
       border-bottom: 2px solid var(--border-strong);
     }
   }
   table.tableblock {
-    display: table;
+    thead tr:first-child th:first-child,
+    tbody tr:first-child td:first-child {
+      border-top-left-radius: var(--preview-radius-md);
+    }
+    thead tr:first-child th:last-child,
+    tbody tr:first-child td:last-child {
+      border-top-right-radius: var(--preview-radius-md);
+    }
+    tbody tr:last-child td:first-child,
+    tfoot tr:last-child td:first-child {
+      border-bottom-left-radius: var(--preview-radius-md);
+    }
+    tbody tr:last-child td:last-child,
+    tfoot tr:last-child td:last-child {
+      border-bottom-right-radius: var(--preview-radius-md);
+    }
   }
 
   /* Admonition（Asciidoctor 用 table 布局；icons=font 时 td.icon 输出
@@ -159,13 +176,14 @@
     --adoc-adm-bg: color-mix(in srgb, var(--accent-hover) 8%, var(--bg-panel-alt));
     margin: 0 0 1.2em;
     border: 1px solid var(--adoc-adm-color);
-    border-radius: 6px;
+    border-radius: var(--preview-radius-md);
     overflow: hidden;
     table,
     tbody,
     tr {
       display: block;
       border: 0;
+      border-radius: 0;
       margin: 0;
       padding: 0;
     }
@@ -272,7 +290,7 @@
     margin: 0 0 1.2em;
     padding: 0.6em 1em;
     border: 1px solid var(--border);
-    border-radius: 6px;
+    border-radius: var(--preview-radius-md);
     background: var(--bg-panel-alt);
     > .title {
       font-weight: 650;
@@ -301,7 +319,7 @@
     img,
     video {
       max-width: 100%;
-      border-radius: 4px;
+      border-radius: var(--preview-radius-sm);
     }
     .title {
       color: var(--text-muted);
@@ -325,7 +343,7 @@
     max-width: 100%;
     padding: 0.3em 0.65em;
     border: 1px dashed var(--border-strong);
-    border-radius: 6px;
+    border-radius: var(--preview-radius-md);
     background: var(--bg-panel-alt);
     color: var(--text-muted);
     font-size: 0.85em;
@@ -345,7 +363,7 @@
     margin: 0 0 1.4em;
     padding: 0.7em 1em;
     border: 1px solid var(--border);
-    border-radius: 6px;
+    border-radius: var(--preview-radius-md);
     background: var(--bg-panel-alt);
     #toctitle,
     .title {
@@ -374,7 +392,7 @@
 .adoc-render-loading,
 .adoc-render-error {
   padding: 1.2em;
-  border-radius: 6px;
+  border-radius: var(--preview-radius-md);
   background: var(--bg-panel-alt);
   color: var(--text-muted);
   font-size: 0.92em;
