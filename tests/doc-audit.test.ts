@@ -128,6 +128,13 @@ describe("T-046 — required frontmatter", () => {
     n.env.config = { requiredFrontmatter: ["status"] };
     expect(auditNote(n.input, n.env).some((i) => i.category === "frontmatter-missing" && i.message.includes("status"))).toBe(true);
   });
+
+  it("does not treat Object.prototype properties as present", () => {
+    const content = "---\ntitle: T\n---\n\n# T\n\nBody.\n";
+    const n = note(content);
+    n.env.config = { requiredFrontmatter: ["toString"] };
+    expect(auditNote(n.input, n.env).some((i) => i.category === "frontmatter-missing" && i.message.includes("toString"))).toBe(true);
+  });
 });
 
 describe("T-046 — structure", () => {

@@ -353,7 +353,7 @@ export function auditNote(note: AuditNoteInput, env: AuditEnv): AuditIssue[] {
   if (ruleOn("frontmatter-missing")) {
     const fields = meta.frontmatter?.fields;
     for (const field of cfg.requiredFrontmatter) {
-      if (!fields || !(field in fields)) {
+      if (!fields || !Object.hasOwn(fields, field)) {
         out.push(issue(path, content, 0, "frontmatter-missing", "warning",
           `缺少必填元数据字段「${field}」`));
       }

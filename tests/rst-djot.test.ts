@@ -285,6 +285,26 @@ describe("editor scanners and folding", () => {
     expect(types).toContain("link");
   });
 
+  it("tokenizes RST overline-delimited titles with a heading token", () => {
+    const over = scanRstLine("===========");
+    expect(over.tokens.map((tk) => tk.type)).toEqual(["underline"]);
+    expect(over.state.expectTitle).toBe(true);
+    const title = scanRstLine("Main Title", over.state);
+    expect(title.tokens).toEqual([{ type: "heading", from: 0, to: "Main Title".length, level: 1 }]);
+    expect(title.state.expectTitle).toBe(false);
+    const under = scanRstLine("===========", title.state);
+    expect(under.tokens.map((tk) => tk.type)).toEqual(["underline"]);
+    expect(under.state.expectTitle).toBe(false);
+
+    // Underline-only titles and blank lines must not arm a false heading.
+    const plain = scanRstLine("Sub Title");
+    const subUnder = scanRstLine("---------", plain.state);
+    expect(subUnder.state.expectTitle).toBe(false);
+    const blank = scanRstLine("", over.state);
+    expect(blank.state.expectTitle).toBe(false);
+    expect(scanRstLine("Body paragraph", blank.state).tokens.some((tk) => tk.type === "heading")).toBe(false);
+  });
+
   it("tokenizes Djot headings, attributes, links, anchors and footnotes", () => {
     const heading = scanDjotLine("== Section {#sec}");
     expect(heading.tokens.find((tk) => tk.type === "heading")?.level).toBe(2);

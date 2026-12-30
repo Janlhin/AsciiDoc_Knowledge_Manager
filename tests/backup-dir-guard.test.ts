@@ -45,4 +45,15 @@ describe("checkBackupDir containment", () => {
     expect(checkBackupDir("backups", VAULT)).toEqual({ ok: false, reason: "relative" });
     expect(checkBackupDir("   ", VAULT)).toEqual({ ok: false, reason: "empty" });
   });
+
+  it("normalises Windows drive .. and POSIX root / with segment containment", () => {
+    expect(checkBackupDir("C:/..", "C:/")).toEqual({ ok: false, reason: "inside-vault" });
+    expect(checkBackupDir("C:/vault/../..", "C:/")).toEqual({ ok: false, reason: "inside-vault" });
+    expect(checkBackupDir("/home/user/backups", "/")).toEqual({ ok: false, reason: "inside-vault" });
+    expect(checkBackupDir("/", "/")).toEqual({ ok: false, reason: "inside-vault" });
+    expect(checkBackupDir("C:/..", VAULT).ok).toBe(true);
+    expect(checkBackupDir("D:/backups", "C:/").ok).toBe(true);
+    expect(checkBackupDir("//nas/share/backups", "/").ok).toBe(true);
+    expect(checkBackupDir("/home2/backups", "/home").ok).toBe(true);
+  });
 });
