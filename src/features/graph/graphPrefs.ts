@@ -72,6 +72,7 @@ export interface GraphPrefs {
   groups: GraphGroup[];
 }
 
+
 /** Upper bound for the persisted folder depth cap (toolbar offers 1–5 plus full depth). */
 export const FOLDER_DEPTH_MAX = 8;
 
@@ -123,6 +124,47 @@ export const DEFAULT_PREFS: GraphPrefs = Object.freeze({
   // no colour groups by default → every resolved node keeps the accent (zero regression)
   groups: Object.freeze([]) as unknown as GraphGroup[],
 }) as GraphPrefs;
+
+/** #323 visual-density preset: a one-shot bundle of force + display tuning.
+ *  The preset name is not persisted; applying a preset just writes its values
+ *  into `forces`/`display` like any other slider tweak. */
+export type GraphDensityPreset = "compact" | "balanced" | "spacious";
+
+/** Force/display values each density preset patches. All values sit inside
+ *  {@link GRAPH_RANGES}; `balanced` mirrors {@link DEFAULT_PREFS} exactly. */
+export interface GraphDensityPresetValues {
+  forces: GraphForces;
+  display: Pick<GraphDisplay, "nodeSize" | "linkThickness" | "labelThreshold">;
+}
+
+export const GRAPH_DENSITY_PRESETS: Record<GraphDensityPreset, GraphDensityPresetValues> = {
+  compact: {
+    forces: { center: 0.06, circle: 0.06, repel: 120, linkForce: 0.5, linkDistance: 55 },
+    display: { nodeSize: 0.85, linkThickness: 0.9, labelThreshold: 0.9 },
+  },
+  balanced: {
+    forces: { ...DEFAULT_PREFS.forces },
+    display: { ...DEFAULT_PREFS.display },
+  },
+  spacious: {
+    forces: { center: 0.06, circle: 0.06, repel: 320, linkForce: 0.5, linkDistance: 95 },
+    display: { nodeSize: 1.1, linkThickness: 1.1, labelThreshold: 0.7 },
+  },
+};
+
+/** Patch `forces`/`display` with a density preset, leaving mode, filters and
+ *  colour groups untouched. Pure; returns a new prefs object. */
+export function applyDensityPreset(
+  prefs: GraphPrefs,
+  preset: GraphDensityPreset,
+): GraphPrefs {
+  const p = GRAPH_DENSITY_PRESETS[preset] ?? GRAPH_DENSITY_PRESETS.balanced;
+  return {
+    ...prefs,
+    forces: { ...p.forces },
+    display: { ...prefs.display, ...p.display },
+  };
+}
 
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
 

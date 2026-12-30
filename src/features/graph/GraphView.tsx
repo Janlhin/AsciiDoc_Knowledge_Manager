@@ -21,6 +21,7 @@ import { useStore } from "@core/store";
 import { excludedRaw, isExcluded } from "@core/excludedFiles";
 import type { GraphEdge, GraphNode } from "@core/types";
 import {
+  applyDensityPreset,
   applyGraphFilters,
   ATTACHMENT_PREFIX,
   buildAttachmentGraph,
@@ -37,6 +38,7 @@ import {
   savePrefs,
   sliderFillPercent,
   TAG_PREFIX,
+  type GraphDensityPreset,
   type GraphForces,
   type GraphGroup,
   type GraphPrefs,
@@ -143,6 +145,12 @@ const STATUS_LABEL_KEY: Record<FolderStatus, I18nKey> = {
   unresolved: "graph.statusUnresolved",
 };
 
+const PRESET_LABEL_KEYS: Record<GraphDensityPreset, I18nKey> = {
+  compact: "graph.densityCompact",
+  balanced: "graph.densityBalanced",
+  spacious: "graph.densitySpacious",
+};
+
 /** Graph-space point → segment distance, for representative-edge hover picking. */
 function distanceToSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
   const dx = bx - ax;
@@ -151,6 +159,22 @@ function distanceToSegment(px: number, py: number, ax: number, ay: number, bx: n
   if (len2 === 0) return Math.hypot(px - ax, py - ay);
   const u = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2));
   return Math.hypot(px - (ax + u * dx), py - (ay + u * dy));
+}
+
+/** #323: control point for the subtle deterministic bow on aggregated edges.
+ *  Returns null when the segment is too short to bow. */
+function edgeBow(a: SimNode, b: SimNode): { cx: number; cy: number } | null {
+  const ax = a.x ?? 0;
+  const ay = a.y ?? 0;
+  const bx = b.x ?? 0;
+  const by = b.y ?? 0;
+  const len = Math.hypot(bx - ax, by - ay);
+  if (len <= 1) return null;
+  const sign = ((a.id.charCodeAt(0) ?? 0) + (b.id.charCodeAt(0) ?? 0)) % 2 === 0 ? 1 : -1;
+  const bow = len * 0.04 * sign;
+  const nx = (-(by - ay)) / len;
+  const ny = (bx - ax) / len;
+  return { cx: (ax + bx) / 2 + nx * bow, cy: (ay + by) / 2 + ny * bow };
 }
 
 /** Nearest visible representative edge under a graph point (within slop). */
@@ -163,7 +187,21 @@ function pickEdge(s: GraphState, gx: number, gy: number): SimLink | null {
     const a = l.source;
     const b = l.target;
     if (typeof a !== "object" || typeof b !== "object") continue;
-    const d = distanceToSegment(gx, gy, a.x ?? 0, a.y ?? 0, b.x ?? 0, b.y ?? 0);
+    const ax = a.x ?? 0;
+    const ay = a.y ?? 0;
+    const bx = b.x ?? 0;
+    const by = b.y ?? 0;
+    const aggregated = l.linkKind === "folder" || l.linkKind === "doc-folder";
+    const bow = aggregated ? edgeBow(a, b) : null;
+    let d: number;
+    if (bow) {
+      d = Math.min(
+        distanceToSegment(gx, gy, ax, ay, bow.cx, bow.cy),
+        distanceToSegment(gx, gy, bow.cx, bow.cy, bx, by),
+      );
+    } else {
+      d = distanceToSegment(gx, gy, ax, ay, bx, by);
+    }
     if (d <= bestDist) {
       bestDist = d;
       best = l;
@@ -242,6 +280,10 @@ interface GraphState {
   sim: Simulation<SimNode, SimLink> | null;
   transform: Transform;
   hovered: SimNode | null;
+  /** Node currently being dragged (kept in focus while the pointer is down). */
+  dragNode: SimNode | null;
+  /** Eased 0→1 focus highlight level for the hovered/selected/dragged node. */
+  focusAlpha: number;
   /** local-mode anchor node — accent ring + always-on label */
   anchorNode: SimNode | null;
   drag: DragState;
@@ -296,6 +338,14 @@ const TWEEN_MS = 240;
 
 /** Eased auto-fit camera transition, ms (same feel as the fold slide). */
 const FIT_EASE_MS = 240;
+
+/** #323: per-frame ease factor for the hover/selected/drag focus highlight
+ *  (≈60 fps). Reduced-motion snaps straight to the target instead of lerping. */
+const FOCUS_EASE_FACTOR = 0.22;
+
+/** #323: after a dragged node is released, keep the simulation gently warm for
+ *  this many ms so its neighbours ease back; then cool to alphaTarget 0. */
+const RELEASE_SETTLE_MS = 180;
 
 /** Read the platform reduced-motion preference (stubbable via `window.matchMedia`). */
 function prefersReducedMotion(): boolean {
@@ -517,6 +567,8 @@ export function GraphView() {
   const pendingTweenRef = useRef<{ folderKey: string } | null>(null);
   /** folder-mode: simulation starter deferred until the position tween finishes */
   const pendingSimRef = useRef<(() => void) | null>(null);
+  /** #323: timer that cools the simulation after a dragged node is released. */
+  const releaseTimerRef = useRef<number | null>(null);
 
   // anchor only matters (and only triggers rebuilds) in local mode
   const anchor = prefs.mode === "local" ? lastActiveFile : null;
@@ -539,6 +591,8 @@ export function GraphView() {
     sim: null,
     transform: { x: 0, y: 0, k: 1 },
     hovered: null,
+    dragNode: null,
+    focusAlpha: 0,
     anchorNode: null,
     drag: null,
     palette: FALLBACK_PALETTE,
@@ -579,9 +633,21 @@ export function GraphView() {
     ctx.translate(t.x, t.y);
     ctx.scale(t.k, t.k);
 
-    const hovered = s.hovered;
+    // #323: the focus target is the pointer-hovered node, the node being dragged,
+    // or the selected folder — whichever is active.
+    const focusNode = s.hovered ?? s.dragNode ?? s.selectedFolder;
+    const hovered = focusNode;
     const anchorNode = s.anchorNode;
     const neighbors = hovered ? s.adjacency.get(hovered.id) : undefined;
+    // Eased 0→1 focus level; reduced-motion snaps straight to the target.
+    const focusTarget = hovered ? 1 : 0;
+    if (prefersReducedMotion()) {
+      s.focusAlpha = focusTarget;
+    } else {
+      s.focusAlpha += (focusTarget - s.focusAlpha) * FOCUS_EASE_FACTOR;
+      if (Math.abs(focusTarget - s.focusAlpha) < 0.02) s.focusAlpha = focusTarget;
+    }
+    const fa = s.focusAlpha;
     const isDim = (id: string) =>
       hovered !== null && id !== hovered.id && !(neighbors?.has(id) ?? false);
 
@@ -597,7 +663,7 @@ export function GraphView() {
     // flattens/composites the whole path as a unit — while 6.5k individual
     // strokes raster in ~9ms (internal per-stroke culling). Batching edges
     // into a Path2D is a 20x DE-optimization; don't reintroduce it.
-    const dimAlpha = hovered !== null ? 0.1 : 0.8;
+    const dimAlpha = 0.1 + (1 - fa) * 0.7;
     for (const link of s.links) {
       const a = link.source;
       const b = link.target;
@@ -663,31 +729,38 @@ export function GraphView() {
           : style.dash === "dotted" ? [2 / t.k, 4 / t.k]
           : [],
       );
+      // #323: aggregated edges get a subtle deterministic bow so parallel
+      // folder spokes don't look like a single straight fan; doc edges stay
+      // straight. The bow is capped at ~4% of the segment length.
+      const dx = bx - ax;
+      const dy = by - ay;
+      const len = Math.hypot(dx, dy);
+      const bow = aggregated ? edgeBow(a, b) : null;
       ctx.beginPath();
       ctx.moveTo(ax, ay);
-      ctx.lineTo(bx, by);
+      if (bow) {
+        ctx.quadraticCurveTo(bow.cx, bow.cy, bx, by);
+      } else {
+        ctx.lineTo(bx, by);
+      }
       ctx.stroke();
       ctx.setLineDash([]);
-      // R78: optional directional arrowhead, placed just outside the target node
-      if (disp.arrows && link.linkKind === "doc") {
-        const dx = bx - ax;
-        const dy = by - ay;
-        const len = Math.hypot(dx, dy);
-        if (len > 1) {
-          const ux = dx / len;
-          const uy = dy / len;
-          const tip = nodeRadius(b, disp.nodeSize) + 1.5 / t.k;
-          const hx = bx - ux * tip;
-          const hy = by - uy * tip;
-          const size = 5 / t.k;
-          ctx.beginPath();
-          ctx.moveTo(hx, hy);
-          ctx.lineTo(hx - ux * size - uy * size * 0.5, hy - uy * size + ux * size * 0.5);
-          ctx.lineTo(hx - ux * size + uy * size * 0.5, hy - uy * size - ux * size * 0.5);
-          ctx.closePath();
-          ctx.fillStyle = lit ? p.accent : p.borderStrong;
-          ctx.fill();
-        }
+      // R78 / #323: optional directional arrowhead on doc links and aggregated
+      // folder edges, placed just outside the target node.
+      if (disp.arrows && len > 1) {
+        const ux = dx / len;
+        const uy = dy / len;
+        const tip = nodeRadius(b, disp.nodeSize) + 1.5 / t.k;
+        const hx = bx - ux * tip;
+        const hy = by - uy * tip;
+        const size = 5 / t.k;
+        ctx.beginPath();
+        ctx.moveTo(hx, hy);
+        ctx.lineTo(hx - ux * size - uy * size * 0.5, hy - uy * size + ux * size * 0.5);
+        ctx.lineTo(hx - ux * size + uy * size * 0.5, hy - uy * size - ux * size * 0.5);
+        ctx.closePath();
+        ctx.fillStyle = lit ? p.accent : p.borderStrong;
+        ctx.fill();
       }
     }
 
@@ -751,7 +824,7 @@ export function GraphView() {
 
     // hovered node on top (folder nodes get their accent ring in the loop below)
     if (hovered && hovered.nodeKind !== "folder") {
-      const r = drawRadius(hovered, s.prefs.mode, disp.nodeSize);
+      const r = drawRadius(hovered, s.prefs.mode, disp.nodeSize) * (1 + 0.1 * fa);
       ctx.globalAlpha = 1;
       ctx.beginPath();
       ctx.arc(hovered.x ?? 0, hovered.y ?? 0, r, 0, Math.PI * 2);
@@ -789,6 +862,15 @@ export function GraphView() {
       const hover = hovered?.id === n.id;
       const selected = s.selectedFolder?.id === n.id;
       const matched = s.matchedFolders.has(n.folderId ?? "");
+      // #271: soft band-coloured halo behind real folders so the cluster center
+      // reads as a directory rather than a plain round node.
+      if (!n.pseudo) {
+        ctx.globalAlpha = 0.12;
+        ctx.beginPath();
+        ctx.arc(x, y, r * 1.6, 0, Math.PI * 2);
+        ctx.fillStyle = n.band ?? p.borderStrong;
+        ctx.fill();
+      }
       ctx.globalAlpha = 1;
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
@@ -915,6 +997,12 @@ export function GraphView() {
     }
     ctx.globalAlpha = 1;
     perfMark("graphDrawMs", performance.now() - t0);
+    // #323: keep one frame in flight while the focus highlight eases — the sim may
+    // already be settled, so there is no tick-driven redraw to ride on.
+    if (!prefersReducedMotion() && Math.abs(focusTarget - s.focusAlpha) > 0.02) {
+      requestDraw();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   /** rAF-coalesced draw: dirty flag + at most one canvas draw per frame */
@@ -1028,6 +1116,10 @@ export function GraphView() {
     }
     pendingSimRef.current = null;
     pendingTweenRef.current = null;
+    if (releaseTimerRef.current !== null) {
+      window.clearTimeout(releaseTimerRef.current);
+      releaseTimerRef.current = null;
+    }
   }, []);
 
   /* ---------- fit to view ---------- */
@@ -2056,7 +2148,7 @@ export function GraphView() {
       }
       // per-node radii sorted ascending; derive the quantiles from the same array
       const nodeRadii = nodes
-        .map((n) => ({ id: n.id, degree: n.degree, radius: Math.hypot(n.x ?? 0, n.y ?? 0) }))
+        .map((n) => ({ id: n.id, degree: n.degree, x: n.x ?? 0, y: n.y ?? 0, radius: Math.hypot(n.x ?? 0, n.y ?? 0) }))
         .sort((a, b) => a.radius - b.radius);
       const radii = nodeRadii.map((n) => n.radius);
       const medianRadius = radii[Math.floor(radii.length / 2)];
@@ -2106,6 +2198,31 @@ export function GraphView() {
     };
   }, []);
 
+  // #323 read-only interaction probe: drag state, focus target, eased level and
+  // sim warm target for component tests / E2E sampling.
+  useEffect(() => {
+    const g = globalThis as unknown as {
+      __geodeGraphInteraction?: () => Record<string, unknown>;
+    };
+    g.__geodeGraphInteraction = () => {
+      const s = stateRef.current;
+      const focus = s.hovered ?? s.dragNode ?? s.selectedFolder;
+      const neighbors = focus ? [...(s.adjacency.get(focus.id) ?? [])] : [];
+      return {
+        dragging: s.dragNode !== null,
+        focusId: focus?.id ?? null,
+        focusAlpha: s.focusAlpha,
+        neighbors,
+        alphaTarget: s.sim ? Number(s.sim.alphaTarget()) : null,
+        repel: s.prefs.forces.repel,
+        linkDistance: s.prefs.forces.linkDistance,
+      };
+    };
+    return () => {
+      delete g.__geodeGraphInteraction;
+    };
+  }, []);
+
   /* ---------- pointer + wheel interactions ---------- */
 
   useEffect(() => {
@@ -2149,6 +2266,23 @@ export function GraphView() {
       );
     };
 
+    /** #323: after a dragged node is released, keep the sim gently warm for a
+     *  short settle so neighbours ease back; the node's residual velocity keeps
+     *  its inertia, then the sim cools to alphaTarget 0 (no long jitter). */
+    const coolSimAfterRelease = () => {
+      if (releaseTimerRef.current !== null) {
+        window.clearTimeout(releaseTimerRef.current);
+        releaseTimerRef.current = null;
+      }
+      const sim = stateRef.current.sim;
+      if (!sim) return;
+      sim.alphaTarget(0.12).restart();
+      releaseTimerRef.current = window.setTimeout(() => {
+        releaseTimerRef.current = null;
+        stateRef.current.sim?.alphaTarget(0);
+      }, RELEASE_SETTLE_MS);
+    };
+
     const onPointerDown = (e: PointerEvent) => {
       if (e.button !== 0) return;
       setContextMenu(null);
@@ -2169,10 +2303,17 @@ export function GraphView() {
         return;
       }
       if (node) {
-        // pin while dragging + reheat (never reheat the frozen sim of a tween)
+        // pin while dragging + reheat (never reheat the frozen sim of a tween).
+        // #323: the dragged node stays the focus target so its direct neighbours
+        // and incident edges stay lit while the pointer is down.
         node.fx = node.x;
         node.fy = node.y;
         s.drag = { kind: "node", node, moved: false, startX: e.clientX, startY: e.clientY };
+        s.dragNode = node;
+        if (releaseTimerRef.current !== null) {
+          window.clearTimeout(releaseTimerRef.current);
+          releaseTimerRef.current = null;
+        }
         if (!s.tween) s.sim?.alphaTarget(0.3).restart();
         canvas.style.cursor = "grabbing";
       } else {
@@ -2250,9 +2391,10 @@ export function GraphView() {
           }
         }
       } else if (d.kind === "node") {
-        s.sim?.alphaTarget(0);
+        s.dragNode = null;
         d.node.fx = null;
         d.node.fy = null;
+        coolSimAfterRelease();
         if (!d.moved) {
           if (d.node.nodeKind === "folder") selectFolder(d.node);
           else openNode(d.node);
@@ -2343,6 +2485,10 @@ export function GraphView() {
       canvas.removeEventListener("wheel", onWheel);
       canvas.removeEventListener("dblclick", onDblClick);
       canvas.removeEventListener("contextmenu", onContextMenu);
+      if (releaseTimerRef.current !== null) {
+        window.clearTimeout(releaseTimerRef.current);
+        releaseTimerRef.current = null;
+      }
     };
   }, [cancelCameraTween, requestDraw, openNode, selectFolder, revealFolder, toggleFolder, focusFolder]);
 
@@ -2404,6 +2550,20 @@ export function GraphView() {
     s.prefs = { ...s.prefs, forces: DEFAULT_PREFS.forces, display: DEFAULT_PREFS.display };
     if (s.sim) {
       applyForces(s.sim, s.prefs.forces);
+      s.sim.alpha(0.3).restart();
+    }
+    requestDraw();
+  };
+
+  // #323: density preset bundles force + display tuning in one click. The preset
+  // name is not persisted; applying it just writes the underlying slider values.
+  const applyPreset = (preset: GraphDensityPreset) => {
+    setPrefs((p) => applyDensityPreset(p, preset));
+    const s = stateRef.current;
+    const next = applyDensityPreset(s.prefs, preset);
+    s.prefs = next;
+    if (s.sim) {
+      applyForces(s.sim, next.forces);
       s.sim.alpha(0.3).restart();
     }
     requestDraw();
@@ -2581,6 +2741,19 @@ export function GraphView() {
           {slider("graph-force-repel", "graph.forceRepel", GRAPH_RANGES.repel, prefs.forces.repel, (v) => setForce("repel", v))}
           {slider("graph-force-link", "graph.forceLink", GRAPH_RANGES.linkForce, prefs.forces.linkForce, (v) => setForce("linkForce", v))}
           {slider("graph-link-distance", "graph.linkDistance", GRAPH_RANGES.linkDistance, prefs.forces.linkDistance, (v) => setForce("linkDistance", v))}
+          <div className="graph-preset-row" role="group" aria-label={t("graph.density")}>
+            {(Object.keys(PRESET_LABEL_KEYS) as readonly GraphDensityPreset[]).map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                className="graph-preset"
+                data-testid={`graph-preset-${preset}`}
+                onClick={() => applyPreset(preset)}
+              >
+                {t(PRESET_LABEL_KEYS[preset])}
+              </button>
+            ))}
+          </div>
           <div className="graph-settings-group">{t("graph.display")}</div>
           {slider("graph-node-size", "graph.nodeSize", GRAPH_RANGES.nodeSize, prefs.display.nodeSize, (v) => setDisplay("nodeSize", v))}
           {slider("graph-link-thickness", "graph.linkThickness", GRAPH_RANGES.linkThickness, prefs.display.linkThickness, (v) => setDisplay("linkThickness", v))}
