@@ -67,3 +67,69 @@ describe("import boundary guard (#210)", () => {
     ]);
   });
 });
+
+describe("template literal ${...} substitutions (#413)", () => {
+  it("lexes imports inside a template substitution", () => {
+    const text = 'const a = `x ${(await import("@features/foo/Bar"))}`;';
+    expect(findSpecifiers(text)).toEqual([{ value: "@features/foo/Bar", line: 1 }]);
+  });
+
+  it("reports all three boundary violations hidden inside template substitutions", () => {
+    const violations = checkSources([
+      {
+        path: "src/core/a.ts",
+        text: 'const x = `pre ${await import("@features/tags/TagsPanel")} post`;',
+      },
+      {
+        path: "src/features/ai/AiPanel.tsx",
+        text: 'const x = `${await import("@features/editor/EditorPane")}`;',
+      },
+      {
+        path: "src/compat/util.ts",
+        text: 'const x = `${await import("@app/AppContext")}`;',
+      },
+    ]);
+    expect(violations).toEqual([
+      {
+        file: "src/core/a.ts",
+        line: 1,
+        specifier: "@features/tags/TagsPanel",
+        rule: "core must not import features/app/compat",
+      },
+      {
+        file: "src/features/ai/AiPanel.tsx",
+        line: 1,
+        specifier: "@features/editor/EditorPane",
+        rule: "features/ai must not import features/editor",
+      },
+      {
+        file: "src/compat/util.ts",
+        line: 1,
+        specifier: "@app/AppContext",
+        rule: "compat must not import features/app",
+      },
+    ]);
+  });
+
+  it("handles escaped ${, nested braces and nested template substitutions", () => {
+    const text = [
+      "const prose = `import '@features/editor/EditorPane'; \\${await import('@core/types')}`;",
+      "const nested = `a ${ { value: await import(`b ${await import('@features/x/X')}`) } } ${await import('@app/AppContext')}`;",
+    ].join("\n");
+    expect(findSpecifiers(text).map((s) => s.value)).toEqual([
+      "@features/x/X",
+      "@app/AppContext",
+    ]);
+  });
+
+  it("tracks line numbers across multiline template substitutions", () => {
+    const text = [
+      "const a = `line1",
+      "line2 ${",
+      "  await import('@features/foo/Bar')",
+      "}`,",
+      "`;",
+    ].join("\n");
+    expect(findSpecifiers(text)).toEqual([{ value: "@features/foo/Bar", line: 3 }]);
+  });
+});
