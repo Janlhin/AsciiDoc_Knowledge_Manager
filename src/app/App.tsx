@@ -1,4 +1,4 @@
-import { Fragment, createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { useApp } from "./AppContext";
 import { useStore } from "@core/store";
@@ -1807,7 +1807,7 @@ function PaneLeafView({ leaf }: { leaf: PaneLeaf }) {
   );
 }
 
-function TabBar({ leaf }: { leaf: PaneLeaf }) {
+export function TabBar({ leaf }: { leaf: PaneLeaf }) {
   const app = useApp();
   const t = useI18n();
   const tabBarVisible = useStore(showTabTitleBar); // R100: hide each pane's tab strip when off
@@ -1818,6 +1818,14 @@ function TabBar({ leaf }: { leaf: PaneLeaf }) {
   // more-options menu ("viewopts"), which share the dismiss/runMenu machinery.
   const [menu, setMenu] = useState<{ x: number; y: number; tabId: string; kind: "tab" | "viewopts" } | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  /* #454: clamp menu top against its measured height (view-options can exceed 550px),
+     not a fixed pixel guess, so bottom items stay reachable in short windows. */
+  const [menuTop, setMenuTop] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    if (!menu) return;
+    const height = menuRef.current?.offsetHeight ?? 0;
+    setMenuTop(Math.max(0, Math.min(menu.y, window.innerHeight - height - 8)));
+  }, [menu]);
   useEffect(() => {
     if (!menu) return;
     const onDown = (e: MouseEvent) => {
@@ -2017,7 +2025,7 @@ function TabBar({ leaf }: { leaf: PaneLeaf }) {
           role="menu"
           style={{
             left: Math.max(0, Math.min(menu.x, window.innerWidth - 200)),
-            top: Math.max(0, Math.min(menu.y, window.innerHeight - 280)),
+            top: menuTop ?? Math.max(0, menu.y),
           }}
         >
           <button role="menuitem" data-testid="tabctx-close" onClick={() => runMenu(() => app.workspace.closeTab(menu.tabId))}>
@@ -2067,7 +2075,7 @@ function TabBar({ leaf }: { leaf: PaneLeaf }) {
           role="menu"
           style={{
             left: Math.max(0, Math.min(menu.x, window.innerWidth - 220)),
-            top: Math.max(0, Math.min(menu.y, window.innerHeight - 380)),
+            top: menuTop ?? Math.max(0, menu.y),
           }}
         >
           {/* view mode (markdown only) */}

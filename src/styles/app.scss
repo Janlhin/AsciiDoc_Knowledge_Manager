@@ -1564,6 +1564,9 @@ textarea:focus {
   box-shadow: var(--shadow-modal);
   display: flex;
   flex-direction: column;
+  /* #454: keep long menus (e.g. view-options) scrollable inside the viewport */
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
 }
 .tab-context-menu button {
   text-align: left;
