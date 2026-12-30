@@ -25,10 +25,8 @@
  * (see docs/docs-as-code-baseline.adoc).
  */
 import { resolveAntoraResource, type AntoraIndex } from "./antora";
+import { resolveExtensionOrder } from "./parsers/indexable";
 import type { LinkRef } from "./types";
-
-/** Extensions a path-like target may omit before we try appending one. */
-const APPENDABLE = [".adoc", ".md", ".txt"] as const;
 const ANTORA_FAMILY = /^(partial|example|image|attachment)\$(.+)$/i;
 
 export interface DocIndex {
@@ -157,12 +155,13 @@ function dirOf(path: string): string {
   return i >= 0 ? path.slice(0, i) : "";
 }
 
-/** Exact lookup, optionally retrying with a document extension appended. */
-function lookupPath(candidate: string, index: DocIndex): string | null {
+/** Exact lookup, optionally retrying with a document extension appended in
+ *  the same AsciiDoc-first order used by `MetadataIndex.resolveLink`. */
+function lookupPath(candidate: string, index: DocIndex, fromPath: string): string | null {
   const hit = index.lower.get(candidate.toLowerCase());
   if (hit !== undefined) return hit;
   if (/\.[A-Za-z0-9]+$/.test(candidate)) return null;
-  for (const ext of APPENDABLE) {
+  for (const ext of resolveExtensionOrder(fromPath)) {
     const withExt = index.lower.get(`${candidate}${ext}`.toLowerCase());
     if (withExt !== undefined) return withExt;
   }
@@ -213,7 +212,7 @@ export function resolveXref(
       ];
 
   for (const candidate of candidates) {
-    const hit = lookupPath(candidate, index);
+    const hit = lookupPath(candidate, index, fromPath);
     if (hit !== null) {
       return { status: "resolved", path: hit, via: candidate === candidates[0] && !rootRelative ? "relative" : "root" };
     }
@@ -245,7 +244,7 @@ export function resolveInclude(
   const candidate = target.path.startsWith("/")
     ? target.path.slice(1)
     : joinVaultPath(dirOf(fromPath), target.path);
-  const hit = lookupPath(candidate, index);
+  const hit = lookupPath(candidate, index, fromPath);
   if (hit !== null) {
     return { status: "resolved", path: hit, via: target.path.startsWith("/") ? "root" : "relative" };
   }

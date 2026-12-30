@@ -58,7 +58,7 @@ describe("indexable set, format dispatch and .adoc default invariance", () => {
     expect(isIndexable("assets/pic.png")).toBe(false);
     expect(stripDocExtension("notes/a.rst")).toBe("notes/a");
     expect(stripDocExtension("notes/a.djot")).toBe("notes/a");
-    expect(RESOLVE_EXTENSIONS).toEqual([".md", ".adoc", ".rst", ".djot", ".txt"]);
+    expect(RESOLVE_EXTENSIONS).toEqual([".adoc", ".rst", ".djot", ".md", ".txt"]);
     expect(formatOfPath("a.adoc")).toBe("adoc");
     expect(formatOfPath("a.md")).toBe("md");
     expect(formatOfPath("a.rst")).toBe("rst");
