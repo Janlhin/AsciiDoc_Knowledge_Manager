@@ -6,7 +6,8 @@
  * section id, consolidation of the five display controls, `core-plugins`
  * deep-link aliasing, and zero duplicate `settings-nav-<id>` testids.
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -28,7 +29,18 @@ import {
   resolveSettingsSection,
 } from "@features/settings/settingsIa";
 
-const read = (p: string) => readFileSync(fileURLToPath(new URL(p, import.meta.url)), "utf8");
+const read = (p: string) => {
+  const file = fileURLToPath(new URL(p, import.meta.url));
+  if (!p.endsWith("SettingsModal.tsx")) return readFileSync(file, "utf8");
+  const partsDir = join(dirname(file), "settingsSections");
+  const parts = existsSync(partsDir)
+    ? readdirSync(partsDir)
+        .filter((name) => /\.(ts|tsx)$/.test(name))
+        .sort()
+        .map((name) => readFileSync(join(partsDir, name), "utf8"))
+    : [];
+  return [readFileSync(file, "utf8"), ...parts].join("\n");
+};
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let root: Root | null = null;
