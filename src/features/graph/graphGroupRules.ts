@@ -108,11 +108,11 @@ export function ruleMatches(rule: GraphGroupRule, node: RuleNodeContext): boolea
     }
     case "status": {
       const bucket = q as GroupStatusBucket;
-      if (bucket === "resolved") return node.resolved;
-      if (bucket === "broken") return node.brokenIds?.has(node.id) ?? false;
-      if (bucket === "unresolved") {
-        return !(node.resolved) || (node.unresolvedIds?.has(node.id) ?? false);
+      if (bucket === "resolved") {
+        return !(node.brokenIds?.has(node.id)) && !(node.unresolvedIds?.has(node.id));
       }
+      if (bucket === "broken") return node.brokenIds?.has(node.id) ?? false;
+      if (bucket === "unresolved") return node.unresolvedIds?.has(node.id) ?? false;
       return false;
     }
     case "orphan":

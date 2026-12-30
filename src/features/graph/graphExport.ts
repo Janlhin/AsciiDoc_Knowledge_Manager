@@ -131,7 +131,10 @@ export function buildExportGraph(
     edges.push({
       source,
       target,
-      status: l.status && l.status !== "anchor-missing" ? (l.status as GraphEdgeStatus) : status,
+      status:
+        l.status === "resolved" || l.status === "broken" || l.status === "unresolved"
+          ? l.status
+          : status,
       directed: true,
       ...(typeof l.count === "number" && l.count > 1 ? { count: l.count } : {}),
     });
@@ -183,12 +186,12 @@ function boundsOf(nodes: readonly ExportNode[]): Bounds | null {
   return { minX, minY, maxX, maxY };
 }
 
-const STATUS_STROKE: Record<GraphEdgeStatus, string> = {
+const STATUS_STROKE: Record<GraphEdgeStatus | string, string | undefined> = {
   resolved: PALETTE.edge,
   broken: PALETTE.broken,
   unresolved: PALETTE.unresolved,
 };
-const STATUS_DASH: Record<GraphEdgeStatus, string | undefined> = {
+const STATUS_DASH: Record<GraphEdgeStatus | string, string | undefined> = {
   resolved: undefined,
   broken: "6,4",
   unresolved: "2,4",
@@ -254,7 +257,7 @@ export function exportSvg(graph: ExportGraph, opts: SvgOptions = {}): string {
     const a = graph.nodes.find((n) => n.id === e.source);
     const z = graph.nodes.find((n) => n.id === e.target);
     if (!a || !z) continue;
-    const stroke = e.status === "none" ? PALETTE.edge : STATUS_STROKE[e.status];
+    const stroke = STATUS_STROKE[e.status] ?? PALETTE.edge;
     const dash = e.status === "none" ? undefined : STATUS_DASH[e.status];
     parts.push(
       `<line x1="${px(a.x).toFixed(1)}" y1="${py(a.y).toFixed(1)}" x2="${px(z.x).toFixed(1)}" y2="${py(z.y).toFixed(1)}" stroke="${stroke}" stroke-width="1.2"${dash ? ` stroke-dasharray="${dash}"` : ""}/>`,
@@ -340,7 +343,7 @@ export function renderGraphToCanvas(
     const a = graph.nodes.find((n) => n.id === e.source);
     const z = graph.nodes.find((n) => n.id === e.target);
     if (!a || !z) continue;
-    ctx.strokeStyle = e.status === "none" ? PALETTE.edge : STATUS_STROKE[e.status];
+    ctx.strokeStyle = STATUS_STROKE[e.status] ?? PALETTE.edge;
     ctx.setLineDash(
       e.status === "broken" ? [6, 4] : e.status === "unresolved" ? [2, 4] : [],
     );
