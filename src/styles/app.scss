@@ -13,6 +13,19 @@
    accents (see docs/product-placeholders.adoc). */
 :root {
   color-scheme: light dark;
+  /* Compositor-only motion tokens: durations, easings and travel distances
+     shared by sidebars, tabs, modals, split panes, theme fades and indicators. */
+  --ui-motion-duration-instant: 0ms;
+  --ui-motion-duration-fast: 120ms;
+  --ui-motion-duration-normal: 180ms;
+  --ui-motion-duration-expressive: 260ms;
+  --ui-motion-duration-loop: 1.2s;
+  --ui-motion-ease-linear: linear;
+  --ui-motion-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ui-motion-ease-decelerate: cubic-bezier(0, 0, 0, 1);
+  --ui-motion-ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --ui-motion-distance-sm: 6px;
+  --ui-motion-distance-md: 12px;
 }
 html[data-theme="light"] {
   color-scheme: light;
@@ -271,13 +284,16 @@ textarea:focus {
   opacity: 0.55;
   z-index: 11;
   cursor: pointer;
-  transition: opacity 0.12s ease, color 0.12s ease, background 0.12s ease;
+  transition:
+    opacity var(--ui-motion-duration-fast) var(--ui-motion-ease-standard),
+    transform var(--ui-motion-duration-fast) var(--ui-motion-ease-standard);
 }
 
 .sidebar-toggle:hover {
   opacity: 1;
   color: var(--text-normal);
   background: var(--bg-hover);
+  transform: translateY(-50%) scale(1.06);
 }
 
 /* inset a touch from the border so the pill clears the editor's edge
@@ -425,7 +441,6 @@ textarea:focus {
   flex-shrink: 0;
   z-index: 5;
   background: transparent;
-  transition: background 0.12s ease;
 }
 
 .pane-resizer-row {
@@ -443,6 +458,8 @@ textarea:focus {
   content: "";
   position: absolute;
   background: var(--border);
+  opacity: 0.7;
+  transition: opacity var(--ui-motion-duration-fast) var(--ui-motion-ease-standard);
 }
 
 .pane-resizer-row::after {
@@ -465,6 +482,7 @@ textarea:focus {
 
 .pane-resizer:hover::after {
   background: var(--accent);
+  opacity: 1;
 }
 
 .pane {
@@ -1563,4 +1581,207 @@ textarea:focus {
   height: 1px;
   margin: 4px 6px;
   background: var(--border);
+}
+
+/* ============ unified UI motion (compositor-only) ============ */
+/* Every animation and transition in this section touches transform or opacity
+   only, so it stays on the compositor and never reflows the document. */
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes ui-motion-fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  @keyframes ui-motion-sidebar-left-in {
+    from {
+      opacity: 0;
+      transform: translate3d(calc(-1 * var(--ui-motion-distance-md)), 0, 0);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+    }
+  }
+
+  @keyframes ui-motion-sidebar-right-in {
+    from {
+      opacity: 0;
+      transform: translate3d(var(--ui-motion-distance-md), 0, 0);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+    }
+  }
+
+  @keyframes ui-motion-pop-in {
+    from {
+      opacity: 0;
+      transform: translate3d(0, var(--ui-motion-distance-sm), 0) scale(0.98);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0) scale(1);
+    }
+  }
+
+  @keyframes ui-motion-tab-in {
+    from {
+      opacity: 0;
+      transform: translate3d(0, var(--ui-motion-distance-sm), 0);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+    }
+  }
+
+  @keyframes ui-motion-theme-fade {
+    from {
+      opacity: 0.72;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  @keyframes ui-motion-notice-in {
+    from {
+      opacity: 0;
+      transform: translate3d(0, var(--ui-motion-distance-sm), 0);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+    }
+  }
+
+  .sidebar-left {
+    animation: ui-motion-sidebar-left-in var(--ui-motion-duration-normal) var(--ui-motion-ease-decelerate);
+    will-change: transform, opacity;
+  }
+
+  .sidebar-right {
+    animation: ui-motion-sidebar-right-in var(--ui-motion-duration-normal) var(--ui-motion-ease-decelerate);
+    will-change: transform, opacity;
+  }
+
+  .ribbon-btn,
+  .right-tab {
+    transition:
+      transform var(--ui-motion-duration-fast) var(--ui-motion-ease-standard),
+      opacity var(--ui-motion-duration-fast) var(--ui-motion-ease-standard);
+  }
+
+  .ribbon-btn:hover {
+    transform: scale(1.06);
+  }
+
+  .right-tab:hover {
+    transform: translate3d(0, -1px, 0);
+  }
+
+  /* Tab add / switch / FLIP reorder */
+  .tab-bar .tab {
+    animation: ui-motion-tab-in var(--ui-motion-duration-fast) var(--ui-motion-ease-decelerate);
+    transition:
+      transform var(--ui-motion-duration-normal) var(--ui-motion-ease-standard),
+      opacity var(--ui-motion-duration-normal) var(--ui-motion-ease-standard);
+    will-change: transform;
+  }
+
+  .tab-close,
+  .tab-new,
+  .tab-more-options,
+  .tab-nav-btn {
+    transition:
+      transform var(--ui-motion-duration-fast) var(--ui-motion-ease-standard),
+      opacity var(--ui-motion-duration-fast) var(--ui-motion-ease-standard);
+  }
+
+  .tab-close:hover,
+  .tab-new:hover,
+  .tab-more-options:hover:not(:disabled),
+  .tab-nav-btn:hover:not(:disabled) {
+    transform: scale(1.08);
+  }
+
+  /* Split drag feedback and pane reorder */
+  .pane-drop-overlay {
+    animation: ui-motion-fade-in var(--ui-motion-duration-fast) var(--ui-motion-ease-standard);
+  }
+
+  .pane-drop-zone {
+    animation: ui-motion-pop-in var(--ui-motion-duration-fast) var(--ui-motion-ease-decelerate);
+  }
+
+  .pane-split-child[data-flip-id] {
+    transition:
+      transform var(--ui-motion-duration-normal) var(--ui-motion-ease-standard),
+      opacity var(--ui-motion-duration-normal) var(--ui-motion-ease-standard);
+  }
+
+  /* Shared modal scaffolding: settings, command palette, quick switcher */
+  .modal-overlay {
+    animation: ui-motion-fade-in var(--ui-motion-duration-fast) var(--ui-motion-ease-standard);
+  }
+
+  .modal-panel {
+    animation: ui-motion-pop-in var(--ui-motion-duration-normal) var(--ui-motion-ease-spring);
+    will-change: transform, opacity;
+  }
+
+  .ui-theme-fade {
+    animation: ui-motion-theme-fade var(--ui-motion-duration-normal) var(--ui-motion-ease-standard);
+  }
+
+  /* Status and transient progress indicators */
+  .status-item {
+    transition: opacity var(--ui-motion-duration-fast) var(--ui-motion-ease-standard);
+  }
+
+  .vaultswitcher-item {
+    transition:
+      transform var(--ui-motion-duration-fast) var(--ui-motion-ease-standard),
+      opacity var(--ui-motion-duration-fast) var(--ui-motion-ease-standard);
+  }
+
+  .vaultswitcher-open:hover {
+    transform: translate3d(2px, 0, 0);
+  }
+
+  .link-update-notice,
+  .command-notice {
+    animation: ui-motion-notice-in var(--ui-motion-duration-fast) var(--ui-motion-ease-decelerate);
+  }
+}
+
+/* Full accessibility guard: covers every stylesheet in the app, including
+   compat/scoped stylesheets that are injected at runtime. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+html[data-motion-reduced="true"] *,
+html[data-motion-reduced="true"] *::before,
+html[data-motion-reduced="true"] *::after,
+html[data-motion-intensity="off"] *,
+html[data-motion-intensity="off"] *::before,
+html[data-motion-intensity="off"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
 }

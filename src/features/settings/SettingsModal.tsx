@@ -3614,10 +3614,10 @@ function UpdateSection() {
                   style={
                     phase !== "installing" && progress?.contentLength != null && progress.contentLength > 0
                       ? {
-                          width: `${Math.min(
-                            100,
-                            (progress.downloaded / progress.contentLength) * 100,
-                          )}%`,
+                          transform: `scaleX(${Math.min(
+                            1,
+                            progress.downloaded / progress.contentLength,
+                          )})`,
                         }
                       : undefined
                   }
