@@ -2692,8 +2692,13 @@ export function GraphView() {
           e.key === "ArrowUp" ? "up" : e.key === "ArrowDown" ? "down" : e.key === "ArrowLeft" ? "left" : "right";
         next = (pickFocusDirection(nodes, s.focused, dir) as SimNode | null) ?? null;
       } else if (e.key === "Tab") {
+        // WCAG 2.1.2: let Tab move focus out of the canvas at either end of
+        // the node ring so keyboard users are not trapped inside the graph.
+        const forward = !e.shiftKey;
+        const step = (pickTabStep(nodes, s.focused, forward) as SimNode | null) ?? null;
+        if (!step) return;
         e.preventDefault();
-        next = (pickTabStep(nodes, s.focused, !e.shiftKey) as SimNode | null) ?? null;
+        next = step;
       } else if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
         if (!s.focused) return;
