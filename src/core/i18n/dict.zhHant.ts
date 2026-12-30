@@ -1320,6 +1320,8 @@ export const zhHant = {
   "graph.legendBroken": "斷鏈",
   "graph.legendResolved": "有效",
   "graph.legendUnresolved": "未解析",
+  "graph.legendInternal": "{count} 條目錄內引用",
+  "graph.internalLoopTitle": "目錄內引用 · {folder}",
   "graph.edgeFolded": "摺疊 {count} 條引用",
   "graph.edgeEffective": "有效 {count}",
   "graph.edgeBroken": "斷鏈 {count}",
