@@ -23,6 +23,8 @@ import { workerPool } from "@core/workers/workerPool";
 import type { PaneLeaf, PaneNode, PaneSplit, TabState } from "@core/types";
 import type { SidebarPanelContribution } from "@core/plugins";
 import { Icon } from "./icons";
+import { SidebarPanelIcon } from "./components/SidebarPanelIcon";
+export { SidebarPanelIcon };
 import { isUiMotionReduced, useFlipMotion } from "./useFlipMotion";
 import { resolveRightPanel, isPanelAvailable } from "./rightPanelRegistry";
 import { Explorer } from "@features/explorer/Explorer";
@@ -1390,42 +1392,6 @@ function SidebarPanelHost({ panel }: { panel: SidebarPanelContribution }) {
   }, [panel]);
   return (
     <div ref={hostRef} className="sidebar-panel-host" data-testid={`sidebar-panel-${panel.id}`} />
-  );
-}
-
-/**
- * True when the markup parses to exactly one root element and that element is
- * an <svg> (no siblings). Anything else falls back to the letter icon instead
- * of being injected via dangerouslySetInnerHTML.
- */
-function isSingleSvgMarkup(markup: string): boolean {
-  try {
-    const body = new DOMParser().parseFromString(markup, "text/html").body;
-    const nodes = Array.from(body.childNodes).filter(
-      (n) => !(n.nodeType === Node.TEXT_NODE && !(n.textContent ?? "").trim()),
-    );
-    const root = nodes[0];
-    return nodes.length === 1 && root instanceof Element && root.tagName.toLowerCase() === "svg";
-  } catch {
-    return false;
-  }
-}
-
-/** Selector icon for a plugin sidebar panel: raw svg markup, or the title's first letter. */
-function SidebarPanelIcon({ panel }: { panel: SidebarPanelContribution }) {
-  if (panel.iconSvg && isSingleSvgMarkup(panel.iconSvg)) {
-    return (
-      <span
-        className="sidebar-panel-icon"
-        aria-hidden="true"
-        dangerouslySetInnerHTML={{ __html: panel.iconSvg }}
-      />
-    );
-  }
-  return (
-    <span className="sidebar-panel-icon sidebar-panel-icon-fallback" aria-hidden="true">
-      {panel.title.charAt(0).toUpperCase()}
-    </span>
   );
 }
 

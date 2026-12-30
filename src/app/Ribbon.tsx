@@ -3,6 +3,8 @@ import type { I18nKey } from "@core/i18n";
 import type { SidebarPanelContribution } from "@core/plugins";
 import type { LeftPanelKind, ModalKind, RightPanelKind, WorkspaceState } from "@core/types";
 import { Icon } from "./icons";
+import { SidebarPanelIcon } from "./components/SidebarPanelIcon";
+export { SidebarPanelIcon };
 
 /** Narrow workspace actions used by the ribbon; satisfied structurally by Workspace. */
 export interface RibbonWorkspaceActions {
@@ -90,37 +92,6 @@ export function PluginElementHost({
     };
   }, [items, elClassName]);
   return <div ref={hostRef} style={{ display: "contents" }} data-testid={testid} />;
-}
-
-function isSingleSvgMarkup(markup: string): boolean {
-  try {
-    const body = new DOMParser().parseFromString(markup, "text/html").body;
-    const nodes = Array.from(body.childNodes).filter(
-      (n) => !(n.nodeType === Node.TEXT_NODE && !(n.textContent ?? "").trim()),
-    );
-    const root = nodes[0];
-    return nodes.length === 1 && root instanceof Element && root.tagName.toLowerCase() === "svg";
-  } catch {
-    return false;
-  }
-}
-
-/** Selector icon for a plugin sidebar panel: raw svg markup, or the title's first letter. */
-export function SidebarPanelIcon({ panel }: { panel: SidebarPanelContribution }) {
-  if (panel.iconSvg && isSingleSvgMarkup(panel.iconSvg)) {
-    return (
-      <span
-        className="sidebar-panel-icon"
-        aria-hidden="true"
-        dangerouslySetInnerHTML={{ __html: panel.iconSvg }}
-      />
-    );
-  }
-  return (
-    <span className="sidebar-panel-icon sidebar-panel-icon-fallback" aria-hidden="true">
-      {panel.title.charAt(0).toUpperCase()}
-    </span>
-  );
 }
 
 export function Ribbon({
