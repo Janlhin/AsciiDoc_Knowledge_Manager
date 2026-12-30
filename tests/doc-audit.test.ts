@@ -8,7 +8,7 @@ import {
   auditNote, auditVault, maskForScan,
   AUDIT_CATEGORIES,
   type AuditEnv, type AuditNoteInput, type AuditCategory,
-} from "@core/docAudit";
+} from "@core/audit/docAudit";
 import { parseDocument, parseNote } from "@core/metadata";
 import { getAuditConfig, setAuditRuleEnabled, updateAuditConfig } from "@core/auditSettings";
 

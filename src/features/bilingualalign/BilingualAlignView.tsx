@@ -10,10 +10,10 @@
 import { useMemo } from "react";
 import { useApp } from "@app/AppContext";
 import { Icon } from "@app/icons";
-import { runBilingualAlign } from "@core/bilingualAlignRunner";
+import { runBilingualAlign } from "@core/audit/bilingualAlignRunner";
 import { useI18n } from "@core/i18n";
 import { useStore } from "@core/store";
-import type { PairReport, StructureRow, DocDigest } from "@core/bilingualAlign";
+import type { PairReport, StructureRow, DocDigest } from "@core/audit/bilingualAlign";
 import "./bilingualalign.scss";
 
 function shortPath(path: string): string {

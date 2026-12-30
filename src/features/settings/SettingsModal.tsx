@@ -4,7 +4,7 @@ import { Icon } from "@app/icons";
 import { confirmAction } from "@core/confirm";
 import { clearSettingsSection, peekSettingsSection } from "@core/settingsNav";
 import { auditConfigStore, setAuditRuleEnabled, updateAuditConfig } from "@core/auditSettings";
-import { AUDIT_CATEGORIES, type AuditCategory } from "@core/docAudit";
+import { AUDIT_CATEGORIES, type AuditCategory } from "@core/audit/docAudit";
 import { setStartupMode, startupMode, type StartupMode } from "@core/startup";
 import { heavyLoadMode, setHeavyLoadMode, type HeavyLoadMode } from "@core/heavyLoad";
 import {

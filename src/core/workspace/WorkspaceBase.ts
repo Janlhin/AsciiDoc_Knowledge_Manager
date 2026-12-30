@@ -132,11 +132,11 @@ export class WorkspaceBase {
   readonly openLocalGraphRequest = new Store<boolean>(false);
   /** T-046: last document-audit report. Set by the tools:doc-audit command after
    *  scanning the vault; DocAuditView reads it. Session-only, recomputed on demand. */
-  readonly docAuditReport = new Store<import("../docAudit").AuditReport | null>(null);
+  readonly docAuditReport = new Store<import("@core/audit/docAudit").AuditReport | null>(null);
   /** T-066: last bilingual-alignment report. Set by the tools:bilingual-align
    *  command after scanning the vault; BilingualAlignView reads it. Session-only,
    *  recomputed on demand. */
-  readonly bilingualAlignReport = new Store<import("../bilingualAlign").BilingualReport | null>(null);
+  readonly bilingualAlignReport = new Store<import("@core/audit/bilingualAlign").BilingualReport | null>(null);
   /** T-070: last three-state reference-check report. Set by the
    *  tools:reference-check command after scanning the vault; RefCheckView reads
    *  it. Session-only, recomputed on demand. */

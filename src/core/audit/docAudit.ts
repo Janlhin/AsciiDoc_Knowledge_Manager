@@ -21,10 +21,10 @@
  * Scanning uses the same masking as the index parser (frontmatter + code
  * regions blanked) so matches keep stable offsets and never fire inside code.
  */
-import { buildDocIndex, findIncludeCycles, includeEdges, resolveInclude, resolveXref, type DocIndex } from "./docsAsCode";
-import type { AntoraIndex, AntoraVersionInfo } from "./antora";
-import { maskCodeRegions, parseFrontmatter } from "./metadata";
-import type { NoteMetadata } from "./types";
+import { buildDocIndex, findIncludeCycles, includeEdges, resolveInclude, resolveXref, type DocIndex } from "@core/docsAsCode";
+import type { AntoraIndex, AntoraVersionInfo } from "@core/antora";
+import { maskCodeRegions, parseFrontmatter } from "@core/metadata";
+import type { NoteMetadata } from "@core/types";
 
 export type AuditCategory =
   | "terminology"

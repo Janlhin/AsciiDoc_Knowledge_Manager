@@ -7,7 +7,7 @@
  * the doc-audit categories — only the shared Antora descriptor loader.
  */
 import { buildAntoraIndex } from "./antora";
-import { loadAntoraBaseIndex } from "./docAuditRunner";
+import { loadAntoraBaseIndex } from "@core/audit/docAuditRunner";
 import { parseDocument, type MetadataIndex } from "./metadata";
 import { buildReferenceReport, type ReferenceReport, type ReferenceReportNote } from "./referenceReport";
 import { Store } from "./store";

@@ -8,14 +8,14 @@
 import { useMemo, useState } from "react";
 import { useApp } from "@app/AppContext";
 import { Icon } from "@app/icons";
-import { runDocAudit, docAuditActiveVersion } from "@core/docAuditRunner";
-import { docAuditFallback } from "@core/docAuditWorker";
+import { runDocAudit, docAuditActiveVersion } from "@core/audit/docAuditRunner";
+import { docAuditFallback } from "@core/audit/docAuditWorker";
 import { useI18n } from "@core/i18n";
 import { useStore } from "@core/store";
 import {
   AUDIT_CATEGORIES, AUDIT_RULE_DOCS, SEVERITY_ORDER,
   type AuditCategory, type AuditIssue, type AuditSeverity,
-} from "@core/docAudit";
+} from "@core/audit/docAudit";
 import "./docaudit.scss";
 
 function shortPath(path: string): string {
