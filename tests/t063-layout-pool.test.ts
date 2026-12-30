@@ -20,8 +20,9 @@ import {
   localNeighborhood,
   shardSummaries,
 } from "../src/features/graph/gpu/layout/shard";
+import { WAKE_HOPS, WAKE_TICKS } from "../src/features/graph/gpu/layout/physics";
 import type { PoolInMessage, PoolOutMessage } from "../src/features/graph/gpu/layout/protocol";
-import type { GpuEdge, GpuGraph, GpuNode } from "../src/features/graph/gpu/types";
+import type { GpuEdge, GpuGraph, GpuNode, LayoutOptions } from "../src/features/graph/gpu/types";
 
 function ring(count: number): GpuGraph {
   const nodes: GpuNode[] = Array.from({ length: count }, (_, i) => ({
@@ -177,7 +178,7 @@ class FakeWorker {
   }
 }
 
-function makePool(workers: number, graph: GpuGraph): {
+function makePool(workers: number, graph: GpuGraph, options?: Partial<LayoutOptions>): {
   handle: PoolLayoutHandle;
   fakes: FakeWorker[];
 } {
@@ -191,7 +192,7 @@ function makePool(workers: number, graph: GpuGraph): {
   const decision = decideTier(probe, { nodes: graph.nodes.length, edges: graph.edges.length }, {
     forceWorkers: workers,
   });
-  const handle = new PoolLayoutHandle(graph, undefined, decision, undefined, { workerFactory: factory });
+  const handle = new PoolLayoutHandle(graph, options, decision, undefined, { workerFactory: factory });
   // Real workers acknowledge init with a `ready` message before the first step.
   for (const fake of fakes) {
     const init = fake.posted.find((m) => m.type === "init");
@@ -206,9 +207,18 @@ function stepMessage(fake: FakeWorker): Extract<PoolInMessage, { type: "step" }>
   return msg;
 }
 
+function latestStepMessage(fake: FakeWorker): Extract<PoolInMessage, { type: "step" }> {
+  const steps = fake.posted.filter(
+    (m): m is Extract<PoolInMessage, { type: "step" }> => m.type === "step",
+  );
+  const msg = steps[steps.length - 1];
+  if (!msg) throw new Error("no step message recorded");
+  return msg;
+}
+
 function replyZeroForce(handle: PoolLayoutHandle, fakes: FakeWorker[]): void {
   for (const fake of fakes) {
-    const step = stepMessage(fake);
+    const step = latestStepMessage(fake);
     const init = fake.posted.find((m) => m.type === "init");
     if (!init || init.type !== "init") throw new Error("no init message");
     const start = init.shardStart[init.workerId];
@@ -339,6 +349,111 @@ describe("t063 pool — coordinator behaviour", () => {
     expect(stats.shardCount).toBe(2);
     expect(stats.workerBytes?.length).toBe(2);
     expect(stats.stageMs).toBeDefined();
+    handle.destroy();
+  });
+});
+
+/* ------------------------------------------- issue #377 wake window scope -- */
+
+/**
+ * Drive exactly one coordinator tick: wait for the scheduled `step` to reach
+ * every fake worker, then return those step messages before replying to them.
+ */
+async function driveTick(fakes: FakeWorker[]): Promise<Extract<PoolInMessage, { type: "step" }>[]> {
+  await sleep(30);
+  const steps = fakes.map(latestStepMessage);
+  const epoch = steps[0].epoch;
+  expect(steps.every((s) => s.epoch === epoch)).toBe(true);
+  return steps;
+}
+
+describe("issue #377 — wake() stays local for the whole easing window", () => {
+  it("keeps the 2-hop neighbourhood scoped for all 6 ticks and restores pre-wake alpha / frozen", async () => {
+    const n = 120;
+    const graph = ring(n);
+    // Fast decay so the pre-wake alpha is well below WAKE_ALPHA and the reheat
+    // is observable; after the window the exact pre-wake value must return.
+    const { handle, fakes } = makePool(4, graph, { alphaDecay: 0.5 });
+    handle.start();
+    for (let i = 0; i < 4; i++) {
+      await driveTick(fakes);
+      replyZeroForce(handle, fakes);
+    }
+    handle.freeze();
+    const preWakeAlpha = handle.layout.alpha();
+    expect(preWakeAlpha).toBeLessThan(0.28);
+    expect(handle.stats().frozen).toBe(true);
+
+    const expected = localNeighborhood(buildAdjacency(graph), [0], WAKE_HOPS);
+    const allowed = new Set(expected);
+    const outside = Array.from({ length: n }, (_, i) => i).filter((i) => !allowed.has(i));
+    const before = { x: handle.targets.x.slice(), y: handle.targets.y.slice() };
+
+    handle.wake([0]);
+    expect(handle.stats().frozen).toBe(false);
+    expect(handle.layout.alpha()).toBeGreaterThan(preWakeAlpha);
+
+    for (let tick = 1; tick <= WAKE_TICKS; tick++) {
+      const steps = await driveTick(fakes);
+      for (const step of steps) {
+        expect(step.wakeSet, `tick ${tick} must carry a narrowed wakeSet`).toBeDefined();
+        expect(Array.from(step.wakeSet ?? [])).toEqual(expected);
+      }
+      replyZeroForce(handle, fakes);
+      expect(handle.targets.version).toBe(4 + tick);
+      // localWake clears on the final tick of the window as the pool refreezes.
+      expect(handle.targets.localWake).toBe(tick < WAKE_TICKS);
+      for (const i of outside) {
+        expect(handle.targets.x[i], `tick ${tick} node ${i} x`).toBe(before.x[i]);
+        expect(handle.targets.y[i], `tick ${tick} node ${i} y`).toBe(before.y[i]);
+      }
+    }
+
+    expect(handle.stats().frozen).toBe(true);
+    expect(handle.layout.alpha()).toBe(preWakeAlpha);
+    expect(handle.targets.localWake).toBe(false);
+    expect(handle.stats().tickCount).toBe(4 + WAKE_TICKS);
+    handle.destroy();
+  });
+
+  it("merges a wake arriving inside the window into activeWakeSet without full integration", async () => {
+    const n = 120;
+    const graph = ring(n);
+    const { handle, fakes } = makePool(4, graph, { alphaDecay: 0.5 });
+    handle.freeze();
+    const preWakeAlpha = handle.layout.alpha();
+
+    const first = localNeighborhood(buildAdjacency(graph), [0], WAKE_HOPS);
+    const second = localNeighborhood(buildAdjacency(graph), [60], WAKE_HOPS);
+    const merged = [...new Set([...first, ...second])].sort((a, b) => a - b);
+    const allowed = new Set(merged);
+    const outside = Array.from({ length: n }, (_, i) => i).filter((i) => !allowed.has(i));
+    const before = { x: handle.targets.x.slice(), y: handle.targets.y.slice() };
+
+    handle.wake([0]);
+    const steps1 = await driveTick(fakes);
+    for (const step of steps1) expect(Array.from(step.wakeSet ?? [])).toEqual(first);
+    replyZeroForce(handle, fakes);
+
+    // A second wake in the same easing window must extend the local set, not
+    // drop back to full-graph integration on subsequent frames.
+    handle.wake([60]);
+    for (let tick = 1; tick <= WAKE_TICKS; tick++) {
+      const steps = await driveTick(fakes);
+      for (const step of steps) {
+        expect(step.wakeSet, `merged tick ${tick} must carry a narrowed wakeSet`).toBeDefined();
+        expect(Array.from(step.wakeSet ?? [])).toEqual(merged);
+      }
+      replyZeroForce(handle, fakes);
+      for (const i of outside) {
+        expect(handle.targets.x[i], `merged tick ${tick} node ${i} x`).toBe(before.x[i]);
+        expect(handle.targets.y[i], `merged tick ${tick} node ${i} y`).toBe(before.y[i]);
+      }
+    }
+
+    expect(handle.stats().frozen).toBe(true);
+    expect(handle.layout.alpha()).toBe(preWakeAlpha);
+    expect(handle.targets.localWake).toBe(false);
     handle.destroy();
   });
 });
