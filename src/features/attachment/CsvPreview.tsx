@@ -70,6 +70,7 @@ export function CsvPreview({ path }: { path: string }) {
   const controllerRef = useRef<AbortController | null>(null);
   const destroyRef = useRef<(() => void) | null>(null);
   const [ready, setReady] = useState(false);
+  const [gridError, setGridError] = useState(false);
 
   const { data, failed } = useFormatResource<CsvTable>(path, async (isCancelled) => {
     setReady(false);
@@ -126,7 +127,10 @@ export function CsvPreview({ path }: { path: string }) {
         }
       };
       setReady(true);
-    })();
+    })().catch((err) => {
+      console.error("[csv-preview] failed to load jspreadsheet", err);
+      if (!cancelled) setGridError(true);
+    });
     return () => {
       cancelled = true;
       destroyRef.current?.();
@@ -145,7 +149,7 @@ export function CsvPreview({ path }: { path: string }) {
     return () => window.removeEventListener("resize", onResize);
   }, [ready]);
 
-  if (failed) {
+  if (failed || gridError) {
     return (
       <div className="attachment-placeholder" data-testid="format-error">
         <span>{t("attachment.loadFailed")}</span>
