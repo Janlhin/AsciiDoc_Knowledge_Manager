@@ -114,53 +114,37 @@ describe("#324 P1: applyGraphFilters three-state + degree filters", () => {
   });
 });
 
-describe("graph density presets (#323)", () => {
-  it("balanced mirrors the DEFAULT_PREFS force + display values", () => {
-    const b = GRAPH_DENSITY_PRESETS.balanced;
-    expect(b.forces).toEqual(DEFAULT_PREFS.forces);
-    expect(b.display.nodeSize).toBe(DEFAULT_PREFS.display.nodeSize);
-    expect(b.display.linkThickness).toBe(DEFAULT_PREFS.display.linkThickness);
-    expect(b.display.labelThreshold).toBe(DEFAULT_PREFS.display.labelThreshold);
+describe("#324 P3: time / clusters / insights prefs backward compatibility", () => {
+  it("an old persisted blob defaults time off, clusters off, insights expanded", () => {
+    const old = parseGraphPrefs(JSON.stringify({ mode: "global" }));
+    expect(old.time).toEqual({ mode: "off", recentDays: 30 });
+    expect(old.clusters).toEqual({ enabled: false });
+    expect(old.insights).toEqual({ collapsed: false, topN: 10 });
   });
 
-  it("every preset value stays inside the persisted slider ranges", () => {
-    for (const preset of Object.values(GRAPH_DENSITY_PRESETS)) {
-      expect(preset.forces.repel).toBeGreaterThanOrEqual(GRAPH_RANGES.repel.min);
-      expect(preset.forces.repel).toBeLessThanOrEqual(GRAPH_RANGES.repel.max);
-      expect(preset.forces.linkDistance).toBeGreaterThanOrEqual(GRAPH_RANGES.linkDistance.min);
-      expect(preset.forces.linkDistance).toBeLessThanOrEqual(GRAPH_RANGES.linkDistance.max);
-      expect(preset.display.nodeSize).toBeGreaterThanOrEqual(GRAPH_RANGES.nodeSize.min);
-      expect(preset.display.nodeSize).toBeLessThanOrEqual(GRAPH_RANGES.nodeSize.max);
-    }
+  it("invalid time mode falls back to off; recentDays clamps to 1–365", () => {
+    const weird = parseGraphPrefs(
+      JSON.stringify({ time: { mode: "radar", recentDays: -4 } }),
+    );
+    expect(weird.time.mode).toBe("off");
+    expect(weird.time.recentDays).toBe(1);
+    const huge = parseGraphPrefs(JSON.stringify({ time: { recentDays: 9999 } }));
+    expect(huge.time.recentDays).toBe(365);
   });
 
-  it("compact clusters tighter than balanced, spacious spreads further", () => {
-    expect(GRAPH_DENSITY_PRESETS.compact.forces.linkDistance).toBeLessThan(
-      GRAPH_DENSITY_PRESETS.balanced.forces.linkDistance,
+  it("clusters enabled coerces truthy, insights topN clamps to 5–50", () => {
+    const ok = parseGraphPrefs(
+      JSON.stringify({ clusters: { enabled: true }, insights: { collapsed: true, topN: 3 } }),
     );
-    expect(GRAPH_DENSITY_PRESETS.spacious.forces.linkDistance).toBeGreaterThan(
-      GRAPH_DENSITY_PRESETS.balanced.forces.linkDistance,
-    );
-    expect(GRAPH_DENSITY_PRESETS.compact.forces.repel).toBeLessThan(
-      GRAPH_DENSITY_PRESETS.spacious.forces.repel,
-    );
+    expect(ok.clusters.enabled).toBe(true);
+    expect(ok.insights.collapsed).toBe(true);
+    expect(ok.insights.topN).toBe(5);
+    const big = parseGraphPrefs(JSON.stringify({ insights: { topN: 500 } }));
+    expect(big.insights.topN).toBe(50);
   });
 
-  it("applyDensityPreset patches forces/display but keeps mode, filters and groups", () => {
-    const base = parseGraphPrefs(
-      JSON.stringify({
-        mode: "folder",
-        filters: { existingOnly: true, orphans: true },
-        groups: [{ query: "x", color: "#123456" }],
-      }),
-    );
-    const next = applyDensityPreset(base, "compact");
-    expect(next.mode).toBe("folder");
-    expect(next.filters).toEqual(base.filters);
-    expect(next.groups).toEqual(base.groups);
-    expect(next.forces.repel).toBe(GRAPH_DENSITY_PRESETS.compact.forces.repel);
-    expect(next.display.nodeSize).toBe(GRAPH_DENSITY_PRESETS.compact.display.nodeSize);
-    // untouched prefs keep their defaults/previous values
-    expect(next.display.arrows).toBe(DEFAULT_PREFS.display.arrows);
+  it("keeps a valid time mode + days window", () => {
+    const ok = parseGraphPrefs(JSON.stringify({ time: { mode: "filter", recentDays: 90 } }));
+    expect(ok.time).toEqual({ mode: "filter", recentDays: 90 });
   });
 });

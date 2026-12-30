@@ -80,6 +80,29 @@ export interface GraphGroup {
   query: string;
   color: string;
 }
+
+/** #324 P3: time dimension mode. `off` = no time coloring/filtering;
+ *  `color` = tint nodes by recency (recent / older / unknown);
+ *  `filter` = keep only nodes modified within the recent window (unknown kept). */
+export type GraphTimeMode = "off" | "color" | "filter";
+
+export interface GraphTimePrefs {
+  mode: GraphTimeMode;
+  /** recent window in days; older nodes are "older" (filtered out in `filter` mode). */
+  recentDays: number;
+}
+
+/** #324 P3: deterministic community/color-band detection toggle. */
+export interface GraphClusterPrefs {
+  enabled: boolean;
+}
+
+/** #324 P3: statistics insights panel state (collapsed + Top-N degree size). */
+export interface GraphInsightsPrefs {
+  collapsed: boolean;
+  topN: number;
+}
+
 export interface GraphPrefs {
   mode: "global" | "local" | "folder";
   /** R103: local-mode BFS depth (hops from the anchor), 1–5 (Obsidian range). */
@@ -103,6 +126,12 @@ export interface GraphPrefs {
   display: GraphDisplay;
   filters: GraphFilters;
   groups: GraphGroup[];
+  /** #324 P3: time dimension (color by recency / recent-window filter). */
+  time: GraphTimePrefs;
+  /** #324 P3: deterministic community/color-band detection. */
+  clusters: GraphClusterPrefs;
+  /** #324 P3: statistics insights panel. */
+  insights: GraphInsightsPrefs;
 }
 
 
@@ -120,6 +149,15 @@ export const GRAPH_RANGES = {
   linkThickness: { min: 0.5, max: 4, step: 0.5 },
   labelThreshold: { min: 0.3, max: 2, step: 0.1 },
 } as const;
+
+/** #324 P3: time-window + insights panel clamp bounds. */
+export const GRAPH_TIME_RANGES = {
+  recentDays: { min: 1, max: 365 },
+  topN: { min: 5, max: 50 },
+} as const;
+
+/** Selectable recent-day windows offered in the time settings row. */
+export const TIME_DAY_OPTIONS: readonly number[] = [7, 30, 90, 180];
 
 /** Thumb-centre fill percentage (0..100) for the custom graph range track (#274). */
 export function sliderFillPercent(value: number, range: { min: number; max: number }): string {
@@ -156,6 +194,10 @@ export const DEFAULT_PREFS: GraphPrefs = Object.freeze({
   filters: Object.freeze({ orphans: true, existingOnly: false, statusFilter: "all", degreeFilter: "all" }),
   // no colour groups by default → every resolved node keeps the accent (zero regression)
   groups: Object.freeze([]) as unknown as GraphGroup[],
+  // #324 P3: time dimension off, communities off, insights expanded by default
+  time: Object.freeze({ mode: "off", recentDays: 30 }),
+  clusters: Object.freeze({ enabled: false }),
+  insights: Object.freeze({ collapsed: false, topN: 10 }),
 }) as GraphPrefs;
 
 /** #323 visual-density preset: a one-shot bundle of force + display tuning.
@@ -203,6 +245,7 @@ const HEX_RE = /^#[0-9a-fA-F]{6}$/;
 
 const STATUS_FILTERS: readonly GraphStatusFilter[] = ["all", "resolved", "broken", "unresolved"];
 const DEGREE_FILTERS: readonly GraphDegreeFilter[] = ["all", "outgoing", "incoming", "orphan"];
+const TIME_MODES: readonly GraphTimeMode[] = ["off", "color", "filter"];
 
 function oneOf<T extends string>(v: unknown, allowed: readonly T[], fallback: T): T {
   return typeof v === "string" && (allowed as readonly string[]).includes(v) ? (v as T) : fallback;
@@ -225,6 +268,9 @@ export function parseGraphPrefs(raw: string | null): GraphPrefs {
     const f = (p.forces ?? {}) as Record<string, unknown>;
     const d = (p.display ?? {}) as Record<string, unknown>;
     const fl = (p.filters ?? {}) as Record<string, unknown>;
+    const tm = (p.time ?? {}) as Record<string, unknown>;
+    const cl = (p.clusters ?? {}) as Record<string, unknown>;
+    const insp = (p.insights ?? {}) as Record<string, unknown>;
     const D = DEFAULT_PREFS;
     return {
       mode: p.mode === "local" ? "local" : p.mode === "folder" ? "folder" : "global",
@@ -280,6 +326,16 @@ export function parseGraphPrefs(raw: string | null): GraphPrefs {
             .map((g) => ({ query: g.query, color: g.color }))
             .slice(0, 24)
         : [],
+      // #324 P3: old blobs have no time/clusters/insights → defaults (off / off / expanded)
+      time: {
+        mode: oneOf(tm.mode, TIME_MODES, D.time.mode),
+        recentDays: Math.round(num(tm.recentDays, D.time.recentDays, GRAPH_TIME_RANGES.recentDays)),
+      },
+      clusters: { enabled: cl.enabled === true },
+      insights: {
+        collapsed: insp.collapsed === true,
+        topN: Math.round(num(insp.topN, D.insights.topN, GRAPH_TIME_RANGES.topN)),
+      },
     };
   } catch {
     return DEFAULT_PREFS; // corrupt → defaults
