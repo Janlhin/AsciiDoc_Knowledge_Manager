@@ -20,6 +20,11 @@ import {
   type HttpResponseData,
   type HttpRequestParams,
 } from "./net";
+import {
+  SandboxHost,
+  SandboxProtocolError,
+  type SandboxCoreServices,
+} from "./pluginSandbox";
 
 /**
  * Geode plugin API — the extensibility surface, modelled on Obsidian's.
@@ -914,6 +919,55 @@ export class PluginManager {
       this.externalIds.add(candidate.id);
       if (userAction) this.enable(candidate.id, { userAction: true });
     }
+  }
+
+  /**
+   * Opt-in entry (issue #236, phase 1): run an already-trusted external plugin
+   * file in an isolated iframe bridge instead of the in-process `new Function`
+   * path. `loadExternal` / `trustExternalFile` never call this automatically,
+   * so built-in plugins, the Obsidian compatibility layer and existing
+   * external loading behavior are unchanged.
+   *
+   * Only narrow service functions are handed to the host; the raw `Vault`,
+   * `vault.adapter`, `window`, `fetch`, `XHR`, clipboard and the privileged
+   * `geode` handle never cross the boundary. Callers own the returned host's
+   * `dispose()` lifecycle. Shell command/UI registration from the isolated
+   * frame is deferred to a later phase.
+   */
+  loadSandboxedExternal(
+    file: { name: string; content: string; permissions?: unknown },
+    options: Pick<
+      ConstructorParameters<typeof SandboxHost>[0],
+      "mount" | "messageWindow" | "onDenied" | "onRejected"
+    > = {},
+  ): SandboxHost {
+    const parsed = parsePluginPermissions(file);
+    if (parsed.issues.length > 0) {
+      console.warn(
+        `[plugins] ${file.name} invalid permissions: ${parsed.issues.map((i) => i.message).join("; ")} — treated as undeclared`,
+      );
+    }
+    const services: SandboxCoreServices = {
+      readVaultFile: (path) => this.app.vault.read(path),
+      writeVaultFile: (path, content) => this.app.vault.modify(path, content),
+      requestUrl: (params) => httpRequest(params),
+      clipboardWriteText: async (text) => {
+        const clipboard = globalThis.navigator?.clipboard;
+        if (!clipboard?.writeText) {
+          throw new SandboxProtocolError("clipboard is unavailable in this context");
+        }
+        await clipboard.writeText(text);
+      },
+    };
+    const host = new SandboxHost({
+      pluginId: file.name,
+      declaredPermissions: parsed.permissions,
+      services,
+      pluginSource: file.content,
+      ...options,
+    });
+    host.start();
+    return host;
   }
 
   /* ---------- element-based UI contributions (compat layer; shell hosts them) ---------- */

@@ -1,0 +1,145 @@
+= ADR-0010：外部插件 iframe 真隔离与分阶段 API 桥接
+:revnumber: 1.0.0
+:revdate: 2026-12-29
+:status: accepted
+:toc:
+:toclevels: 2
+
+== 状态
+
+已接受。issue #236 维护者明确裁决选择 D 档（iframe 真隔离），并要求**现在就上隔离**，接受约 10,397 行 Obsidian 兼容层需要重做 API 桥接的代价。本 ADR 登记该裁决与分阶段迁移口径，不是方案推荐；实施按架构级分阶段 PR 推进，不得在单次 PR 内硬凑全量迁移，也不得破坏现有内置插件与兼容层运行。
+
+== 背景
+
+ADR-0008 落地了 `permissions` 在核心受管表面的分级强制：内置与 Obsidian 兼容来源维持 legacy 放行，外部 `.geode/plugins/*.js` 按声明生效。但外部脚本仍由 `new Function` 在宿主 realm 内求值，能直接触达全局 `fetch`、`XMLHttpRequest`、`navigator.clipboard`，以及 `vault.adapter` 与服务注册表返回的原始单例。因此 ADR-0008 是能力缝，不是隔离边界。
+
+维护者在 #236 裁决：以独立 iframe 承载外部与第三方插件，主线程只暴露经结构化克隆的受限 API 桥；兼容层的 API 桥接重做按阶段完成，期间既有路径继续可用。
+
+== 决策
+
+=== 隔离宿主
+
+- 每个 opt-in 外部插件实例对应一个 `iframe`，`sandbox="allow-scripts"`，**不带** `allow-same-origin`（也不带 `allow-top-navigation` / `allow-popups` / `allow-forms`），因此 iframe 具有不透明源，无法访问主线程的 `window`、DOM、cookie 或 localStorage。
+- iframe 文档使用 `srcdoc` 并自带独立 CSP：
+  `default-src 'none'; script-src 'unsafe-inline'; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'`。
+  不含 `'unsafe-eval'`，插件代码以 `<script>` 文本注入，无需 `eval`；`connect-src 'none'` 在策略层封堵 iframe 内网络请求。
+- 主线程侧仅向宿主提供四个窄服务函数：`readVaultFile`、`writeVaultFile`、`requestUrl`、`clipboardWriteText`。原始 `Vault`、`vault.adapter`、服务注册表、`window`、`fetch`、`XMLHttpRequest`、`navigator.clipboard` 与进程内 `geode` 句柄均不跨边界。
+
+=== 消息通道与能力门控
+
+- 消息信封统一为 `adkm-plugin-sandbox`，包含每实例 channel token、请求 id、方向（`request` / `response`）与结构化克隆负载。
+- 入站校验三项全部通过才会进入能力门控：`event.source === iframe.contentWindow`、`event.origin === expectedOrigin`、channel token 与实例一致。`expectedOrigin` 默认 `"null"`（不透明源），严禁 `"*"`；非不透明源必须是精确的 `http(s)` 源。
+- 出站 `postMessage` 的 `targetOrigin` 在不透明源下只能为 `"*"`，因为浏览器不接受以 `"null"` 作为目标源；安全性由入站源校验、窗口身份与 channel token 保证，而不是靠出站目标源。
+- 方法到能力映射沿用 ADR-0008 的 `PLUGIN_PERMISSIONS`：`ready` 无需能力；`vault.read` → `vault.read`、`vault.write` → `vault.write`、`requestUrl` → `network`、`clipboard.writeText` → `clipboard`。生效集通过 `deriveEffectivePermissions("external", declared)` 派生，manifest 声明经 `parsePluginPermissions` 归一化，未知值丢弃。
+- 请求/响应按 id 关联，双方均设超时（默认 3000ms）并以具名错误拒绝；拒绝时记录 `CapabilityDeniedError` 等可观测错误，不静默吞掉，也不把宿主堆栈返回给 iframe。
+- 跨边界前对负载做结构化克隆校验：函数、符号、DOM 节点、宿主对象与非纯数据一律拒绝，避免活引用泄漏。
+
+=== 与既有路径并存
+
+- `PluginManager.loadSandboxedExternal(...)` 是显式 opt-in 入口，供已完成既有 trust/consent 流程的外部插件使用；`loadExternal` / `trustExternalFile` 默认仍走原进程内路径，不创建 iframe。
+- 内置插件与 Obsidian 兼容层的句柄身份、能力口径、写门与测试契约保持不变。
+
+== 阶段划分
+
+[cols="1,4,3",options="header"]
+|===
+|阶段 |范围 |验收口径
+
+|阶段 1（本 ADR 落地，PR 另立）
+|决策文档、隔离宿主最小可运行骨架、结构化克隆受限 API 桥、能力门控与源校验、单测、显式 opt-in 入口。
+|`npm run verify` 退出 0；现有内置插件、兼容层与进程内外部加载零回归；源校验、能力拒绝、克隆传递、无原始对象泄漏、超时与错误处理、权限声明门控均有测试。
+
+|阶段 2
+|命令与状态栏 RPC 门面、manifest `sandbox: true` 接入 trust/consent 流程、外部插件注册与生命周期映射到 shell。
+|外部插件可在隔离下注册/注销命令，未声明能力不可达；既有 consent 弹窗与设置界面语义不变。
+
+|阶段 3 及以后
+|Obsidian 兼容层按 API 面分批迁入 iframe，重建 `app` / `vault` / `workspace` / `metadata` / UI 的事件与回调桥接。
+|每批独立 PR、独立可回滚；声明能力与实际可达能力一致；`npm run verify` 每批通过；兼容层行为按批次对齐后再切默认。
+
+|===
+
+== 阶段 1 验收明细
+
+- 源校验拒绝：不同窗口、不同 `origin`、错误 channel 的消息被丢弃并留下可观测理由；`"*"` 不是合法期望源。
+- 能力白名单拒绝：未声明能力在宿主侧进入核心服务前拒绝，无后端副作用；未知方法返回协议错误。
+- 结构化克隆传递：嵌套纯数据往返成功，请求/响应按 id 关联；不可克隆负载在发送或接收前拒绝。
+- 无原始对象泄漏：iframe 无 `allow-same-origin`，文档 CSP 禁止外联与动态求值；宿主仅提供四个窄函数，不向 iframe 传 `window` / `vault` / `adapter` / `fetch` / `XHR` / `clipboard` / 进程内 `geode`。
+- 超时与错误处理：请求超时以 `SandboxTimeoutError` 拒绝；宿主异常只回传错误名与消息；`dispose()` 清理监听器并拒绝挂起请求。
+- 权限声明门控：manifest `permissions` 经解析后决定生效能力集，未知条目丢弃；opt-in 入口按声明门控且不触发进程内求值。
+
+== CSP 与 WebView 约束
+
+- 当前桌面配置 `src-tauri/tauri.conf.json` 的 `frame-src` 为 `'self' blob:`，`script-src` 含 `'unsafe-inline' 'unsafe-eval'`（后者服务于既有进程内外部脚本），并启用 `Cross-Origin-Opener-Policy: same-origin` 与 `Cross-Origin-Embedder-Policy: require-corp`。
+- `srcdoc` 文档继承宿主 CSP 并叠加自身更严格的 meta CSP；叠加后的交集禁止 `eval`、外联与嵌套框架。若后续改用 `blob:` URL 加载插件文档，需同时核对 `frame-src` 与 `script-src` 及 COEP 对 `blob:` 资源的影响。
+- 不透明源的 `event.origin` 在浏览器与 WebView2 中表现为 `"null"`；桌面端 WebView 对 `srcdoc` + `sandbox` 与 `postMessage` 的实际行为需在阶段 2 的端到端验证中复核，阶段 1 以可单测的 DOM 合同为准。
+
+== 已知边界
+
+- 阶段 1 仅提供桥接骨架与四个窄能力方法，未桥接命令注册、事件订阅、DOM/UI 贡献、定时任务与 `vault.adapter`；因此阶段 1 的 opt-in 入口不替代现有外部插件的完整运行路径。
+- channel token 随 `srcdoc` 注入，只能防止其他 frame 冒充，不能对已在 iframe 内运行的插件代码保密。iframe 内代码仍可调用 `window.parent.postMessage`，但所有请求必须经过宿主源校验与能力门控，无法借此获得未声明能力。
+- 不透明源下 `navigator.clipboard` 与存储 API 不可用；剪贴板能力仅在宿主侧经显式声明后以窄函数代理。
+- 能力声明是权限上限，不是路径级授权：`vault.read` / `vault.write` 仍由宿主侧核心路径校验（如越界路径防护）把关。
+- 本阶段不构建 NSIS 安装包，不合并或批准任何其他 PR，不触碰 `main` / `integration/all-prs`。
+
+== 后续兼容插件迁移清单与判定条件
+
+按依赖面从窄到宽分批；每批满足全部判定条件后方可切流：
+
+[cols="1,3,3",options="header"]
+|===
+|批次 |候选类别 |需先解决的桥接项
+
+|2.1
+|只读命令类（查询、状态栏文本、只读索引）
+|命令注册/注销 RPC、只读 `vault` 数据门面、事件订阅白名单。
+
+|2.2
+|单文件写入类（新建、改写、重命名）
+|写门与格式契约在宿主侧复用，写冲突与基线版本返回结构化数据，manifest 声明 `vault.write`。
+
+|2.3
+|网络与剪贴板类（抓取、导入、复制）
+|`requestUrl` 与 `clipboard.writeText` 窄门面、错误码契约、能力声明与实际调用一致。
+
+|2.4
+|UI / 视图与复杂状态类（面板、菜单、设置页、长生命周期回调）
+|跨帧句柄表与释放协议、DOM 元素代理或宿主托管渲染、回调超时与泄漏回收。
+
+|===
+
+统一判定条件：
+
+. 插件所需能力全部在 manifest `permissions` 中声明，且宿主侧方法到能力映射无遗漏。
+. 所有跨边界参数为结构化克隆数据；不存在函数、DOM 元素、核心单例的活引用传递。
+. 宿主侧只暴露窄服务函数；拒绝路径有可观测记录且不产生后端副作用。
+. 对应批次在独立 PR 内通过 `npm run verify`，既有内置插件与兼容层行为无回归。
+. 未迁入的兼容插件继续走现有进程内路径，直到该批迁移验收通过。
+
+== 风险与缓解
+
+- *桥接成本*：兼容层约 10,397 行依赖宿主对象与回调语义，按类别分批重建，避免一次性大爆炸迁移。
+- *双路径并存期的能力不对称*：进程内兼容层仍为 legacy 放行；通过 `sandbox: true` 显式 opt-in 的插件走严格门控，界面与文档需如实区分两种运行位置。
+- *iframe 内网络侧信道*：文档 CSP 与宿主能力门控封堵受管通道，但同帧代码可见自身 `srcdoc`；作为不透明源的补充，不承诺抵御同帧侧信道分析。
+- *WebView 差异*：后续在桌面端复核 `sandbox` + `srcdoc` 与 `postMessage` 行为，必要时调整 `frame-src` 与文档加载方式。
+
+== 影响范围
+
+- 新增：`docs/technical-decisions/ADR-0010-iframe-plugin-sandbox.adoc`、`src/core/pluginSandbox.ts`、`tests/plugin-sandbox.test.ts`。
+- 修改：`src/core/plugins.ts`（仅新增显式 opt-in `loadSandboxedExternal` 入口）、`docs/README.adoc`、`AGENTS.md`。
+- 不改 CSP 配置文件、内置插件、兼容层、命令注册表与覆盖率阈值；零新增依赖。
+
+== 参考
+
+- link:ADR-0008-plugin-capability-seam.adoc[ADR-0008：插件能力缝]
+- link:../PLUGINS.adoc[插件 API 与信任模型]
+- issue #236：维护者裁决与阶段计划。
+
+== 修订记录
+
+[cols="1,2,3",options="header"]
+|===
+|版本 |日期 |说明
+
+|1.0.0 |2026-12-29 |登记维护者 D 档裁决、阶段 1 隔离宿主骨架与验收口径、CSP/WebView 约束、后续迁移清单与判定条件。
+|===
