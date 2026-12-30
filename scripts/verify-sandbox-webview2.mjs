@@ -21,6 +21,7 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { transformWithOxc } from "vite";
 import { connectCdp, waitForCdp, sleep } from "../tests/e2e/cdp.mjs";
+import { evaluateSandboxChecks } from "./sandbox-webview2-checks.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const argv = process.argv.slice(2);
@@ -406,63 +407,10 @@ try {
     hostLog: hostLog.trim().split(/\r?\n/).filter(Boolean),
   };
 
-  const g = result.guest;
-  const bridge = (method) => g?.bridge?.find((b) => b.method === method);
-  const FACADE_WHITELISTS = {
-    phase1: ["call"],
-    phase2: ["call", "registerCommand", "unregisterCommand", "onEvent", "offEvent"],
-    phase3: ["call", "registerCommand", "unregisterCommand", "onEvent", "offEvent"],
-  };
-  const HIDDEN_BRIDGE_WHITELIST = ["vault", "network", "clipboard", "ui"];
-  const sameKeySet = (actual, expected) =>
-    Array.isArray(actual) && actual.length === expected.length && expected.every((k) => actual.includes(k));
-  const facadeKeys = g?.isolation.geodeKeys;
-  const hasPhase3Bridges = sameKeySet(g?.isolation.hiddenBridgeKeys, HIDDEN_BRIDGE_WHITELIST) &&
-    g?.isolation.hiddenBridgeFrozen === true && g?.isolation.hiddenBridgeCallable === true;
-  const facadePhase = hasPhase3Bridges ? "phase3"
-    : Object.entries(FACADE_WHITELISTS).find(([phase, keys]) => phase !== "phase3" && sameKeySet(facadeKeys, keys))?.[0]
-      ?? "unexpected";
-  result.facade = { keys: facadeKeys, phase: facadePhase, whitelists: FACADE_WHITELISTS };
-  const checks = {
-    "iframe-loads-under-current-csp-and-coep": result.host.observed.isConnected && !!g,
-    "opaque-origin": g?.origin === "null" && result.host.observed.origin === "null",
-    "inbound-source-matches": result.host.observed.sourceMatches,
-    "no-parent-dom": g?.isolation.parentDocument === "ERR:SecurityError" && g?.isolation.topDocument === "ERR:SecurityError",
-    "no-localstorage": g?.isolation.localStorage === "ERR:SecurityError" && g?.isolation.sessionStorage === "ERR:SecurityError",
-    "no-cookie": g?.isolation.cookie === "ERR:SecurityError" || g?.isolation.cookie === "",
-    "geode-frozen": g?.isolation.geodeFrozen === true && facadePhase === "phase3",
-    "ambient-network-globals-removed": g?.isolation.fetchGlobal === "undefined" && g?.isolation.xhrGlobal === "undefined" && g?.isolation.workerGlobal === "undefined",
-    "meta-csp-blocks-eval": g?.csp.eval === "ERR:EvalError" || g?.csp.eval === "ERR:SecurityError",
-    "meta-csp-blocks-connect-src": result.cspProbeHits === 0 && g?.csp.violations?.some((v) => v.effectiveDirective === "connect-src"),
-    "meta-csp-blocks-dynamic-script": g?.csp.violations?.some((v) => v.effectiveDirective === "script-src" || v.effectiveDirective === "script-src-elem"),
-    "meta-csp-blocks-nested-frame": g?.csp.violations?.some((v) => v.effectiveDirective === "frame-src"),
-    "ready-roundtrip": bridge("ready")?.status === "fulfilled",
-    "declared-capability-roundtrip": bridge("vault.read")?.status === "fulfilled",
-    "undeclared-capability-denied": bridge("vault.write")?.status === "rejected" && result.host.denied.length >= 1,
-    "undeclared-network-denied": bridge("requestUrl")?.status === "rejected",
-    "unknown-method-rejected": bridge("unknown.method")?.status === "rejected",
-    "non-cloneable-guest-params-rejected": g?.bridge?.some((b) => b.method === "vault.read" && b.status === "rejected"),
-    "host-guest-structured-clone-roundtrip": result.bridge.roundTrip?.status === "fulfilled"
-      && result.bridge.roundTrip.value?.echo?.text === "hello"
-      && result.bridge.roundTrip.value?.echo?.isDate === true
-      && result.bridge.roundTrip.value?.echo?.isUint8Array === true
-      && result.bridge.roundTrip.value?.via === "guest",
-    "host-rejects-function-payload": result.bridge.cloneFunction?.status === "rejected",
-    "host-rejects-dom-node-payload": result.bridge.cloneDom?.status === "rejected" && result.inbound.cloneRejectsDom,
-    "inbound-source-guard": result.inbound.rejectedReasons.includes("source"),
-    "inbound-origin-guard": result.inbound.rejectedReasons.includes("origin"),
-    "inbound-channel-guard": result.inbound.rejectedReasons.includes("channel"),
-    "origin-helpers-strict": result.inbound.originGuard.nullExact && !result.inbound.originGuard.wildcard && result.inbound.originGuard.exactHttp,
-    "wildcard-expected-origin-rejected": result.inbound.wildcardRejected,
-    "parse-rejects-non-plain": result.inbound.parseRejectsNonPlain,
-    "dispose-cleans-up": result.dispose.disconnected && result.dispose.pending?.status === "rejected" && result.dispose.pending?.message === "sandbox disposed",
-  };
-  result.checks = checks;
-  result.summary = {
-    passed: Object.values(checks).filter(Boolean).length,
-    failed: Object.entries(checks).filter(([, ok]) => !ok).map(([name]) => name),
-    facadePhase,
-  };
+  const evaluated = evaluateSandboxChecks(result);
+  result.facade = evaluated.facade;
+  result.checks = evaluated.checks;
+  result.summary = evaluated.summary;
   console.log(JSON.stringify(result, null, 2));
   cdp.close();
   child.kill();
