@@ -293,7 +293,6 @@ export type RightPanelKind =
   | "allproperties"
   | "fileproperties"
   | "tags"
-  | "calendar"
   | "ai"
   | "syntax-guide"
   | (string & {});

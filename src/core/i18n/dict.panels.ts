@@ -1,7 +1,7 @@
 /**
  * i18n dictionary fragment — sidebar panels + palette strings (R8).
  * Owner: sweep-panels agent. Namespaces: explorer.* / search.* / backlinks.* /
- * outgoinglinks.* / outline.* / palette.* / switcher.* / tags.* / calendar.*
+ * outgoinglinks.* / outline.* / palette.* / switcher.* / tags.*
  * `zh` is keyed against `en` so a missing translation is a type error.
  */
 export const en = {
@@ -188,11 +188,6 @@ export const en = {
   "tags.displayFlat": "Show nested tags as a flat list",
   "tags.expandAll": "Expand all",
   "tags.collapseAll": "Collapse all",
-
-  // ---- calendar ----
-  "calendar.today": "Today",
-  "calendar.prevMonth": "Previous month",
-  "calendar.nextMonth": "Next month",
 
   // ---- AI assistant (ADKM) ----
   "ai.title": "AI",
@@ -449,11 +444,6 @@ export const zh: Record<keyof typeof en, string> = {
   "tags.displayFlat": "嵌套标签显示为列表",
   "tags.expandAll": "全部展开",
   "tags.collapseAll": "全部折叠",
-
-  // ---- calendar ----
-  "calendar.today": "今天",
-  "calendar.prevMonth": "上一月",
-  "calendar.nextMonth": "下一月",
 
   // ---- AI 助手（ADKM） ----
   "ai.title": "AI",

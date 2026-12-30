@@ -140,8 +140,8 @@ async function dailyNoteContent(vault: Vault, date: Date): Promise<string> {
 }
 
 /** Open (creating if needed) the daily note for `date`, honoring the configured
- *  folder/format/template. Decoupled (explicit vault+workspace) so both the plugin
- *  (AppHandle) and the calendar feature (GeodeApp) can call it. */
+ *  folder/format/template. Decoupled (explicit vault+workspace) so any caller with
+ *  a vault and workspace can reuse it. */
 export async function openOrCreateDailyNote(vault: Vault, workspace: Workspace, date: Date): Promise<void> {
   const path = dailyNotePath(date);
   if (!vault.fileExists(path)) {

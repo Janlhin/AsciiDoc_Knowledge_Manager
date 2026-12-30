@@ -1,7 +1,7 @@
 /**
  * Issue #70 — right-sidebar panel ↔ builtin-plugin wiring for the pluginified
  * right-panel features: tags / outgoing-links / outline / backlinks /
- * footnotes / properties (all + file) / calendar / ai / syntax-guide (#265).
+ * footnotes / properties (all + file) / ai / syntax-guide (#265).
  *
  * The shell hides a disabled plugin's tab and degrades the persisted panel to
  * another still-available one. This module is pure so the fallback decision is
@@ -17,7 +17,6 @@ export const RIGHT_PANEL_PLUGIN: Readonly<Record<string, string>> = {
   footnotes: "footnotes",
   allproperties: "properties",
   fileproperties: "properties",
-  calendar: "calendar",
   ai: "ai",
   "syntax-guide": "syntax-guide",
   tts: "reader-tts",
@@ -32,7 +31,6 @@ export const RIGHT_PANEL_FALLBACK_ORDER: readonly string[] = [
   "footnotes",
   "allproperties",
   "fileproperties",
-  "calendar",
   "ai",
   // Opt-in panels: ordered last so they are only chosen when every standard
   // panel above is unavailable (never ahead of the standard panels).
@@ -48,7 +46,6 @@ export const KNOWN_BUILTIN_PANELS: ReadonlySet<string> = new Set([
   "allproperties",
   "fileproperties",
   "tags",
-  "calendar",
   "ai",
   "backlinks",
   "syntax-guide",

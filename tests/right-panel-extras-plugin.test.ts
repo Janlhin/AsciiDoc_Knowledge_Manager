@@ -1,12 +1,11 @@
 // @vitest-environment jsdom
 /**
  * Issue #70 — the second batch of right-panel features (footnotes / properties /
- * calendar / ai) are real built-in plugins:
+ * ai) are real built-in plugins:
  *  - the settings row carries the matching pluginId and the plugin is registered;
  *  - enable/disable really adds/removes the commands; repeated toggles cannot
  *    duplicate a command id;
  *  - the properties plugin owns both the all-properties and file-properties panels;
- *  - the calendar plugin owns the `app:show-calendar` command that opens its pane;
  *  - the ai row wires its existing "ai" settings partition via settingsSection;
  *  - the moved commands left App.tsx and live in their feature registrars;
  *  - every row label / description resolves through the i18n layer.
@@ -29,7 +28,6 @@ import {
 import { BUILTIN_PLUGINS } from "../src/plugins";
 import { footnotesPlugin } from "../src/plugins/footnotes";
 import { propertiesPlugin } from "../src/plugins/properties";
-import { calendarPlugin } from "../src/plugins/calendar";
 import { aiPlugin } from "../src/plugins/ai";
 
 const read = (p: string) => readFileSync(fileURLToPath(new URL(p, import.meta.url)), "utf8");
@@ -81,18 +79,6 @@ const PLUGINS: PluginExpectation[] = [
         id: "app:show-file-properties",
         method: "setRightPanel",
         arg: "fileproperties",
-      },
-    ],
-  },
-  {
-    id: "calendar",
-    rowId: "calendar",
-    plugin: calendarPlugin,
-    commands: [
-      {
-        id: "app:show-calendar",
-        method: "setRightPanel",
-        arg: "calendar",
       },
     ],
   },
@@ -210,11 +196,11 @@ describe("right-panel extras plugin wiring (issue #70)", () => {
     ).toHaveLength(p.commands.length);
   });
 
-  it("ai row wires its existing settings partition; calendar/footnotes/properties have none yet", () => {
+  it("ai row wires its existing settings partition; footnotes/properties have none yet", () => {
     const aiRow = CORE_PLUGIN_ROWS.find((r) => r.id === "ai");
     expect(aiRow?.settingsSection).toBe("ai");
 
-    for (const rowId of ["calendar", "footnotes", "properties"]) {
+    for (const rowId of ["footnotes", "properties"]) {
       const row = CORE_PLUGIN_ROWS.find((r) => r.id === rowId);
       expect(row?.settingsSection).toBeUndefined();
     }
@@ -227,7 +213,6 @@ describe("right-panel extras plugin wiring (issue #70)", () => {
       "app:show-all-properties",
       "app:show-file-properties",
       "app:show-ai",
-      "app:show-calendar",
       "ai:proofread-note",
     ];
     for (const id of moved) expect(app).not.toContain(`id: "${id}"`);
@@ -243,18 +228,15 @@ describe("right-panel extras plugin wiring (issue #70)", () => {
     expect(read("../src/features/allproperties/propertiesCommands.ts")).toContain(
       'id: "app:show-file-properties"',
     );
-    expect(read("../src/features/calendar/calendarCommands.ts")).toContain(
-      'id: "app:show-calendar"',
-    );
     expect(read("../src/features/ai/aiCommands.ts")).toContain('id: "app:show-ai"');
     expect(read("../src/features/ai/aiCommands.ts")).toContain('id: "ai:proofread-note"');
   });
 
   it("every new core-plugin row key resolves in both locales", () => {
     const rows = CORE_PLUGIN_ROWS.filter((r) =>
-      ["footnotes", "properties", "calendar", "ai"].includes(r.id),
+      ["footnotes", "properties", "ai"].includes(r.id),
     );
-    expect(rows).toHaveLength(4);
+    expect(rows).toHaveLength(3);
     for (const row of rows) {
       expect(t(row.nameKey as I18nKey)).not.toBe(row.nameKey);
       expect(t(row.descKey as I18nKey)).not.toBe(row.descKey);
