@@ -155,9 +155,20 @@ class LayoutImpl implements LayoutState {
     this.forces.opts.repelCutoff = this.options.repelCutoff;
   }
 
-  reheat(): void {
-    this.alphaVal = 1;
-    this.settledFlag = false;
+  reheat(alpha = 1): void {
+    this.alphaVal = alpha;
+    this.settledFlag = alpha <= ALPHA_MIN;
+  }
+
+  /** Local wake tick: full force field, integration narrowed to `active` (#376). */
+  stepLocal(active: Int32Array): void {
+    this.step(active);
+  }
+
+  /** Restore alpha exactly after a bounded local wake window (#376). */
+  setAlpha(alpha: number): void {
+    this.alphaVal = alpha;
+    this.settledFlag = alpha <= ALPHA_MIN;
   }
 
   stepUntil(ticks: number): void {
