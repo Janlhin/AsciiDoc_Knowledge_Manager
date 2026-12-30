@@ -645,12 +645,17 @@ export function createSandboxUiServices(options: SandboxUiServiceOptions): Sandb
     return registered;
   };
 
+  const noticeTimers = new Set<ReturnType<typeof setTimeout>>();
   const showNotice = (description: SandboxUiDescription, durationMs?: number): string => {
     const { title, text } = assertDescription(description);
     const ms = assertDurationMs(durationMs);
     const scoped = renderStructured(`notice:${++noticeSeq}`, "notice", { title, text });
     if (ms !== undefined && ms > 0) {
-      setTimeout(() => release(scoped), ms);
+      const timer = setTimeout(() => {
+        noticeTimers.delete(timer);
+        release(scoped);
+      }, ms);
+      noticeTimers.add(timer);
     }
     return scoped;
   };
@@ -759,6 +764,8 @@ export function createSandboxUiServices(options: SandboxUiServiceOptions): Sandb
     notifyTimerResult,
     releaseHandle: release,
     disposeAll: () => {
+      for (const timer of noticeTimers) clearTimeout(timer);
+      noticeTimers.clear();
       clearAllPendingFires();
       return table.releaseAll(table.idPrefix);
     },
