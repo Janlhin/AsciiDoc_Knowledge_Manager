@@ -27,12 +27,47 @@ use std::time::Duration;
 use commands::*;
 use tauri::Manager;
 
+#[cfg(any(windows, target_os = "linux"))]
+const ADKM_SCHEME: &str = "adkm";
+
+/// Cargo build output (`target/debug`, `target/release`) is a local dev or
+/// ad-hoc build, not an installed application. Such builds must never claim
+/// the machine's `adkm://` association.
+#[cfg(any(windows, target_os = "linux"))]
+fn is_build_output_exe(exe: &std::path::Path) -> bool {
+    exe.components()
+        .map(|c| c.as_os_str())
+        .collect::<Vec<_>>()
+        .windows(2)
+        .any(|pair| {
+            pair[0].eq_ignore_ascii_case("target")
+                && (pair[1].eq_ignore_ascii_case("debug")
+                    || pair[1].eq_ignore_ascii_case("release"))
+        })
+}
+
+/// Decide whether startup may register the configured scheme. Only a release
+/// executable outside Cargo output may claim an association that is positively
+/// known to be unregistered; an unknown state (`None`) is treated as already
+/// claimed so a failed probe never overwrites the user's handler.
+#[cfg(any(windows, target_os = "linux"))]
+fn should_register_adkm_scheme(
+    exe: Option<&std::path::Path>,
+    is_registered: Option<bool>,
+    is_debug_build: bool,
+) -> bool {
+    is_registered == Some(false)
+        && !is_debug_build
+        && exe.is_some_and(|path| !is_build_output_exe(path))
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_deep_link::init())
         .manage(WatcherState(Mutex::new(None)))
         .manage(VaultState::default())
         .manage(BackupTargets::default())
@@ -43,6 +78,20 @@ fn main() {
         .setup(|app| {
             let state = app.state::<startup::WindowReadyState>().inner().clone();
             startup::spawn_fallback(app.handle().clone(), state);
+            // Only an installed executable may claim an unclaimed adkm://
+            // association; dev launches must not overwrite the user's handler.
+            #[cfg(any(windows, target_os = "linux"))]
+            {
+                use tauri_plugin_deep_link::DeepLinkExt;
+                let registered = app.deep_link().is_registered(ADKM_SCHEME).ok();
+                if should_register_adkm_scheme(
+                    std::env::current_exe().ok().as_deref(),
+                    registered,
+                    cfg!(debug_assertions),
+                ) {
+                    app.deep_link().register_all()?;
+                }
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -150,4 +199,58 @@ fn main() {
         })
         .run(tauri::generate_context!())
         .expect("error while running ADKM");
+}
+
+#[cfg(all(test, any(windows, target_os = "linux")))]
+mod tests {
+    use super::{is_build_output_exe, should_register_adkm_scheme};
+    use std::path::Path;
+
+    #[test]
+    fn detects_cargo_build_output_executables() {
+        assert!(is_build_output_exe(Path::new(
+            "C:/repo/wt/adkm-link/src-tauri/target/debug/adkm.exe"
+        )));
+        assert!(is_build_output_exe(Path::new(
+            "C:/repo/wt/adkm-link/src-tauri/target/release/adkm.exe"
+        )));
+        assert!(is_build_output_exe(Path::new(
+            "/home/user/project/target/release/adkm"
+        )));
+        assert!(!is_build_output_exe(Path::new(
+            "C:/Users/user/AppData/Local/Programs/ADKM/adkm.exe"
+        )));
+        assert!(!is_build_output_exe(Path::new("/opt/ADKM/adkm")));
+    }
+
+    #[test]
+    fn registers_only_unclaimed_scheme_from_installed_release_executable() {
+        let installed = Path::new("C:/Users/user/AppData/Local/Programs/ADKM/adkm.exe");
+        let dev = Path::new("C:/repo/src-tauri/target/debug/adkm.exe");
+        let release_out = Path::new("C:/repo/src-tauri/target/release/adkm.exe");
+
+        assert!(should_register_adkm_scheme(
+            Some(installed),
+            Some(false),
+            false
+        ));
+        assert!(!should_register_adkm_scheme(
+            Some(installed),
+            Some(true),
+            false
+        ));
+        assert!(!should_register_adkm_scheme(Some(installed), None, false));
+        assert!(!should_register_adkm_scheme(
+            Some(installed),
+            Some(false),
+            true
+        ));
+        assert!(!should_register_adkm_scheme(Some(dev), Some(false), false));
+        assert!(!should_register_adkm_scheme(
+            Some(release_out),
+            Some(false),
+            false
+        ));
+        assert!(!should_register_adkm_scheme(None, Some(false), false));
+    }
 }
