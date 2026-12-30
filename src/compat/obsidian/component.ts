@@ -15,13 +15,19 @@ export class Component {
   load(): void {
     if (this._loaded) return;
     this._loaded = true;
-    const p = (async () => {
+    const own = (async () => {
       await this.onload();
     })();
-    // observed via loadComponentAsync when the caller cares; never unhandled
-    p.catch(() => undefined);
-    this._loadPromise = p;
     for (const child of [...this._children]) child.load();
+    // Wait for the whole descendant tree: children added during an async onload()
+    // are loaded by addChild(), and each child's _loadPromise covers its own children.
+    const all = (async () => {
+      await own;
+      await Promise.all([...this._children].map((child) => child._loadPromise));
+    })();
+    // observed via loadComponentAsync when the caller cares; never unhandled
+    all.catch(() => undefined);
+    this._loadPromise = all;
   }
 
   /** @virtual — 'Override this to load your component'. Plugin widens to async. */
