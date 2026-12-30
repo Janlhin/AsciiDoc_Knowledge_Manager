@@ -21,6 +21,8 @@ use super::*;
 /// pass a target path. The dialog guarantees the parent directory exists.
 /// `Ok(None)` means the user dismissed the dialog — that is a normal outcome,
 /// not an error.
+/// Returns the written path on success and `None` on cancel: `Option<()>`
+/// serialized both states to JSON `null` (#417).
 /// `(async)`: file IO runs off the main thread (R6 lesson).
 #[tauri::command(async)]
 pub(crate) fn export_save_text(
@@ -29,7 +31,7 @@ pub(crate) fn export_save_text(
     filter_name: String,
     extensions: Vec<String>,
     content: String,
-) -> CmdResult<Option<()>> {
+) -> CmdResult<Option<String>> {
     let ext_refs: Vec<&str> = extensions.iter().map(|e| e.as_str()).collect();
     let Some(picked) = app
         .dialog()
@@ -48,7 +50,7 @@ pub(crate) fn export_save_text(
     // Sibling temp file + rename: a mid-write failure (disk full, kill) must
     // never leave a user-chosen existing file truncated.
     write_atomic(&abs, content.as_bytes()).map_err(|e| io_error_message("export_save_text", &e))?;
-    Ok(Some(()))
+    Ok(Some(strip_verbatim(&abs.to_string_lossy()).into_owned()))
 }
 
 /// T-057: name contract for off-disk backup archives. Pruning/deleting outside
