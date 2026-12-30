@@ -77,28 +77,41 @@ function playFlip(node: HTMLElement, dx: number, dy: number): void {
   });
 }
 
-/** Attach to a stable container that wraps the elements carrying `data-flip-id`. */
+/** Attach to a stable container that wraps the elements carrying `data-flip-id`.
+ *  FLIP only runs when the structural id order changes (tab/pane reorders, open,
+ *  close); unrelated re-renders such as status-bar events must not force a
+ *  synchronous layout read of every `[data-flip-id]` element on each keystroke. */
 export function useFlipMotion<T extends HTMLElement>(ref: RefObject<T | null>): void {
   const rects = useRef(new Map<string, Rect>());
+  const structure = useRef<string | null>(null);
 
   useLayoutEffect(() => {
     const root = ref.current;
     if (!root) return;
     const nodes = Array.from(root.querySelectorAll<HTMLElement>(FLIP_SELECTOR));
-    const next = new Map<string, Rect>();
     const suppressed =
       isUiMotionReduced() || document.body.dataset.motionDragging === "true";
+    let signature = "";
+    for (const node of nodes) {
+      const id = node.dataset.flipId;
+      if (!id) continue;
+      signature += `${id.length}:${id};`;
+      if (suppressed) clearFlip(node);
+    }
+    if (signature === structure.current) return;
+    structure.current = signature;
+    if (suppressed) {
+      rects.current = new Map();
+      return;
+    }
 
+    const next = new Map<string, Rect>();
     for (const node of nodes) {
       const id = node.dataset.flipId;
       if (!id) continue;
       const box = node.getBoundingClientRect();
       const rect: Rect = { x: box.left, y: box.top, w: box.width, h: box.height };
       next.set(id, rect);
-      if (suppressed) {
-        clearFlip(node);
-        continue;
-      }
       const before = rects.current.get(id);
       if (!before) continue;
       const delta = flipDelta(before, rect);

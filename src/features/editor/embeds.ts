@@ -13,7 +13,9 @@ import type { GeodeApp } from "@app/AppContext";
 
 /** path → in-flight or settled object-URL promise (shared by all consumers) */
 const urlCache = new Map<string, Promise<string>>();
-let eventsHooked = false;
+/** Per-app hook state: a module-level boolean left subsequent app instances
+ *  without invalidation listeners, serving stale blob URLs for their files. */
+const hookedApps = new WeakMap<GeodeApp, boolean>();
 
 function invalidate(path: string): void {
   const entry = urlCache.get(path);
@@ -27,10 +29,10 @@ function invalidate(path: string): void {
   );
 }
 
-/** Lazily subscribe (once) so stale blob URLs never outlive their file. */
+/** Lazily subscribe once per app instance so stale blob URLs never outlive their file. */
 function ensureInvalidation(app: GeodeApp): void {
-  if (eventsHooked) return;
-  eventsHooked = true;
+  if (hookedApps.has(app)) return;
+  hookedApps.set(app, true);
   app.events.on("file:modified", ({ path }) => invalidate(path));
   // external edits to NON-md files surface as file:created (vault.ts pipeline
   // only emits file:modified for .md) — without this, an externally updated
