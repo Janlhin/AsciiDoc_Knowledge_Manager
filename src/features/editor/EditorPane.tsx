@@ -20,6 +20,7 @@ import {
   showBacklinksInDocument,
   foldHeading,
   hideReferenceMarks,
+  strictLineBreaksForPath,
 } from "@core/appearance";
 import type { DocumentHandle } from "@core/documents";
 import { editorExtensionsRevision, getEditorExtensions } from "@core/editorExtensions";
@@ -42,6 +43,7 @@ import {
   clearRevealFlash,
   closeBracketsExtension,
   markdownWrapExtension,
+  markdownAssistFormat,
   smartListExtension,
   vimExtension,
   editorModeExtensions,
@@ -67,6 +69,7 @@ import {
 } from "@core/adocChecklist";
 import { restrictAdocPassthrough } from "@core/security";
 import { adocFoldService, markdownFoldService, rstDjotFoldService } from "./folding";
+import { adocAssistExtensions, adocSmartListExtension } from "./asciiDocAssists";
 import { PropertiesPanel } from "./PropertiesPanel";
 import { BacklinksInDocument } from "./BacklinksInDocument";
 import { openWikilink } from "./wikilinks";
@@ -415,6 +418,8 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
   const markdownWrapCompartmentRef = useRef<Compartment | null>(null);
   /** R232: compartment for the markdownKeymap (list continuation) — smartLists reconfigures it */
   const smartListCompartmentRef = useRef<Compartment | null>(null);
+  /** compartment for AsciiDoc typing assists — autoPairMarkdown reconfigures it */
+  const adocAssistCompartmentRef = useRef<Compartment | null>(null);
   /** R253: compartment for the vim() extension — vimMode reconfigures it */
   const vimCompartmentRef = useRef<Compartment | null>(null);
   /** R156: compartment for the fold service — the foldHeading toggle reconfigures it */
@@ -574,6 +579,8 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
     markdownWrapCompartmentRef.current = markdownWrapCompartment;
     const smartListCompartment = new Compartment();
     smartListCompartmentRef.current = smartListCompartment;
+    const adocAssistCompartment = new Compartment();
+    adocAssistCompartmentRef.current = adocAssistCompartment;
     const vimCompartment = new Compartment();
     vimCompartmentRef.current = vimCompartment;
     const foldServiceCompartment = new Compartment();
@@ -598,6 +605,7 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
           closeBracketsCompartment,
           markdownWrapCompartment,
           smartListCompartment,
+          adocAssistCompartment,
           vimCompartment,
           foldServiceCompartment,
           compatExtensionCompartment,
@@ -679,6 +687,7 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
       closeBracketsCompartmentRef.current = null;
       markdownWrapCompartmentRef.current = null;
       smartListCompartmentRef.current = null;
+      adocAssistCompartmentRef.current = null;
       vimCompartmentRef.current = null;
       foldServiceCompartmentRef.current = null;
       compatExtensionCompartmentRef.current = null;
@@ -701,8 +710,17 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
     appliedModeRef.current = mode;
     // swaps ONLY the mode slice — selection, scroll and the handle-owned
     // history compartment (promoteHistoryHost) are untouched by design
+    const fmt = formatOfPath(handle.path);
     view.dispatch({
-      effects: modeCompartment.reconfigure(editorModeExtensions(app, () => handle.path, mode, hideReferenceMarks.get())),
+      effects: modeCompartment.reconfigure(
+        editorModeExtensions(
+          app,
+          () => handle.path,
+          mode,
+          hideReferenceMarks.get() && markdownAssistFormat(fmt),
+          fmt,
+        ),
+      ),
     });
   }, [app, handle, tab.mode]);
 
@@ -753,20 +771,38 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
     view.dispatch({ effects: compartment.reconfigure(closeBracketsExtension(autoPair)) });
   }, [autoPair]);
 
-  /* ---------- R225: auto-pair-Markdown-syntax preference → CM compartment ---------- */
+  /* ---------- syntax-assist toggle → format-specific CM compartments ---------- */
   useEffect(() => {
     const view = viewRef.current;
     const compartment = markdownWrapCompartmentRef.current;
-    if (!view || !compartment) return;
-    view.dispatch({ effects: compartment.reconfigure(markdownWrapExtension(autoPairMd)) });
+    const adocCompartment = adocAssistCompartmentRef.current;
+    if (!view || !compartment || !adocCompartment) return;
+    const fmt = handleRef.current ? formatOfPath(handleRef.current.path) : "md";
+    view.dispatch({
+      effects: [
+        compartment.reconfigure(
+          markdownAssistFormat(fmt) ? markdownWrapExtension(autoPairMd) : [],
+        ),
+        adocCompartment.reconfigure(fmt === "adoc" ? adocAssistExtensions(autoPairMd) : []),
+      ],
+    });
   }, [autoPairMd]);
 
-  /* ---------- R232: smart-lists preference → CM compartment (markdownKeymap) ---------- */
+  /* ---------- smart-lists preference → CM compartment (format-specific) ---------- */
   useEffect(() => {
     const view = viewRef.current;
     const compartment = smartListCompartmentRef.current;
     if (!view || !compartment) return;
-    view.dispatch({ effects: compartment.reconfigure(smartListExtension(smartList)) });
+    const fmt = handleRef.current ? formatOfPath(handleRef.current.path) : "md";
+    view.dispatch({
+      effects: compartment.reconfigure(
+        markdownAssistFormat(fmt)
+          ? smartListExtension(smartList)
+          : fmt === "adoc"
+            ? adocSmartListExtension(smartList)
+            : [],
+      ),
+    });
   }, [smartList]);
 
   /* ---------- R253: Vim key bindings preference → CM compartment (vim()) ---------- */
@@ -824,7 +860,18 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
     const modeCompartment = modeCompartmentRef.current;
     if (!view || !modeCompartment) return;
     const mode = tab.mode === "source" ? "source" : "live";
-    view.dispatch({ effects: modeCompartment.reconfigure(editorModeExtensions(app, () => handle.path, mode, hideReferenceMarks.get())) });
+    const fmt = formatOfPath(handle.path);
+    view.dispatch({
+      effects: modeCompartment.reconfigure(
+        editorModeExtensions(
+          app,
+          () => handle.path,
+          mode,
+          hideReferenceMarks.get() && markdownAssistFormat(fmt),
+          fmt,
+        ),
+      ),
+    });
   }, [cbProcRev]);
 
   /* ---------- R224: hide-reference-marks preference → mode compartment (live preview) ---------- */
@@ -836,7 +883,18 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
     const modeCompartment = modeCompartmentRef.current;
     if (!view || !modeCompartment) return;
     const mode = tab.mode === "source" ? "source" : "live";
-    view.dispatch({ effects: modeCompartment.reconfigure(editorModeExtensions(app, () => handle.path, mode, hideRefMarks)) });
+    const fmt = formatOfPath(handle.path);
+    view.dispatch({
+      effects: modeCompartment.reconfigure(
+        editorModeExtensions(
+          app,
+          () => handle.path,
+          mode,
+          hideRefMarks && markdownAssistFormat(fmt),
+          fmt,
+        ),
+      ),
+    });
   }, [hideRefMarks]);
 
   /* ---------- one-shot reveal consumption (R14: scroll + flash) ---------- */
@@ -1053,7 +1111,7 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
         resolveEmbed: (target) => app.metadata.resolveAttachment(target, handle.path),
         noteEmbeds: true,
         resolveMdLink: (href) => app.metadata.resolveMarkdownLink(href, handle.path),
-        strictLineBreaks: strict,
+        strictLineBreaks: strictLineBreaksForPath(handle.path, strict),
         sourcePos: true, // R136: emit data-line on blocks so getSectionInfo can map el→source
       },
     );

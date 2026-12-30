@@ -11,6 +11,7 @@ import {
   clampReadableLineWidth,
 } from "./readableWidth";
 import type { ExplorerSortKey } from "./vault";
+import { formatOfPath } from "./parsers/indexable";
 
 const READABLE_KEY = "geode.readableLineLength";
 const READABLE_WIDTH_KEY = "geode.readableLineWidth";
@@ -258,24 +259,43 @@ export function setFoldHeading(on: boolean): void {
   persistBool(FOLD_HEADING_KEY, on);
 }
 
-/** R88 (㊶ 续): the COMBINED mode a NEW markdown tab opens in. This stays the single
- *  source of truth consumed by workspace.openFile (R272: unchanged) — Obsidian's two
- *  orthogonal settings ("Default view" edit/read × "Default editing mode" live/source)
- *  are presented as two dropdowns over this combined value + `defaultEditMode` below.
- *  Default "live" = current behaviour (zero regression). */
+/** The combined mode a NEW tab opens in: reading view ("preview") or editing
+ *  view ("live" / "source"). An explicit persisted value always wins. Out of
+ *  the box the stored default is "source" so AsciiDoc notes never start in
+ *  Markdown Live Preview; `resolveDefaultNewTabMode` splits the fresh-install
+ *  default by file format so Markdown notes still open in Live Preview. */
 export type NewTabMode = "live" | "source" | "preview";
 const DEFAULT_TAB_MODE_KEY = "geode.defaultNewTabMode";
 
 function readTabMode(): NewTabMode {
   try {
     const v = localStorage.getItem(DEFAULT_TAB_MODE_KEY);
-    return v === "source" || v === "preview" ? v : "live";
+    return v === "source" || v === "preview" ? v : "source";
   } catch {
-    return "live";
+    return "source";
   }
 }
 
 export const defaultNewTabMode = new Store<NewTabMode>(readTabMode());
+
+/** True when the user has explicitly persisted an opening-mode preference. */
+export function hasExplicitDefaultNewTabMode(): boolean {
+  try {
+    return localStorage.getItem(DEFAULT_TAB_MODE_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/** Resolve the opening mode for one file. AsciiDoc never uses Markdown Live
+ *  Preview; an explicit user choice is otherwise honoured verbatim. */
+export function resolveDefaultNewTabMode(path: string): NewTabMode {
+  const configured = defaultNewTabMode.get();
+  const format = formatOfPath(path);
+  if (format === "adoc") return configured === "live" ? "source" : configured;
+  if (!hasExplicitDefaultNewTabMode()) return format === "md" ? "live" : "source";
+  return configured;
+}
 
 /** R272: the remembered "Default editing mode" (Obsidian splits 视图模式 × 编辑模式 into
  *  two independent dropdowns). Persisted separately so the edit-mode choice survives switching
@@ -574,6 +594,14 @@ export const strictLineBreaks = new Store<boolean>(readBool(STRICT_LINEBREAKS_KE
 export function setStrictLineBreaks(on: boolean): void {
   strictLineBreaks.set(on);
   persistBool(STRICT_LINEBREAKS_KEY, on);
+}
+
+/** Markdown soft-break injection (`<br>` on a single newline) must never be
+ *  applied to AsciiDoc sources: their paragraph breaks belong to the AsciiDoc
+ *  renderer. Returning `true` for `.adoc` disables markdown-it's `breaks` flag;
+ *  `.md` and other formats keep the user's setting. */
+export function strictLineBreaksForPath(path: string, strict: boolean): boolean {
+  return formatOfPath(path) === "adoc" ? true : strict;
 }
 
 /* ---------------- R79: accent color ---------------- */
