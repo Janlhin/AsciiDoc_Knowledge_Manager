@@ -6,6 +6,7 @@
  * field) falls back to the defaults below — forces/display simply default in.
  */
 import type { GraphNode, GraphEdge, LinkRefStatus } from "@core/types";
+import { parseGroupRules, type GraphGroupRule } from "./graphGroupRules";
 
 export interface GraphForces {
   /** pull toward the origin (forceCenter strength) */
@@ -126,12 +127,8 @@ export interface GraphPrefs {
   display: GraphDisplay;
   filters: GraphFilters;
   groups: GraphGroup[];
-  /** #324 P3: time dimension (color by recency / recent-window filter). */
-  time: GraphTimePrefs;
-  /** #324 P3: deterministic community/color-band detection. */
-  clusters: GraphClusterPrefs;
-  /** #324 P3: statistics insights panel. */
-  insights: GraphInsightsPrefs;
+  /** #324 P2: colour-group rules (preset + custom). Legacy `groups` migrates in. */
+  groupRules: GraphGroupRule[];
 }
 
 
@@ -194,10 +191,7 @@ export const DEFAULT_PREFS: GraphPrefs = Object.freeze({
   filters: Object.freeze({ orphans: true, existingOnly: false, statusFilter: "all", degreeFilter: "all" }),
   // no colour groups by default → every resolved node keeps the accent (zero regression)
   groups: Object.freeze([]) as unknown as GraphGroup[],
-  // #324 P3: time dimension off, communities off, insights expanded by default
-  time: Object.freeze({ mode: "off", recentDays: 30 }),
-  clusters: Object.freeze({ enabled: false }),
-  insights: Object.freeze({ collapsed: false, topN: 10 }),
+  groupRules: Object.freeze([]) as unknown as GraphGroupRule[],
 }) as GraphPrefs;
 
 /** #323 visual-density preset: a one-shot bundle of force + display tuning.
@@ -272,6 +266,19 @@ export function parseGraphPrefs(raw: string | null): GraphPrefs {
     const cl = (p.clusters ?? {}) as Record<string, unknown>;
     const insp = (p.insights ?? {}) as Record<string, unknown>;
     const D = DEFAULT_PREFS;
+    // R90: keep only well-formed groups (string query + #rrggbb color); cap the
+    // count so a corrupt blob can't blow up the settings list / draw batching.
+    const legacyGroups: GraphGroup[] = Array.isArray(p.groups)
+      ? (p.groups as unknown[])
+          .filter(
+            (g): g is GraphGroup =>
+              !!g &&
+              typeof (g as GraphGroup).query === "string" &&
+              HEX_RE.test((g as GraphGroup).color),
+          )
+          .map((g) => ({ query: g.query, color: g.color }))
+          .slice(0, 24)
+      : [];
     return {
       mode: p.mode === "local" ? "local" : p.mode === "folder" ? "folder" : "global",
       // R103: depth 1–5 (old blobs stored 1|2; clamp + round any out-of-range value)
@@ -315,27 +322,9 @@ export function parseGraphPrefs(raw: string | null): GraphPrefs {
       },
       // R90: keep only well-formed groups (string query + #rrggbb color); cap the
       // count so a corrupt blob can't blow up the settings list / draw batching.
-      groups: Array.isArray(p.groups)
-        ? (p.groups as unknown[])
-            .filter(
-              (g): g is GraphGroup =>
-                !!g &&
-                typeof (g as GraphGroup).query === "string" &&
-                HEX_RE.test((g as GraphGroup).color),
-            )
-            .map((g) => ({ query: g.query, color: g.color }))
-            .slice(0, 24)
-        : [],
-      // #324 P3: old blobs have no time/clusters/insights → defaults (off / off / expanded)
-      time: {
-        mode: oneOf(tm.mode, TIME_MODES, D.time.mode),
-        recentDays: Math.round(num(tm.recentDays, D.time.recentDays, GRAPH_TIME_RANGES.recentDays)),
-      },
-      clusters: { enabled: cl.enabled === true },
-      insights: {
-        collapsed: insp.collapsed === true,
-        topN: Math.round(num(insp.topN, D.insights.topN, GRAPH_TIME_RANGES.topN)),
-      },
+      // #324 P2: legacy groups also seed the new rule list when `groupRules` is absent.
+      groups: legacyGroups,
+      groupRules: parseGroupRules(p.groupRules, legacyGroups, p.groupRules !== undefined),
     };
   } catch {
     return DEFAULT_PREFS; // corrupt → defaults

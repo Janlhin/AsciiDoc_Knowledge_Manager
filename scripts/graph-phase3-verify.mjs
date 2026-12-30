@@ -1,183 +1,239 @@
 /**
- * #324 P3 real-browser verification: insights panel / community coloring /
- * time dimension against the synthetic `?bench=200` vault.
+ * #324 P2 — real-browser (Chrome/Edge) verification for view management & export.
  *
- * Reuses the existing zero-dep CDP + dev-server lifecycle helpers from
- * `bench-cdp.mjs`. Lane: dev 1441 / CDP 9241 (avoids 1420/9222/9224). Fresh
- * empty profile in the OS temp dir; only this script's own Edge tree is killed.
- * Evidence (counts + probe state, no screenshots of any private topology) goes
- * to the OS temp dir, never into the repo.
+ * Boots the dev server on the reserved lane (dev 1442 / CDP 9242; avoids the
+ * occupied 1420/9224/9222), loads the synthetic `?bench=200` vault, opens the
+ * CPU graph view, then drives the P2 probes end to end:
  *
- * Run from repo root:
+ *  - colour-group preset rules: add / toggle / reorder / remove / reset;
+ *  - view snapshots: save / restore / delete, persisted to localStorage;
+ *  - visible-subgraph export: adjacency JSON + SVG content and PNG canvas contract.
+ *
+ * Evidence (exported JSON/SVG, one screenshot) goes only to the system temp dir;
+ * no private topology leaves the machine. Zero new dependencies: reuses the CDP
+ * helpers in `bench-cdp.mjs`.
+ *
+ * Usage:
  *   node scripts/graph-phase3-verify.mjs
- * Env: ADKM_DEV_PORT / ADKM_CDP_PORT / ADKM_BENCH / ADKM_EDGE_PATH / ADKM_HEADLESS
+ *   ADKM_BROWSER_PATH="C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" \
+ *     node scripts/graph-phase3-verify.mjs
  */
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
-import { mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";
 import {
+  connectCdp,
   ensureDevServer,
   killDevServer,
-  killEdgeTree,
   removeProfile,
   sleep,
+  spawnEdge,
   waitForCdp,
-  connectCdp,
-  EDGE_PATH,
 } from "./bench-cdp.mjs";
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.dirname(HERE);
-const DEV_PORT = Number(process.env.ADKM_DEV_PORT || 1441);
-const CDP_PORT = Number(process.env.ADKM_CDP_PORT || 9241);
-const BENCH = process.env.ADKM_BENCH || "200";
-const HEADLESS = process.env.ADKM_HEADLESS !== "0";
-const BROWSER = process.env.ADKM_EDGE_PATH || EDGE_PATH;
-const profileDir = path.join(os.tmpdir(), `adkm-phase3-profile-${CDP_PORT}`);
-const evidencePath = path.join(os.tmpdir(), "adkm-phase3-insights-e2e.json");
+const DEV_PORT = Number(process.env.ADKM_VERIFY_DEV_PORT || 1442);
+const CDP_PORT = Number(process.env.ADKM_VERIFY_CDP_PORT || 9242);
+const BENCH_COUNT = process.env.ADKM_VERIFY_BENCH || "200";
+const BROWSER_PATH = process.env.ADKM_BROWSER_PATH || undefined;
 
-const notes = [];
-const log = (...a) => console.log("[phase3-verify]", ...a);
+const APP_SHELL = `!!document.querySelector('[data-testid="app-root"]')`;
+const GRAPH_VIEW = `!!document.querySelector('[data-testid="graph-view"]')`;
 
-const checks = [];
-function ok(name, cond, extra = "") {
-  checks.push({ name, pass: !!cond, extra: String(extra) });
-  log(`${cond ? "✓" : "✗"} ${name}${extra ? ` (${extra})` : ""}`);
+const failures = [];
+const report = { checks: [], browser: null, evidence: [] };
+
+function check(name, ok, detail = "") {
+  report.checks.push({ name, ok: !!ok, detail });
+  if (!ok) failures.push(`${name}: ${detail}`);
+  console.log(`${ok ? "PASS" : "FAIL"} ${name}${detail ? ` — ${detail}` : ""}`);
+}
+
+/** True when something is already listening on the given port (either stack). */
+function portInUse(port) {
+  try {
+    const out = spawnSync("netstat", ["-ano"], { encoding: "utf8" }).stdout || "";
+    return out.split(/\r?\n/).some((line) => {
+      const m = line.match(/^\s*TCP\s+(?:127\.0\.0\.1|\[::1\]):(\d+)\s+\S+\s+LISTENING\s+\d+/);
+      return m && Number(m[1]) === port;
+    });
+  } catch {
+    return false;
+  }
+}
+
+async function openGraphView(c) {
+  await c.evaluate(`(() => {
+    const app = window.geode && window.geode.app;
+    if (app && app.commands && typeof app.commands.execute === "function") {
+      app.commands.execute("app:open-graph");
+    } else if (app && app.workspace && typeof app.workspace.openGraph === "function") {
+      app.workspace.openGraph();
+    }
+  })()`);
+  await c.waitFor(GRAPH_VIEW, 15000, "CPU graph view mounted");
+  await c.waitFor(`(window.__geodeGraphCpuState && window.__geodeGraphCpuState().nodes.length > 0)`, 20000, "graph populated");
 }
 
 async function main() {
-  const server = await ensureDevServer(notes, DEV_PORT, REPO_ROOT);
-  rmSync(profileDir, { recursive: true, force: true });
-  mkdirSync(profileDir, { recursive: true });
+  const notes = [];
+  if (portInUse(DEV_PORT) || portInUse(CDP_PORT)) {
+    console.error(`port conflict: ${DEV_PORT}/${CDP_PORT} already in use (expected free lane)`);
+    process.exit(2);
+  }
 
-  const url = `http://localhost:${DEV_PORT}/?bench=${BENCH}`;
-  const args = [
-    `--remote-debugging-port=${CDP_PORT}`,
-    `--user-data-dir=${profileDir}`,
-    "--no-first-run",
-    "--no-default-browser-check",
-    "--disable-background-timer-throttling",
-    "--disable-backgrounding-occluded-windows",
-    "--disable-renderer-backgrounding",
-    "--window-size=1600,1000",
-    "--window-position=0,0",
-  ];
-  if (HEADLESS) args.push("--headless=new");
-  args.push(url);
+  const repoRoot = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
+  const { child: devChild, reused } = await ensureDevServer(notes, DEV_PORT, repoRoot);
+  console.log(`dev server ${reused ? "reused" : "started"} on :${DEV_PORT}`);
 
-  const child = spawn(BROWSER, args, { stdio: "ignore" });
-  let cdp = null;
+  const evidenceDir = fs.mkdtempSync(path.join(os.tmpdir(), "adkm-graph-phase3-"));
+  console.log(`evidence dir: ${evidenceDir}`);
+
+  const profileDir = path.join(os.tmpdir(), `adkm-graph-phase3-profile-${process.pid}`);
+  let browserChild = null;
+  let c = null;
   try {
+    const url = `http://localhost:${DEV_PORT}/?bench=${BENCH_COUNT}`;
+    const browserArgs = { cdpPort: CDP_PORT, profileDir, url };
+    if (BROWSER_PATH) {
+      // Reuse spawnEdge shape but override the executable via a one-off spawn.
+      const { spawn } = await import("node:child_process");
+      browserChild = spawn(BROWSER_PATH, [
+        `--remote-debugging-port=${CDP_PORT}`,
+        `--user-data-dir=${profileDir}`,
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-background-timer-throttling",
+        "--window-size=1600,1000",
+        url,
+      ], { stdio: "ignore" });
+    } else {
+      browserChild = spawnEdge(browserArgs);
+    }
+
     await waitForCdp(CDP_PORT, 30000);
-    cdp = await connectCdp(CDP_PORT, { marker: `bench=${BENCH}` });
+    c = await connectCdp(CDP_PORT, { marker: "bench=" });
+    await c.waitFor(APP_SHELL, 30000, "app shell");
+    await openGraphView(c);
 
-    await cdp.waitFor(`(() => !!(window.geode && window.geode.app))()`, 15000, "geode app");
-    // Open the CPU graph view (same entry as the ribbon button).
-    await cdp.evaluate(`(() => { window.geode.app.workspace.openGraph(); })()`);
-    await cdp.waitFor(
-      `(() => typeof window.__geodeGraphCpuState === "function" && window.__geodeGraphCpuState().nodes.length > 0)()`,
-      20000,
-      "cpu graph mounted",
-    );
-    await sleep(600);
+    report.browser = await c.evaluate(`navigator.userAgent`);
 
-    const state = () => cdp.evaluate(`(() => window.__geodeGraphCpuState())()`);
-    const baseline = await state();
-    ok("baseline graph mounted with nodes/edges", baseline.nodes.length > 0,
-      `${baseline.nodes.length} nodes / ${baseline.links.length} edges`);
-
-    const ins = baseline.insights;
-    ok("insights panel probe exposes a summary", !!ins && ins.totalNotes > 0,
-      `notes=${ins?.totalNotes} broken=${ins?.broken} orphans=${ins?.orphans}`);
-    ok("top-degree list is non-empty", Array.isArray(ins?.topDegree) && ins.topDegree.length > 0,
-      `top=${ins?.topDegree?.length}`);
-    ok("folder distribution present", Array.isArray(ins?.folders) && ins.folders.length > 0,
-      `folders=${ins?.folders?.length}`);
-    ok("insights panel DOM mounted",
-      await cdp.evaluate(`(() => !!document.querySelector('[data-testid="graph-insights"]'))()`));
-
-    // ── communities ──────────────────────────────────────────────────────
-    await cdp.evaluate(`(() => window.__geodeGraphCluster(true))()`);
-    await sleep(600);
-    const withClusters = await state();
-    ok("cluster detection reports ≥1 community", withClusters.clusters >= 1,
-      `communities=${withClusters.clusters}`);
-    ok("community legend chip rendered",
-      await cdp.evaluate(`(() => !!document.querySelector('[data-testid="graph-legend-clusters"]'))()`));
-
-    // ── time: color mode ───────────────────────────────────────────────────
-    await cdp.evaluate(`(() => window.__geodeGraphTime("color", 30))()`);
-    await sleep(600);
-    const colored = await state();
-    const tally = colored.timeTally;
-    const tallySum = (tally.recent || 0) + (tally.older || 0) + (tally.unknown || 0);
-    ok("time color mode active", colored.time === "color", `time=${colored.time}`);
-    ok("time tally covers every node", tallySum === colored.nodes.length,
-      `recent=${tally.recent} older=${tally.older} unknown=${tally.unknown}`);
-    ok("time legend chip rendered",
-      await cdp.evaluate(`(() => !!document.querySelector('[data-testid="graph-legend-time"]'))()`));
-
-    // ── time: filter mode drops older nodes ────────────────────────────────
-    await cdp.evaluate(`(() => window.__geodeGraphTime("filter", 30))()`);
-    await sleep(600);
-    const filtered = await state();
-    ok("filter mode keeps recent + unknown, drops older",
-      filtered.nodes.length < colored.nodes.length,
-      `${filtered.nodes.length} < ${colored.nodes.length}`);
-    ok("filter mode reports filter time", filtered.time === "filter");
-
-    // ── settings controls present (accessibility / testids) ────────────────
-    await cdp.evaluate(`(() => {
-      const b = document.querySelector('[data-testid="graph-settings-toggle"]');
-      if (b) b.click();
+    // Open the settings panel so the controls are live (probes also work directly).
+    await c.evaluate(`(() => {
+      const el = document.querySelector('[data-testid="graph-settings-toggle"]');
+      if (el) el.click();
     })()`);
     await sleep(300);
-    ok("cluster toggle control present",
-      await cdp.evaluate(`(() => !!document.querySelector('[data-testid="graph-clusters"]'))()`));
-    ok("time mode select present",
-      await cdp.evaluate(`(() => !!document.querySelector('[data-testid="graph-time-mode"]'))()`));
-    ok("recent-days select present",
-      await cdp.evaluate(`(() => !!document.querySelector('[data-testid="graph-time-days"]'))()`));
 
-    const evidence = {
-      at: new Date().toISOString(),
-      browser: BROWSER,
-      devPort: DEV_PORT,
-      cdpPort: CDP_PORT,
-      bench: BENCH,
-      headless: HEADLESS,
-      baseline: {
-        nodes: baseline.nodes.length,
-        edges: baseline.links.length,
-        insights: baseline.insights,
-      },
-      clusters: withClusters.clusters,
-      time: { mode: filtered.time, tally, filteredNodes: filtered.nodes.length },
-      checks,
-    };
-    writeFileSync(evidencePath, JSON.stringify(evidence, null, 2), "utf8");
-    log(`evidence → ${evidencePath}`);
+    /* ---- 1. colour-group preset rules ---- */
+    const probesReady = await c.evaluate(`!!(window.__geodeGraphRules && window.__geodeGraphAddRule && window.__geodeGraphExport)`);
+    check("P2 probes exposed", probesReady);
+
+    await c.evaluate(`window.__geodeGraphAddRule("text")`);
+    await sleep(200);
+    let rules = await c.evaluate(`window.__geodeGraphRules()`);
+    check("add preset rule", rules.length === 1, `rules=${rules.length}`);
+
+    await c.evaluate(`window.__geodeGraphToggleRule(${JSON.stringify(rules[0].id)}, false)`);
+    await sleep(200);
+    rules = await c.evaluate(`window.__geodeGraphRules()`);
+    check("toggle rule off", rules[0].enabled === false);
+
+    await c.evaluate(`window.__geodeGraphAddRule("path")`);
+    await sleep(200);
+    rules = await c.evaluate(`window.__geodeGraphRules()`);
+    check("add second preset", rules.length === 2, `rules=${rules.length}`);
+
+    const secondId = rules[1].id;
+    await c.evaluate(`window.__geodeGraphMoveRule(${JSON.stringify(secondId)}, -1)`);
+    await sleep(200);
+    rules = await c.evaluate(`window.__geodeGraphRules()`);
+    check("reorder rule up", rules[0].id === secondId);
+
+    await c.evaluate(`window.__geodeGraphRemoveRule(${JSON.stringify(rules[1].id)})`);
+    await sleep(200);
+    rules = await c.evaluate(`window.__geodeGraphRules()`);
+    check("remove rule", rules.length === 1);
+
+    await c.evaluate(`window.__geodeGraphResetRules()`);
+    await sleep(200);
+    rules = await c.evaluate(`window.__geodeGraphRules()`);
+    check("reset rules", rules.length === 0);
+
+    /* ---- 2. view snapshots ---- */
+    await c.evaluate(`window.__geodeGraphSaveSnapshot("phase3 verify")`);
+    await sleep(200);
+    let snaps = await c.evaluate(`window.__geodeGraphSnapshots()`);
+    check("save snapshot", snaps.length === 1 && snaps[0].name === "phase3 verify");
+
+    const persisted = await c.evaluate(`localStorage.getItem("geode.graphSnapshots")`);
+    let snapParsed = null;
+    try { snapParsed = JSON.parse(persisted); } catch { /* below */ }
+    check("snapshot persisted", !!snapParsed && snapParsed.snapshots.length === 1);
+    check("snapshot carries no topology", snapParsed ? !("nodes" in snapParsed.snapshots[0].prefs) : false);
+
+    const snapId = snaps[0].id;
+    await c.evaluate(`window.__geodeGraphRestoreSnapshot(${JSON.stringify(snapId)})`);
+    await sleep(400);
+    snaps = await c.evaluate(`window.__geodeGraphSnapshots()`);
+    check("restore snapshot keeps entry", snaps.length === 1);
+
+    await c.evaluate(`window.__geodeGraphDeleteSnapshot(${JSON.stringify(snapId)})`);
+    await sleep(200);
+    snaps = await c.evaluate(`window.__geodeGraphSnapshots()`);
+    check("delete snapshot", snaps.length === 0);
+
+    /* ---- 3. visible-subgraph export ---- */
+    const jsonOut = await c.evaluate(`window.__geodeGraphExport("json")`);
+    check("JSON export counts", jsonOut.nodes > 0 && jsonOut.edges >= 0, `nodes=${jsonOut.nodes} edges=${jsonOut.edges}`);
+    let jsonParsed = null;
+    try { jsonParsed = JSON.parse(jsonOut.json); } catch { /* below */ }
+    check("JSON export valid", !!jsonParsed && jsonParsed.meta.format === "adkm-graph-export");
+    check("JSON export carries three-state", Array.isArray(jsonParsed?.edges) && jsonParsed.edges.every((e) => "status" in e));
+    fs.writeFileSync(path.join(evidenceDir, "graph-export.json"), jsonOut.json);
+    report.evidence.push("graph-export.json");
+
+    const svgOut = await c.evaluate(`window.__geodeGraphExport("svg")`);
+    check("SVG export markup", String(svgOut.svg).startsWith("<svg") && String(svgOut.svg).includes("<circle"));
+    fs.writeFileSync(path.join(evidenceDir, "graph-export.svg"), svgOut.svg);
+    report.evidence.push("graph-export.svg");
+
+    const pngOut = await c.evaluate(`window.__geodeGraphExport("png")`);
+    check("PNG canvas contract", pngOut.png === true && pngOut.width === 1600 && pngOut.height === 1000,
+      `canvas=${pngOut.width}x${pngOut.height}`);
+
+    // One screenshot of the populated view (synthetic bench vault only).
+    const shot = await c.call("Page.captureScreenshot", { format: "png" });
+    fs.writeFileSync(path.join(evidenceDir, "graph-view.png"), Buffer.from(shot.data, "base64"));
+    report.evidence.push("graph-view.png");
+
+    const state = await c.evaluate(`window.__geodeGraphCpuState()`);
+    report.graph = { nodes: state.nodes.length, links: state.links.length };
   } finally {
-    if (cdp) cdp.close();
-    child.kill();
-    killEdgeTree(profileDir);
-    await sleep(300);
-    removeProfile(profileDir);
-    if (!server.reused) killDevServer(DEV_PORT);
+    if (c) c.close();
+    if (browserChild) {
+      // Precise tree kill: only this run's browser process + its renderers.
+      if (browserChild.pid) {
+        spawnSync("taskkill", ["/PID", String(browserChild.pid), "/T", "/F"]);
+      }
+      browserChild.kill();
+    }
+    await removeProfile(profileDir);
+    if (devChild) killDevServer(DEV_PORT);
   }
 
-  const failed = checks.filter((c) => !c.pass);
-  log(`\nphase3 verify: ${checks.length - failed.length}/${checks.length} passed`);
-  if (failed.length) {
-    log("FAILED:", failed.map((f) => f.name).join(", "));
+  console.log("\n=== summary ===");
+  console.log(JSON.stringify(report, null, 2));
+  if (failures.length) {
+    console.error(`\n${failures.length} check(s) failed:`);
+    for (const f of failures) console.error(` - ${f}`);
     process.exit(1);
   }
+  console.log("\nAll P2 real-browser checks passed.");
 }
 
 main().catch((e) => {
-  console.error("[phase3-verify] fatal:", e);
-  try { killEdgeTree(profileDir); } catch { /* best effort */ }
+  console.error("verify failed:", e);
   process.exit(1);
 });
