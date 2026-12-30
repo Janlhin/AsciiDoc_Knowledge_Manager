@@ -172,6 +172,157 @@
   color: var(--text-muted);
 }
 
+/* ---- settings gear + panel ---- */
+
+.gpu-settings-btn {
+  padding: 3px 9px;
+  font-size: 13px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text-normal);
+  cursor: pointer;
+}
+
+.gpu-settings-btn:hover,
+.gpu-settings-btn.is-active {
+  background: var(--bg-hover);
+}
+
+.gpu-settings-panel {
+  position: absolute;
+  top: 42px;
+  left: 12px;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 280px;
+  padding: 12px 14px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+}
+
+.gpu-settings-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gpu-settings-heading {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-normal);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.gpu-slider-column {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+}
+
+.gpu-slider-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.gpu-slider-label {
+  font-size: 11.5px;
+}
+
+.gpu-slider-value {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.gpu-depth-select {
+  align-self: flex-start;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text-normal);
+  font-size: 11.5px;
+  padding: 3px 6px;
+}
+
+.gpu-group-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gpu-group-row input[type="color"] {
+  width: 28px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.gpu-group-row input[type="text"] {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg-app);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text-normal);
+  font-size: 11.5px;
+  padding: 3px 6px;
+}
+
+.gpu-group-row button {
+  width: 22px;
+  height: 22px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 14px;
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.gpu-group-row button:hover {
+  background: var(--bg-hover);
+  color: var(--text-normal);
+}
+
+.gpu-group-add {
+  align-self: flex-start;
+  padding: 3px 10px;
+  font-size: 11.5px;
+  background: var(--bg-app);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text-normal);
+  cursor: pointer;
+}
+
+.gpu-group-add:hover {
+  background: var(--bg-hover);
+}
+
+.gpu-settings-reset {
+  align-self: flex-start;
+  padding: 4px 10px;
+  font-size: 11.5px;
+  background: var(--bg-app);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text-normal);
+  cursor: pointer;
+}
+
+.gpu-settings-reset:hover {
+  background: var(--bg-hover);
+}
+
 /* ---- degradation banner ---- */
 
 .gpu-fallback-banner {

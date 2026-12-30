@@ -74,6 +74,13 @@ export interface LayoutOptions {
    *  strictly beyond this distance exert zero repulsion — prevents long-range
    *  Coulomb "hollow shell" equilibrium where isolated nodes form an empty ring. */
   repelCutoff?: number;
+  /** Spring stiffness multiplier on top of the fixed `SPRING_K`; 1 = default.
+   *  Maps the CPU `forces.linkForce` pref (0..1) onto this scale. */
+  springStrength?: number;
+  /** Radial envelope pull strength (0 = off). Maps the CPU `forces.circle` pref. */
+  radial?: number;
+  /** Radial envelope target radius (world units); weak spring pulls nodes toward it. */
+  radialRadius?: number;
 }
 
 export const LAYOUT_DEFAULTS: LayoutOptions = Object.freeze({
@@ -91,6 +98,9 @@ export const LAYOUT_DEFAULTS: LayoutOptions = Object.freeze({
   theta: 1.2,
   maxTicks: 300,
   alphaDecay: 0.03,
+  springStrength: 1,
+  radial: 0,
+  radialRadius: 120,
 });
 
 /** Mutable layout state. Positions live in typed arrays indexed like `GpuGraph.nodes`. */
@@ -105,6 +115,12 @@ export interface LayoutState {
   alpha(): number;
   /** true once alpha <= 1/alphaDecay-ish floor; callers stop ticking */
   settled(): boolean;
+  /** Merge live force/option changes without rebuilding the graph; refreshes the
+   *  shared repulsion kernel's options. */
+  setOptions(patch: Partial<LayoutOptions>): void;
+  /** Reheat the settled/idle simulation: reset alpha to 1, clear the settled flag
+   *  and resume ticking. Used when force parameters change in place. */
+  reheat(): void;
   /** one deterministic tick */
   step(): void;
   /** narrowed local tick over the given node indices; absent on lightweight holders */

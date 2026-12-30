@@ -145,6 +145,16 @@ export class MainLayoutHandle implements AsyncLayoutHandle {
     // main fallback keeps no pinned record; releasing lets future ticks move it.
   }
 
+  setOptions(patch: Partial<LayoutOptions>): void {
+    this.layout.setOptions(patch);
+  }
+
+  reheat(): void {
+    this.layout.reheat();
+    this.settledFlag = false;
+    this.thaw();
+  }
+
   onTick(cb: () => void): () => void {
     this.callbacks.add(cb);
     return () => {

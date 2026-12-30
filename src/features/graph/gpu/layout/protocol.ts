@@ -76,10 +76,17 @@ export interface PoolPinMessage {
   y: number;
 }
 
+/** Live option refresh forwarded to every shard worker after a force-pref change. */
+export interface PoolOptionsMessage {
+  type: "options";
+  opts: Partial<LayoutOptions>;
+}
+
 export type PoolInMessage =
   | PoolInitMessage
   | PoolStepMessage
   | PoolPinMessage
+  | PoolOptionsMessage
   | { type: "unpin"; index: number }
   | { type: "freeze" }
   | { type: "thaw" }

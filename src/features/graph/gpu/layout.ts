@@ -72,7 +72,7 @@ class LayoutImpl implements LayoutState {
   readonly y: Float32Array;
   readonly vx: Float32Array;
   readonly vy: Float32Array;
-  readonly options: LayoutOptions;
+  options: LayoutOptions;
 
   /** edge endpoints, pre-extracted into flat typed arrays. */
   private readonly es: Int32Array;
@@ -142,20 +142,18 @@ class LayoutImpl implements LayoutState {
     return this.settledFlag;
   }
 
-  /** Inject local heat for a local neighbourhood relayout, then resume ticks. */
-  reheat(alpha: number): void {
-    this.alphaVal = Math.max(this.alphaVal, Math.max(ALPHA_MIN, Math.min(1, alpha)));
+  setOptions(patch: Partial<LayoutOptions>): void {
+    this.options = { ...this.options, ...patch };
+    // RepulsionKernel reads charge/theta/cutoff at compute time; mirror the patch
+    // onto its own options object so the live change takes effect next tick.
+    this.forces.opts.charge = this.options.charge;
+    this.forces.opts.theta = this.options.theta;
+    this.forces.opts.repelCutoff = this.options.repelCutoff;
+  }
+
+  reheat(): void {
+    this.alphaVal = 1;
     this.settledFlag = false;
-  }
-
-  /** Restore alpha exactly after a bounded local wake window. */
-  setAlpha(alpha: number): void {
-    this.alphaVal = Math.max(ALPHA_MIN, Math.min(1, alpha));
-  }
-
-  /** Narrowed local tick; shares the exact same force model and reduction order. */
-  stepLocal(active: Int32Array): void {
-    this.step(active);
   }
 
   stepUntil(ticks: number): void {
@@ -230,13 +228,23 @@ class LayoutImpl implements LayoutState {
         dy = 1e-3;
         d2 = EPS2;
       }
-    } else {
-      for (let e = 0; e < this.es.length; e++) this.applyEdge(e, softLimit, maxExcess);
+      const d = Math.sqrt(d2);
+      const springK = SPRING_K * (o.springStrength ?? 1);
+      const f = springK * (d - o.linkDistance);
+      const fx = (dx / d) * f;
+      const fy = (dy / d) * f;
+      this.ax[s] += fx;
+      this.ay[s] += fy;
+      this.ax[t] -= fx;
+      this.ay[t] -= fy;
     }
     const tSprings = nowMs();
 
     // gravity toward the origin, then semi-implicit integration with adaptive damping
     const g = o.gravity;
+    const radial = o.radial ?? 0;
+    const radialRadius = o.radialRadius ?? o.linkDistance * 1.4;
+    const damp = DAMPING;
     const alpha = this.alphaVal;
     const maxStep = o.linkDistance * MAX_STEP_FACTOR;
     const integrateNode = (i: number): void => {
@@ -246,9 +254,19 @@ class LayoutImpl implements LayoutState {
         fx = 0;
         fy = 0;
       }
-      fx = fx * this.invMass[i] - g * this.x[i];
-      fy = fy * this.invMass[i] - g * this.y[i];
-      const damp = adaptiveDamping(this.vx[i], this.vy[i], this.mass[i] - 1, o.linkDistance);
+      fx -= g * this.x[i];
+      fy -= g * this.y[i];
+      if (radial > 0) {
+        // weak radial spring: pull nodes toward `radialRadius`, outward if inside
+        const rx = this.x[i];
+        const ry = this.y[i];
+        const rd = Math.sqrt(rx * rx + ry * ry);
+        if (rd > 1e-3) {
+          const rf = radial * (rd - radialRadius);
+          fx -= (rx / rd) * rf;
+          fy -= (ry / rd) * rf;
+        }
+      }
       let vx = this.vx[i] * damp + fx * alpha;
       let vy = this.vy[i] * damp + fy * alpha;
       const speed = Math.sqrt(vx * vx + vy * vy);

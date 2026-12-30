@@ -23,7 +23,7 @@
  *     view code reads target positions through `targets` and keeps its own
  *     display buffers.
  */
-import type { LayoutState } from "./types";
+import type { LayoutOptions, LayoutState } from "./types";
 
 /** CPU capability tier; see #20 for the decision table. */
 export type CpuTier = "S" | "A" | "B" | "C";
@@ -121,6 +121,11 @@ export interface AsyncLayoutHandle {
   wake(indices: readonly number[]): void;
   pin(index: number, x: number, y: number): void;
   unpin(index: number): void;
+  /** Merge live force/option changes without rebuilding the graph; workers and the
+   *  shared repulsion kernel are refreshed in place. */
+  setOptions(patch: Partial<LayoutOptions>): void;
+  /** Reheat the settled/idle simulation and resume ticking. */
+  reheat(): void;
   /** subscribe to applied ticks; returns an unsubscribe function. */
   onTick(cb: () => void): () => void;
   settled(): boolean;

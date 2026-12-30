@@ -36,9 +36,20 @@ import { useI18n, type I18nKey } from "@core/i18n";
 import { effectiveMotionIntensity, motionIntensity, reducedMotion } from "@core/motion";
 import { useStore } from "@core/store";
 import { excludedRaw } from "@core/excludedFiles";
-import { GRAPH_RANGES, loadPrefs, savePrefs, sliderFillPercent, type GraphPrefs } from "../graphPrefs";
+import {
+  DEFAULT_PREFS,
+  GRAPH_RANGES,
+  formatSliderValue,
+  loadPrefs,
+  savePrefs,
+  sliderFillPercent,
+  type GraphForces,
+  type GraphGroup,
+  type GraphPrefs,
+} from "../graphPrefs";
 import { GraphView } from "../GraphView";
 import { buildGpuGraph, countsOf, isNoteNodeId } from "./model";
+import { mapForcesToOptions } from "./forceMapping";
 import { createAsyncLayout, type AsyncLayoutHandle } from "./layout-client";
 import type {
   LayoutClientOptions,
@@ -76,6 +87,7 @@ import type {
   GpuGraph,
   GpuNode,
   GraphPalette,
+  LayoutOptions,
   LodInput,
   PickIndex,
   RenderSelection,
@@ -105,6 +117,8 @@ const PICK_MOVE_PX = 1.5;
 const FRAME_WINDOW = 120;
 /** HUD refresh cadence (ms); frame samples keep accumulating between refreshes. */
 const HUD_REFRESH_MS = 500;
+/** Camera fit tween duration (ms); collapses to a hard jump under reduced motion. */
+const FIT_EASE_MS = 400;
 
 const FALLBACK_PALETTE: GraphPalette = {
   bg: "#262626",
@@ -304,10 +318,7 @@ export function GpuGraphView() {
   const [hudFps, setHudFps] = useState(0);
   const [hud, setHud] = useState<HudInfo>(EMPTY_HUD);
   const [retryTick, setRetryTick] = useState(0);
-  const visualOverrideRef = useRef<VisualTier | null>(readVisualOverride());
-  const [visualTier, setVisualTier] = useState<VisualTier>(visualOverrideRef.current ?? "A");
-  const visualTierRef = useRef<VisualTier>(visualTier);
-  visualTierRef.current = visualTier;
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -319,6 +330,14 @@ export function GpuGraphView() {
   const motionRef = useRef<MotionController | null>(null);
   const blockLayoutRef = useRef<BlockLayout | null>(null);
   const cameraRef = useRef<CameraState>({ x: 0, y: 0, k: 1 });
+  /** Active camera fit tween; null when no eased fit is in flight. */
+  const cameraTweenRef = useRef<{
+    active: boolean;
+    from: CameraState;
+    to: CameraState;
+    startAt: number;
+    raf: number;
+  } | null>(null);
   const sizeRef = useRef({ width: 1, height: 1, dpr: 1 });
   const selectionRef = useRef<RenderSelection>({
     hovered: null,
@@ -403,10 +422,13 @@ export function GpuGraphView() {
    * existing layout instead of tearing it down and re-running the simulation.
    */
   const graphSignature = useMemo(() => {
-    const { display, ...rest } = prefs;
+    // Forces map onto the layout kernel in place (setOptions + reheat), so a
+    // force-pref change must NOT rebuild the graph. Display-only knobs are
+    // excluded the same way; filters / groups / local mode still shape the set.
+    const { display, forces: _forces, ...rest } = prefs;
     return JSON.stringify({
       ...rest,
-      display: { ...display, nodeSize: 0, labelThreshold: 0 },
+      display: { ...display, nodeSize: 0, labelThreshold: 0, linkThickness: 0, arrows: false },
     });
   }, [prefs]);
 
@@ -495,7 +517,11 @@ export function GpuGraphView() {
     // on a huge circular shell: auto-fit then zooms far out, nodes become tiny
     // uniform beads and all labels drop below the LOD threshold. Very large
     // graphs skip the cutoff so Barnes-Hut keeps pruning aggressively.
-    const layoutOpts = displayGraph.nodes.length <= 4096 ? { repelCutoff: 420 } : undefined;
+    const forceOpts = mapForcesToOptions(prefsRef.current.forces);
+    const layoutOpts: Partial<LayoutOptions> = {
+      ...forceOpts,
+      ...(displayGraph.nodes.length <= 4096 ? { repelCutoff: 420 } : {}),
+    };
     const handle = createAsyncLayout(displayGraph, layoutOpts, benchOptsRef.current);
     handleRef.current = handle;
     pickTickRef.current = 0;
@@ -621,7 +647,16 @@ export function GpuGraphView() {
 
   useEffect(() => {
     motionRef.current?.setReducedMotion(reducedMotion, performance.now());
-    rendererRef.current?.setReducedMotion?.(reducedMotion);
+    // A camera tween in flight must be cancelled when reduced motion turns on,
+    // so the camera snaps to the fit target instead of gliding.
+    if (reducedMotion) {
+      const tween = cameraTweenRef.current;
+      if (tween) {
+        cancelAnimationFrame(tween.raf);
+        tween.active = false;
+        cameraTweenRef.current = null;
+      }
+    }
     // The switch snaps (or releases) the interpolation: repaint the frame.
     dirtyRef.current = true;
   }, [reducedMotion]);
@@ -808,16 +843,68 @@ export function GpuGraphView() {
     app.workspace.openFile(node.id);
   };
 
+  const cancelCameraTween = useCallback(() => {
+    const tween = cameraTweenRef.current;
+    if (tween) {
+      cancelAnimationFrame(tween.raf);
+      tween.active = false;
+      cameraTweenRef.current = null;
+    }
+  }, []);
+
+  /**
+   * Eased camera move to `target`. Under reduced motion it lands immediately.
+   * The shared render loop reads `cameraRef` every frame, so the tween only
+   * mutates the ref; no per-node work is scheduled here.
+   */
+  const fitWithEase = useCallback(
+    (target: CameraState) => {
+      cancelCameraTween();
+      if (reducedMotionRef.current) {
+        cameraRef.current = target;
+        dirtyRef.current = true;
+        return;
+      }
+      const from = { ...cameraRef.current };
+      const tween = {
+        active: true,
+        from,
+        to: { ...target },
+        startAt: performance.now(),
+        raf: 0,
+      };
+      cameraTweenRef.current = tween;
+      const tick = () => {
+        const t = Math.min(1, (performance.now() - tween.startAt) / FIT_EASE_MS);
+        const e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+        cameraRef.current = {
+          x: from.x + (target.x - from.x) * e,
+          y: from.y + (target.y - from.y) * e,
+          k: from.k + (target.k - from.k) * e,
+        };
+        dirtyRef.current = true;
+        if (t < 1) {
+          tween.raf = requestAnimationFrame(tick);
+        } else {
+          tween.active = false;
+          cameraTweenRef.current = null;
+        }
+      };
+      tween.raf = requestAnimationFrame(tick);
+    },
+    [cancelCameraTween],
+  );
+
   /** Programmatic settle fit: applies once per armed layout WITHOUT marking user interaction. */
   const fitToCamera = useCallback((): boolean => {
     const layout = handleRef.current?.layout ?? null;
     if (!layout) return false;
     if (sizeRef.current.width < 2 || sizeRef.current.height < 2) return false;
-    cameraRef.current = fitBounds(layout.bounds(), sizeRef.current, FIT_PADDING);
+    fitWithEase(fitBounds(layout.bounds(), sizeRef.current, FIT_PADDING));
     autoFitRef.current = false;
     dirtyRef.current = true;
     return true;
-  }, []);
+  }, [fitWithEase]);
 
   useEffect(() => {
     fitToCameraRef.current = fitToCamera;
@@ -830,6 +917,96 @@ export function GpuGraphView() {
     autoFitRef.current = false;
     dirtyRef.current = true;
   }, [fitToCamera]);
+
+  /* ---------- prefs mutation helpers (CPU-compatible persistence) ---------- */
+
+  /** Force-pref change: remap onto the live kernel and reheat in place — no graph rebuild. */
+  const setForce = useCallback((key: keyof GraphForces, v: number) => {
+    setPrefs((p) => ({ ...p, forces: { ...p.forces, [key]: v } }));
+    const next = { ...prefsRef.current.forces, [key]: v };
+    const handle = handleRef.current;
+    if (handle) {
+      handle.setOptions(mapForcesToOptions(next));
+      handle.reheat();
+    }
+    dirtyRef.current = true;
+  }, []);
+
+  const setDisplay = useCallback(
+    (key: keyof GraphPrefs["display"], v: number | boolean) => {
+      setPrefs((p) => ({ ...p, display: { ...p.display, [key]: v } }));
+      dirtyRef.current = true;
+    },
+    [],
+  );
+
+  const setFilter = useCallback((key: keyof GraphPrefs["filters"], v: boolean) => {
+    setPrefs((p) => ({ ...p, filters: { ...p.filters, [key]: v } }));
+  }, []);
+
+  const setGroups = useCallback((groups: GraphGroup[]) => {
+    setPrefs((p) => ({ ...p, groups }));
+    dirtyRef.current = true;
+  }, []);
+
+  const addGroup = useCallback(() => {
+    setGroups([...prefsRef.current.groups, { query: "", color: "#e5534b" }]);
+  }, [setGroups]);
+
+  const updateGroup = useCallback(
+    (index: number, patch: Partial<GraphGroup>) => {
+      setGroups(prefsRef.current.groups.map((g, gi) => (gi === index ? { ...g, ...patch } : g)));
+    },
+    [setGroups],
+  );
+
+  const removeGroup = useCallback(
+    (index: number) => {
+      setGroups(prefsRef.current.groups.filter((_, gi) => gi !== index));
+    },
+    [setGroups],
+  );
+
+  const resetSettings = useCallback(() => {
+    setPrefs((p) => ({
+      ...p,
+      forces: { ...DEFAULT_PREFS.forces },
+      display: { ...DEFAULT_PREFS.display },
+    }));
+    const handle = handleRef.current;
+    if (handle) {
+      handle.setOptions(mapForcesToOptions(DEFAULT_PREFS.forces));
+      handle.reheat();
+    }
+    dirtyRef.current = true;
+  }, []);
+
+  const slider = (
+    testid: string,
+    labelKey: Parameters<typeof t>[0],
+    range: { min: number; max: number; step: number },
+    value: number,
+    onChange: (v: number) => void,
+  ) => (
+    <label className="gpu-slider gpu-slider-column">
+      <span className="gpu-slider-row">
+        <span className="gpu-slider-label">{t(labelKey)}</span>
+        <span className="gpu-slider-value" data-testid={`${testid}-value`}>
+          {formatSliderValue(value, range.step)}
+        </span>
+      </span>
+      <input
+        type="range"
+        data-testid={testid}
+        min={range.min}
+        max={range.max}
+        step={range.step}
+        value={value}
+        style={{ "--slider-fill": sliderFillPercent(value, range) } as CSSProperties}
+        onChange={(e) => onChange(Number(e.target.value))}
+      />
+    </label>
+  );
 
   /* ---------- interaction listeners ---------- */
 
@@ -1149,6 +1326,8 @@ export function GpuGraphView() {
           // Display size is a meta-buffer refill, so it can change mid-layout
           // without restarting the simulation.
           renderer.setNodeScale?.(prefsRef.current.display.nodeSize);
+          renderer.setLinkThickness?.(prefsRef.current.display.linkThickness);
+          renderer.setArrows?.(prefsRef.current.display.arrows);
           renderer.setCamera(cameraRef.current);
           renderer.setSelection(selectionRef.current);
           renderer.render();
@@ -1439,8 +1618,10 @@ export function GpuGraphView() {
         settled: settledRef.current,
         interacted: interactedRef.current,
         camera: { ...cameraRef.current },
+        cameraTweening: cameraTweenRef.current?.active ?? false,
         size: { width: sizeRef.current.width, height: sizeRef.current.height },
         nodeSize: prefsRef.current.display.nodeSize,
+        prefs: { ...prefsRef.current },
         nodes: displayGraphRef.current.nodes.map((n, i) => ({ id: n.id, degree: n.degree, x: xs[i], y: ys[i] })),
         edges: displayGraphRef.current.edges.map((e) => ({ source: e.source, target: e.target, broken: e.broken })),
       };
@@ -1449,6 +1630,14 @@ export function GpuGraphView() {
       delete g.__geodeGpuGraph;
     };
   }, [status]);
+
+  // Cancel any in-flight camera tween on unmount.
+  useEffect(() => {
+    return () => {
+      const tween = cameraTweenRef.current;
+      if (tween) cancelAnimationFrame(tween.raf);
+    };
+  }, []);
 
   /* ---------- render ---------- */
 
@@ -1510,49 +1699,16 @@ export function GpuGraphView() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
-            <label className="gpu-toggle">
-              <input
-                type="checkbox"
-                data-testid="gpu-tags"
-                checked={prefs.display.tags}
-                onChange={(e) => setPrefs((p) => ({ ...p, display: { ...p.display, tags: e.target.checked } }))}
-              />
-              <span>{t("graph.showTags")}</span>
-            </label>
-            <label className="gpu-toggle">
-              <input
-                type="checkbox"
-                data-testid="gpu-attachments"
-                checked={prefs.display.attachments}
-                onChange={(e) =>
-                  setPrefs((p) => ({ ...p, display: { ...p.display, attachments: e.target.checked } }))
-                }
-              />
-              <span>{t("graph.showAttachments")}</span>
-            </label>
-            <label className="gpu-slider">
-              <span className="gpu-slider-label">{t("graph.nodeSize")}</span>
-              <input
-                type="range"
-                data-testid="gpu-node-size"
-                min={GRAPH_RANGES.nodeSize.min}
-                max={GRAPH_RANGES.nodeSize.max}
-                step={GRAPH_RANGES.nodeSize.step}
-                value={prefs.display.nodeSize}
-                style={
-                  { "--slider-fill": sliderFillPercent(prefs.display.nodeSize, GRAPH_RANGES.nodeSize) } as CSSProperties
-                }
-                onChange={(e) =>
-                  setPrefs((p) => ({
-                    ...p,
-                    display: { ...p.display, nodeSize: Number(e.target.value) },
-                  }))
-                }
-              />
-              <span className="gpu-slider-value" data-testid="gpu-node-size-value">
-                {prefs.display.nodeSize.toFixed(1)}
-              </span>
-            </label>
+            <button
+              type="button"
+              className={settingsOpen ? "gpu-settings-btn is-active" : "gpu-settings-btn"}
+              data-testid="gpu-settings"
+              title={t("graph.settings")}
+              aria-pressed={settingsOpen}
+              onClick={() => setSettingsOpen((open) => !open)}
+            >
+              ⚙
+            </button>
             <button
               type="button"
               className="gpu-fit-btn"
@@ -1590,6 +1746,110 @@ export function GpuGraphView() {
               )}
             </div>
           </div>
+          {settingsOpen && (
+            <div className="gpu-settings-panel" data-testid="gpu-settings-panel">
+              <div className="gpu-settings-group">
+                <span className="gpu-settings-heading">{t("graph.forces")}</span>
+                {slider("gpu-force-center", "graph.forceCenter", GRAPH_RANGES.center, prefs.forces.center, (v) => setForce("center", v))}
+                {slider("gpu-force-circle", "graph.forceCircle", GRAPH_RANGES.circle, prefs.forces.circle, (v) => setForce("circle", v))}
+                {slider("gpu-force-repel", "graph.forceRepel", GRAPH_RANGES.repel, prefs.forces.repel, (v) => setForce("repel", v))}
+                {slider("gpu-force-link", "graph.forceLink", GRAPH_RANGES.linkForce, prefs.forces.linkForce, (v) => setForce("linkForce", v))}
+                {slider("gpu-force-link-distance", "graph.linkDistance", GRAPH_RANGES.linkDistance, prefs.forces.linkDistance, (v) => setForce("linkDistance", v))}
+              </div>
+              <div className="gpu-settings-group">
+                <span className="gpu-settings-heading">{t("graph.display")}</span>
+                {slider("gpu-node-size", "graph.nodeSize", GRAPH_RANGES.nodeSize, prefs.display.nodeSize, (v) => setDisplay("nodeSize", v))}
+                {slider("gpu-link-thickness", "graph.linkThickness", GRAPH_RANGES.linkThickness, prefs.display.linkThickness, (v) => setDisplay("linkThickness", v))}
+                {slider("gpu-label-threshold", "graph.textFade", GRAPH_RANGES.labelThreshold, prefs.display.labelThreshold, (v) => setDisplay("labelThreshold", v))}
+                <label className="gpu-toggle">
+                  <input type="checkbox" data-testid="gpu-arrows" checked={prefs.display.arrows} onChange={(e) => setDisplay("arrows", e.target.checked)} />
+                  <span>{t("graph.arrows")}</span>
+                </label>
+                <label className="gpu-toggle">
+                  <input type="checkbox" data-testid="gpu-tags" checked={prefs.display.tags} onChange={(e) => setDisplay("tags", e.target.checked)} />
+                  <span>{t("graph.showTags")}</span>
+                </label>
+                <label className="gpu-toggle">
+                  <input type="checkbox" data-testid="gpu-attachments" checked={prefs.display.attachments} onChange={(e) => setDisplay("attachments", e.target.checked)} />
+                  <span>{t("graph.showAttachments")}</span>
+                </label>
+              </div>
+              {prefs.mode === "local" && (
+                <div className="gpu-settings-group">
+                  <span className="gpu-settings-heading">{t("graph.localLinks")}</span>
+                  <label className="gpu-toggle">
+                    <input type="checkbox" data-testid="gpu-local-outgoing" checked={prefs.outgoing} onChange={(e) => setPrefs((p) => ({ ...p, outgoing: e.target.checked }))} />
+                    <span>{t("graph.localOutgoing")}</span>
+                  </label>
+                  <label className="gpu-toggle">
+                    <input type="checkbox" data-testid="gpu-local-incoming" checked={prefs.incoming} onChange={(e) => setPrefs((p) => ({ ...p, incoming: e.target.checked }))} />
+                    <span>{t("graph.localIncoming")}</span>
+                  </label>
+                  <label className="gpu-toggle">
+                    <input type="checkbox" data-testid="gpu-local-neighbor" checked={prefs.neighborLinks} onChange={(e) => setPrefs((p) => ({ ...p, neighborLinks: e.target.checked }))} />
+                    <span>{t("graph.localNeighbor")}</span>
+                  </label>
+                  <select
+                    className="gpu-depth-select"
+                    data-testid="gpu-depth"
+                    value={prefs.depth}
+                    onChange={(e) => setPrefs((p) => ({ ...p, depth: Number(e.target.value) }))}
+                  >
+                    {[1, 2, 3, 4, 5].map((n) => (
+                      <option key={n} value={n}>
+                        {t("graph.depthLevel", { n: String(n) })}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <div className="gpu-settings-group">
+                <span className="gpu-settings-heading">{t("graph.filters")}</span>
+                <label className="gpu-toggle">
+                  <input type="checkbox" data-testid="gpu-filter-existing" checked={prefs.filters.existingOnly} onChange={(e) => setFilter("existingOnly", e.target.checked)} />
+                  <span>{t("graph.filterExisting")}</span>
+                </label>
+                <label className="gpu-toggle">
+                  <input type="checkbox" data-testid="gpu-filter-orphans" checked={prefs.filters.orphans} onChange={(e) => setFilter("orphans", e.target.checked)} />
+                  <span>{t("graph.filterOrphans")}</span>
+                </label>
+              </div>
+              <div className="gpu-settings-group">
+                <span className="gpu-settings-heading">{t("graph.groups")}</span>
+                {prefs.groups.map((group, i) => (
+                  <div className="gpu-group-row" key={i}>
+                    <input
+                      type="color"
+                      data-testid="gpu-group-color"
+                      value={group.color}
+                      onChange={(e) => updateGroup(i, { color: e.target.value })}
+                    />
+                    <input
+                      type="text"
+                      data-testid="gpu-group-query"
+                      placeholder={t("graph.groupQuery")}
+                      value={group.query}
+                      onChange={(e) => updateGroup(i, { query: e.target.value })}
+                    />
+                    <button
+                      type="button"
+                      data-testid="gpu-group-remove"
+                      title={t("graph.groupRemove")}
+                      onClick={() => removeGroup(i)}
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+                <button type="button" className="gpu-group-add" data-testid="gpu-group-add" onClick={addGroup}>
+                  {t("graph.groupAdd")}
+                </button>
+              </div>
+              <button type="button" className="gpu-settings-reset" data-testid="gpu-settings-reset" onClick={resetSettings}>
+                {t("graph.resetSettings")}
+              </button>
+            </div>
+          )}
           <canvas ref={canvasRef} className="gpu-canvas" data-testid="gpu-canvas" />
           <canvas ref={labelRef} className="gpu-label-layer" data-testid="gpu-labels" />
         </div>
