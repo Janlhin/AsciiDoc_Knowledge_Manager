@@ -92,6 +92,10 @@ const itemsStore = new Store<ReadonlyArray<BookmarkItem>>([]);
 
 let regVault: Vault | null = null;
 let regWarnedOnce = false;
+/** Issue #419: no persist/mutation is allowed until a full read of
+ *  bookmarks.json succeeds. A failed read must never clear in-memory items
+ *  and leave writes enabled — the next add would erase Obsidian's bookmarks. */
+let regWriteProtected = false;
 
 /** Every mutation (init + each persist RMW) is serialized on one module
  *  promise chain (properties.ts/themes.ts precedent) so writes never
@@ -115,6 +119,13 @@ function regWarn(message: string, err?: unknown): void {
   regWarnedOnce = true;
   if (err !== undefined) console.warn(`[bookmarks] ${message}`, err);
   else console.warn(`[bookmarks] ${message}`);
+}
+
+/** True while writes are suspended after a failed/malformed init read. */
+function regMutationBlocked(): boolean {
+  if (!regWriteProtected) return false;
+  regWarn(`write blocked until ${BOOKMARKS_CONFIG} is read successfully`);
+  return true;
 }
 
 const KNOWN_TYPES: ReadonlySet<string> = new Set([
@@ -431,6 +442,10 @@ function persist(): Promise<void> {
   const vault = regVault;
   if (!vault) return Promise.resolve();
   return regEnqueue("persist", async () => {
+    if (regWriteProtected) {
+      regWarn(`write skipped: ${BOOKMARKS_CONFIG} has not been read successfully`);
+      return;
+    }
     if (!vault.isOpen) {
       console.warn(`[bookmarks] vault closed — ${BOOKMARKS_CONFIG} write skipped`);
       return;
@@ -471,33 +486,41 @@ function persist(): Promise<void> {
 
 async function regRunInit(vault: Vault): Promise<void> {
   regVault = vault;
-  let parsedItems: BookmarkItem[] = [];
-  if (vault.isOpen) {
-    let raw: string | null = null;
+  // Start write-protected; only a complete successful read lifts the guard.
+  regWriteProtected = true;
+  if (!vault.isOpen) {
+    itemsStore.set([]);
+    return;
+  }
+  let raw: string | null;
+  try {
+    raw = await vault.adapter.readConfig(BOOKMARKS_CONFIG);
+  } catch (err) {
+    // Keep the previous in-memory items and suspend writes until a successful
+    // read — otherwise the next add would overwrite Obsidian's bookmarks.json
+    // with an empty/partial list (issue #419).
+    regWarn(`failed to read ${BOOKMARKS_CONFIG} — keeping bookmarks and blocking writes`, err);
+    return;
+  }
+  let parsedItems: BookmarkItem[];
+  if (raw === null) {
+    // missing file is normal (no bookmarks yet) — quiet empty state
+    parsedItems = [];
+  } else {
     try {
-      raw = await vault.adapter.readConfig(BOOKMARKS_CONFIG);
-    } catch (err) {
-      regWarn(`failed to read ${BOOKMARKS_CONFIG} — bookmarks empty`, err);
-    }
-    if (raw === null) {
-      // missing file is normal (no bookmarks yet) — quiet empty state
-      parsedItems = [];
-    } else {
-      try {
-        const parsed: unknown = JSON.parse(raw);
-        if (isPlainObject(parsed) && Array.isArray(parsed.items)) {
-          parsedItems = parseItems(parsed.items);
-        } else if (isPlainObject(parsed)) {
-          regWarn(`${BOOKMARKS_CONFIG} has no "items" array — bookmarks empty`);
-        } else {
-          regWarn(`${BOOKMARKS_CONFIG} is not a JSON object — bookmarks empty`);
-        }
-      } catch (err) {
-        regWarn(`${BOOKMARKS_CONFIG} is not valid JSON — bookmarks empty`, err);
+      const parsed: unknown = JSON.parse(raw);
+      if (!isPlainObject(parsed) || !Array.isArray(parsed.items)) {
+        regWarn(`${BOOKMARKS_CONFIG} is malformed — keeping bookmarks and blocking writes`);
+        return;
       }
+      parsedItems = parseItems(parsed.items);
+    } catch (err) {
+      regWarn(`${BOOKMARKS_CONFIG} is not valid JSON — keeping bookmarks and blocking writes`, err);
+      return;
     }
   }
   itemsStore.set(parsedItems);
+  regWriteProtected = false;
 }
 
 export const bookmarks: BookmarksApi = {
@@ -510,6 +533,7 @@ export const bookmarks: BookmarksApi = {
   },
 
   async add(item: BookmarkItem, groupPath?: ReadonlyArray<number>): Promise<void> {
+    if (regMutationBlocked()) return;
     const items = itemsStore.get();
     // file dedup at the target location only (Obsidian allows the same file in
     // different groups, but not duplicated within one container).
@@ -527,6 +551,7 @@ export const bookmarks: BookmarksApi = {
   },
 
   async toggleFile(path: string): Promise<void> {
+    if (regMutationBlocked()) return;
     const items = itemsStore.get();
     if (anyFileMatches(items, path)) {
       itemsStore.set(removeAllFiles(items, path));
@@ -538,12 +563,14 @@ export const bookmarks: BookmarksApi = {
   },
 
   async removeAt(path: ReadonlyArray<number>): Promise<void> {
+    if (regMutationBlocked()) return;
     if (path.length === 0) return;
     itemsStore.set(removeAtPath(itemsStore.get(), path));
     await persist();
   },
 
   async setTitleAt(path: ReadonlyArray<number>, title: string): Promise<void> {
+    if (regMutationBlocked()) return;
     if (path.length === 0) return;
     const next = updateAtPath(itemsStore.get(), path, (item) => {
       const trimmed = title;
@@ -559,6 +586,7 @@ export const bookmarks: BookmarksApi = {
   },
 
   async addGroup(title: string, groupPath?: ReadonlyArray<number>): Promise<void> {
+    if (regMutationBlocked()) return;
     const group: GroupBookmark = {
       type: "group",
       title,
@@ -574,6 +602,7 @@ export const bookmarks: BookmarksApi = {
     toGroup: ReadonlyArray<number>,
     toIndex: number,
   ): Promise<void> {
+    if (regMutationBlocked()) return;
     if (from.length === 0) return;
     // Forbid moving a group into itself or its own descendant.
     if (isAncestorOrSelf(from, toGroup)) return;
