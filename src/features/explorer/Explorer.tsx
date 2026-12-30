@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { MenuContribution } from "@core/plugins";
 import type { FolderNode, VaultNode } from "@core/types";
-import { parentPath, basename, sortTreeNodes, isTauri, type ExplorerSortKey } from "@core/vault";
+import { parentPath, basename, sortTreeNodes, isTauri, toAbsolutePath, type ExplorerSortKey } from "@core/vault";
 import { revealInSystem, openInDefaultApp } from "@core/reveal";
 import { confirmAction } from "@core/confirm";
 import { EXPLORER_MIME, findFolder, moveTargets, resolveDropTarget, wouldCollide } from "@core/explorerMove";
@@ -551,6 +551,17 @@ export function Explorer() {
       /* clipboard unavailable (headless / denied) */
     }
     showLinkUpdateNotice(t("explorer.copiedPath"));
+  };
+
+  /** Copy the file's full local OS path (desktop only; the menu item is gated).
+   *  Shares toAbsolutePath() with the command palette entry. */
+  const copyLocalPath = (node: VaultNode) => {
+    const root = app.vault.getVaultPath();
+    if (root === null) return;
+    void navigator.clipboard.writeText(toAbsolutePath(root, node.path)).catch(() => {
+      /* clipboard unavailable (headless / denied) */
+    });
+    showLinkUpdateNotice(t("explorer.copiedAbsolutePath"));
   };
 
   /** R179 (G4): copy the file's obsidian://open URL (Obsidian "复制 Obsidian 链接").
@@ -1227,6 +1238,18 @@ export function Explorer() {
                       <Icon name="copy" size={14} />
                       {t("explorer.copyPath")}
                     </button>
+                    {isTauri() && app.vault.getVaultPath() !== null && (
+                      <button
+                        data-testid="explorerctx-copy-local-path"
+                        onClick={() => {
+                          setMenu(null);
+                          copyLocalPath(node);
+                        }}
+                      >
+                        <Icon name="copy" size={14} />
+                        {t("explorer.copyAbsolutePath")}
+                      </button>
+                    )}
                     <button
                       data-testid="explorerctx-copy-obsidian-url"
                       onClick={() => {
