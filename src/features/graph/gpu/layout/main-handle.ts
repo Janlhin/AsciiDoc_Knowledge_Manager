@@ -11,6 +11,8 @@
  * keeps a lightweight positions holder on the main thread.
  */
 import { createLayout } from "../layout";
+import { WAKE_ALPHA, WAKE_HOPS, WAKE_TICKS } from "./physics";
+import { buildAdjacency, localNeighborhood, type Adjacency } from "./shard";
 import { DEFAULT_MAIN_TICK_NODE_LIMIT } from "./tier";
 import type {
   AsyncLayoutHandle,
@@ -30,6 +32,7 @@ class TargetsHolder implements LayoutTargets {
   x: Float32Array;
   y: Float32Array;
   version = 0;
+  localWake = false;
 
   constructor(x: Float32Array, y: Float32Array) {
     this.count = x.length;
@@ -58,6 +61,12 @@ export class MainLayoutHandle implements AsyncLayoutHandle {
   private droppedTicks = 0;
   private tierReason: string;
   private refused = false;
+  private readonly adj: Adjacency;
+  private wakeActive: Int32Array | null = null;
+  private wakeRemaining = 0;
+  private preWakeAlpha = 1;
+  private preWakeSettled = false;
+  private wakeRefreeze = false;
 
   constructor(
     graph: GpuGraph,
@@ -67,6 +76,7 @@ export class MainLayoutHandle implements AsyncLayoutHandle {
     sharedTargets?: TargetsHolder,
   ) {
     this.nodeLimit = client?.mainTickNodeLimit ?? DEFAULT_MAIN_TICK_NODE_LIMIT;
+    this.adj = buildAdjacency(graph);
     this.layout = createLayout(graph, opts);
     // 回退时复用外层 handle 的 targets：池路径的 layout 是轻量 positions holder，
     // 只有把内核位置拷回同一块 targets 并 bump，外部看到的版本才不会停在 0。
@@ -103,14 +113,25 @@ export class MainLayoutHandle implements AsyncLayoutHandle {
   }
 
   /**
-   * Local relayout hook. The tier-C kernel runs whole-graph ticks; a narrowed
-   * neighbourhood pass is not sharded here (recorded gap). The request is
-   * accepted so the contract holds; under the node limit the next throttled
-   * tick picks the movement up.
+   * Local 1–2 hop relayout with alpha reheat; only the neighbourhood is
+   * integrated for a bounded ~100 ms window, everything else stays untouched.
    */
-  wake(_indices: readonly number[]): void {
+  wake(indices: readonly number[]): void {
     if (this.refused || this.destroyed) return;
-    this.thaw();
+    const neigh = localNeighborhood(this.adj, indices, WAKE_HOPS);
+    if (neigh.length === 0) return;
+    this.wakeActive = Int32Array.from(neigh);
+    if (this.wakeRemaining === 0) {
+      this.preWakeAlpha = this.layout.alpha();
+      this.preWakeSettled = this.layout.settled();
+    }
+    this.layout.reheat?.(WAKE_ALPHA);
+    this.settledFlag = false;
+    this.wakeRemaining = WAKE_TICKS;
+    this.wakeRefreeze = this.frozenFlag || !this.running;
+    this.frozenFlag = false;
+    this.running = true;
+    this.schedule();
   }
 
   pin(index: number, x: number, y: number): void {
@@ -169,14 +190,33 @@ export class MainLayoutHandle implements AsyncLayoutHandle {
 
   private schedule(): void {
     if (!this.running || this.destroyed) return;
+    this.clearTimer();
     this.timer = setTimeout(() => {
       if (!this.running) return;
       const t0 = performance.now();
-      this.layout.step();
+      const active = this.wakeActive;
+      if (active) this.layout.stepLocal?.(active);
+      else this.layout.step();
       this.notify();
+      if (active) {
+        this.wakeRemaining -= 1;
+        if (this.wakeRemaining <= 0) {
+          this.wakeActive = null;
+          this.targets.localWake = false;
+          if (this.wakeRefreeze) {
+            this.wakeRefreeze = false;
+            this.layout.setAlpha?.(this.preWakeAlpha);
+            this.settledFlag = this.preWakeSettled;
+            this.frozenFlag = true;
+            this.running = false;
+            return;
+          }
+        }
+      }
       if (this.layout.settled()) {
         this.running = false;
         this.settledFlag = true;
+        this.targets.localWake = false;
         return;
       }
       const elapsed = performance.now() - t0;
@@ -188,6 +228,7 @@ export class MainLayoutHandle implements AsyncLayoutHandle {
 
   private notify(): void {
     this.tickCount += 1;
+    this.targets.localWake = this.wakeActive !== null;
     if (this.targets.x !== this.layout.x) {
       this.targets.x.set(this.layout.x);
       this.targets.y.set(this.layout.y);

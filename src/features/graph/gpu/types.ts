@@ -101,6 +101,12 @@ export interface LayoutState {
   settled(): boolean;
   /** one deterministic tick */
   step(): void;
+  /** narrowed local tick over the given node indices; absent on lightweight holders */
+  stepLocal?(active: Int32Array): void;
+  /** inject local heat for a `wake()` neighbourhood pass */
+  reheat?(alpha: number): void;
+  /** restore alpha exactly after a bounded local wake window */
+  setAlpha?(alpha: number): void;
   /** run `ticks` steps (capped by `maxTicks`) */
   stepUntil(ticks: number): void;
   bounds(): WorldBounds;

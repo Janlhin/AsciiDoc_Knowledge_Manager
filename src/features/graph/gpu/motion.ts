@@ -22,6 +22,8 @@
 
 /** Interpolation convergence window, ms. Tunable in the 120–200ms band. */
 export const INTERPOLATION_MS = 160;
+/** Shorter convergence window for `wake()` local neighbourhood easing. */
+export const WAKE_INTERPOLATION_MS = 100;
 /** First-open intro fade / scatter window, ms (hard cap 300ms). */
 export const INTRO_MS = 240;
 /**
@@ -67,7 +69,8 @@ export class MotionController {
   private readonly curX: Float32Array;
   private readonly curY: Float32Array;
 
-  private readonly interpolationMs: number;
+  private readonly defaultInterpolationMs: number;
+  private interpolationMs: number;
   private readonly introMs: number;
   private reducedMotion: boolean;
 
@@ -78,7 +81,8 @@ export class MotionController {
 
   constructor(count: number, targets: MotionTargets, now: number, opts?: MotionOptions) {
     this.count = Math.max(0, count);
-    this.interpolationMs = opts?.interpolationMs ?? INTERPOLATION_MS;
+    this.defaultInterpolationMs = opts?.interpolationMs ?? INTERPOLATION_MS;
+    this.interpolationMs = this.defaultInterpolationMs;
     this.introMs = opts?.introMs ?? INTRO_MS;
     this.reducedMotion = opts?.reducedMotion ?? false;
 
@@ -117,9 +121,10 @@ export class MotionController {
    * current display becomes `from`, target values are copied, clock restarts.
    * Called from the tick subscriber (layout cadence), never per render frame.
    */
-  syncTargets(targets: MotionTargets, now: number): void {
+  syncTargets(targets: MotionTargets, now: number, interpolationMs?: number): void {
     if (targets.version === this.lastVersion) return;
     this.lastVersion = targets.version;
+    this.interpolationMs = interpolationMs ?? this.defaultInterpolationMs;
     // Producer arrays may already be overwritten or shared across ticks.
     // Rewind from our previous snapshot before copying the new target values.
     const oldToX = this.toX;

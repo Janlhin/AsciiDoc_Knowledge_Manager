@@ -55,8 +55,8 @@ import {
 } from "./camera";
 import { selectLabels } from "./lod";
 import { placeLabels, type LabelCandidate } from "./labelLayout";
-import { GpuGraphRenderer, type VisualTier } from "./renderer";
-import { MotionController, prefersReducedMotion } from "./motion";
+import { GpuGraphRenderer } from "./renderer";
+import { MotionController, WAKE_INTERPOLATION_MS, prefersReducedMotion } from "./motion";
 import {
   buildBlockLayout,
   maxNodeRadius,
@@ -532,7 +532,11 @@ export function GpuGraphView() {
       const now = performance.now();
       const rewind = rewindRef.current;
       if (rewind) {
-        motion.syncTargets(targets, now);
+        motion.syncTargets(
+          targets,
+          now,
+          targets.localWake ? WAKE_INTERPOLATION_MS : undefined,
+        );
         motion.fillRewind(rewind.fromX, rewind.fromY, rewind.toX, rewind.toY);
         rendererRef.current?.rewind?.(rewind.fromX, rewind.fromY, rewind.toX, rewind.toY);
       }
@@ -1282,7 +1286,11 @@ export function GpuGraphView() {
         const now = performance.now();
         const rewind = benchRewindRef.current;
         if (rewind) {
-          motion.syncTargets(targets, now);
+          motion.syncTargets(
+            targets,
+            now,
+            targets.localWake ? WAKE_INTERPOLATION_MS : undefined,
+          );
           motion.fillRewind(rewind.fromX, rewind.fromY, rewind.toX, rewind.toY);
           rendererRef.current?.rewind?.(rewind.fromX, rewind.fromY, rewind.toX, rewind.toY);
         }

@@ -13,9 +13,9 @@
  *    slices come back as messages.
  *
  * Freeze / local relayout (#19 route A): `freeze()` stops the tick loop;
- * `wake(indices)` coalesces into one local neighbourhood set (1 hop,
- * configurable constant below) and a single local tick integrates only that
- * set. Every other node keeps its target position untouched.
+ * `wake(indices)` coalesces into one 1–2 hop local neighbourhood set, reheats
+ * alpha for a bounded ~100 ms easing window, and integrates only that set.
+ * Every other node keeps its target position untouched.
  */
 import { LAYOUT_DEFAULTS } from "../types";
 import type { GpuGraph, LayoutOptions, LayoutState, WorldBounds } from "../types";
@@ -30,30 +30,29 @@ import { estimatePerWorkerBytes, type TierDecision } from "./tier";
 import {
   buildAdjacency,
   buildShardPlan,
+  fillShardSummaries,
   localNeighborhood,
-  shardSummaries,
   type Adjacency,
   type ShardPlan,
   type ShardSummary,
 } from "./shard";
+import {
+  ALPHA_MIN,
+  MAX_STEP_FACTOR,
+  WAKE_ALPHA,
+  WAKE_HOPS,
+  WAKE_TICKS,
+  adaptiveDamping,
+  nodeCollisionRadius,
+  nodeInvMass,
+} from "./physics";
 import type { PoolInMessage, PoolOutMessage, PoolTickMessage } from "./protocol";
 import { MainLayoutHandle } from "./main-handle";
 
-/** neighbourhood hops for `wake()`; 2 hops are more natural but cost more. */
-const WAKE_HOPS = 1;
 /** frame cadence driving the pool tick loop. */
 const FRAME_MS = 16;
 /** rolling sample window for tick timing statistics. */
 const SAMPLE_WINDOW = 64;
-/** alpha floor; below it the layout is settled. */
-const ALPHA_MIN = 1e-3;
-const DAMPING = 0.9;
-/**
- * Per-tick speed ceiling, as a multiple of the preferred edge length; mirrors
- * the single-thread kernel so a force spike cannot fling a node across the graph
- * (#145).
- */
-const MAX_STEP_FACTOR = 1;
 
 /** Worker constructor seam for unit tests; defaults to the real `Worker`. */
 export type WorkerFactory = (url: URL) => Worker;
@@ -71,6 +70,7 @@ class TargetsHolder implements LayoutTargets {
   x: Float32Array;
   y: Float32Array;
   version = 0;
+  localWake = false;
 
   constructor(x: Float32Array, y: Float32Array) {
     this.count = x.length;
@@ -223,6 +223,8 @@ export class PoolLayoutHandle implements AsyncLayoutHandle {
   private readonly plan: ShardPlan;
   private readonly adj: Adjacency;
   private readonly mass: Float32Array;
+  private readonly invMass: Float32Array;
+  private readonly radius: Float32Array;
   private readonly es: Int32Array;
   private readonly et: Int32Array;
   private readonly x: Float32Array;
@@ -254,6 +256,11 @@ export class PoolLayoutHandle implements AsyncLayoutHandle {
 
   private pendingWake: number[] = [];
   private lastWakeSet: Int32Array | null = null;
+  private wakeRemaining = 0;
+  private preWakeAlpha = 1;
+  private preWakeSettled = false;
+  /** per-worker replies held until all shards land, then merged in worker-id order. */
+  private replyBuffers: (PoolTickMessage | null)[] = [];
   private tickCount = 0;
   private droppedTicks = 0;
   private queueDepth = 0;
@@ -292,7 +299,15 @@ export class PoolLayoutHandle implements AsyncLayoutHandle {
     this.plan = buildShardPlan(graph, Math.max(1, decision.workers), initial);
     this.adj = buildAdjacency(graph);
     this.mass = new Float32Array(n);
-    for (let i = 0; i < n; i++) this.mass[i] = graph.nodes[i].degree + 1;
+    this.invMass = new Float32Array(n);
+    this.radius = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const degree = graph.nodes[i].degree;
+      this.mass[i] = degree + 1;
+      this.invMass[i] = nodeInvMass(degree);
+      this.radius[i] = nodeCollisionRadius(degree);
+    }
+    this.replyBuffers = new Array<PoolTickMessage | null>(this.decision.workers).fill(null);
     this.es = new Int32Array(graph.edges.map((e) => e.source));
     this.et = new Int32Array(graph.edges.map((e) => e.target));
 
@@ -316,7 +331,12 @@ export class PoolLayoutHandle implements AsyncLayoutHandle {
     this.vy = new Float32Array(n);
     this.ax = new Float32Array(n);
     this.ay = new Float32Array(n);
-    this.summaries = shardSummaries(this.plan, this.x, this.y, this.mass);
+    this.summaries = fillShardSummaries(this.plan, this.x, this.y, this.mass, {
+      comX: new Float32Array(this.plan.shardCount),
+      comY: new Float32Array(this.plan.shardCount),
+      mass: new Float32Array(this.plan.shardCount),
+      count: new Int32Array(this.plan.shardCount),
+    });
 
     this.targets = new TargetsHolder(this.x, this.y);
     this.layout = new PositionsHolder(
@@ -375,8 +395,17 @@ export class PoolLayoutHandle implements AsyncLayoutHandle {
     this.pendingWake = [...merged].sort((a, b) => a - b);
     this.queueDepth = this.pendingWake.length;
 
-    if (this.frozenFlag) {
-      // local tick only: run one narrowed pass, then freeze again (#19 route A)
+    // Local alpha reheat: a settled or frozen layout must not ignore the wake.
+    if (this.wakeRemaining === 0) {
+      this.preWakeAlpha = this.alphaVal;
+      this.preWakeSettled = this.settledFlag;
+    }
+    this.alphaVal = Math.max(this.alphaVal, WAKE_ALPHA);
+    this.settledFlag = false;
+    this.wakeRemaining = WAKE_TICKS;
+
+    if (this.frozenFlag || !this.running) {
+      // narrowed local ticks only, then return to the frozen/settled state
       this.refreeze = true;
       this.frozenFlag = false;
       this.running = true;
@@ -505,6 +534,8 @@ export class PoolLayoutHandle implements AsyncLayoutHandle {
           es: this.es,
           et: this.et,
           mass: this.mass,
+          invMass: this.invMass,
+          radius: this.radius,
           opts: this.opts ?? {},
           hops: WAKE_HOPS,
           x: this.x,
@@ -549,29 +580,44 @@ export class PoolLayoutHandle implements AsyncLayoutHandle {
 
   private onTickMessage(wid: number, msg: PoolTickMessage): void {
     if (msg.epoch !== this.epoch || this.inFlight === false) return;
-
-    const tMerge = performance.now();
-    const start = this.plan.shardStart[wid];
-    const end = this.plan.shardStart[wid + 1];
-    for (let k = start; k < end; k++) {
-      const node = this.plan.shardNodes[k];
-      const slot = k - start;
-      this.ax[node] += msg.fx[slot];
-      this.ay[node] += msg.fy[slot];
-    }
-    for (let r = 0; r < msg.remoteIndex.length; r++) {
-      const node = msg.remoteIndex[r];
-      this.ax[node] += msg.remoteFx[r];
-      this.ay[node] += msg.remoteFy[r];
-    }
-    this.lastStage.mergeMs = Math.max(this.lastStage.mergeMs, performance.now() - tMerge);
-
-    this.lastStage.buildGridMs = Math.max(this.lastStage.buildGridMs, msg.stageMs.buildGridMs);
-    this.lastStage.repulsionMs = Math.max(this.lastStage.repulsionMs, msg.stageMs.repulsionMs);
-    this.lastStage.springsMs = Math.max(this.lastStage.springsMs, msg.stageMs.springsMs);
-
+    // Hold replies until every shard has landed, then reduce in ascending
+    // worker-id order so floating-point summation is independent of scheduling.
+    if (wid < 0 || wid >= this.replyBuffers.length || this.replyBuffers[wid] !== null) return;
+    this.replyBuffers[wid] = msg;
     this.replies += 1;
     if (this.replies === this.workers.length) this.finalizeTick();
+  }
+
+  private mergeReplies(): void {
+    const tMerge = performance.now();
+    let maxGrid = 0;
+    let maxRep = 0;
+    let maxSpr = 0;
+    for (let wid = 0; wid < this.replyBuffers.length; wid++) {
+      const msg = this.replyBuffers[wid];
+      if (!msg) continue;
+      const start = this.plan.shardStart[wid];
+      const end = this.plan.shardStart[wid + 1];
+      for (let k = start; k < end; k++) {
+        const node = this.plan.shardNodes[k];
+        const slot = k - start;
+        this.ax[node] += msg.fx[slot];
+        this.ay[node] += msg.fy[slot];
+      }
+      for (let r = 0; r < msg.remoteIndex.length; r++) {
+        const node = msg.remoteIndex[r];
+        this.ax[node] += msg.remoteFx[r];
+        this.ay[node] += msg.remoteFy[r];
+      }
+      if (msg.stageMs.buildGridMs > maxGrid) maxGrid = msg.stageMs.buildGridMs;
+      if (msg.stageMs.repulsionMs > maxRep) maxRep = msg.stageMs.repulsionMs;
+      if (msg.stageMs.springsMs > maxSpr) maxSpr = msg.stageMs.springsMs;
+    }
+    this.replyBuffers.fill(null);
+    this.lastStage.mergeMs = Math.max(this.lastStage.mergeMs, performance.now() - tMerge);
+    this.lastStage.buildGridMs = Math.max(this.lastStage.buildGridMs, maxGrid);
+    this.lastStage.repulsionMs = Math.max(this.lastStage.repulsionMs, maxRep);
+    this.lastStage.springsMs = Math.max(this.lastStage.springsMs, maxSpr);
   }
 
   private onWorkerError(wid: number, message: string): void {
@@ -627,9 +673,10 @@ export class PoolLayoutHandle implements AsyncLayoutHandle {
     this.lastWakeSet = this.pendingWake.length > 0 ? Int32Array.from(this.pendingWake) : null;
     this.pendingWake = [];
     this.queueDepth = 0;
+    this.targets.localWake = this.lastWakeSet !== null || this.wakeRemaining > 0;
 
     const tSummary = performance.now();
-    this.summaries = shardSummaries(this.plan, this.x, this.y, this.mass);
+    fillShardSummaries(this.plan, this.x, this.y, this.mass, this.summaries);
     this.lastStage.summaryMs = Math.max(this.lastStage.summaryMs, performance.now() - tSummary);
 
     const summaries = {
@@ -657,6 +704,7 @@ export class PoolLayoutHandle implements AsyncLayoutHandle {
 
   private finalizeTick(): void {
     this.inFlight = false;
+    this.mergeReplies();
     const elapsed = performance.now() - this.stepStart;
     this.samples.push(elapsed);
     if (this.samples.length > SAMPLE_WINDOW) this.samples.shift();
@@ -674,11 +722,17 @@ export class PoolLayoutHandle implements AsyncLayoutHandle {
         fx = 0;
         fy = 0;
       }
-      fx -= options.gravity * this.x[i];
-      fy -= options.gravity * this.y[i];
-      let nvx = this.vx[i] * DAMPING + fx * this.alphaVal;
-      let nvy = this.vy[i] * DAMPING + fy * this.alphaVal;
-      const speed = Math.hypot(nvx, nvy);
+      fx = fx * this.invMass[i] - options.gravity * this.x[i];
+      fy = fy * this.invMass[i] - options.gravity * this.y[i];
+      const damp = adaptiveDamping(
+        this.vx[i],
+        this.vy[i],
+        this.mass[i] - 1,
+        options.linkDistance,
+      );
+      let nvx = this.vx[i] * damp + fx * this.alphaVal;
+      let nvy = this.vy[i] * damp + fy * this.alphaVal;
+      const speed = Math.sqrt(nvx * nvx + nvy * nvy);
       if (speed > maxStep) {
         const k = maxStep / speed;
         nvx *= k;
@@ -712,19 +766,28 @@ export class PoolLayoutHandle implements AsyncLayoutHandle {
     }
 
     const tSummary2 = performance.now();
-    this.summaries = shardSummaries(this.plan, this.x, this.y, this.mass);
+    fillShardSummaries(this.plan, this.x, this.y, this.mass, this.summaries);
     this.lastStage.summaryMs = Math.max(this.lastStage.summaryMs, performance.now() - tSummary2);
     this.targets.bump();
     this.tickCount += 1;
     for (const cb of this.callbacks) cb();
 
-    if (this.refreeze) {
-      this.refreeze = false;
-      this.frozenFlag = true;
-      this.running = false;
-      return;
+    if (this.wakeRemaining > 0) {
+      this.wakeRemaining -= 1;
+    }
+    if (this.wakeRemaining === 0) {
+      this.targets.localWake = false;
+      if (this.refreeze) {
+        this.refreeze = false;
+        this.alphaVal = this.preWakeAlpha;
+        this.settledFlag = this.preWakeSettled;
+        this.frozenFlag = true;
+        this.running = false;
+        return;
+      }
     }
     if (this.settledFlag) {
+      this.targets.localWake = false;
       this.running = false;
       return;
     }

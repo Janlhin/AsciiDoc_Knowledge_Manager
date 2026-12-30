@@ -2,17 +2,30 @@
  * T-063 (#20) — pool worker entry.
  *
  * One worker owns one shard. It reads the shared position snapshot, accumulates
- * repulsion for its shard nodes (near field via a rebuilt uniform grid, far field
- * via per-shard summaries) and spring forces for the edges assigned to its shard,
- * then posts force slices back to the client. The client owns positions, velocity
- * and the integration pass, so workers stay stateless proposers.
+ * repulsion + node-radius collision separation for its shard nodes (near field
+ * via a rebuilt uniform grid, far field via per-shard summaries) and spring +
+ * soft over-length forces for the edges assigned to its shard, then posts force
+ * slices back to the client. The client owns positions, velocity and the
+ * integration pass, so workers stay stateless proposers.
  *
- * No big array is allocated per tick: snapshot views, grid scratch and force
- * slices are allocated once at `init` and ping-pong / reused afterwards.
+ * No big array or force delta is allocated per tick: snapshot views, grid
+ * scratch, incident-edge CSR and force slices are allocated once at `init` and
+ * reused afterwards. `wakeSet` narrows both repulsion and spring work to the
+ * local neighbourhood, reducing a local tick to O(active).
  */
 import { LAYOUT_DEFAULTS } from "../types";
 import type { LayoutOptions } from "../types";
-import { repelPair, springPair } from "./forces";
+import {
+  collisionPairInto,
+  repelPairInto,
+  springPairInto,
+  type ForceDelta,
+} from "./forces";
+import {
+  SOFT_EDGE_FACTOR,
+  SOFT_EDGE_MAX_EXCESS,
+  nodeCollisionRadius,
+} from "./physics";
 import type {
   PoolInMessage,
   PoolOutMessage,
@@ -39,15 +52,21 @@ interface WorkerState {
   es: Int32Array;
   et: Int32Array;
   mass: Float32Array;
+  radius: Float32Array;
   opts: LayoutOptions;
   sab: boolean;
   /** owned-node → scratch slot index; -1 for other shards. */
   slotOf: Int32Array;
+  /** outgoing edges of this shard's nodes, CSR for wake-local spring work. */
+  outEdgeStart: Int32Array;
+  outEdgeList: Int32Array;
   /** snapshot positions (private copy on the transferable path, SAB view otherwise). */
   sx: Float32Array;
   sy: Float32Array;
   fx: Float32Array;
   fy: Float32Array;
+  /** one reused delta for every near-field pair. */
+  delta: ForceDelta;
   summaries: ShardSummarySync;
   // grid scratch, reused every tick
   cols: number;
@@ -60,6 +79,7 @@ interface WorkerState {
   cellStart: Int32Array;
   cursor: Int32Array;
   order: Int32Array;
+  cellOf: Int32Array;
   /** flat remote spring deltas, reused every tick (no per-tick allocation). */
   remoteIdx: Uint32Array;
   remoteFx: Float32Array;
@@ -112,7 +132,9 @@ function buildGrid(st: WorkerState): void {
     const i = st.shardNodes[k];
     const cx = Math.min(st.cols - 1, Math.floor((st.sx[i] - minX) / cs));
     const cy = Math.min(st.rows - 1, Math.floor((st.sy[i] - minY) / cs));
-    st.cellCount[cx + cy * st.cols]++;
+    const c = cx + cy * st.cols;
+    st.cellOf[k] = c;
+    st.cellCount[c]++;
   }
   let acc = 0;
   for (let c = 0; c < cells; c++) {
@@ -122,10 +144,7 @@ function buildGrid(st: WorkerState): void {
   st.cursor.set(st.cellStart.subarray(0, cells));
   for (let k = start; k < end; k++) {
     const i = st.shardNodes[k];
-    const cx = Math.min(st.cols - 1, Math.floor((st.sx[i] - minX) / cs));
-    const cy = Math.min(st.rows - 1, Math.floor((st.sy[i] - minY) / cs));
-    const cell = cx + cy * st.cols;
-    st.order[st.cursor[cell]++] = i;
+    st.order[st.cursor[st.cellOf[k]]++] = i;
   }
 }
 
@@ -137,6 +156,9 @@ function repelNear(st: WorkerState, i: number, slot: number): void {
   const rows = st.rows;
   const ccx = Math.min(cols - 1, Math.max(0, Math.floor((xi - st.minX) / cs)));
   const ccy = Math.min(rows - 1, Math.max(0, Math.floor((yi - st.minY) / cs)));
+  const charge = st.opts.charge;
+  const ri = st.radius[i];
+  const delta = st.delta;
 
   for (let ny = ccy - 1; ny <= ccy + 1; ny++) {
     if (ny < 0 || ny >= rows) continue;
@@ -151,10 +173,17 @@ function repelNear(st: WorkerState, i: number, slot: number): void {
         if (j === i) continue;
         const dx = st.sx[j] - xi;
         const dy = st.sy[j] - yi;
-        if (dx * dx + dy * dy > st.near2) continue;
-        const p = repelPair(st.opts.charge, st.mass[j], xi, yi, st.sx[j], st.sy[j]);
-        st.fx[slot] += p.fx;
-        st.fy[slot] += p.fy;
+        const d2 = dx * dx + dy * dy;
+        if (d2 <= st.near2) {
+          repelPairInto(delta, charge, st.mass[j], xi, yi, st.sx[j], st.sy[j]);
+          st.fx[slot] += delta.fx;
+          st.fy[slot] += delta.fy;
+        }
+        collisionPairInto(delta, ri, st.radius[j], xi, yi, st.sx[j], st.sy[j]);
+        if (delta.fx !== 0 || delta.fy !== 0) {
+          st.fx[slot] += delta.fx;
+          st.fy[slot] += delta.fy;
+        }
       }
     }
   }
@@ -178,6 +207,25 @@ function repelFar(st: WorkerState, i: number, slot: number): void {
   }
 }
 
+function applyEdge(st: WorkerState, e: number, softLimit: number, maxExcess: number, remoteLen: number): number {
+  const s = st.es[e];
+  const t = st.et[e];
+  springPairInto(st.delta, st.opts.linkDistance, st.sx[s], st.sy[s], st.sx[t], st.sy[t]);
+  const sp = st.delta;
+  const slot = st.slotOf[s];
+  if (slot >= 0) {
+    st.fx[slot] += sp.fx;
+    st.fy[slot] += sp.fy;
+  }
+  if (st.shardOf[t] !== st.workerId) {
+    st.remoteIdx[remoteLen] = t;
+    st.remoteFx[remoteLen] = -sp.fx;
+    st.remoteFy[remoteLen] = -sp.fy;
+    remoteLen++;
+  }
+  return remoteLen;
+}
+
 function runStep(st: WorkerState, wakeSet: Int32Array | undefined): PoolTickMessage {
   const t0 = nowMs();
   st.fx.fill(0);
@@ -186,32 +234,42 @@ function runStep(st: WorkerState, wakeSet: Int32Array | undefined): PoolTickMess
   buildGrid(st);
   const tGrid = nowMs();
 
-  const active: readonly number[] = wakeSet ? Array.from(wakeSet) : ownNodes(st);
-  for (const i of active) {
-    const slot = st.slotOf[i];
-    if (slot < 0) continue;
-    repelNear(st, i, slot);
-    repelFar(st, i, slot);
+  if (wakeSet) {
+    for (let k = 0; k < wakeSet.length; k++) {
+      const i = wakeSet[k];
+      const slot = st.slotOf[i];
+      if (slot < 0) continue;
+      repelNear(st, i, slot);
+      repelFar(st, i, slot);
+    }
+  } else {
+    const start = st.shardStart[st.workerId];
+    const end = st.shardStart[st.workerId + 1];
+    for (let k = start; k < end; k++) {
+      const i = st.shardNodes[k];
+      repelNear(st, i, k - start);
+      repelFar(st, i, k - start);
+    }
   }
   const tRep = nowMs();
 
   const link = st.opts.linkDistance;
+  const softLimit = link * SOFT_EDGE_FACTOR;
+  const maxExcess = link * SOFT_EDGE_MAX_EXCESS;
   let remoteLen = 0;
-  for (let k = st.edgeStart[st.workerId]; k < st.edgeStart[st.workerId + 1]; k++) {
-    const e = st.edgeByShard[k];
-    const s = st.es[e];
-    const t = st.et[e];
-    const sp = springPair(link, st.sx[s], st.sy[s], st.sx[t], st.sy[t]);
-    const slot = st.slotOf[s];
-    if (slot >= 0) {
-      st.fx[slot] += sp.fx;
-      st.fy[slot] += sp.fy;
+  if (wakeSet) {
+    // Only edges owned by this worker and incident to an active node; active
+    // nodes from other shards are handled by their owning source worker.
+    for (let k = 0; k < wakeSet.length; k++) {
+      const u = wakeSet[k];
+      if (st.slotOf[u] < 0) continue;
+      for (let p = st.outEdgeStart[u]; p < st.outEdgeStart[u + 1]; p++) {
+        remoteLen = applyEdge(st, st.outEdgeList[p], softLimit, maxExcess, remoteLen);
+      }
     }
-    if (st.shardOf[t] !== st.workerId) {
-      st.remoteIdx[remoteLen] = t;
-      st.remoteFx[remoteLen] = -sp.fx;
-      st.remoteFy[remoteLen] = -sp.fy;
-      remoteLen++;
+  } else {
+    for (let k = st.edgeStart[st.workerId]; k < st.edgeStart[st.workerId + 1]; k++) {
+      remoteLen = applyEdge(st, st.edgeByShard[k], softLimit, maxExcess, remoteLen);
     }
   }
   const tSprings = nowMs();
@@ -233,14 +291,6 @@ function runStep(st: WorkerState, wakeSet: Int32Array | undefined): PoolTickMess
   };
 }
 
-function ownNodes(st: WorkerState): readonly number[] {
-  const out: number[] = [];
-  for (let k = st.shardStart[st.workerId]; k < st.shardStart[st.workerId + 1]; k++) {
-    out.push(st.shardNodes[k]);
-  }
-  return out;
-}
-
 ctx.onmessage = (event: MessageEvent<PoolInMessage>) => {
   const msg = event.data;
   switch (msg.type) {
@@ -250,6 +300,24 @@ ctx.onmessage = (event: MessageEvent<PoolInMessage>) => {
       const slotOf = new Int32Array(msg.shardOf.length).fill(-1);
       for (let k = msg.shardStart[msg.workerId]; k < msg.shardStart[msg.workerId + 1]; k++) {
         slotOf[msg.shardNodes[k]] = k - msg.shardStart[msg.workerId];
+      }
+
+      // Outgoing-edge CSR for wake-local spring work, built once at init.
+      const outDeg = new Int32Array(msg.shardOf.length);
+      const ownEdgeStart = msg.edgeStart[msg.workerId];
+      const ownEdgeEnd = msg.edgeStart[msg.workerId + 1];
+      for (let k = ownEdgeStart; k < ownEdgeEnd; k++) {
+        outDeg[msg.es[msg.edgeByShard[k]]]++;
+      }
+      const outEdgeStart = new Int32Array(msg.shardOf.length + 1);
+      for (let i = 0; i < msg.shardOf.length; i++) {
+        outEdgeStart[i + 1] = outEdgeStart[i] + outDeg[i];
+      }
+      const outEdgeList = new Int32Array(ownEdgeEnd - ownEdgeStart);
+      const outCursor = outEdgeStart.slice(0, msg.shardOf.length);
+      for (let k = ownEdgeStart; k < ownEdgeEnd; k++) {
+        const e = msg.edgeByShard[k];
+        outEdgeList[outCursor[msg.es[e]]++] = e;
       }
 
       let sx: Float32Array;
@@ -264,9 +332,9 @@ ctx.onmessage = (event: MessageEvent<PoolInMessage>) => {
 
       const cellSlots = Math.max(
         opts.gridTarget * opts.gridTarget,
-        Math.ceil(msg.shardOf.length / 3) + 32,
+        Math.ceil(ownCount / 3) + 32,
       );
-      const edgeCount = msg.edgeStart[msg.workerId + 1] - msg.edgeStart[msg.workerId];
+      const edgeCount = ownEdgeEnd - ownEdgeStart;
       state = {
         workerId: msg.workerId,
         n: msg.shardOf.length,
@@ -279,13 +347,17 @@ ctx.onmessage = (event: MessageEvent<PoolInMessage>) => {
         es: msg.es,
         et: msg.et,
         mass: msg.mass,
+        radius: msg.radius ?? new Float32Array(msg.shardOf.length).map((_, i) => nodeCollisionRadius(msg.mass[i] - 1)),
         opts,
         sab: msg.sab,
         slotOf,
+        outEdgeStart,
+        outEdgeList,
         sx,
         sy,
         fx: new Float32Array(ownCount),
         fy: new Float32Array(ownCount),
+        delta: { fx: 0, fy: 0 },
         summaries: { comX: new Float32Array(msg.shardCount), comY: new Float32Array(msg.shardCount), mass: new Float32Array(msg.shardCount) },
         cols: 1,
         rows: 1,
@@ -296,7 +368,8 @@ ctx.onmessage = (event: MessageEvent<PoolInMessage>) => {
         cellCount: new Int32Array(cellSlots),
         cellStart: new Int32Array(cellSlots),
         cursor: new Int32Array(cellSlots),
-        order: new Int32Array(msg.shardOf.length),
+        order: new Int32Array(ownCount),
+        cellOf: new Int32Array(ownCount),
         remoteIdx: new Uint32Array(edgeCount),
         remoteFx: new Float32Array(edgeCount),
         remoteFy: new Float32Array(edgeCount),
