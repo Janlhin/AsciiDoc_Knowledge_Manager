@@ -19,16 +19,31 @@
  *
  * This module is pure: no DOM, no WebGL, no React imports.
  */
+import {
+  MOTION_CONSTANTS,
+  MOTION_DURATIONS,
+  easeOutCubic as coreEaseOutCubic,
+  prefersReducedMotion as corePrefersReducedMotion,
+} from "@core/motion";
 
-/** Interpolation convergence window, ms. Tunable in the 120–200ms band. */
-export const INTERPOLATION_MS = 160;
-/** First-open intro fade / scatter window, ms (hard cap 300ms). */
-export const INTRO_MS = 240;
+/** Interpolation convergence window, ms (shared `normal` tier, 120–200ms band). */
+export const INTERPOLATION_MS = MOTION_DURATIONS.normal.ms;
+
+/** Local wake interpolation window, ms (issue #277 P2). */
+export const WAKE_INTERPOLATION_MS = 100;
+/** First-open intro fade / scatter window, ms (shared `expressive` tier, ≤300ms). */
+export const INTRO_MS = MOTION_DURATIONS.expressive.ms;
+/**
+ * Folder fold / expand tween window, ms. When a folder node collapses or opens,
+ * its position, size and alpha cross-fade over this window; `prefers-reduced-motion`
+ * collapses the tween to an instant jump.
+ */
+export const FOLD_TWEEN_MS = 240;
 /**
  * Intro scatter factor: initial `from` position = target × this factor toward
  * the origin, so the cloud blooms out of the centre instead of popping in.
  */
-const INTRO_SCATTER = 0.35;
+const INTRO_SCATTER = MOTION_CONSTANTS.INTRO_SCATTER;
 
 /** Target snapshot as published by the frozen layout handle contract. */
 export interface MotionTargets {
@@ -49,8 +64,18 @@ export interface MotionOptions {
 
 /** ease-out cubic: fast start, soft settle — reads as critical damping. */
 export function easeOutCubic(t: number): number {
-  const u = Math.min(1, Math.max(0, t));
-  return 1 - Math.pow(1 - u, 3);
+  return coreEaseOutCubic(t);
+}
+
+/**
+ * Fold/expand transition factor for the frame at `elapsedMs`. Returns 0..1 eased
+ * over {@link FOLD_TWEEN_MS}; under reduced motion it snaps straight to 1 (hard
+ * jump), matching the rest of the motion layer.
+ */
+export function foldTweenFactor(elapsedMs: number, reducedMotion: boolean): number {
+  if (reducedMotion) return 1;
+  const raw = clamp01(elapsedMs / FOLD_TWEEN_MS);
+  return easeOutCubic(raw);
 }
 
 function clamp01(v: number): number {
@@ -67,7 +92,8 @@ export class MotionController {
   private readonly curX: Float32Array;
   private readonly curY: Float32Array;
 
-  private readonly interpolationMs: number;
+  private readonly defaultInterpolationMs: number;
+  private interpolationMs: number;
   private readonly introMs: number;
   private reducedMotion: boolean;
 
@@ -78,7 +104,8 @@ export class MotionController {
 
   constructor(count: number, targets: MotionTargets, now: number, opts?: MotionOptions) {
     this.count = Math.max(0, count);
-    this.interpolationMs = opts?.interpolationMs ?? INTERPOLATION_MS;
+    this.defaultInterpolationMs = opts?.interpolationMs ?? INTERPOLATION_MS;
+    this.interpolationMs = this.defaultInterpolationMs;
     this.introMs = opts?.introMs ?? INTRO_MS;
     this.reducedMotion = opts?.reducedMotion ?? false;
 
@@ -117,9 +144,10 @@ export class MotionController {
    * current display becomes `from`, target values are copied, clock restarts.
    * Called from the tick subscriber (layout cadence), never per render frame.
    */
-  syncTargets(targets: MotionTargets, now: number): void {
+  syncTargets(targets: MotionTargets, now: number, interpolationMs?: number): void {
     if (targets.version === this.lastVersion) return;
     this.lastVersion = targets.version;
+    this.interpolationMs = interpolationMs ?? this.defaultInterpolationMs;
     // Producer arrays may already be overwritten or shared across ticks.
     // Rewind from our previous snapshot before copying the new target values.
     const oldToX = this.toX;
@@ -255,13 +283,5 @@ export class MotionController {
 
 /** Read the reduced-motion preference from the platform (stubbable in tests). */
 export function prefersReducedMotion(matchMedia: unknown): boolean {
-  if (typeof matchMedia !== "function") return false;
-  try {
-    const mql = (matchMedia as (query: string) => { matches: boolean })(
-      "(prefers-reduced-motion: reduce)",
-    );
-    return mql?.matches ?? false;
-  } catch {
-    return false;
-  }
+  return corePrefersReducedMotion(matchMedia);
 }

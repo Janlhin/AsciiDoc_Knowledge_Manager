@@ -11,7 +11,7 @@
  */
 import type { GeodeApp } from "@app/AppContext";
 import { t } from "@core/i18n";
-import { runBilingualAlign } from "@core/bilingualAlignRunner";
+import { runBilingualAlign } from "@core/audit/bilingualAlignRunner";
 
 export type BilingualAlignApp = Pick<GeodeApp, "vault" | "workspace" | "commands">;
 

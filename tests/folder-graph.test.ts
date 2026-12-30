@@ -12,11 +12,17 @@ import {
   buildFolderGraph,
   buildRepresentativeEdges,
   edgeStyleForStatus,
+  expandToDepth,
   folderOfPath,
+  folderPathSegments,
+  isInFolderSubtree,
+  matchingFolders,
+  maxFolderDepth,
   normalizePath,
   PSEUDO_FOLDER_ID,
   ROOT_FOLDER_ID,
   selectVisible,
+  threeStateCounts,
   type FolderEndpoint,
   type FolderEntry,
 } from "@features/graph/folderGraph";
@@ -346,7 +352,7 @@ describe("representative edges", () => {
     expect(edges[0].source).toEqual({ kind: "folder", key: "a" });
   });
 
-  it("keeps the three-state verdict on every representative edge", () => {
+  it("keeps three-state breakdowns on one primary representative edge per endpoint pair (#322)", () => {
     const notes = [note("a/one.adoc"), note("b/two.adoc"), note("c/three.adoc")];
     const graph = buildFolderGraph(
       notes,
@@ -360,13 +366,18 @@ describe("representative edges", () => {
     );
     const vis = selectVisible(graph, { collapsed: allFolded(graph), depthCap: 1 });
     const edges = buildRepresentativeEdges(graph, vis, { showInternal: true });
+    const pairKeys = edges.map((e) => `${e.source.kind}:${e.source.kind === "folder" ? e.source.key : e.source.id}→${e.target.kind}:${e.target.kind === "folder" ? e.target.key : e.target.id}`);
+    expect(new Set(pairKeys).size).toBe(pairKeys.length);
     const statuses = edges.map((e) => e.status).sort();
-    expect(statuses).toEqual(["anchor-missing", "broken", "resolved", "unresolved"]);
+    expect(statuses).toEqual(["anchor-missing", "resolved", "unresolved"]);
 
     const toPseudo = edges.filter(
       (e) => e.target.kind === "folder" && e.target.key === PSEUDO_FOLDER_ID,
     );
-    expect(toPseudo.map((e) => e.status).sort()).toEqual(["broken", "unresolved"]);
+    expect(toPseudo).toHaveLength(1);
+    expect(toPseudo[0].status).toBe("unresolved");
+    expect(toPseudo[0].statusCounts.broken).toBe(1);
+    expect(toPseudo[0].statusCounts.unresolved).toBe(1);
     // pseudo bucket joins the visible set exactly when it carries a reference
     expect(vis.visibleFolders.has(PSEUDO_FOLDER_ID)).toBe(true);
   });
@@ -385,5 +396,148 @@ describe("edge style mapping", () => {
     expect(edgeStyleForStatus("unresolved")).toEqual({ dash: "dotted", tone: "unresolved" });
     expect(edgeStyleForStatus("resolved")).toEqual({ dash: "solid", tone: "neutral" });
     expect(edgeStyleForStatus("anchor-missing")).toEqual({ dash: "solid", tone: "neutral" });
+  });
+});
+
+describe("#271 hierarchy, focus and explanation", () => {
+  const notes = [
+    note("a/one.adoc"),
+    note("a/b/two.adoc"),
+    note("a/b/c/three.adoc"),
+    note("d/four.adoc"),
+  ];
+  const entries = [
+    entry("a/one.adoc", "d/four.adoc", "resolved"),
+    entry("a/one.adoc", "ghost/missing.adoc", "broken"),
+    entry("a/one.adoc", "{{attr}}", "unresolved"),
+    entry("a/b/two.adoc", "a/b/c/three.adoc", "anchor-missing"),
+    entry("a/b/two.adoc", "a/b/c/three.adoc", "resolved"),
+  ];
+  const graph = buildFolderGraph(notes, entries, { resolveTarget: resolverFor(notes) });
+
+  it("expandToDepth / maxFolderDepth drive collapse-all, expand-to-N and expand-all", () => {
+    expect(maxFolderDepth(graph)).toBe(3);
+    expect(expandToDepth(graph, 0)).toEqual(new Set());
+    expect(expandToDepth(graph, 1)).toEqual(new Set(["a", "d"]));
+    expect(expandToDepth(graph, 2)).toEqual(new Set(["a", "a/b", "d"]));
+    expect(expandToDepth(graph, 4)).toEqual(new Set(["a", "a/b", "a/b/c", "d"]));
+    expect(expandToDepth(graph, 4, "a")).toEqual(new Set(["a", "a/b", "a/b/c"]));
+    expect(expandToDepth(graph, 0, "a")).toEqual(new Set());
+    expect(maxFolderDepth(graph, "a")).toBe(2);
+  });
+
+  it("folderPathSegments and matchingFolders support breadcrumbs and path search", () => {
+    expect(folderPathSegments(graph, "a/b/c")).toEqual([
+      { id: ROOT_FOLDER_ID, label: "Root" },
+      { id: "a", label: "a" },
+      { id: "a/b", label: "b" },
+      { id: "a/b/c", label: "c" },
+    ]);
+    expect([...matchingFolders(graph, "A/B")].sort()).toEqual(["a/b", "a/b/c"]);
+    expect([...matchingFolders(graph, "a/b/c")]).toEqual(["a/b/c"]);
+    expect(matchingFolders(graph, "four").size).toBe(0); // searches directory paths, not note names
+    expect(matchingFolders(graph, "").size).toBe(0);
+    expect(isInFolderSubtree("a/b/c", "a")).toBe(true);
+    expect(isInFolderSubtree("d", "a")).toBe(false);
+  });
+
+  it("focusRoot scopes the visible subtree and rolls outside refs up to that root", () => {
+    const vis = selectVisible(graph, {
+      collapsed: new Set(),
+      depthCap: 3,
+      focusRoot: "a/b",
+    });
+    expect(vis.focusRoot).toBe("a/b");
+    expect([...vis.visibleFolders].sort()).toEqual(["a/b", "a/b/c"]);
+    expect(vis.visibleDocs.has("a/b/two.adoc")).toBe(true);
+    expect(vis.visibleDocs.has("a/one.adoc")).toBe(false);
+    expect(vis.rollup.get("d")).toBe("a/b");
+    const edges = buildRepresentativeEdges(graph, vis, { showInternal: true });
+    // the link from a/one.adoc → d/four.adoc now attaches to the focused root
+    expect(edges.some((e) => e.source.kind === "folder" && e.source.key === "a/b" && e.status === "resolved")).toBe(true);
+  });
+
+  it("hideEmptyFolders drops directories with no notes in their subtree", () => {
+    const sparse = buildFolderGraph([note("a/b/one.adoc")], []);
+    // simulate empty directories present in the folder tree (no notes anywhere below)
+    sparse.folders.get(ROOT_FOLDER_ID)!.childFolders.push("empty");
+    sparse.folders.set("empty", {
+      id: "empty",
+      label: "empty",
+      depth: 1,
+      parent: ROOT_FOLDER_ID,
+      childFolders: ["empty/nested"],
+      docs: [],
+      docCount: 0,
+      pseudo: false,
+    });
+    sparse.folders.set("empty/nested", {
+      id: "empty/nested",
+      label: "nested",
+      depth: 2,
+      parent: "empty",
+      childFolders: [],
+      docs: [],
+      docCount: 0,
+      pseudo: false,
+    });
+    const all = selectVisible(sparse, { collapsed: new Set(), depthCap: 4 });
+    expect(all.visibleFolders.has("empty")).toBe(true);
+    expect(all.visibleFolders.has("empty/nested")).toBe(true);
+
+    const vis = selectVisible(sparse, {
+      collapsed: new Set(),
+      depthCap: 4,
+      hideEmptyFolders: true,
+    });
+    expect(vis.visibleFolders.has("empty")).toBe(false);
+    expect(vis.visibleFolders.has("empty/nested")).toBe(false);
+    expect(vis.visibleFolders.has("a")).toBe(true);
+    expect(vis.visibleFolders.has("a/b")).toBe(true);
+  });
+
+  it("hidePseudo drops unattributable refs instead of re-attributing them to root", () => {
+    const vis = selectVisible(graph, {
+      collapsed: new Set(),
+      depthCap: 1,
+      hidePseudo: true,
+    });
+    expect(vis.visibleFolders.has(PSEUDO_FOLDER_ID)).toBe(false);
+    const statuses = buildRepresentativeEdges(graph, vis, { showInternal: true }).map((e) => e.status);
+    expect(statuses).not.toContain("broken");
+    expect(statuses).not.toContain("unresolved");
+  });
+
+  it("representative edges carry statusCounts and source → target ref details", () => {
+    const vis = selectVisible(graph, { collapsed: new Set(), depthCap: 3 });
+    const edges = buildRepresentativeEdges(graph, vis, { showInternal: true });
+    // #322: broken and unresolved refs from the same doc into the unattributable
+    // pseudo bucket merge into one edge (unresolved primary) with exact breakdown.
+    const merged = edges.find(
+      (e) => e.source.kind === "doc" && e.source.id === "a/one.adoc" && e.target.kind === "folder" && e.target.key === PSEUDO_FOLDER_ID,
+    )!;
+    expect(merged).toBeDefined();
+    expect(merged.status).toBe("unresolved");
+    expect(merged.count).toBe(2);
+    expect(merged.statusCounts).toEqual({
+      resolved: 0,
+      "anchor-missing": 0,
+      broken: 1,
+      unresolved: 1,
+    });
+    expect(merged.refs).toEqual([
+      { source: "a/one.adoc", target: "ghost/missing.adoc", resolvedTarget: null, status: "broken" },
+      { source: "a/one.adoc", target: "{{attr}}", resolvedTarget: null, status: "unresolved" },
+    ]);
+    expect(threeStateCounts(merged.statusCounts)).toEqual({ effective: 0, broken: 1, unresolved: 1 });
+
+    const resolved = edges.find(
+      (e) => e.status === "resolved" && e.refs.some((r) => r.source === "a/b/two.adoc"),
+    )!;
+    expect(resolved.refs.some((r) => r.target === "a/b/c/three.adoc")).toBe(true);
+    for (const e of edges) {
+      expect(Object.values(e.statusCounts).reduce((a, b) => a + b, 0)).toBe(e.count);
+      expect(e.refs).toHaveLength(e.count);
+    }
   });
 });

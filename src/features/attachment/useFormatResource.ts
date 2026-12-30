@@ -30,9 +30,16 @@ export interface ResourceState<T> {
   failed: boolean;
 }
 
-export function useFormatResource<T>(path: string, loader: ResourceLoader<T>): ResourceState<T> {
+export function useFormatResource<T>(
+  path: string,
+  loader: ResourceLoader<T>,
+  /** Optional immediate cancellation hook (e.g. abort a worker task in flight). */
+  onCancel?: () => void,
+): ResourceState<T> {
   const loaderRef = useRef(loader);
   loaderRef.current = loader;
+  const cancelRef = useRef(onCancel);
+  cancelRef.current = onCancel;
   const [data, setData] = useState<T | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -47,6 +54,7 @@ export function useFormatResource<T>(path: string, loader: ResourceLoader<T>): R
         dispose = result.dispose;
         if (cancelled) {
           dispose?.();
+          cancelRef.current?.();
           return;
         }
         setData(result.data);
@@ -57,6 +65,7 @@ export function useFormatResource<T>(path: string, loader: ResourceLoader<T>): R
     return () => {
       cancelled = true;
       dispose?.();
+      cancelRef.current?.();
     };
   }, [path]);
 

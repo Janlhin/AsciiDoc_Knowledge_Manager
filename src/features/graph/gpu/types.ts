@@ -1,4 +1,4 @@
-﻿/**
+/**
  * T-063 — contract for the standalone GPU graph view.
  *
  * Everything under `src/features/graph/gpu/` talks through these types so the
@@ -11,6 +11,13 @@
  * - screen: CSS px inside the canvas element (top-left origin, y down).
  */
 
+/**
+ * Three-state reference status, mirrored from `@core/types` `LinkRefStatus` so the
+ * GPU contract stays dependency-free for the scripts tsconfig (which has no `@core`
+ * path alias). Keep the union in sync with the core status engine.
+ */
+export type GpuLinkStatus = "resolved" | "broken" | "anchor-missing" | "unresolved";
+
 /** One graph node after the adapter has normalised `GraphData`. */
 export interface GpuNode {
   /** stable id: file path, or `unresolved:<name>`, or `tag:` / `attachment:` */
@@ -22,7 +29,20 @@ export interface GpuNode {
   degree: number;
   /** optional colour group override (`#rrggbb`), resolved by the adapter */
   groupColor?: string;
+  /** Folder-mode only: this is a folder super-node; value is the normalized folder key. */
+  folderId?: string;
+  /** Folder-mode only: number of docs aggregated under this folder node. */
+  docCount?: number;
+  /** Folder-mode only: number of direct child folders under this node. */
+  childFolders?: number;
+  /** Folder-mode only: depth relative to the focus root (root = 0). */
+  depth?: number;
+  /** Folder-mode only: the unattributable-target pseudo bucket. */
+  pseudo?: boolean;
 }
+
+/** Folder-mode representative edge kind, mirrors the Canvas2D folder edge model. */
+export type GpuEdgeKind = "doc" | "folder" | "doc-folder" | "internal";
 
 /** One edge addressed by node indices so the renderer never touches strings. */
 export interface GpuEdge {
@@ -30,6 +50,16 @@ export interface GpuEdge {
   target: number;
   /** T-070 broken edge: points at a missing / unresolved target */
   broken: boolean;
+  /** Folder-mode representative edge kind (absent on ordinary doc edges). */
+  edgeKind?: GpuEdgeKind;
+  /** References folded into this representative edge (1 on a plain doc edge). */
+  count?: number;
+  /** Folder-mode three-state status; defaults to `resolved` on plain edges. */
+  status?: GpuLinkStatus;
+  /** Folder-mode: source and target are the same visible folder (internal loop). */
+  internal?: boolean;
+  /** Arrow direction: 1 = source→target, -1 = target→source, 0 / absent = none. */
+  arrowDir?: 1 | -1 | 0;
 }
 
 /** What the renderer consumes. */
@@ -70,21 +100,37 @@ export interface LayoutOptions {
   maxTicks: number;
   /** alpha decay per tick */
   alphaDecay: number;
+  /** Optional repulsion cutoff radius (world units). When set (> 0), pairs/clusters
+   *  strictly beyond this distance exert zero repulsion — prevents long-range
+   *  Coulomb "hollow shell" equilibrium where isolated nodes form an empty ring. */
+  repelCutoff?: number;
+  /** Spring stiffness multiplier on top of the fixed `SPRING_K`; 1 = default.
+   *  Maps the CPU `forces.linkForce` pref (0..1) onto this scale. */
+  springStrength?: number;
+  /** Radial envelope pull strength (0 = off). Maps the CPU `forces.circle` pref. */
+  radial?: number;
+  /** Radial envelope target radius (world units); weak spring pulls nodes toward it. */
+  radialRadius?: number;
 }
 
 export const LAYOUT_DEFAULTS: LayoutOptions = Object.freeze({
   seed: 0x9e3779b9,
-  linkDistance: 40,
-  // Repulsion vs. centering pull: at ~600 nodes the old 12 / 0.02 balance let
-  // gravity win and collapse the graph into a tight ~215-unit bbox (#145).
-  // 24 / 0.01 keeps edge lengths near `linkDistance` while spreading the graph
-  // to a sane ~330-unit bbox; measured on 601/1000/2000/10000-node fixtures.
-  charge: 24,
-  gravity: 0.01,
+  // Physical balance of the unified RepulsionKernel (shared by main thread and pool):
+  // link=84, charge=100, gravity=0.0032 measured on the 601/173 fixture, the 150-leaf
+  // star, a sparse 640/120 vault and the real 643-node Blueprint vault topology —
+  // Barnes–Hut theta=1.2 (RMS force error vs exact O(N^2) < 2%, verified in tests), mean
+  // nearest-neighbour spacing ~24.4 world units, 0% node-disc overlap on the sparse 640/120 fixtures,
+  // star maxR < 6*link and 601-node bbox well inside (6*link, 20*link).
+  linkDistance: 84,
+  charge: 100,
+  gravity: 0.0032,
   gridTarget: 96,
-  theta: 1.15,
+  theta: 1.2,
   maxTicks: 300,
   alphaDecay: 0.03,
+  springStrength: 1,
+  radial: 0,
+  radialRadius: 120,
 });
 
 /** Mutable layout state. Positions live in typed arrays indexed like `GpuGraph.nodes`. */
@@ -94,13 +140,25 @@ export interface LayoutState {
   readonly y: Float32Array;
   readonly vx: Float32Array;
   readonly vy: Float32Array;
+  readonly invMass: Float32Array;
+  readonly radius: Float32Array;
   readonly options: LayoutOptions;
   /** 1 → 0 as the simulation settles */
   alpha(): number;
   /** true once alpha <= 1/alphaDecay-ish floor; callers stop ticking */
   settled(): boolean;
+  /** Merge live force/option changes without rebuilding the graph; refreshes the
+   *  shared repulsion kernel's options. */
+  setOptions(patch: Partial<LayoutOptions>): void;
+  /** Reheat the settled/idle simulation: reset alpha to 1, clear the settled flag
+   *  and resume ticking. Used when force parameters change in place. */
+  reheat(alpha?: number): void;
   /** one deterministic tick */
   step(): void;
+  /** narrowed local tick over the given node indices; absent on lightweight holders */
+  stepLocal?(active: Int32Array): void;
+  /** restore alpha exactly after a bounded local wake window */
+  setAlpha?(alpha: number): void;
   /** run `ticks` steps (capped by `maxTicks`) */
   stepUntil(ticks: number): void;
   bounds(): WorldBounds;

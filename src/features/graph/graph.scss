@@ -1,5 +1,6 @@
 /* ADKM: converted from CSS to SCSS (2026-11-13). See docs/PROVENANCE.adoc. */
 /* ============ Graph view ============ */
+@use "./graph-slider";
 
 .graph-view {
   position: relative;
@@ -138,6 +139,21 @@
   border-top: 1.5px dashed var(--danger, #e06c75);
 }
 
+/* Issue #299: lightweight folder-edge computing / degraded status hint */
+.graph-folder-status {
+  position: absolute;
+  bottom: 12px;
+  right: 12px;
+  padding: 3px 10px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  pointer-events: none;
+  user-select: none;
+}
+
 .graph-empty {
   position: absolute;
   inset: 0;
@@ -224,14 +240,18 @@
   flex-direction: column;
   gap: 3px;
 }
+.graph-slider-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
 .graph-slider-label {
   font-size: 12px;
   color: var(--text-muted);
 }
 .graph-slider input[type="range"] {
-  width: 100%;
-  accent-color: var(--accent);
-  cursor: pointer;
+  @include graph-slider.graph-slider-range(var(--accent), var(--accent-hover));
 }
 
 .graph-toggle {
@@ -258,6 +278,27 @@
   cursor: pointer;
 }
 .graph-settings-reset:hover {
+  background: var(--bg-hover);
+  color: var(--text-normal);
+}
+
+/* #323: density preset buttons (compact / balanced / spacious) */
+.graph-preset-row {
+  display: flex;
+  gap: 6px;
+  margin: 2px 0 4px;
+}
+.graph-preset {
+  flex: 1;
+  padding: 4px 6px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.graph-preset:hover {
   background: var(--bg-hover);
   color: var(--text-normal);
 }
@@ -314,4 +355,448 @@
 .graph-group-add:hover {
   background: var(--bg-hover);
   color: var(--text-normal);
+}
+
+/* #324 P2: colour-group rules rows (enable / kind / query / reorder) */
+.graph-rule-add-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.graph-rule-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 4px;
+}
+.graph-rule-enable {
+  flex-shrink: 0;
+}
+.graph-rule-kind {
+  flex-shrink: 0;
+  padding: 3px 4px;
+  font-size: 11px;
+  color: var(--text-normal);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.graph-rule-query {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 6px;
+  font-size: 11.5px;
+  color: var(--text-normal);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.graph-rule-orphan-hint {
+  flex: 1;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.graph-rule-moves {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.graph-rule-move {
+  display: flex;
+  align-items: center;
+  padding: 3px;
+  color: var(--text-muted);
+  background: transparent;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.graph-rule-move:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-normal);
+}
+.graph-rule-move:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.graph-rule-reset {
+  margin-bottom: 4px;
+  padding: 4px 8px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.graph-rule-reset:hover {
+  background: var(--bg-hover);
+  color: var(--text-normal);
+}
+
+/* #324 P2: saved view snapshots */
+.graph-snapshot-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.graph-snapshot-name {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 6px;
+  font-size: 11.5px;
+  color: var(--text-normal);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.graph-snapshot-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--text-normal);
+}
+.graph-snapshot-empty {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+.graph-snapshot-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.graph-snapshot-action {
+  display: flex;
+  align-items: center;
+  padding: 4px;
+  color: var(--text-muted);
+  background: transparent;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.graph-snapshot-action:hover {
+  background: var(--bg-hover);
+  color: var(--text-normal);
+}
+
+/* #324 P2: visible-subgraph export buttons */
+.graph-export-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.graph-export-btn {
+  flex: 1;
+  padding: 4px 6px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.graph-export-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-normal);
+}
+
+/* #271: folder-mode hierarchy, search, breadcrumbs, legend and edge details */
+.graph-folder-search {
+  width: 150px;
+  padding: 3px 7px;
+  font-size: 11.5px;
+  color: var(--text-normal);
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.graph-folder-search:focus {
+  outline: 1px solid var(--accent);
+}
+
+.graph-breadcrumb {
+  position: absolute;
+  top: 42px;
+  left: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 8px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  user-select: none;
+  z-index: 4;
+}
+
+.graph-breadcrumb-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.graph-breadcrumb button {
+  padding: 1px 4px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.graph-breadcrumb button:hover {
+  color: var(--text-normal);
+  background: var(--bg-hover);
+}
+
+.graph-breadcrumb-sep {
+  color: var(--text-faint);
+}
+
+.graph-legend-states {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.graph-legend-resolved,
+.graph-legend-unresolved {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.graph-legend-resolved {
+  color: var(--text-muted);
+}
+
+.graph-legend-resolved-line {
+  width: 18px;
+  height: 0;
+  border-top: 1.5px solid var(--border-strong, #666);
+}
+
+.graph-legend-unresolved {
+  color: var(--link-unresolved, #8b7cf680);
+}
+
+.graph-legend-unresolved-line {
+  width: 18px;
+  height: 0;
+  border-top: 1.5px dotted var(--link-unresolved, #8b7cf680);
+}
+
+.graph-edge-tip {
+  position: absolute;
+  z-index: 6;
+  width: 272px;
+  max-height: 210px;
+  overflow: hidden;
+  padding: 7px 9px;
+  font-size: 11px;
+  color: var(--text-normal);
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: var(--shadow-modal);
+  pointer-events: none;
+  user-select: none;
+}
+
+.graph-edge-tip-title {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.graph-edge-tip-count {
+  margin-top: 2px;
+  color: var(--text-muted);
+}
+
+.graph-edge-tip-states {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+  color: var(--text-muted);
+}
+
+.graph-edge-tip-refs {
+  margin: 5px 0 0;
+  padding-left: 14px;
+  color: var(--text-faint);
+  line-height: 1.45;
+}
+
+.graph-edge-tip-refs li {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.graph-context-menu {
+  position: absolute;
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  min-width: 168px;
+  padding: 4px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: var(--shadow-modal);
+}
+
+.graph-context-menu button {
+  padding: 5px 8px;
+  font-size: 11.5px;
+  text-align: left;
+  color: var(--text-normal);
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.graph-context-menu button:hover {
+  background: var(--bg-hover);
+}
+
+/* Aggregated edge drill-down detail (#323 follow-up). A side panel that keeps
+   the full source→target reference list accessible; the hover tooltip stays a
+   read-only summary. */
+.graph-edge-detail {
+  position: absolute;
+  top: 64px;
+  right: 12px;
+  width: 280px;
+  max-height: 60vh;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+  z-index: 30;
+  pointer-events: auto;
+}
+
+.graph-edge-detail-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.graph-edge-detail-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-normal);
+  word-break: break-word;
+}
+
+.graph-edge-detail-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  color: var(--text-muted);
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.graph-edge-detail-close:hover {
+  background: var(--bg-hover);
+  color: var(--text-normal);
+}
+
+.graph-edge-detail-count {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.graph-edge-detail-states {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.graph-edge-detail-pseudo {
+  font-size: 11px;
+  color: var(--text-muted);
+  border-left: 2px solid var(--link-unresolved, var(--accent));
+  padding-left: 8px;
+}
+
+.graph-edge-detail-refs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.graph-edge-detail-ref {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr auto;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-normal);
+  padding: 4px 6px;
+  border-radius: 4px;
+}
+
+.graph-edge-detail-ref.is-broken {
+  border-left: 2px solid var(--danger, #e06c75);
+}
+
+.graph-edge-detail-ref.is-unresolved {
+  border-left: 2px solid var(--link-unresolved, var(--accent));
+}
+
+.graph-edge-detail-ref.is-effective {
+  border-left: 2px solid var(--accent);
+}
+
+.graph-edge-detail-ref-src,
+.graph-edge-detail-ref-tgt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.graph-edge-detail-ref-arrow {
+  color: var(--text-muted);
+}
+
+.graph-edge-detail-ref-status {
+  color: var(--text-muted);
+  font-size: 10.5px;
 }

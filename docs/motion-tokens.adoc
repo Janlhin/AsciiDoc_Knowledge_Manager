@@ -1,0 +1,93 @@
+= 共享动效令牌与 reduced-motion 清扫（#276 / #323 / #355）
+
+本文记录图谱阶段3 落地的高价值遗留协同项：统一的动效时长档 / 缓动曲线 / 物理常量
+令牌基础设施，以及全局 `prefers-reduced-motion` 守卫清扫。本次不做全量 UI 重设计，
+只把阶段1 图谱本地动效常量接入共享口径，并补齐既有 SCSS 的降级。
+
+== 边界与不改的东西
+
+- 只新增 `src/core/motion.ts`、`src/core/usePrefersReducedMotion.ts`，调整图谱视图对
+  本地常量的引用；不改 `src/compat/`（冻结），不引入重依赖，不改动持久化、三态、
+  自动 fit 与 `data-testid` 口径。
+- 令牌是纯模块：无 DOM / React / WebGL / feature 导入，遵守 `verify-import-boundaries`
+  分层。弹簧是 cubic-bezier 近似，不是物理求解器。
+- 生产路径不带任何 bench 覆盖项；合成库仅用于本地 / E2E 验证。
+
+== 令牌口径
+
+时长档（TS 与 CSS 自定义属性一一对应，表值由 `MOTION_CSS_VARS` 绑定，漂移会被
+`tests/motion-tokens.test.ts` 拦下）：
+
+| 档位 | ms | CSS 变量 | 用途 |
+| --- | --- | --- | --- |
+| instant | 0 | `--motion-duration-instant` | 无过渡的即时状态（reduced-motion / 吸附） |
+| fast | 120 | `--motion-duration-fast` | 轻量 hover / 背景 / 颜色反馈 |
+| normal | 160 | `--motion-duration-normal` | 短收敛窗口、高亮缓动（图谱插值收敛） |
+| expressive | 240 | `--motion-duration-expressive` | 相机 / 折叠滑动 / 首屏渐入（≤300ms 上限） |
+
+缓动曲线：
+
+| 名称 | CSS 变量 | cubic-bezier | 用途 |
+| --- | --- | --- | --- |
+| standard | `--motion-ease-standard` | `0.25, 0.1, 0.25, 1` | 通用标准缓动 |
+| ease-out | `--motion-ease-out` | `0, 0, 0.2, 1` | 起步快、收尾停 |
+| ease-out-cubic | `--motion-ease-out-cubic` | `0.33, 0.91, 0.66, 1` | 图谱 `1 - (1-t)³`，观感接近临界阻尼 |
+| ease-in-out | `--motion-ease-in-out` | `0.42, 0, 0.58, 1` | 两端对称缓动 |
+| spring | `--motion-ease-spring` | `0.34, 1.3, 0.64, 1` | 轻微回弹的临界阻尼近似，留给强调反馈 |
+
+共享物理常量（`MOTION_CONSTANTS`）：
+
+| 常量 | 值 | 说明 |
+| --- | --- | --- |
+| `FOCUS_EASE_FACTOR` | 0.22 | 焦点高亮每帧缓动系数（≈60fps）；reduced-motion 直接吸附 |
+| `FOCUS_SETTLE_EPSILON` | 0.02 | 焦点值与目标差小于此值即视为收敛 |
+| `RELEASE_SETTLE_MS` | 180 | 节点释放后邻居保持仿真温热的时长，随后冷却 |
+| `INTRO_SCATTER` | 0.35 | 首屏散射系数：`from = target × 0.35` 朝原点散开 |
+
+== TS ↔ CSS 镜像
+
+- TS 令牌表：`src/core/motion.ts`（`MOTION_DURATIONS` / `MOTION_EASINGS` /
+  `MOTION_CONSTANTS` / `MOTION_CSS_VARS`）。
+- CSS 自定义属性：`src/styles/app.scss` 的 `:root`（主题无关，深浅色共用）。
+- 运行时读取：`prefersReducedMotion(matchMedia?)` 纯函数；React 订阅 Hook
+  `usePrefersReducedMotion()` 位于 `src/core/usePrefersReducedMotion.ts`，偏好变化时
+  实时翻转。
+
+== reduced-motion 清扫
+
+- 全局捕获块位于 `app.scss` 的 `@media (prefers-reduced-motion: reduce)`：把过渡与
+  一次性动画压到近瞬时（`transition-duration` / `animation-duration` 0.01ms、迭代 1 次、
+  关闭平滑滚动），保留 hover 颜色、选中 / 激活等即时状态反馈。
+- 无限循环 / 位移动画单独切到静态态，避免冻结在屏外或持续脉动：骨架屏、快捷键
+  捕获脉动、不确定进度条、一次性 reveal 闪光。
+- 审计范围：`src/**/*.scss`（`src/compat/` 冻结除外）。静态守卫见
+  `tests/motion-reduced-motion-css.test.ts`：新增的 `infinite` 动画若没有静态覆盖，
+  测试直接失败。
+
+== 图谱接入
+
+- CPU `GraphView.tsx`：折叠滑动 / 自动 fit 时长接入 `expressive` 档；焦点缓动系数、
+  收敛阈值、释放温热时长接入 `MOTION_CONSTANTS`；reduced-motion 读取委托共享函数。
+- GPU `gpu/motion.ts`：插值收敛窗口接入 `normal` 档、首屏渐入接入 `expressive` 档、
+  散射系数与 `easeOutCubic` 复用共享实现；`prefersReducedMotion` 委托共享读取。
+- GPU `GpuGraphView.tsx`：本地 reduced-motion Hook 替换为共享 `usePrefersReducedMotion`。
+- 既有 GPU reduced-motion 行为不回退：运行时切到 reduce 仅吸附到目标位置，不重建异步
+  布局（见 `tests/gpu-graph-reduced-motion.test.tsx`）。
+
+== 测试覆盖
+
+- `tests/motion-tokens.test.ts`：时长 / 缓动令牌值、CSS 变量绑定、缓动数学、reduced-motion
+  读取（桩匹配媒体 / 非函数 / 抛错 / 缺失），以及图谱本地常量与共享令牌不漂移。
+- `tests/motion-reduced-motion-css.test.ts`：样式表令牌声明一致性、全局捕获块存在性、
+  每个无限动画都有静态覆盖。
+- 既有回归：`cpu-graph-fit-ease.test.tsx`、`graph-drag-focus.test.tsx`、
+  `gpu-graph-reduced-motion.test.tsx`、`gpu-graph-motion-targets.test.ts`、
+  `t063-graph-motion.test.tsx`。
+
+== 已知缺口与后续
+
+. 既有 UI 的 hover 过渡仍写死 `0.12s ease`，尚未全部改为引用 `--motion-*` 变量；后续
+  逐组件迁移即可，口径已就位。
+. `spring` 曲线目前无生产消费方，留给后续强调反馈（如节点按下 / 选中回弹）使用。
+. 未做 prefers-reduced-motion 之外的动效偏好（如减少透明度过渡、视差关闭）专项；按
+  平台默认行为处理。

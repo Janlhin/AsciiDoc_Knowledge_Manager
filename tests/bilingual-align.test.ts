@@ -14,7 +14,7 @@ import {
   suffixLanguage,
   LINE_DEVIATION_RATIO,
   type DocInput,
-} from "@core/bilingualAlign";
+} from "@core/audit/bilingualAlign";
 
 const doc = (path: string, content: string): DocInput => ({ path, content });
 

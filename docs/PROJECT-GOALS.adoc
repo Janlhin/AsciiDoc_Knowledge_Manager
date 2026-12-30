@@ -19,6 +19,8 @@
 
 现状见 `README.adoc`「现在能用的」。
 
+默认口径（2026-12-29 确认，见 `DECISIONS.adoc` D-061）：发布内置必须以 AsciiDoc 为先——全新安装时新建笔记默认 `.adoc`，默认编辑模式、语法辅助、链接解析与外观默认均偏向 AsciiDoc；用户可在设置中选择 `.adoc` / `.rst` / `.md` / `.djot` / `.txt` 作为新笔记默认格式，显式偏好优先且不被覆盖。
+
 === 2. DSH 式万物插件架构
 
 参考 DeepSeek Harness（DSH，标题即 "Everything is a Plugin"）的微内核：核心只保留机制（事件、依赖注入、生命周期），产品功能逐个拆成插件，靠 capability seam 与 feature→mechanism map 保证「核心循环不被功能改动」。

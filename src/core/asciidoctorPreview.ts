@@ -1,9 +1,17 @@
 import { markChecklistSource, type ChecklistMarker } from "./adocChecklist";
 import { sanitizeHtml } from "./htmlSanitize";
 import { workerPool } from "./workers/workerPool";
+import type { WorkerSpec } from "./workers/types";
 import { expandIncludes, type IncludeWarning } from "./includeExpand";
 import { restrictAdocPassthrough } from "./adocPassthrough";
 import { restrictAdocPassthrough as restrictPassthroughSetting } from "./security";
+import {
+  buildAdocAttributes,
+  resolveAdocCaptionLocale,
+  type AdocCaptionLocale,
+} from "./asciidoctorAttributes";
+import { locale } from "./i18n";
+import { replaceShieldsBadgeImage } from "./shieldsBadge";
 // Re-exported so export/print callers can pass the current setting explicitly.
 export { restrictPassthroughSetting };
 
@@ -31,34 +39,129 @@ export { restrictPassthroughSetting };
  * dynamic import so previews still work.
  */
 
-/** Shared Asciidoctor convert attributes for both the preview and the export
- *  pipeline. `icons: font` renders admonition icons as glyphs (no icon image
- *  fetch); `outfilesuffix` keeps cross-reference links in `.adoc` form. */
-const BASE_ATTRIBUTES: Record<string, string> = {
-  showtitle: "true",
-  outfilesuffix: ".adoc",
-  icons: "font",
-  sectanchors: "false",
-};
-
 /** Extra convert options the caller may supply (additive over the defaults). */
 export interface AdocConvertOptions {
   attributes?: Record<string, string>;
 }
 
+/** Literal `new Worker(new URL(...))` stays in this module so Vite bundles the
+ *  worker entry (see scripts/check-worker-assets.mjs). */
+function adocWorkerSpec(): WorkerSpec {
+  return {
+    kind: "adoc",
+    url: new URL("./asciidoctor.worker.ts", import.meta.url),
+    create: () =>
+      new Worker(new URL("./asciidoctor.worker.ts", import.meta.url), { type: "module" }),
+  };
+}
+
+interface AdocModule {
+  convert(source: string, options?: Record<string, unknown>): Promise<string> | string;
+}
+
+let inPageModulePromise: Promise<AdocModule> | null = null;
+function loadInPageAsciidoctor(): Promise<AdocModule> {
+  if (!inPageModulePromise) {
+    inPageModulePromise = import("@asciidoctor/core")
+      .then((m) => m as unknown as AdocModule)
+      .catch((err: unknown) => {
+        inPageModulePromise = null;
+        throw err;
+      });
+  }
+  return inPageModulePromise;
+}
+
+/* ------------------------------------------------------------------------- *
+ * Issue #277 P1 — idle warmup of the lazy @asciidoctor/core module.
+ *
+ * The converter is loaded on the first preview. Warming it during an idle
+ * slice (either inside the pooled worker lane or, on tier C, in-page) moves
+ * that cost off the first-preview critical path without blocking the first
+ * paint. Repeated calls share one promise (idempotent); a failure resets the
+ * state so a later call can retry.
+ * ------------------------------------------------------------------------- */
+
+let warmupPromise: Promise<void> | null = null;
+let warmupCompleted = false;
+
+/** True once the idle warmup actually loaded the converter module. */
+export function isAsciidoctorWarmupComplete(): boolean {
+  return warmupCompleted;
+}
+
+/** True once warmup has been scheduled (even if still waiting for idle time). */
+export function isAsciidoctorWarmupScheduled(): boolean {
+  return warmupPromise !== null;
+}
+
+/** Test-only: reset singleton warmup state between isolated test cases. */
+export function resetAsciidoctorWarmupForTests(): void {
+  warmupPromise = null;
+  warmupCompleted = false;
+}
+
+function scheduleIdle(fn: () => void): () => void {
+  const g = globalThis as typeof globalThis & {
+    requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+    cancelIdleCallback?: (id: number) => void;
+  };
+  if (typeof g.requestIdleCallback === "function") {
+    const id = g.requestIdleCallback(fn, { timeout: 2000 });
+    return () => g.cancelIdleCallback?.(id);
+  }
+  const id = setTimeout(fn, 0);
+  return () => clearTimeout(id);
+}
+
+/** Idempotent, non-blocking preload. Safe to call from app bootstrap. */
+export function warmAsciidoctorPreview(): Promise<void> {
+  if (warmupPromise !== null) return warmupPromise;
+  warmupPromise = new Promise<void>((resolve) => {
+    let cancel: () => void = () => {};
+    cancel = scheduleIdle(() => {
+      cancel();
+      void (async () => {
+        try {
+          if (workerPool.isWorkerEnabled()) {
+            await workerPool.submit<void>({
+              spec: adocWorkerSpec(),
+              payload: { warmup: true },
+              priority: "background",
+              decode: (reply) => {
+                if (reply.warmed !== true) throw new Error("AsciiDoc warmup did not complete");
+              },
+            });
+          } else {
+            await loadInPageAsciidoctor();
+          }
+          warmupCompleted = true;
+        } catch {
+          // Best-effort: previews still load the converter on demand.
+          warmupPromise = null;
+          warmupCompleted = false;
+        } finally {
+          resolve();
+        }
+      })();
+    });
+  });
+  return warmupPromise;
+}
+
 async function convertInWorker(
   source: string,
-  options?: AdocConvertOptions,
-  baseDir?: string,
+  options: AdocConvertOptions | undefined,
+  baseDir: string | undefined,
+  attributes: Record<string, string>,
 ): Promise<string> {
   return workerPool.submit<string>({
-    spec: {
-      kind: "adoc",
-      url: new URL("./asciidoctor.worker.ts", import.meta.url),
-      create: () =>
-        new Worker(new URL("./asciidoctor.worker.ts", import.meta.url), { type: "module" }),
+    spec: adocWorkerSpec(),
+    payload: {
+      source,
+      options: { ...(options ?? {}), attributes },
+      baseDir,
     },
-    payload: { source, options: options ?? {}, baseDir },
     priority: "visible",
     // The dedupe key carries the expansion context: the same source expanded
     // from a different file must never reuse the other file's fragment.
@@ -76,19 +179,18 @@ async function convertInWorker(
 
 async function convertInPage(
   source: string,
-  options?: AdocConvertOptions,
-  baseDir?: string,
+  options: AdocConvertOptions | undefined,
+  baseDir: string | undefined,
+  attributes: Record<string, string>,
 ): Promise<string> {
-  const mod = (await import("@asciidoctor/core")) as unknown as {
-    convert(source: string, options?: Record<string, unknown>): Promise<string> | string;
-  };
+  const mod = await loadInPageAsciidoctor();
   return String(await mod.convert(source, {
     standalone: false,
     safe: "secure",
     // Vault-relative base dir so relative image/resource paths resolve against
     // the including file rather than the webview root.
     ...(baseDir !== undefined ? { base_dir: baseDir } : {}),
-    attributes: { ...BASE_ATTRIBUTES, ...(options?.attributes ?? {}) },
+    attributes: { ...attributes, ...(options?.attributes ?? {}) },
   }));
 }
 
@@ -112,6 +214,42 @@ async function convertInPage(
  *  prior permissive posture so existing vaults render unchanged. */
 export interface SanitizeOptions {
   restrict?: boolean;
+  /** Replace CSP-blocked remote `<img src="https://…">` with a readable
+   *  placeholder instead of a browser broken-image glyph (default true).
+   *  Export passes false so standalone HTML can still load remote images. */
+  degradeRemoteImages?: boolean;
+  /** Notice text shown inside the remote-image placeholder. */
+  remoteImageNotice?: string;
+}
+
+/** `img-src 'self' data: blob:` in src-tauri/tauri.conf.json blocks every
+ *  remote image (http:, https:, protocol-relative //). */
+const CSP_BLOCKED_IMAGE_SRC_RE = /^(?:https?:)?\/\//i;
+
+/**
+ * Handle remote images that CSP will block: static shields.io badge URLs become
+ * locally constructed SVG badges, everything else degrades to an inert `<span>`
+ * carrying the alt text plus a short notice. Neither triggers a network request
+ * or a native broken-image icon; local and `data:` images are untouched.
+ */
+function degradeRemoteImages(doc: Document, notice: string): void {
+  for (const img of Array.from(doc.body.querySelectorAll<HTMLImageElement>("img[src]"))) {
+    const src = (img.getAttribute("src") ?? "").trim();
+    if (!CSP_BLOCKED_IMAGE_SRC_RE.test(src)) continue;
+    if (replaceShieldsBadgeImage(img, doc)) continue;
+    const placeholder = doc.createElement("span");
+    placeholder.className = "adoc-remote-image-placeholder";
+    placeholder.setAttribute("data-testid", "adoc-remote-image-placeholder");
+    placeholder.setAttribute("data-remote-src", src);
+    const alt = doc.createElement("span");
+    alt.className = "adoc-remote-image-alt";
+    alt.textContent = img.getAttribute("alt")?.trim() || "image";
+    const note = doc.createElement("span");
+    note.className = "adoc-remote-image-note";
+    note.textContent = notice;
+    placeholder.append(alt, note);
+    img.replaceWith(placeholder);
+  }
 }
 
 /**
@@ -140,6 +278,12 @@ export function sanitizeAsciiDocHtml(html: string, options: SanitizeOptions = {}
     else anchor.removeAttribute("data-subpath");
     anchor.setAttribute("href", "#");
   }
+  if (options.degradeRemoteImages !== false) {
+    const notice =
+      options.remoteImageNotice ??
+      (locale.get() === "zh" ? "外链图片未加载" : "External image not loaded");
+    degradeRemoteImages(doc, notice);
+  }
   return doc.body.innerHTML;
 }
 
@@ -167,10 +311,49 @@ export interface AsciiDocPreviewOptions {
   /** A11: neutralize raw-HTML passthrough before conversion and tighten the
    *  post-render allowlist. Default OFF (prior permissive posture). */
   restrict?: boolean;
+  /** Override the admonition caption locale; defaults to the current UI locale. */
+  captionLocale?: AdocCaptionLocale;
+  /** Degrade CSP-blocked remote images into placeholders (default true). */
+  degradeRemoteImages?: boolean;
 }
 
-let lastKey: string | null = null;
-let lastHtml: string | null = null;
+/** Issue #277 P1: bounded LRU of sanitized HTML keyed by `cacheKey`, so
+ *  switching between recently viewed notes avoids re-running Asciidoctor while
+ *  memory stays bounded (both entry count and per-entry HTML size). */
+export const PREVIEW_CACHE_LIMIT = 12;
+const MAX_CACHED_HTML_CHARS = 512 * 1024;
+const htmlCache = new Map<string, string>();
+
+function getCachedHtml(key: string): string | undefined {
+  const hit = htmlCache.get(key);
+  if (hit === undefined) return undefined;
+  // Refresh recency in insertion order (Map iterates oldest → newest).
+  htmlCache.delete(key);
+  htmlCache.set(key, hit);
+  return hit;
+}
+
+function setCachedHtml(key: string, html: string): void {
+  if (html.length > MAX_CACHED_HTML_CHARS) return;
+  htmlCache.delete(key);
+  htmlCache.set(key, html);
+  while (htmlCache.size > PREVIEW_CACHE_LIMIT) {
+    const oldest = htmlCache.keys().next().value;
+    if (oldest === undefined) break;
+    htmlCache.delete(oldest);
+  }
+}
+
+/** Diagnostic / test surface for the bounded preview cache. */
+export function getPreviewCacheStats(): { size: number; limit: number; keys: string[] } {
+  return { size: htmlCache.size, limit: PREVIEW_CACHE_LIMIT, keys: [...htmlCache.keys()] };
+}
+
+/** Clear cached HTML (test isolation / memory reclaim on vault switch). */
+export function clearPreviewCache(): void {
+  htmlCache.clear();
+}
+
 // Bounded root preparation cache: stable IDs for unchanged root text, while
 // includes are still read and expanded on every call before checking HTML.
 let preparedRoot: { source: string; marked: ReturnType<typeof markChecklistSource> } | null = null;
@@ -180,13 +363,14 @@ export async function renderAsciiDocPreview(
   source: string,
   options: AsciiDocPreviewOptions = {},
 ): Promise<AsciiDocPreviewResult> {
-  return renderAsciiDoc(source, options, true);
+  return renderAsciiDoc(source, options, true, options.degradeRemoteImages ?? true);
 }
 
 async function renderAsciiDoc(
   source: string,
   options: AsciiDocPreviewOptions,
   checklistControls: boolean,
+  degradeRemoteImages = true,
 ): Promise<AsciiDocPreviewResult> {
   // A6: pre-expand resolvable includes before the source reaches the converter.
   // Unresolved / rejected includes keep their original line and warn back.
@@ -220,35 +404,46 @@ async function renderAsciiDoc(
     expanded = restrictAdocPassthrough(expanded);
   }
 
+  const captionLocale =
+    options.captionLocale ?? resolveAdocCaptionLocale(locale.get());
+  const attributes = buildAdocAttributes(captionLocale);
+
   // Cache key carries the expansion context: source text, source path and the
   // vault path set. Without the path two different files could share one
-  // fragment and show each other's partial content.
+  // fragment and show each other's partial content. Locale changes must also
+  // invalidate the cached fragment because it affects admonition captions.
   const cacheKey = JSON.stringify({
     source: expanded,
     path: options.path ?? null,
     files: (options.files ?? []).slice().sort(),
     warnings: warnings.length,
     restrict: options.restrict === true,
+    captionLocale,
   });
 
-  if (checklistControls && !options.skipCache && cacheKey === lastKey && lastHtml !== null) {
-    return { html: lastHtml, elapsedMs: 0, warnings, checklistMarkers };
+  if (checklistControls && !options.skipCache) {
+    const cached = getCachedHtml(cacheKey);
+    if (cached !== undefined) {
+      return { html: cached, elapsedMs: 0, warnings, checklistMarkers };
+    }
   }
   const t0 = performance.now();
   let raw: string;
   try {
     raw = options.forceInPage
-      ? await convertInPage(expanded, undefined, options.path)
-      : await convertInWorker(expanded, undefined, options.path);
+      ? await convertInPage(expanded, undefined, options.path, attributes)
+      : await convertInWorker(expanded, undefined, options.path, attributes);
   } catch {
     // Worker creation/module load can fail in restricted webviews; the preview
     // must still render (with the old thread profile) rather than show an error.
-    raw = await convertInPage(expanded, undefined, options.path);
+    raw = await convertInPage(expanded, undefined, options.path, attributes);
   }
-  const html = sanitizeAsciiDocHtml(raw, { restrict: options.restrict === true });
+  const html = sanitizeAsciiDocHtml(raw, {
+    restrict: options.restrict === true,
+    degradeRemoteImages,
+  });
   if (checklistControls && !options.skipCache) {
-    lastKey = cacheKey;
-    lastHtml = html;
+    setCachedHtml(cacheKey, html);
   }
   return { html, elapsedMs: performance.now() - t0, warnings, checklistMarkers };
 }
@@ -256,7 +451,7 @@ async function renderAsciiDoc(
 /**
  * Render one AsciiDoc source into a sanitized HTML fragment for EXPORT / print.
  * Reuses the preview's Worker→in-page fallback and sanitize pipeline (no second
- * converter), but always bypasses the preview's one-entry cache so a stale
+ * converter), but always bypasses the preview's bounded LRU cache so a stale
  * fragment can never land in the exported file. Local image inlining and
  * application-link neutralization happen in the export layer after this returns.
  */
@@ -268,11 +463,14 @@ export async function renderAsciiDocForExport(
   // the caller overrides it explicitly. It reuses the same converter +
   // sanitize pipeline as the preview (no second sanitizer).
   const restrict = options.restrict ?? restrictPassthroughSetting.get();
-  const result = await renderAsciiDoc(source, {
-    skipCache: true,
-    ...options,
-    restrict,
-  }, false);
+  // Export produces a standalone HTML file (no WebView CSP), so keep remote
+  // image URLs intact there; only the in-app preview degrades them.
+  const result = await renderAsciiDoc(
+    source,
+    { skipCache: true, ...options, restrict },
+    false,
+    false,
+  );
   return result.html;
 }
 

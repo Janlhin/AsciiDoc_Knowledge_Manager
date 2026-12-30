@@ -13,9 +13,14 @@ import { Store } from "./store";
 import { parentPath, type Vault } from "./vault";
 
 export type NewNoteLocation = "root" | "current" | "folder";
+/** Configurable default format for newly created notes. Default ".adoc";
+ *  ".md", ".rst", ".djot" and ".txt" are optional user choices and never
+ *  change the out-of-the-box default format. */
+export type NewNoteFormat = ".adoc" | ".md" | ".rst" | ".djot" | ".txt";
 
 const LOCATION_KEY = "geode.newNoteLocation";
 const FOLDER_KEY = "geode.newNoteFolder";
+const FORMAT_KEY = "geode.newNoteFormat";
 
 function readLocation(): NewNoteLocation {
   try {
@@ -32,6 +37,23 @@ function readFolder(): string {
     return "";
   }
 }
+/** Whitelist coercion for persisted and UI-supplied format values. */
+export function coerceNewNoteFormat(value: string): NewNoteFormat {
+  return value === ".adoc" ||
+    value === ".md" ||
+    value === ".rst" ||
+    value === ".djot" ||
+    value === ".txt"
+    ? value
+    : ".adoc";
+}
+function readFormat(): NewNoteFormat {
+  try {
+    return coerceNewNoteFormat(localStorage.getItem(FORMAT_KEY) ?? "");
+  } catch {
+    return ".adoc";
+  }
+}
 function persist(key: string, value: string): void {
   try {
     if (value) localStorage.setItem(key, value);
@@ -43,6 +65,7 @@ function persist(key: string, value: string): void {
 
 export const newNoteLocation = new Store<NewNoteLocation>(readLocation());
 export const newNoteFolder = new Store<string>(readFolder());
+export const newNoteFormat = new Store<NewNoteFormat>(readFormat());
 
 export function setNewNoteLocation(loc: NewNoteLocation): void {
   newNoteLocation.set(loc);
@@ -51,6 +74,27 @@ export function setNewNoteLocation(loc: NewNoteLocation): void {
 export function setNewNoteFolder(folder: string): void {
   newNoteFolder.set(folder);
   persist(FOLDER_KEY, folder.trim());
+}
+export function setNewNoteFormat(format: NewNoteFormat): void {
+  const next = coerceNewNoteFormat(format);
+  newNoteFormat.set(next);
+  persist(FORMAT_KEY, next);
+}
+
+/** Extension (without leading dot) for `Vault.uniquePath`; invalid values fall back to "adoc". */
+export function resolveNewNoteExtension(): "adoc" | "md" | "rst" | "djot" | "txt" {
+  switch (coerceNewNoteFormat(newNoteFormat.get())) {
+    case ".md":
+      return "md";
+    case ".rst":
+      return "rst";
+    case ".djot":
+      return "djot";
+    case ".txt":
+      return "txt";
+    default:
+      return "adoc";
+  }
 }
 
 /** The folder a brand-new note should go in, per the setting. Pure (reads Stores
@@ -87,7 +131,7 @@ export async function createNewNote(
       /* folder already exists — fine */
     }
   }
-  const path = vault.uniquePath(folder, name);
+  const path = vault.uniquePath(folder, name, resolveNewNoteExtension());
   await vault.create(path, content);
   return path;
 }

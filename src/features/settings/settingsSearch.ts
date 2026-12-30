@@ -1,0 +1,327 @@
+/**
+ * Issue #275 — declarative global search index for SettingsModal.
+ *
+ * Kept free of React so both the settings UI and unit tests can consume the
+ * same index. Every fixed nav section, individual setting row and core-plugin
+ * row is declared here; dynamic `plugin:<id>` tabs are appended at render time
+ * from the enabled plugin settings sections.
+ *
+ * Matching is case-insensitive, substring + whitespace/punctuation tokenized,
+ * and searches both en and zh dictionary strings (so a keyword from docs works
+ * even when the UI is in the other language, and future zh-Hant fragments are
+ * picked up through `localizedTexts` automatically).
+ */
+import { localizedTexts, t, type I18nKey } from "@core/i18n";
+import { CORE_PLUGIN_ROWS } from "./corePluginRows";
+import { NAV_GROUPS, type SectionId } from "./settingsIa";
+
+/** Shared left-nav IA (#261) is the single source of truth for the modal and index. */
+export { NAV_GROUPS, type SectionId };
+
+export type SettingsSearchKind = "section" | "setting" | "core-plugin" | "plugin-tab";
+
+/** One declarative setting row / nav entry. */
+export interface SettingsSearchDef {
+  id: string;
+  sectionId: string;
+  kind: SettingsSearchKind;
+  nameKey?: I18nKey;
+  descKey?: I18nKey;
+  groupKey?: I18nKey;
+  /** Extra dictionary keys to index (e.g. option labels / notes). */
+  extraKeys?: I18nKey[];
+  /** data-testid of the rendered control to scroll to and highlight on jump. */
+  targetTestId?: string;
+  /** Literal display/search text for runtime-generated entries (plugin tabs). */
+  name?: string;
+  desc?: string;
+  pluginName?: string;
+  extraText?: string;
+}
+
+/** Resolved entry ready for matching and rendering. */
+export interface SettingsSearchEntry {
+  id: string;
+  sectionId: string;
+  kind: SettingsSearchKind;
+  label: string;
+  group: string;
+  plugin?: string;
+  targetTestId?: string;
+  /** Normalized concatenation of all searchable text (en + zh + ids). */
+  searchText: string;
+}
+
+export interface PluginTabSearchInput {
+  id: string;
+  pluginId: string;
+  name: string;
+  description?: string;
+}
+
+const GROUP_BY_SECTION = new Map<SectionId, I18nKey>(
+  NAV_GROUPS.flatMap((group) => group.items.map((item) => [item.id, group.titleKey] as const)),
+);
+
+const SECTION_LABEL_BY_ID = new Map<SectionId, I18nKey>(
+  NAV_GROUPS.flatMap((group) => group.items.map((item) => [item.id, item.labelKey] as const)),
+);
+
+/** Declarative index of individual setting rows (one entry per rendered control).
+ *  `targetTestId` is always the existing DOM testid — no new markup needed. */
+export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
+  // ---- Startup ----
+  { id: "startup-restore", sectionId: "startup", kind: "setting", nameKey: "settings.startup.restore", descKey: "settings.startup.restoreDesc", targetTestId: "settings-startup-restore" },
+  { id: "startup-fresh", sectionId: "startup", kind: "setting", nameKey: "settings.startup.fresh", descKey: "settings.startup.freshDesc", targetTestId: "settings-startup-fresh" },
+  { id: "heavy-load-auto", sectionId: "startup", kind: "setting", nameKey: "settings.heavyLoad.auto", descKey: "settings.heavyLoad.autoDesc", targetTestId: "settings-heavy-load-auto" },
+  { id: "heavy-load-on-demand", sectionId: "startup", kind: "setting", nameKey: "settings.heavyLoad.onDemand", descKey: "settings.heavyLoad.onDemandDesc", targetTestId: "settings-heavy-load-onDemand" },
+
+  // ---- Sidebar ----
+  { id: "sidebar-show-right", sectionId: "sidebar", kind: "setting", nameKey: "settings.showRightSidebar", descKey: "settings.showRightSidebarDesc", extraKeys: ["settings.section.sidebar"], targetTestId: "settings-right-sidebar-toggle" },
+  { id: "sidebar-default-panel", sectionId: "sidebar", kind: "setting", nameKey: "settings.defaultRightPanel", descKey: "settings.defaultRightPanelDesc", extraKeys: ["settings.section.sidebar"], targetTestId: "settings-default-right-panel" },
+  { id: "sidebar-panel-list", sectionId: "sidebar", kind: "setting", nameKey: "settings.rightPanels", descKey: "settings.rightPanelsDesc", extraKeys: ["settings.section.sidebar"], targetTestId: "settings-sidebar-panel-list" },
+
+  // ---- Appearance ----
+  { id: "appearance-base-color", sectionId: "appearance", kind: "setting", nameKey: "settings.baseColor", descKey: "settings.baseColorDesc", extraKeys: ["settings.theme", "settings.themeSystem", "settings.themeLight", "settings.themeDark"], targetTestId: "settings-theme-select" },
+  { id: "appearance-accent-color", sectionId: "appearance", kind: "setting", nameKey: "settings.accentColor", descKey: "settings.accentColorDesc", extraKeys: ["settings.accentReset"], targetTestId: "settings-accent-color" },
+  { id: "appearance-obsidian-theme", sectionId: "appearance", kind: "setting", nameKey: "settings.theme", descKey: "settings.themeManageDesc", extraKeys: ["settings.obsidianTheme", "settings.obsidianThemeDefault"], targetTestId: "obsidian-theme-select" },
+  { id: "appearance-installed-themes", sectionId: "appearance", kind: "setting", nameKey: "settings.installedThemes", descKey: "settings.themeManageDesc", extraKeys: ["settings.manage"], targetTestId: "settings-theme-manage" },
+  { id: "appearance-inline-title", sectionId: "appearance", kind: "setting", nameKey: "settings.showInlineTitle", descKey: "settings.showInlineTitleDesc", targetTestId: "settings-inline-title-toggle" },
+  { id: "appearance-tab-title-bar", sectionId: "appearance", kind: "setting", nameKey: "settings.showTabTitleBar", descKey: "settings.showTabTitleBarDesc", targetTestId: "settings-tab-title-bar-toggle" },
+  { id: "appearance-ribbon", sectionId: "appearance", kind: "setting", nameKey: "settings.showRibbon", descKey: "settings.showRibbonDesc", targetTestId: "settings-ribbon-toggle" },
+  { id: "appearance-status-bar", sectionId: "appearance", kind: "setting", nameKey: "settings.showStatusBar", descKey: "settings.showStatusBarDesc", targetTestId: "settings-status-bar-toggle" },
+  { id: "appearance-interface-font", sectionId: "appearance", kind: "setting", nameKey: "settings.interfaceFont", descKey: "settings.interfaceFontDesc", targetTestId: "settings-font-interface" },
+  { id: "appearance-text-font", sectionId: "appearance", kind: "setting", nameKey: "settings.textFont", descKey: "settings.textFontDesc", targetTestId: "settings-font-text" },
+  { id: "appearance-monospace-font", sectionId: "appearance", kind: "setting", nameKey: "settings.monospaceFont", descKey: "settings.monospaceFontDesc", targetTestId: "settings-font-monospace" },
+  { id: "appearance-font-size", sectionId: "appearance", kind: "setting", nameKey: "settings.fontSize", descKey: "settings.fontSizeDesc", targetTestId: "settings-font-size" },
+  { id: "appearance-quick-font-zoom", sectionId: "appearance", kind: "setting", nameKey: "settings.quickFontZoom", descKey: "settings.quickFontZoomDesc", targetTestId: "settings-quick-font-zoom-toggle" },
+  { id: "appearance-motion-intensity", sectionId: "appearance", kind: "setting", nameKey: "settings.motionIntensity", descKey: "settings.motionIntensityDesc", extraKeys: ["settings.motionIntensityOff", "settings.motionIntensityRestricted", "settings.motionIntensityExpressive", "settings.motionDowngradeHint"], targetTestId: "settings-motion-intensity" },
+  { id: "appearance-obsidian-css", sectionId: "appearance", kind: "setting", nameKey: "settings.obsidianCss", descKey: "settings.obsidianCssDesc", targetTestId: "obsidian-css-toggle" },
+  { id: "appearance-obsidian-snippets", sectionId: "appearance", kind: "setting", nameKey: "settings.obsidianSnippets", descKey: "settings.obsidianSnippetsDesc", extraKeys: ["settings.obsidianSnippetsEmpty"], targetTestId: "settings-subheader-appearance-advanced" },
+
+  // ---- Editor ----
+  { id: "editor-focus-new-tab", sectionId: "editor", kind: "setting", nameKey: "settings.focusNewTab", descKey: "settings.focusNewTabDesc", targetTestId: "settings-focus-new-tab-toggle" },
+  { id: "editor-default-preview", sectionId: "editor", kind: "setting", nameKey: "settings.defaultPreviewMode", descKey: "settings.defaultPreviewModeDesc", extraKeys: ["settings.modeReading"], targetTestId: "settings-default-preview-toggle" },
+  { id: "editor-default-edit-mode", sectionId: "editor", kind: "setting", nameKey: "settings.defaultEditMode", descKey: "settings.defaultEditModeDesc", extraKeys: ["settings.modeLive", "settings.modeSource"], targetTestId: "settings-newtab-editmode" },
+  { id: "editor-view-mode-toggle", sectionId: "editor", kind: "setting", nameKey: "settings.showViewModeToggle", descKey: "settings.showViewModeToggleDesc", targetTestId: "settings-view-mode-toggle" },
+  { id: "editor-readable-line-length", sectionId: "appearance", kind: "setting", nameKey: "settings.readableLineLength", descKey: "settings.readableLineWidthDesc", targetTestId: "settings-readable-toggle" },
+  { id: "editor-readable-line-width", sectionId: "appearance", kind: "setting", nameKey: "settings.readableLineWidth", descKey: "settings.readableLineWidthDesc", targetTestId: "settings-readable-width" },
+  { id: "editor-strict-line-breaks", sectionId: "editor", kind: "setting", nameKey: "settings.strictLineBreaks", descKey: "settings.strictLineBreaksDesc", targetTestId: "settings-strict-linebreaks-toggle" },
+  { id: "editor-properties-display", sectionId: "editor", kind: "setting", nameKey: "settings.propertiesDisplay", descKey: "settings.propertiesDisplayDesc", extraKeys: ["settings.propertiesVisible", "settings.propertiesHidden", "settings.propertiesSource"], targetTestId: "settings-properties-display" },
+  { id: "editor-fold-heading", sectionId: "editor", kind: "setting", nameKey: "settings.foldHeading", descKey: "settings.foldHeadingDesc", targetTestId: "settings-fold-heading-toggle" },
+  { id: "editor-line-numbers", sectionId: "appearance", kind: "setting", nameKey: "settings.showLineNumbers", targetTestId: "settings-line-numbers-toggle" },
+  { id: "editor-hide-reference-marks", sectionId: "editor", kind: "setting", nameKey: "settings.hideReferenceMarks", descKey: "settings.hideReferenceMarksDesc", targetTestId: "settings-hide-reference-marks-toggle" },
+  { id: "editor-right-to-left", sectionId: "editor", kind: "setting", nameKey: "settings.rightToLeft", descKey: "settings.rightToLeftDesc", targetTestId: "settings-rtl-toggle" },
+  { id: "editor-backlinks-in-document", sectionId: "editor", kind: "setting", nameKey: "settings.backlinksInDocument", descKey: "settings.backlinksInDocumentDesc", targetTestId: "settings-backlinks-indoc-toggle" },
+  { id: "editor-spellcheck", sectionId: "editor", kind: "setting", nameKey: "settings.spellcheck", targetTestId: "settings-spellcheck-toggle" },
+  { id: "editor-auto-pair-brackets", sectionId: "editor", kind: "setting", nameKey: "settings.autoPairBrackets", descKey: "settings.autoPairBracketsDesc", targetTestId: "settings-autopair-toggle" },
+  { id: "editor-auto-pair-markdown", sectionId: "editor", kind: "setting", nameKey: "settings.autoPairMarkdown", descKey: "settings.autoPairMarkdownDesc", targetTestId: "settings-autopair-markdown-toggle" },
+  { id: "editor-smart-lists", sectionId: "editor", kind: "setting", nameKey: "settings.smartLists", descKey: "settings.smartListsDesc", targetTestId: "settings-smart-lists-toggle" },
+  { id: "editor-indent-using-tabs", sectionId: "editor", kind: "setting", nameKey: "settings.indentUsingTabs", descKey: "settings.indentUsingTabsDesc", targetTestId: "settings-indent-tabs-toggle" },
+  { id: "editor-tab-indent-size", sectionId: "editor", kind: "setting", nameKey: "settings.tabIndentSize", descKey: "settings.tabIndentSizeDesc", targetTestId: "settings-tab-indent-size" },
+  { id: "editor-vim-mode", sectionId: "editor", kind: "setting", nameKey: "settings.vimMode", descKey: "settings.vimModeDesc", targetTestId: "settings-vim-mode-toggle" },
+
+  // ---- Files & links ----
+  { id: "files-new-note-location", sectionId: "files-and-links", kind: "setting", nameKey: "settings.newNoteLocation", descKey: "settings.newNoteLocationDesc", extraKeys: ["settings.newNoteLocationRoot", "settings.newNoteLocationCurrent", "settings.newNoteLocationFolder"], targetTestId: "settings-newnote-location" },
+  { id: "files-new-note-folder", sectionId: "files-and-links", kind: "setting", nameKey: "settings.newNoteFolder", targetTestId: "settings-newnote-folder-path" },
+  { id: "files-attachment-folder", sectionId: "files-and-links", kind: "setting", nameKey: "settings.attachmentFolder", descKey: "settings.attachmentFolderDesc", extraKeys: ["settings.attachmentLocationRoot", "settings.attachmentLocationSpecified", "settings.attachmentLocationCurrent", "settings.attachmentLocationSubfolder"], targetTestId: "settings-attachment-folder" },
+  { id: "files-attachment-folder-path", sectionId: "files-and-links", kind: "setting", nameKey: "settings.attachmentFolderPath", targetTestId: "settings-attachment-folder-path" },
+  { id: "files-link-path-format", sectionId: "files-and-links", kind: "setting", nameKey: "settings.linkPathFormat", descKey: "settings.linkPathFormatDesc", extraKeys: ["settings.linkPathShortest", "settings.linkPathRelative", "settings.linkPathAbsolute"], targetTestId: "settings-link-path-format" },
+  { id: "files-auto-update-links", sectionId: "files-and-links", kind: "setting", nameKey: "settings.autoUpdateLinks", descKey: "settings.autoUpdateLinksDesc", targetTestId: "settings-auto-update-links" },
+  { id: "files-link-use-markdown", sectionId: "files-and-links", kind: "setting", nameKey: "settings.linkUseMarkdown", descKey: "settings.linkUseMarkdownDesc", targetTestId: "settings-link-use-markdown" },
+  { id: "files-detect-all-extensions", sectionId: "appearance", kind: "setting", nameKey: "settings.detectAllExtensions", descKey: "settings.detectAllExtensionsDesc", targetTestId: "settings-detect-extensions-toggle" },
+  { id: "files-delete-confirm", sectionId: "files-and-links", kind: "setting", nameKey: "settings.deleteConfirm", descKey: "settings.deleteConfirmDesc", targetTestId: "settings-delete-confirm-toggle" },
+  { id: "files-attachment-delete", sectionId: "files-and-links", kind: "setting", nameKey: "settings.attachmentDelete", descKey: "settings.attachmentDeleteDesc", extraKeys: ["settings.attachmentDeleteAsk", "settings.attachmentDeleteDelete", "settings.attachmentDeleteKeep"], targetTestId: "settings-attachment-delete-mode" },
+  { id: "files-excluded-files", sectionId: "files-and-links", kind: "setting", nameKey: "settings.excludedFiles", descKey: "settings.excludedFilesDesc", targetTestId: "settings-excluded-files" },
+  { id: "files-uri-links", sectionId: "files-and-links", kind: "setting", nameKey: "settings.uriLinksEnabled", descKey: "settings.uriLinksEnabledDesc", targetTestId: "settings-uri-links-enabled" },
+  { id: "files-restrict-adoc", sectionId: "files-and-links", kind: "setting", nameKey: "settings.restrictAdocPassthrough", descKey: "settings.restrictAdocPassthroughDesc", targetTestId: "settings-restrict-adoc-toggle" },
+  { id: "files-rebuild-cache", sectionId: "files-and-links", kind: "setting", nameKey: "settings.rebuildCache", descKey: "settings.rebuildCacheDesc", extraKeys: ["settings.rebuildCacheButton"], targetTestId: "settings-rebuild-cache" },
+
+  // ---- Templates / Daily notes / Unique notes ----
+  { id: "templates-folder", sectionId: "templates", kind: "setting", nameKey: "settings.templateFolder", targetTestId: "settings-template-folder" },
+  { id: "templates-date-format", sectionId: "templates", kind: "setting", nameKey: "settings.templateDateFormat", targetTestId: "settings-template-date-format" },
+  { id: "templates-time-format", sectionId: "templates", kind: "setting", nameKey: "settings.templateTimeFormat", targetTestId: "settings-template-time-format" },
+  { id: "daily-folder", sectionId: "daily-notes", kind: "setting", nameKey: "settings.dailyNoteFolder", targetTestId: "settings-daily-folder" },
+  { id: "daily-format", sectionId: "daily-notes", kind: "setting", nameKey: "settings.dailyNoteFormat", targetTestId: "settings-daily-format" },
+  { id: "daily-template", sectionId: "daily-notes", kind: "setting", nameKey: "settings.dailyNoteTemplate", targetTestId: "settings-daily-template" },
+  { id: "unique-folder", sectionId: "unique-notes", kind: "setting", nameKey: "settings.uniqueNoteFolder", targetTestId: "settings-unique-folder" },
+  { id: "unique-format", sectionId: "unique-notes", kind: "setting", nameKey: "settings.uniqueNoteFormat", targetTestId: "settings-unique-format" },
+  { id: "unique-template", sectionId: "unique-notes", kind: "setting", nameKey: "settings.uniqueNoteTemplate", targetTestId: "settings-unique-template" },
+
+  // ---- Quick switcher / Note composer / Page preview ----
+  { id: "switcher-existing-only", sectionId: "quick-switcher", kind: "setting", nameKey: "settings.switcherExistingOnly", descKey: "settings.switcherExistingOnlyDesc", targetTestId: "settings-switcher-existing-only" },
+  { id: "switcher-attachments", sectionId: "quick-switcher", kind: "setting", nameKey: "settings.switcherShowAttachments", descKey: "settings.switcherShowAttachmentsDesc", targetTestId: "settings-switcher-attachments" },
+  { id: "switcher-all-types", sectionId: "quick-switcher", kind: "setting", nameKey: "settings.switcherShowAllTypes", descKey: "settings.switcherShowAllTypesDesc", targetTestId: "settings-switcher-all-types" },
+  { id: "composer-extract-replacement", sectionId: "note-composer", kind: "setting", nameKey: "settings.extractReplacement", descKey: "settings.extractReplacementDesc", extraKeys: ["settings.extractReplaceLink", "settings.extractReplaceEmbed", "settings.extractReplaceNone"], targetTestId: "settings-extract-replacement" },
+  { id: "composer-merge-confirm", sectionId: "note-composer", kind: "setting", nameKey: "settings.mergeConfirm", descKey: "settings.mergeConfirmDesc", targetTestId: "settings-merge-confirm-toggle" },
+  { id: "composer-extract-template", sectionId: "note-composer", kind: "setting", nameKey: "settings.extractTemplate", descKey: "settings.extractTemplateDesc", targetTestId: "settings-extract-template" },
+  { id: "page-preview-enable", sectionId: "page-preview", kind: "setting", nameKey: "settings.pagePreview", descKey: "settings.pagePreviewDesc", targetTestId: "settings-page-preview" },
+  { id: "page-preview-modifier", sectionId: "page-preview", kind: "setting", nameKey: "settings.pagePreviewModifier", descKey: "settings.pagePreviewModifierDesc", targetTestId: "settings-page-preview-modifier" },
+
+  // ---- Keychain / AI / Hotkeys / Command palette ----
+  { id: "keychain-overview", sectionId: "keychain", kind: "setting", nameKey: "settings.section.keychain", descKey: "settings.keychainEmpty", extraKeys: ["settings.keychainHint"], targetTestId: "settings-keychain-empty" },
+  { id: "ai-preset", sectionId: "ai", kind: "setting", nameKey: "settings.aiPreset", descKey: "settings.aiDesc", extraKeys: ["settings.aiAdd"], targetTestId: "settings-ai-preset" },
+  { id: "hotkeys-assigned-only", sectionId: "hotkeys", kind: "setting", nameKey: "settings.hotkeysAssignedOnly", extraKeys: ["settings.hotkeysFilter"], targetTestId: "settings-hotkeys-assigned-toggle" },
+  { id: "hotkeys-filter", sectionId: "hotkeys", kind: "setting", nameKey: "settings.hotkeysSearchTitle", descKey: "settings.hotkeysFilter", targetTestId: "settings-hotkeys-filter" },
+  { id: "command-palette-pinned", sectionId: "command-palette", kind: "setting", nameKey: "settings.cmdPalette.newPinned", descKey: "settings.cmdPalette.note", extraKeys: ["settings.cmdPalette.pinnedHeading"], targetTestId: "cmdpalette-add-input" },
+
+  // ---- Core plugins / Community plugins / Doc audit ----
+  { id: "core-plugins-warnings-muted", sectionId: "core-plugins", kind: "setting", nameKey: "settings.pluginWarnMuted", descKey: "settings.pluginWarnMutedDesc", targetTestId: "settings-plugin-warnings-muted" },
+  { id: "plugins-safe-mode", sectionId: "plugins", kind: "setting", nameKey: "settings.pluginSafeMode", descKey: "settings.pluginSafeModeDesc", targetTestId: "settings-plugin-safe-mode" },
+  { id: "plugins-reload", sectionId: "plugins", kind: "setting", nameKey: "settings.reloadPlugins", descKey: "settings.reloadPluginsTitle", targetTestId: "settings-reload-plugins" },
+  { id: "doc-audit-max-jump", sectionId: "doc-audit", kind: "setting", nameKey: "settings.auditMaxJump", descKey: "settings.auditRulesDesc", targetTestId: "settings-audit-max-jump" },
+  { id: "doc-audit-single-h1", sectionId: "doc-audit", kind: "setting", nameKey: "settings.auditSingleH1", descKey: "settings.auditRulesDesc", targetTestId: "settings-audit-single-h1" },
+  { id: "doc-audit-punctuation", sectionId: "doc-audit", kind: "setting", nameKey: "settings.auditPunctuation", descKey: "settings.auditRulesDesc", targetTestId: "settings-audit-punctuation" },
+  { id: "doc-audit-required-fields", sectionId: "doc-audit", kind: "setting", nameKey: "settings.auditRequiredFields", descKey: "settings.auditRulesDesc", targetTestId: "settings-audit-required-fields" },
+
+  // ---- About ----
+  { id: "about-vault", sectionId: "about", kind: "setting", nameKey: "settings.vaultHeading", targetTestId: "settings-vault-row" },
+  { id: "about-language", sectionId: "about", kind: "setting", nameKey: "settings.language", descKey: "settings.languageDesc", extraKeys: ["settings.languageSystem"], targetTestId: "settings-language" },
+  { id: "about-updates", sectionId: "about", kind: "setting", nameKey: "settings.update.title", extraKeys: ["settings.update.check"], targetTestId: "settings-update-section" },
+];
+
+export function normalizeSearchText(text: string): string {
+  return text.normalize("NFKC").toLowerCase();
+}
+
+function textsForKey(key: I18nKey): string[] {
+  return localizedTexts(key);
+}
+
+function makeEntry(def: SettingsSearchDef, groupKey?: I18nKey): SettingsSearchEntry {
+  const label = def.nameKey ? t(def.nameKey) : (def.name ?? "");
+  const group = def.groupKey ? t(def.groupKey) : (groupKey ? t(groupKey) : "");
+  const parts = [
+    ...(def.nameKey ? textsForKey(def.nameKey) : [def.name ?? ""]),
+    ...(def.descKey ? textsForKey(def.descKey) : [def.desc ?? ""]),
+    ...(def.groupKey ? textsForKey(def.groupKey) : (groupKey ? textsForKey(groupKey) : [])),
+    ...(def.extraKeys ?? []).flatMap(textsForKey),
+    def.pluginName ?? "",
+    def.extraText ?? "",
+    def.sectionId,
+    def.targetTestId ?? "",
+  ];
+  return {
+    id: def.id,
+    sectionId: def.sectionId,
+    kind: def.kind,
+    label,
+    group,
+    plugin: def.pluginName,
+    targetTestId: def.targetTestId,
+    searchText: normalizeSearchText(parts.filter(Boolean).join(" ")),
+  };
+}
+
+/** Build the full searchable index: fixed sections, setting rows, core-plugin
+ *  rows, and the currently enabled dynamic `plugin:<id>` tabs. */
+export function buildSettingsSearchIndex(
+  pluginTabs: readonly PluginTabSearchInput[] = [],
+): SettingsSearchEntry[] {
+  const entries: SettingsSearchEntry[] = [];
+
+  for (const group of NAV_GROUPS) {
+    for (const item of group.items) {
+      entries.push(
+        makeEntry(
+          {
+            id: "section/" + item.id,
+            sectionId: item.id,
+            kind: "section",
+            nameKey: item.labelKey,
+            groupKey: group.titleKey,
+          },
+          group.titleKey,
+        ),
+      );
+    }
+  }
+
+  for (const row of SETTING_ROW_INDEX) {
+    const sectionId = row.sectionId as SectionId;
+    entries.push(
+      makeEntry(row, GROUP_BY_SECTION.get(sectionId) ?? "settings.navGroup.options"),
+    );
+  }
+
+  for (const row of CORE_PLUGIN_ROWS) {
+    entries.push(
+      makeEntry({
+        id: "core-plugin/" + row.id,
+        sectionId: "core-plugins",
+        kind: "core-plugin",
+        nameKey: row.nameKey,
+        descKey: row.descKey,
+        extraKeys: row.noteKey ? [row.noteKey] : undefined,
+        groupKey: "settings.section.corePlugins",
+        targetTestId: `core-plugin-${row.id}`,
+        extraText: row.settingsSection,
+      }),
+    );
+  }
+
+  for (const tab of pluginTabs) {
+    entries.push(
+      makeEntry({
+        id: "plugin-tab/" + tab.id,
+        sectionId: `plugin:${tab.id}`,
+        kind: "plugin-tab",
+        name: tab.name,
+        desc: tab.description,
+        pluginName: tab.name,
+        groupKey: "settings.pluginSettingsGroup",
+        extraText: `${tab.id} ${tab.pluginId}`,
+      }),
+    );
+  }
+
+  return entries;
+}
+
+/** Substring first, then all whitespace/punctuation-separated tokens. */
+export function matchesSettingsEntry(entry: SettingsSearchEntry, query: string): boolean {
+  const q = normalizeSearchText(query.trim());
+  if (!q) return true;
+  if (entry.searchText.includes(q)) return true;
+  const tokens = q.split(/[\s,，、;；/]+/).filter(Boolean);
+  return tokens.length > 1 && tokens.every((token) => entry.searchText.includes(token));
+}
+
+function scoreEntry(entry: SettingsSearchEntry, q: string): number {
+  if (!matchesSettingsEntry(entry, q)) return -1;
+  const label = normalizeSearchText(entry.label);
+  if (label === q || label.startsWith(q)) return 3;
+  if (label.includes(q)) return 2;
+  return 1;
+}
+
+/** Ranked matches (name > description/group > plugin), capped at `limit`. */
+export function searchSettingsEntries(
+  entries: readonly SettingsSearchEntry[],
+  query: string,
+  limit = 40,
+): SettingsSearchEntry[] {
+  const q = normalizeSearchText(query.trim());
+  if (!q) return [];
+  const scored = entries
+    .map((entry, index) => ({ entry, index, score: scoreEntry(entry, q) }))
+    .filter((item) => item.score >= 0)
+    .sort((a, b) => b.score - a.score || a.index - b.index);
+  return scored.slice(0, limit).map((item) => item.entry);
+}
+
+/** Section ids that should remain visible in the sidebar while a query is active. */
+export function matchedSectionIds(
+  entries: readonly SettingsSearchEntry[],
+  query: string,
+): Set<string> {
+  return new Set(searchSettingsEntries(entries, query, entries.length).map((e) => e.sectionId));
+}
+
+/** Human-readable section label for results / sidebar. */
+export function sectionLabel(sectionId: string): string {
+  const key = SECTION_LABEL_BY_ID.get(sectionId as SectionId);
+  if (key) return t(key);
+  if (sectionId.startsWith("plugin:")) return sectionId.slice("plugin:".length);
+  return sectionId;
+}

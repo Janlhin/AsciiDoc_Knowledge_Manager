@@ -117,3 +117,24 @@
 .palette-create-name b {
   font-weight: 600;
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  .palette-item {
+    animation: ui-motion-tab-in var(--ui-motion-duration-fast) var(--ui-motion-ease-decelerate);
+    transition:
+      transform var(--ui-motion-duration-fast) var(--ui-motion-ease-standard),
+      opacity var(--ui-motion-duration-fast) var(--ui-motion-ease-standard);
+  }
+
+  .palette-item:hover {
+    transform: translate3d(2px, 0, 0);
+  }
+
+  .palette-item-icon {
+    transition: transform var(--ui-motion-duration-fast) var(--ui-motion-ease-standard);
+  }
+
+  .palette-item:hover .palette-item-icon {
+    transform: scale(1.08);
+  }
+}

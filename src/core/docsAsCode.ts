@@ -25,10 +25,8 @@
  * (see docs/docs-as-code-baseline.adoc).
  */
 import { resolveAntoraResource, type AntoraIndex } from "./antora";
+import { resolveExtensionOrder } from "./parsers/indexable";
 import type { LinkRef } from "./types";
-
-/** Extensions a path-like target may omit before we try appending one. */
-const APPENDABLE = [".adoc", ".md", ".txt"] as const;
 const ANTORA_FAMILY = /^(partial|example|image|attachment)\$(.+)$/i;
 
 export interface DocIndex {
@@ -157,12 +155,21 @@ function dirOf(path: string): string {
   return i >= 0 ? path.slice(0, i) : "";
 }
 
+/** Percent-decode a URL-encoded path target once (`%20` → space), keeping malformed escapes verbatim. */
+function decodePathTarget(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
 /** Exact lookup, optionally retrying with a document extension appended. */
-function lookupPath(candidate: string, index: DocIndex): string | null {
+function lookupPath(candidate: string, index: DocIndex, fromPath: string): string | null {
   const hit = index.lower.get(candidate.toLowerCase());
   if (hit !== undefined) return hit;
   if (/\.[A-Za-z0-9]+$/.test(candidate)) return null;
-  for (const ext of APPENDABLE) {
+  for (const ext of resolveExtensionOrder(fromPath)) {
     const withExt = index.lower.get(`${candidate}${ext}`.toLowerCase());
     if (withExt !== undefined) return withExt;
   }
@@ -203,17 +210,20 @@ export function resolveXref(
     return lookupUniqueName(target.path, index);
   }
 
-  const explicitRelative = target.path.startsWith("./") || target.path.startsWith("../");
-  const rootRelative = target.path.startsWith("/");
+  // AsciiDoc links to paths with spaces/non-ASCII names are commonly percent-encoded
+  // (`link:10%20Standard/...`); decode once before matching real vault paths.
+  const pathPart = decodePathTarget(target.path);
+  const explicitRelative = pathPart.startsWith("./") || pathPart.startsWith("../");
+  const rootRelative = pathPart.startsWith("/");
   const candidates = rootRelative
-    ? [target.path.slice(1)]
+    ? [pathPart.slice(1)]
     : [
-        joinVaultPath(dirOf(fromPath), target.path),
-        ...(explicitRelative ? [] : [target.path.replace(/^\//, "")]),
+        joinVaultPath(dirOf(fromPath), pathPart),
+        ...(explicitRelative ? [] : [pathPart.replace(/^\//, "")]),
       ];
 
   for (const candidate of candidates) {
-    const hit = lookupPath(candidate, index);
+    const hit = lookupPath(candidate, index, fromPath);
     if (hit !== null) {
       return { status: "resolved", path: hit, via: candidate === candidates[0] && !rootRelative ? "relative" : "root" };
     }
@@ -242,12 +252,13 @@ export function resolveInclude(
   if (target.component !== undefined || target.family !== undefined) {
     return lookupUniqueName(target.path, index);
   }
-  const candidate = target.path.startsWith("/")
-    ? target.path.slice(1)
-    : joinVaultPath(dirOf(fromPath), target.path);
-  const hit = lookupPath(candidate, index);
+  const includePath = decodePathTarget(target.path);
+  const candidate = includePath.startsWith("/")
+    ? includePath.slice(1)
+    : joinVaultPath(dirOf(fromPath), includePath);
+  const hit = lookupPath(candidate, index, fromPath);
   if (hit !== null) {
-    return { status: "resolved", path: hit, via: target.path.startsWith("/") ? "root" : "relative" };
+    return { status: "resolved", path: hit, via: includePath.startsWith("/") ? "root" : "relative" };
   }
   return { status: "broken", failure: "missing" };
 }

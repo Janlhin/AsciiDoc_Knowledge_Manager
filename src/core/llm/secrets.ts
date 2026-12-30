@@ -53,10 +53,7 @@ export function usesOsCredentialStore(): boolean {
 export async function secretSet(name: string, value: string): Promise<void> {
   if (isTauri()) {
     const { invoke } = await import("@tauri-apps/api/core");
-    // The Rust backend refuses writes while the store is locked; make sure the
-    // user has answered the native unlock dialog before asking it to store.
-    await ensureSecretAccess();
-    await invoke("secret_set", { name, value });
+    await withSecretAccess(() => invoke("secret_set", { name, value }));
     rememberName(name);
     return;
   }
@@ -67,6 +64,8 @@ export async function secretSet(name: string, value: string): Promise<void> {
 /**
  * #39: a script in the renderer cannot be trusted to gate itself, so the
  * Rust side requires a native dialog approval before any credential read.
+ * The backend state is queried on every access — an idle or window-close
+ * relock must trigger a fresh `secret_unlock`, never reuse a cached flag.
  */
 async function ensureSecretAccess(): Promise<void> {
   const { invoke } = await import("@tauri-apps/api/core");
@@ -75,13 +74,32 @@ async function ensureSecretAccess(): Promise<void> {
   if (!ok) throw new Error("Access to stored API keys was not approved");
 }
 
+/** Only the backend's own gate error, never a keyring/provider error mentioning "locked". */
+function isLockedError(err: unknown): boolean {
+  return (
+    err instanceof Error &&
+    /^secret_(get|set|delete): access is locked\b/.test(err.message)
+  );
+}
+
+/** Handle a relock that happens between the gate check and the command itself. */
+async function withSecretAccess<T>(run: () => Promise<T>): Promise<T> {
+  await ensureSecretAccess();
+  try {
+    return await run();
+  } catch (err) {
+    if (!isLockedError(err)) throw err;
+    await ensureSecretAccess();
+    return run();
+  }
+}
+
 /** Returns null when no value is stored (not an error). */
 export async function secretGet(name: string): Promise<string | null> {
   if (name === "") return null;
   if (isTauri()) {
     const { invoke } = await import("@tauri-apps/api/core");
-    await ensureSecretAccess();
-    return invoke<string | null>("secret_get", { name });
+    return withSecretAccess(() => invoke<string | null>("secret_get", { name }));
   }
   return localStorage.getItem(BROWSER_PREFIX + name);
 }
@@ -89,9 +107,7 @@ export async function secretGet(name: string): Promise<string | null> {
 export async function secretDelete(name: string): Promise<void> {
   if (isTauri()) {
     const { invoke } = await import("@tauri-apps/api/core");
-    // The Rust backend refuses deletes while the store is locked; unlock first.
-    await ensureSecretAccess();
-    await invoke("secret_delete", { name });
+    await withSecretAccess(() => invoke("secret_delete", { name }));
     forgetName(name);
     return;
   }

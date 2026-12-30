@@ -13,6 +13,7 @@ import {
   nodeRadius,
   packNodeInstances,
   boundsOf,
+  resolveNodeColor,
 } from "../src/features/graph/gpu/geometry.ts";
 import { FALLBACK_PALETTE, readPalette } from "../src/features/graph/gpu/palette.ts";
 import { buildBlockLayout } from "../src/features/graph/gpu/culling.ts";
@@ -58,6 +59,35 @@ describe("nodeRadius", () => {
   });
 });
 
+describe("resolveNodeColor", () => {
+  const selection = { selected: null, anchor: null, hovered: null };
+  const node = (over: Partial<GpuNode>): GpuNode => ({
+    id: "note.adoc",
+    label: "note",
+    degree: 1,
+    resolved: true,
+    ...over,
+  });
+
+  it("keeps unresolved notes as rings even while hovered, like GraphView", () => {
+    const color = resolveNodeColor(
+      node({ id: "unresolved:missing.adoc", resolved: false }),
+      0,
+      FALLBACK_PALETTE,
+      { ...selection, hovered: 0 },
+    );
+    expect(color[3]).toBeCloseTo(0.5, 2);
+    expect(color[0]).toBeCloseTo(0x8b / 255, 2);
+  });
+
+  it("applies tag / attachment aux colours that GPU used to ignore", () => {
+    const tag = resolveNodeColor(node({ id: "tag:adoc" }), 0, FALLBACK_PALETTE, selection);
+    const att = resolveNodeColor(node({ id: "attachment:img.png" }), 0, FALLBACK_PALETTE, selection);
+    expect(tag).toEqual([0x3a / 255, 0xa6 / 255, 0x55 / 255, 1]);
+    expect(att).toEqual([0xe0 / 255, 0xb3 / 255, 0x41 / 255, 1]);
+  });
+});
+
 describe("packNodeInstances", () => {
   const graph: GpuGraph = {
     nodes: [
@@ -72,11 +102,11 @@ describe("packNodeInstances", () => {
     ],
   };
 
-  it("lays out positions (2 floats) and meta (6 floats) per node", () => {
+  it("lays out positions (2 floats) and meta (7 floats) per node", () => {
     const pack = packNodeInstances(graph);
     expect(pack.nodeCount).toBe(3);
     expect(pack.positions.length).toBe(3 * 2);
-    expect(pack.meta.length).toBe(3 * 6);
+    expect(pack.meta.length).toBe(3 * 7);
   });
 
   it("splits normal and broken edges and drops invalid indices", () => {
@@ -85,11 +115,14 @@ describe("packNodeInstances", () => {
     expect(pack.brokenEdges.length).toBe(2);
   });
 
-  it("stores a 1-based pick id so 0 stays the backdrop miss", () => {
+  it("stores a 1-based pick id and unresolved ring flag", () => {
     const pack = packNodeInstances(graph);
     expect(pack.meta[5]).toBe(1);
-    expect(pack.meta[11]).toBe(2);
-    expect(pack.meta[17]).toBe(3);
+    expect(pack.meta[12]).toBe(2);
+    expect(pack.meta[19]).toBe(3);
+    expect(pack.meta[6]).toBe(0);
+    expect(pack.meta[13]).toBe(0);
+    expect(pack.meta[20]).toBe(1);
   });
 });
 
@@ -169,6 +202,8 @@ class FakeGL {
   readonly drawCalls: string[] = [];
   /** every `drawElements` with its element count and byte offset */
   readonly elementDraws: Array<{ count: number; offset: number }> = [];
+  /** every instanced array draw `(vertexCount, instanceCount)` */
+  readonly arrayInstancedDraws: Array<{ count: number; instances: number }> = [];
   /** every `bufferData` payload, in call order (used to read back the meta buffer) */
   readonly uploads: unknown[] = [];
   readonly buffersCreated: string[] = [];
@@ -425,6 +460,11 @@ class FakeGL {
     this.drawCalls.push(`elements:${mode}`);
     this.elementDraws.push({ count, offset });
   }
+  drawArraysInstanced(mode: number, first: number, count: number, instances: number): void {
+    void first;
+    this.drawCalls.push(`arrays-instanced:${mode}:${count}:${instances}`);
+    this.arrayInstancedDraws.push({ count, instances });
+  }
   readPixels(x: number, y: number, w: number, h: number, format: number, type: number, pixels: Uint8Array): void {
     void x;
     void y;
@@ -581,8 +621,8 @@ describe("GpuGraphRenderer (fake WebGL2)", () => {
 
     renderer.destroy();
     expect(fake.deleteCounts.program).toBe(3);
-    // quad, quad index, from, to, meta, 2 edge ibos
-    expect(fake.deleteCounts.buffer).toBe(7);
+    // quad, quad index, from, to, meta, 2 edge ibos, 2 edge-end buffers
+    expect(fake.deleteCounts.buffer).toBe(9);
     expect(fake.deleteCounts.vao).toBe(3);
     expect(fake.deleteCounts.texture).toBe(1);
     expect(fake.deleteCounts.fbo).toBe(1);
@@ -864,10 +904,10 @@ describe("GpuGraphRenderer node size (fake WebGL2)", () => {
     ],
   };
 
-  /** Last meta payload uploaded (6 floats per instance: radius, rgba, pick id). */
+  /** Last meta payload uploaded (7 floats per instance). */
   function metaOf(fake: FakeGL): Float32Array {
     const uploads = fake.uploads.filter(
-      (u): u is Float32Array => u instanceof Float32Array && u.length === sizeGraph.nodes.length * 6,
+      (u): u is Float32Array => u instanceof Float32Array && u.length === sizeGraph.nodes.length * 7,
     );
     expect(uploads.length).toBeGreaterThan(0);
     return uploads[uploads.length - 1];
@@ -896,7 +936,7 @@ describe("GpuGraphRenderer node size (fake WebGL2)", () => {
     const meta = metaOf(fake);
     for (let slot = 0; slot < sizeGraph.nodes.length; slot++) {
       const node = sizeGraph.nodes[layout.invPerm[slot]];
-      expect(meta[slot * 6]).toBeCloseTo(nodeRadius(node.degree, 1), 10);
+      expect(meta[slot * 7]).toBeCloseTo(nodeRadius(node.degree, 1), 10);
     }
   });
 
@@ -908,9 +948,9 @@ describe("GpuGraphRenderer node size (fake WebGL2)", () => {
     const after = metaOf(fake);
 
     for (let slot = 0; slot < sizeGraph.nodes.length; slot++) {
-      expect(after[slot * 6]).toBeCloseTo(before[slot * 6] * 2.5, 6);
-      for (let k = 1; k < 6; k++) {
-        expect(after[slot * 6 + k]).toBe(before[slot * 6 + k]);
+      expect(after[slot * 7]).toBeCloseTo(before[slot * 7] * 2.5, 6);
+      for (let k = 1; k < 7; k++) {
+        expect(after[slot * 7 + k]).toBe(before[slot * 7 + k]);
       }
     }
   });
@@ -936,5 +976,110 @@ describe("GpuGraphRenderer node size (fake WebGL2)", () => {
     fake.nextRead = new Uint8Array([3, 0, 0, 255]);
     expect(renderer.pick(10, 10)).toBe(layout.invPerm[2]);
     renderer.destroy();
+  });
+});
+
+// ----------------------------------------- thick-edge / arrow renderer path
+
+describe("GpuGraphRenderer thick edges and arrows (fake WebGL2)", () => {
+  function setup() {
+    const fake = new FakeGL();
+    const renderer = new GpuGraphRenderer(makeCanvasWith(fake));
+    renderer.setGraph(fixtureGraph);
+    renderer.setLayout(makeLayout(3));
+    renderer.resize(300, 200, 1);
+    return { fake, renderer };
+  }
+
+  it("keeps the legacy LINES path by default (no extra program)", () => {
+    const { fake, renderer } = setup();
+    const stats = renderer.render();
+    expect(stats.drawCalls).toBe(3);
+    expect(fake.drawCalls).toContain("elements:1");
+    expect(fake.drawCalls.some((c) => c.startsWith("arrays-instanced:"))).toBe(false);
+    renderer.destroy();
+    expect(fake.deleteCounts.program).toBe(3);
+    expect(fake.deleteCounts.buffer).toBe(9);
+    expect(fake.deleteCounts.vao).toBe(3);
+  });
+
+  it("uses instanced strips when linkThickness is above 1 and still draws both buckets + nodes", () => {
+    const { fake, renderer } = setup();
+    renderer.setLinkThickness(3);
+    const stats = renderer.render();
+    expect(stats.edgesDrawn).toBe(2);
+    expect(stats.drawCalls).toBe(3);
+    expect(fake.drawCalls.filter((c) => c.startsWith("arrays-instanced:"))).toEqual([
+      "arrays-instanced:4:9:1",
+      "arrays-instanced:4:9:1",
+    ]);
+    expect(fake.arrayInstancedDraws).toEqual([
+      { count: 9, instances: 1 },
+      { count: 9, instances: 1 },
+    ]);
+    expect(fake.uploads.some((u) => u instanceof Float32Array && u.length === 12)).toBe(true);
+    renderer.destroy();
+  });
+
+  it("uses the instanced path for arrows even at 1px and exposes arrowsOn", () => {
+    const { fake, renderer } = setup();
+    renderer.setArrows(true);
+    expect(renderer.arrowsOn).toBe(true);
+    renderer.render();
+    expect(fake.drawCalls.filter((c) => c.startsWith("arrays-instanced:"))).toHaveLength(2);
+    renderer.destroy();
+  });
+
+  it("packs per-edge positions and style fields for the thick pass", () => {
+    const { fake, renderer } = setup();
+    renderer.setLinkThickness(2);
+    renderer.render();
+    const instances = fake.uploads.filter(
+      (u): u is Float32Array => u instanceof Float32Array && u.length === 12,
+    );
+    expect(instances).toHaveLength(2);
+    // Normal edge 0→1: layout positions are (0,0)→(1,-1); widthScale 1,
+    // arrowDir defaults to 1, target radius uses the target node's degree.
+    const normal = instances[0];
+    expect(normal[0]).toBeCloseTo(0, 6);
+    expect(normal[1]).toBeCloseTo(0, 6);
+    expect(normal[2]).toBeCloseTo(1, 6);
+    expect(normal[3]).toBeCloseTo(-1, 6);
+    expect(normal[4]).toBeCloseTo(0, 6);
+    expect(normal[5]).toBeCloseTo(0, 6);
+    expect(normal[6]).toBeCloseTo(1, 6);
+    expect(normal[7]).toBeCloseTo(-1, 6);
+    expect(normal[8]).toBeCloseTo(1, 6);
+    expect(normal[9]).toBe(1);
+    expect(normal[10]).toBeCloseTo(nodeRadius(1, 1), 6);
+    // Broken edge 0→2 targets degree-0 node C.
+    const broken = instances[1];
+    expect(broken[10]).toBeCloseTo(nodeRadius(0, 1), 6);
+    renderer.destroy();
+  });
+
+  it("submits one instanced range per visible edge culling block", () => {
+    const { fake, renderer } = setup();
+    renderer.setLinkThickness(2);
+    renderer.setVisibleEdgeBlocks({
+      normal: [{ base: 0, count: 1, minX: 0, minY: 0, maxX: 1, maxY: 1 }],
+      broken: [{ base: 0, count: 1, minX: 0, minY: 0, maxX: 1, maxY: 1 }],
+    });
+    renderer.render();
+    expect(fake.arrayInstancedDraws).toEqual([
+      { count: 9, instances: 1 },
+      { count: 9, instances: 1 },
+    ]);
+    renderer.destroy();
+  });
+
+  it("deletes the lazily-created thick program, geometry, two instance buffers and VAO", () => {
+    const { fake, renderer } = setup();
+    renderer.setLinkThickness(2);
+    renderer.render();
+    renderer.destroy();
+    expect(fake.deleteCounts.program).toBe(4);
+    expect(fake.deleteCounts.buffer).toBe(12);
+    expect(fake.deleteCounts.vao).toBe(4);
   });
 });

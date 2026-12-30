@@ -248,3 +248,28 @@
   background: var(--accent-muted);
   border-color: var(--accent);
 }
+
+/* File-tree expand / collapse rows enter on the compositor only. */
+@media (prefers-reduced-motion: no-preference) {
+  .explorer-item {
+    animation: ui-motion-tree-in var(--ui-motion-duration-fast) var(--ui-motion-ease-decelerate);
+    transition:
+      transform var(--ui-motion-duration-fast) var(--ui-motion-ease-standard),
+      opacity var(--ui-motion-duration-fast) var(--ui-motion-ease-standard);
+  }
+
+  .explorer-chevron {
+    transition:
+      transform var(--ui-motion-duration-fast) var(--ui-motion-ease-standard),
+      opacity var(--ui-motion-duration-fast) var(--ui-motion-ease-standard);
+  }
+
+  .explorer-item:hover .explorer-chevron {
+    transform: scale(1.12);
+    opacity: 1;
+  }
+
+  .explorer-item.is-dragging {
+    transform: scale(0.98);
+  }
+}

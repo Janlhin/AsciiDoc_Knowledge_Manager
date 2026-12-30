@@ -18,6 +18,7 @@ import type { GeodeApp } from "@app/AppContext";
 import { t } from "@core/i18n";
 import { deriveNoteName, extractedContent, extractReplacement } from "@core/noteComposer";
 import { extractReplaceMode, extractTemplatePath } from "@core/appearance";
+import { resolveNewNoteExtension } from "@core/newNote";
 import { expandExtractTemplate } from "@core/templates";
 import { headingSectionAt } from "@core/moveHeading";
 import { basename, parentPath, stripExtension } from "@core/vault";
@@ -45,7 +46,7 @@ async function extractRange(app: ComposerApp, view: EditorView, from: number, to
   const content = view.state.doc.sliceString(from, to);
   if (content.trim().length === 0) return; // whitespace-only → don't make an empty note
   const folder = parentPath(activePath);
-  const notePath = app.vault.uniquePath(folder, deriveNoteName(content));
+  const notePath = app.vault.uniquePath(folder, deriveNoteName(content), resolveNewNoteExtension());
   // R236: structure the new note with the configured template (Note composer "Template file
   // location"); default empty / unreadable → verbatim content (prior behaviour, no data loss).
   let noteBody = extractedContent(content);
@@ -78,7 +79,7 @@ async function extractRange(app: ComposerApp, view: EditorView, from: number, to
     console.warn("[note-composer] range changed during create — kept new note, skipped replace");
     return;
   }
-  const finalName = basename(notePath).replace(/\.md$/i, "");
+  const finalName = stripExtension(basename(notePath));
   // R234: honor the "Replace selection with" setting (link / embed / none); default "link".
   const insert = extractReplacement(finalName, extractReplaceMode.get());
   view.dispatch({

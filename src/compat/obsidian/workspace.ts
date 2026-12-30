@@ -545,8 +545,8 @@ export class Workspace extends Events {
   }
 
   /**
-   * Resolve + open a wikilink linktext. Unresolved links create the note
-   * (vault root) like real Obsidian, then open it.
+   * Resolve + open a wikilink linktext. A target that does not exist logs a
+   * console warning without creating any file.
    */
   async openLinkText(
     linktext: string,
@@ -562,12 +562,10 @@ export class Workspace extends Events {
     if (!bareLink) return;
     const path = this.handle.metadata.resolveLink(bareLink, sourcePath);
     if (!path) {
-      // Issue #74 / docs/format-contract.adoc §6: the old Obsidian-parity
-      // fallback created a ghost "<bareLink>.md" for an unresolved link. In a
-      // mixed .adoc/.md vault that silently creates the WRONG file, so the
-      // contract forbids auto-creation; report the unresolved link instead.
+      // Never auto-create a fallback file for a missing target: doing so would
+      // silently write a ghost `.md` for an `.adoc` link. Report and stop.
       console.warn(
-        `[obsidian-compat] openLinkText: unresolved link "${bareLink}" — no note auto-created (format contract §6)`,
+        `[obsidian-compat] openLinkText: target "${bareLink}" does not exist — no file auto-created`,
       );
       return;
     }
@@ -576,10 +574,9 @@ export class Workspace extends Events {
     // mirroring features/editor/wikilinks. parseLinktext keeps the leading "#" so
     // we drop it before resolveSubpath, which expects "^id" (block) or bare heading
     // text; a "#^id" link slices to "^id", a "#Heading" link to "Heading".
-    // A freshly created (empty) note resolves to null ⇒ no reveal (the `if (span)`
-    // guard), so the create branch never scroll-jumps. openViewState's eState may
-    // also carry a subpath/line, but v1 only honours the linktext subpath; other
-    // OpenViewState fields (state.mode, active, group) are not consumed here.
+    // openViewState's eState may also carry a subpath/line, but v1 only honours
+    // the linktext subpath; other OpenViewState fields (state.mode, active, group)
+    // are not consumed here.
     if (subpath) {
       const span = this.handle.metadata.resolveSubpath(path, subpath.slice(1));
       if (span) this.handle.workspace.requestReveal(path, span.from, span.to);

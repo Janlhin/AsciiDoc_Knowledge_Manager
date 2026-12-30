@@ -171,8 +171,9 @@ describe("bookmarks plugin wiring (issue #70)", () => {
     // The shared left-panel resolver gates explorer/search; the shell maps a
     // disabled bookmarks id to "search" before calling it (see App.tsx).
     const app = read("../src/app/App.tsx");
+    const ribbon = read("../src/app/Ribbon.tsx");
     expect(app).toContain('ws.leftPanel === "bookmarks" && !bookmarksEnabled');
-    expect(app).toContain('{bookmarksEnabled && (');
+    expect(ribbon).toContain('{bookmarksEnabled && (');
     expect(resolveLeftPanel("search", null, false, true)).toBe("search");
     // explorer gating stays independent of bookmarks
     expect(resolveLeftPanel("explorer", null, true, true)).toBe("explorer");

@@ -252,7 +252,7 @@ const IMAGE_EXTS = new Set(Object.keys(IMAGE_MIME));
  *  regression); an obscure text format missing here is merely read-only (safe degradation). */
 const EDITABLE_TEXT_EXTS = new Set([
   // markdown + plain text
-  "md", "markdown", "mdx", "txt", "text", "log", "nfo", "rst", "adoc", "asciidoc", "org", "textile", "tex", "bib", "wiki",
+  "md", "markdown", "mdx", "txt", "text", "log", "nfo", "rst", "djot", "adoc", "asciidoc", "org", "textile", "tex", "bib", "wiki",
   // data / config (NOTE: .plist deliberately EXCLUDED — it has a binary variant, bplist00)
   "json", "jsonc", "json5", "ipynb", "csv", "tsv", "xml", "yaml", "yml", "toml", "ini", "cfg", "conf",
   "env", "properties", "diff", "patch", "gitignore", "gitattributes", "gitconfig", "po", "pot",
@@ -268,7 +268,7 @@ const EDITABLE_TEXT_EXTS = new Set([
   "el", "lisp", "scm", "rkt", "elm", "fs", "fsx", "asm", "s", "vim", "tcl", "awk", "applescript",
   // scripts / query
   "sh", "bash", "zsh", "fish", "bat", "cmd", "ps1", "sql", "graphql", "gql", "proto", "cmake", "makefile", "mk",
-  "srt", "vtt",
+  "srt", "vtt", "ass", "ssa",
 ]);
 
 /** lowercased extension after the final dot of the basename, or "" if none. */

@@ -13,7 +13,7 @@ import {
   encryptArchive,
   generateRecoveryCode,
   isEncryptedArchive,
-} from "@core/backupCrypto";
+} from "@core/backup/backupCrypto";
 
 const PLAIN = new TextEncoder().encode("= Hello vault\n\nbody bytes \u00ff");
 

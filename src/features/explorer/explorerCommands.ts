@@ -14,6 +14,7 @@
 import type { GeodeApp } from "@app/AppContext";
 import { t } from "@core/i18n";
 import { isTauri, toAbsolutePath } from "@core/vault";
+import { resolveNewNoteExtension } from "@core/newNote";
 import { revealInSystem, openInDefaultApp } from "@core/reveal";
 
 export type ExplorerApp = Pick<GeodeApp, "vault" | "workspace" | "commands">;
@@ -55,7 +56,7 @@ export function registerExplorerCommands(app: ExplorerApp): Array<() => void> {
       hotkey: "Mod+Shift+N",
       callback: () => {
         void (async () => {
-          const path = vault.uniquePath("", "Untitled");
+          const path = vault.uniquePath("", "Untitled", resolveNewNoteExtension());
           await vault.create(path, "");
           const paneId = workspace.splitActivePane("row");
           workspace.openFile(path, paneId ? { paneId } : { newTab: true });

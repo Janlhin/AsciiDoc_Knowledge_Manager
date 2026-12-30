@@ -23,7 +23,7 @@ import { fileEmbedKind, renderMarkdownToHtml } from "./markdown";
 import { strictLineBreaks } from "./appearance";
 import { loadKatex } from "./math";
 import { loadMermaid } from "./mermaid";
-import { renderQueryResult, runQueryBlock } from "./queryEmbed";
+import { renderQueryResult, runQueryBlock } from "@core/search/queryEmbed";
 import type { MetadataIndex } from "./metadata";
 import type { Vault } from "./vault";
 

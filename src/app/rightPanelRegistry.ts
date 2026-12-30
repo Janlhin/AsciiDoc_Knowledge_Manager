@@ -1,7 +1,7 @@
 /**
  * Issue #70 — right-sidebar panel ↔ builtin-plugin wiring for the pluginified
  * right-panel features: tags / outgoing-links / outline / backlinks /
- * footnotes / properties (all + file) / calendar / ai.
+ * footnotes / properties (all + file) / ai / syntax-guide (#265).
  *
  * The shell hides a disabled plugin's tab and degrades the persisted panel to
  * another still-available one. This module is pure so the fallback decision is
@@ -17,8 +17,9 @@ export const RIGHT_PANEL_PLUGIN: Readonly<Record<string, string>> = {
   footnotes: "footnotes",
   allproperties: "properties",
   fileproperties: "properties",
-  calendar: "calendar",
   ai: "ai",
+  "syntax-guide": "syntax-guide",
+  tts: "reader-tts",
 };
 
 /** Deterministic fallback order when the persisted panel belongs to a disabled plugin. */
@@ -30,21 +31,25 @@ export const RIGHT_PANEL_FALLBACK_ORDER: readonly string[] = [
   "footnotes",
   "allproperties",
   "fileproperties",
-  "calendar",
   "ai",
+  // Opt-in panels: ordered last so they are only chosen when every standard
+  // panel above is unavailable (never ahead of the standard panels).
+  "tts",
+  "syntax-guide",
 ];
 
 /** Builtin right-panel ids recognized by the shell (the non-owned panels included). */
-const KNOWN_BUILTIN_PANELS: ReadonlySet<string> = new Set([
+export const KNOWN_BUILTIN_PANELS: ReadonlySet<string> = new Set([
   "outline",
   "outgoinglinks",
   "footnotes",
   "allproperties",
   "fileproperties",
   "tags",
-  "calendar",
   "ai",
   "backlinks",
+  "syntax-guide",
+  "tts",
 ]);
 
 /** Is this panel owned by one of the #70 right-panel plugins? */
@@ -90,4 +95,28 @@ export function resolveRightPanel(
   return (
     RIGHT_PANEL_FALLBACK_ORDER.find((id) => isPanelAvailable(id, isEnabled)) ?? null
   );
+}
+
+/** Panels that can be selected as the default right-sidebar panel right now:
+ *  every known builtin panel whose owning plugin is enabled. */
+export function selectableRightPanels(
+  isEnabled: (pluginId: string) => boolean,
+): readonly string[] {
+  return RIGHT_PANEL_FALLBACK_ORDER.filter((id) => isPanelAvailable(id, isEnabled));
+}
+
+/** Unique plugin ids that own right-sidebar panels, in display order.
+ *  The sidebar settings list derives from this so it never duplicates a
+ *  plugin's toggle or drifts from the shell's registry. */
+export function rightPanelPluginIds(): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const panelId of RIGHT_PANEL_FALLBACK_ORDER) {
+    const pluginId = RIGHT_PANEL_PLUGIN[panelId];
+    if (pluginId !== undefined && !seen.has(pluginId)) {
+      seen.add(pluginId);
+      out.push(pluginId);
+    }
+  }
+  return out;
 }

@@ -6,7 +6,7 @@
  */
 import { useMemo, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from "react";
-import { fuzzyMatch, toSegments } from "@core/fuzzy";
+import { fuzzyMatch, toSegments } from "@core/search/fuzzy";
 import { useI18n } from "@core/i18n";
 import { Icon } from "@app/icons";
 

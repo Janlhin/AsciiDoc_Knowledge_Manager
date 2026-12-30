@@ -10,7 +10,7 @@
  */
 import type { GeodeApp } from "@app/AppContext";
 import { t } from "@core/i18n";
-import { runDocAudit } from "@core/docAuditRunner";
+import { runDocAudit } from "@core/audit/docAuditRunner";
 
 export type DocAuditApp = Pick<GeodeApp, "vault" | "metadata" | "workspace" | "commands">;
 

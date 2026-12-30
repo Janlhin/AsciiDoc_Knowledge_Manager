@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { MenuContribution } from "@core/plugins";
 import type { FolderNode, VaultNode } from "@core/types";
-import { parentPath, basename, sortTreeNodes, isTauri, type ExplorerSortKey } from "@core/vault";
+import { parentPath, basename, sortTreeNodes, isTauri, toAbsolutePath, type ExplorerSortKey } from "@core/vault";
 import { revealInSystem, openInDefaultApp } from "@core/reveal";
 import { confirmAction } from "@core/confirm";
 import { EXPLORER_MIME, findFolder, moveTargets, resolveDropTarget, wouldCollide } from "@core/explorerMove";
@@ -9,11 +9,12 @@ import { MoveToModal } from "./MoveToModal";
 import { explorerSort, setExplorerSort, detectAllExtensions, deleteConfirm, attachmentDeleteMode } from "@core/appearance";
 import { resolveAttachmentDeletion } from "@core/attachmentDeletion";
 import { setAttachmentFolder } from "@core/attachments";
+import { resolveNewNoteExtension } from "@core/newNote";
 import { excludedRaw, isExcluded } from "@core/excludedFiles";
 import { useStore } from "@core/store";
 import { useI18n } from "@core/i18n";
 import { renameWithLinkUpdate } from "@core/linkRewrite";
-import { buildOpenUri } from "@core/obsidianUri";
+import { buildAdkmOpenUri } from "@core/obsidianUri";
 import { findActiveTab } from "@core/workspace";
 import { useApp } from "@app/AppContext";
 import { Icon } from "@app/icons";
@@ -416,7 +417,7 @@ export function Explorer() {
 
   const newNote = async (folder?: string) => {
     const dest = folder ?? targetFolder();
-    const path = app.vault.uniquePath(dest, "Untitled");
+    const path = app.vault.uniquePath(dest, "Untitled", resolveNewNoteExtension());
     try {
       await app.vault.create(path);
     } catch (err) {
@@ -552,15 +553,26 @@ export function Explorer() {
     showLinkUpdateNotice(t("explorer.copiedPath"));
   };
 
-  /** R179 (G4): copy the file's obsidian://open URL (Obsidian "复制 Obsidian 链接").
-   *  buildOpenUri strips .md so it round-trips via parseObsidianUri + resolveLink. */
-  const copyObsidianLink = async (node: VaultNode) => {
+  /** Copy the file's full local OS path (desktop only; the menu item is gated).
+   *  Shares toAbsolutePath() with the command palette entry. */
+  const copyLocalPath = (node: VaultNode) => {
+    const root = app.vault.getVaultPath();
+    if (root === null) return;
+    void navigator.clipboard.writeText(toAbsolutePath(root, node.path)).catch(() => {
+      /* clipboard unavailable (headless / denied) */
+    });
+    showLinkUpdateNotice(t("explorer.copiedAbsolutePath"));
+  };
+
+  /** Copy the file's adkm://open URI. The full vault-relative path, including
+   *  its extension, round-trips back to the exact file when opened. */
+  const copyAdkmLink = async (node: VaultNode) => {
     try {
-      await navigator.clipboard.writeText(buildOpenUri(app.vault.vaultName, node.path));
+      await navigator.clipboard.writeText(buildAdkmOpenUri(app.vault.vaultName, node.path));
     } catch {
       /* clipboard unavailable (headless / denied) */
     }
-    showLinkUpdateNotice(t("explorer.copiedUrl"));
+    showLinkUpdateNotice(t("explorer.copiedAdkmUrl"));
   };
 
   /** R218 (G3 §6): reveal the file in the OS file manager / open it with the OS
@@ -1226,15 +1238,27 @@ export function Explorer() {
                       <Icon name="copy" size={14} />
                       {t("explorer.copyPath")}
                     </button>
+                    {isTauri() && app.vault.getVaultPath() !== null && (
+                      <button
+                        data-testid="explorerctx-copy-local-path"
+                        onClick={() => {
+                          setMenu(null);
+                          copyLocalPath(node);
+                        }}
+                      >
+                        <Icon name="copy" size={14} />
+                        {t("explorer.copyAbsolutePath")}
+                      </button>
+                    )}
                     <button
-                      data-testid="explorerctx-copy-obsidian-url"
+                      data-testid="explorerctx-copy-adkm-url"
                       onClick={() => {
                         setMenu(null);
-                        void copyObsidianLink(node);
+                        void copyAdkmLink(node);
                       }}
                     >
                       <Icon name="link" size={14} />
-                      {t("explorer.copyObsidianUrl")}
+                      {t("explorer.copyAdkmUrl")}
                     </button>
                     {/* R218 (G3 §6): desktop-only OS-shell actions (hidden in browser). */}
                     {isTauri() && (

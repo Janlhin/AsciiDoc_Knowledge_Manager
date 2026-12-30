@@ -6,9 +6,13 @@
  * converts source strings off-thread. Link localisation and sanitisation stay on
  * the caller side (they are cheap string passes over the returned fragment).
  */
+import { buildAdocAttributes } from "./asciidoctorAttributes";
+
 interface ConversionRequest {
   id: number;
-  source: string;
+  /** Issue #277 P1: idle preload of `@asciidoctor/core` without converting. */
+  warmup?: boolean;
+  source?: string;
   options?: { attributes?: Record<string, string> };
   /** Vault-relative base dir passed through to the converter's `base_dir`. */
   baseDir?: string;
@@ -23,6 +27,7 @@ interface ConversionRequest {
 interface ConversionResponse {
   id: number;
   html?: string;
+  warmed?: boolean;
   error?: string;
   computeMs?: number;
   /** Reserved for the Tier 2 exact-anchor backfill; `undefined` for now. */
@@ -53,21 +58,26 @@ const ctx = self as unknown as {
 };
 
 ctx.onmessage = (event) => {
-  const { id, source, options, baseDir } = event.data;
+  const { id, warmup, source = "", options, baseDir } = event.data;
   void (async () => {
     const t0 = performance.now();
     try {
       const mod = await loadAsciidoctor();
+      if (warmup) {
+        ctx.postMessage({ id, warmed: true, computeMs: performance.now() - t0 });
+        return;
+      }
       const raw = await mod.convert(source, {
         standalone: false,
         // secure disables include:: and file-reading attributes
         safe: "secure",
         ...(baseDir !== undefined ? { base_dir: baseDir } : {}),
+        // `icons: font` + localized `*-caption` emits
+        // `<i class="fa icon-*" title="<caption>">`; CSS renders the title text
+        // offline without shipping Font Awesome (asciidoc-live pattern).
+        // See asciidoctorAttributes.ts.
         attributes: {
-          showtitle: "true",
-          outfilesuffix: ".adoc",
-          icons: "font",
-          sectanchors: "false",
+          ...buildAdocAttributes(),
           ...(options?.attributes ?? {}),
         },
       });

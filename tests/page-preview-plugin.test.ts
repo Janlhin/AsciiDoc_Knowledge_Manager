@@ -4,7 +4,8 @@
  * The Core-plugins toggle and the Page-preview settings-section toggle must
  * share ONE enabled flag (the plugin registry); hover preview must follow it.
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { act } from "react";
 import { createElement } from "react";
@@ -27,7 +28,18 @@ import { createHoverController } from "@features/hover/hoverController";
 import { BUILTIN_PLUGINS } from "../src/plugins";
 import { pagePreviewPlugin } from "../src/plugins/page-preview";
 
-const read = (p: string) => readFileSync(fileURLToPath(new URL(p, import.meta.url)), "utf8");
+const read = (p: string) => {
+  const file = fileURLToPath(new URL(p, import.meta.url));
+  if (!p.endsWith("SettingsModal.tsx")) return readFileSync(file, "utf8");
+  const partsDir = join(dirname(file), "settingsSections");
+  const parts = existsSync(partsDir)
+    ? readdirSync(partsDir)
+        .filter((name) => /\.(ts|tsx)$/.test(name))
+        .sort()
+        .map((name) => readFileSync(join(partsDir, name), "utf8"))
+    : [];
+  return [readFileSync(file, "utf8"), ...parts].join("\n");
+};
 
 // React 19 expects this flag when driving createRoot through act() outside a bundler.
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -164,22 +176,23 @@ describe("page-preview plugin wiring (issue #70)", () => {
     anchor.remove();
   });
 
-  it("resetToDefaults() restores page-preview to defaultEnabled=true", async () => {
-    // simulate a legacy user whose old hover-store flag was already OFF
-    setPagePreviewEnabled(false);
+  it("resetToDefaults() restores page-preview to defaultEnabled=false (#262)", async () => {
+    // simulate a user who explicitly opted in via the settings toggle
+    setPagePreviewEnabled(true);
     const manager = makePluginManager();
-    await manager.register(pagePreviewPlugin, "builtin", { enabled: false });
-    expect(pagePreviewEnabled.get()).toBe(false);
-    expect(CORE_PLUGIN_ROWS.find((r) => r.id === "page-preview")?.defaultEnabled).toBe(true);
+    await manager.register(pagePreviewPlugin, "builtin", { enabled: true });
+    expect(pagePreviewEnabled.get()).toBe(true);
+    expect(CORE_PLUGIN_ROWS.find((r) => r.id === "page-preview")?.defaultEnabled).toBe(false);
 
     const restored = await manager.resetToDefaults();
     expect(restored).toBeGreaterThan(0);
-    expect(manager.isEnabled("page-preview")).toBe(true);
-    expect(pagePreviewEnabled.get()).toBe(true);
+    expect(manager.isEnabled("page-preview")).toBe(false);
+    expect(pagePreviewEnabled.get()).toBe(false);
 
-    manager.disable("page-preview");
-    await manager.resetToDefaults();
+    await manager.enable("page-preview");
     expect(manager.isEnabled("page-preview")).toBe(true);
+    await manager.resetToDefaults();
+    expect(manager.isEnabled("page-preview")).toBe(false);
   });
 
   it("no longer writes the hover store directly from the settings section", () => {

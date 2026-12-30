@@ -14,7 +14,7 @@ import {
   nextDueAt,
   normalizeSchedule,
   type BackupSchedule,
-} from "@core/backupSchedule";
+} from "@core/backup/backupSchedule";
 
 const at = (y: number, m: number, d: number, h: number, min: number) =>
   new Date(y, m - 1, d, h, min, 0, 0).getTime();

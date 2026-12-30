@@ -1,7 +1,7 @@
 /**
  * i18n dictionary fragment — sidebar panels + palette strings (R8).
  * Owner: sweep-panels agent. Namespaces: explorer.* / search.* / backlinks.* /
- * outgoinglinks.* / outline.* / palette.* / switcher.* / tags.* / calendar.*
+ * outgoinglinks.* / outline.* / palette.* / switcher.* / tags.*
  * `zh` is keyed against `en` so a missing translation is a type error.
  */
 export const en = {
@@ -25,11 +25,11 @@ export const en = {
   "explorer.openToRight": "Open to the right",
   "explorer.makeCopy": "Make a copy",
   "explorer.copyPath": "Copy path",
-  "explorer.copyObsidianUrl": "Copy Obsidian URL",
-  "explorer.copyAbsolutePath": "Copy absolute path",
+  "explorer.copyAdkmUrl": "Copy ADKM link",
+  "explorer.copyAbsolutePath": "Copy full local path",
   "explorer.copiedPath": "Path copied to clipboard",
-  "explorer.copiedUrl": "Obsidian URL copied to clipboard",
-  "explorer.copiedAbsolutePath": "Absolute path copied to clipboard",
+  "explorer.copiedAdkmUrl": "ADKM link copied to clipboard",
+  "explorer.copiedAbsolutePath": "Local path copied to clipboard",
   "explorer.revealInSystem": "Show in system explorer",
   "explorer.openInDefaultApp": "Open in default app",
   "explorer.moveTo": "Move to…",
@@ -189,11 +189,6 @@ export const en = {
   "tags.expandAll": "Expand all",
   "tags.collapseAll": "Collapse all",
 
-  // ---- calendar ----
-  "calendar.today": "Today",
-  "calendar.prevMonth": "Previous month",
-  "calendar.nextMonth": "Next month",
-
   // ---- AI assistant (ADKM) ----
   "ai.title": "AI",
   "ai.providerAria": "Model provider",
@@ -290,11 +285,11 @@ export const zh: Record<keyof typeof en, string> = {
   "explorer.openToRight": "在右侧打开",
   "explorer.makeCopy": "制作副本",
   "explorer.copyPath": "复制库内路径",
-  "explorer.copyObsidianUrl": "复制 Obsidian 链接",
-  "explorer.copyAbsolutePath": "复制绝对路径",
+  "explorer.copyAdkmUrl": "复制 ADKM 链接",
+  "explorer.copyAbsolutePath": "复制本地路径",
   "explorer.copiedPath": "已复制库内路径到剪贴板",
-  "explorer.copiedUrl": "已复制 Obsidian 链接到剪贴板",
-  "explorer.copiedAbsolutePath": "已复制绝对路径到剪贴板",
+  "explorer.copiedAdkmUrl": "已复制 ADKM 链接到剪贴板",
+  "explorer.copiedAbsolutePath": "已复制本地路径到剪贴板",
   "explorer.revealInSystem": "在系统资源管理器中显示",
   "explorer.openInDefaultApp": "用默认应用打开",
   "explorer.moveTo": "移动到…",
@@ -449,11 +444,6 @@ export const zh: Record<keyof typeof en, string> = {
   "tags.displayFlat": "嵌套标签显示为列表",
   "tags.expandAll": "全部展开",
   "tags.collapseAll": "全部折叠",
-
-  // ---- calendar ----
-  "calendar.today": "今天",
-  "calendar.prevMonth": "上一月",
-  "calendar.nextMonth": "下一月",
 
   // ---- AI 助手（ADKM） ----
   "ai.title": "AI",

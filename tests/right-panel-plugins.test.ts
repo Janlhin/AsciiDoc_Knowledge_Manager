@@ -266,13 +266,12 @@ describe("right-panel fallback resolver (issue #70)", () => {
     "tags",
     "footnotes",
     "properties",
-    "calendar",
     "ai",
   ];
   const enabledSet = new Set(pluginIds);
   const isEnabled = (id: string) => enabledSet.has(id);
   // The four original #70 right-panel plugins; disabling them leaves the
-  // later-wired panels (footnotes / properties / calendar / ai) available.
+  // later-wired panels (footnotes / properties / ai) available.
   const owned = ["backlinks", "outgoing-links", "outline", "tags"];
 
   beforeEach(() => {
@@ -288,7 +287,6 @@ describe("right-panel fallback resolver (issue #70)", () => {
     expect(isPluginOwnedRightPanel("footnotes")).toBe(true);
     expect(isPluginOwnedRightPanel("allproperties")).toBe(true);
     expect(isPluginOwnedRightPanel("fileproperties")).toBe(true);
-    expect(isPluginOwnedRightPanel("calendar")).toBe(true);
     expect(isPluginOwnedRightPanel("ai")).toBe(true);
     expect(isPanelAvailable("footnotes", isEnabled)).toBe(true);
   });
@@ -299,7 +297,6 @@ describe("right-panel fallback resolver (issue #70)", () => {
     expect(resolveRightPanel("footnotes", [], isEnabled)).toBe("footnotes");
     expect(resolveRightPanel("allproperties", [], isEnabled)).toBe("allproperties");
     expect(resolveRightPanel("fileproperties", [], isEnabled)).toBe("fileproperties");
-    expect(resolveRightPanel("calendar", [], isEnabled)).toBe("calendar");
     expect(resolveRightPanel("ai", [], isEnabled)).toBe("ai");
   });
 

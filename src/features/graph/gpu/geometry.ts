@@ -18,9 +18,9 @@ import type {
 export const POS_STRIDE = 2;
 /**
  * Floats per node in the meta buffer:
- *   [0] radius, [1..4] RGBA, [5] 1-based pick id.
+ *   [0] radius, [1..4] RGBA, [5] 1-based pick id, [6] unresolved ring flag.
  */
-export const META_STRIDE = 6;
+export const META_STRIDE = 7;
 
 /**
  * 24-bit colour-id encoding. Id 0 is the reserved backdrop / miss value;
@@ -90,15 +90,22 @@ export function resolveNodeColor(
   palette: GraphPalette,
   selection: RenderSelection,
 ): [number, number, number, number] {
-  const hex = selection.selected === index || selection.anchor === index
-    ? palette.nodeSelected
-    : selection.hovered === index
-      ? palette.nodeHover
-      : !node.resolved
-        ? palette.unresolved
-        : node.groupColor !== undefined
-          ? node.groupColor
-          : palette.node;
+  // Mirror GraphView's colour precedence: unresolved stays a hollow ring (even
+  // when hovered), then tag / attachment aux colours, then colour groups, and
+  // selection/hover tint only ordinary note nodes.
+  if (!node.resolved) return hexToRgba(palette.unresolved);
+  const hex =
+    node.id.startsWith("tag:")
+      ? palette.tag
+      : node.id.startsWith("attachment:")
+        ? palette.attachment
+        : selection.selected === index || selection.anchor === index
+          ? palette.nodeSelected
+          : selection.hovered === index
+            ? palette.nodeHover
+            : node.groupColor !== undefined
+              ? node.groupColor
+              : palette.node;
   return hexToRgba(hex);
 }
 
@@ -108,7 +115,7 @@ export interface NodePack {
   edgeCount: number;
   /** n × {@link POS_STRIDE} world positions, refreshed per tick via `bufferSubData`. */
   positions: Float32Array;
-  /** n × {@link META_STRIDE}: radius, RGBA, 1-based pick id. */
+  /** n × {@link META_STRIDE}: radius, RGBA, 1-based pick id, unresolved flag. */
   meta: Float32Array;
   /** normal edges: `2 × count` node indices for `drawElements(LINES)`. */
   normalEdges: Uint32Array;
@@ -167,6 +174,7 @@ export function packNodeInstances(graph: GpuGraph, opts?: PackOptions): NodePack
   for (let i = 0; i < nodeCount; i++) {
     const metaOffset = i * META_STRIDE;
     meta[metaOffset + 5] = i + 1; // 1-based; 0 stays the backdrop miss
+    meta[metaOffset + 6] = graph.nodes[i]?.resolved === false ? 1 : 0;
   }
 
   return {

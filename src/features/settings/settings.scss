@@ -47,7 +47,7 @@
   overflow-y: auto;
 }
 
-.settings-nav > .settings-nav-title:first-child {
+.settings-nav > .settings-nav-root-title {
   display: none;
 }
 
@@ -81,6 +81,12 @@
   text-overflow: ellipsis;
 }
 
+/* Issue #261: compatibility-only alias nav buttons stay in the DOM (testid
+   preserved) but are hidden so the core-plugin list has a single visual entry. */
+.settings-nav-item[hidden] {
+  display: none;
+}
+
 .settings-nav-item:hover {
   background: var(--bg-hover);
   color: var(--text-normal);
@@ -92,6 +98,105 @@
      toggles/primary-buttons/links (reference 03 §三「灰底高亮」/§四). */
   background: var(--bg-active);
   color: var(--text-normal);
+}
+
+/* ---------- global settings search (#275) ---------- */
+
+.settings-search-box {
+  position: relative;
+  flex-shrink: 0;
+  margin-bottom: 10px;
+}
+
+.settings-search-field {
+  height: 32px;
+  margin-bottom: 0;
+  padding: 0 8px;
+}
+
+.settings-search-field input {
+  font-size: 12px;
+}
+
+.settings-search-clear {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 4px;
+  color: var(--text-muted);
+}
+
+.settings-search-clear:hover {
+  background: var(--bg-hover);
+  color: var(--text-normal);
+}
+
+.settings-search-results {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  max-height: 320px;
+  overflow-y: auto;
+  z-index: 5;
+  padding: 4px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 25%);
+}
+
+.settings-search-result {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: 5px;
+  text-align: left;
+  color: var(--text-normal);
+}
+
+.settings-search-result:hover,
+.settings-search-result.is-active {
+  background: var(--bg-active);
+}
+
+.settings-search-result-label,
+.settings-search-result-group {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-search-result-label {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.settings-search-result-group {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.settings-search-empty {
+  padding: 10px 9px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+/* Temporary highlight on the control jumped to from global search (#275) */
+.settings-search-highlight {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+  background: var(--accent-muted);
 }
 
 /* ---------- right content ---------- */
@@ -716,7 +821,6 @@
   border-radius: 10px;
   background: var(--border-strong);
   position: relative;
-  transition: background 0.15s ease;
 }
 
 .settings-toggle:hover {
@@ -760,7 +864,7 @@
   height: 14px;
   border-radius: 50%;
   background: var(--text-on-accent);
-  transition: transform 0.15s ease;
+  transition: transform var(--ui-motion-duration-fast) var(--ui-motion-ease-spring);
 }
 
 .settings-toggle.is-on .settings-toggle-thumb {
@@ -930,7 +1034,7 @@
   border-color: var(--accent);
   background: var(--accent-muted);
   color: var(--accent);
-  animation: hotkey-capture-pulse 1.2s ease-in-out infinite;
+  animation: hotkey-capture-pulse var(--ui-motion-duration-loop) var(--ui-motion-ease-standard) infinite;
 }
 
 @keyframes hotkey-capture-pulse {
@@ -1199,15 +1303,19 @@
 }
 
 .update-progress-fill {
+  width: 100%;
   height: 100%;
   border-radius: 2px;
   background: var(--accent);
-  transition: width 0.15s ease;
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform var(--ui-motion-duration-fast) var(--ui-motion-ease-standard);
 }
 
 .update-progress-fill.is-indeterminate {
   width: 40%;
-  animation: update-indeterminate 1.2s ease-in-out infinite;
+  transform: none;
+  animation: update-indeterminate var(--ui-motion-duration-loop) var(--ui-motion-ease-standard) infinite;
 }
 
 @keyframes update-indeterminate {
@@ -1363,4 +1471,31 @@
 
 .ai-status-info {
   color: var(--text-muted);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .settings-nav-item {
+    transition:
+      transform var(--ui-motion-duration-fast) var(--ui-motion-ease-standard),
+      opacity var(--ui-motion-duration-fast) var(--ui-motion-ease-standard);
+  }
+
+  .settings-nav-item.is-active {
+    transform: translate3d(2px, 0, 0);
+  }
+
+  .settings-content > section {
+    animation: ui-motion-fade-in var(--ui-motion-duration-normal) var(--ui-motion-ease-decelerate);
+  }
+
+  .settings-search-result {
+    transition:
+      transform var(--ui-motion-duration-fast) var(--ui-motion-ease-standard),
+      opacity var(--ui-motion-duration-fast) var(--ui-motion-ease-standard);
+  }
+
+  .settings-search-result:hover,
+  .settings-search-result.is-active {
+    transform: translate3d(2px, 0, 0);
+  }
 }

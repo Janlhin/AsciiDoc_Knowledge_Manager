@@ -11,7 +11,7 @@ import {
   withActiveVersion, type AntoraComponent,
 } from "@core/antora";
 import { buildDocIndex, resolveXref } from "@core/docsAsCode";
-import { auditVault } from "@core/docAudit";
+import { auditVault } from "@core/audit/docAudit";
 import { parseDocument } from "@core/metadata";
 
 const DESCRIPTORS: AntoraComponent[] = [

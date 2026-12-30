@@ -18,7 +18,7 @@ import {
   type RestoreArchive,
   type RestoreIO,
 } from "@core/backup";
-import { generateRecoveryCode } from "@core/backupCrypto";
+import { generateRecoveryCode } from "@core/backup/backupCrypto";
 import type { Vault } from "@core/vault";
 
 const VAULT = "C:\\Vaults\\Notes";

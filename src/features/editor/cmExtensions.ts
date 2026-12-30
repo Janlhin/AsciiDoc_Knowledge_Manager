@@ -53,8 +53,10 @@ import { t as tr } from "@core/i18n";
 import { autoPairBrackets, autoPairMarkdown, foldHeading, hideReferenceMarks, indentUsingTabs, showLineNumbers, smartLists, tabIndentSize, vimMode } from "@core/appearance";
 import { getEditorExtensions } from "@core/editorExtensions";
 import { linkPathFormat } from "@core/linkFormat";
+import type { DocFormat } from "@core/parsers/indexable";
 import { attachmentIngest } from "./attachments";
-import { adocFoldService, markdownFolding, markdownFoldService } from "./folding";
+import { adocFoldService, markdownFolding, markdownFoldService, rstDjotFoldService } from "./folding";
+import { djotLanguageSupport, rstLanguageSupport } from "./rstDjotLanguage";
 import { foldPersistence } from "./foldPersistence";
 import { livePreview, propertiesHostFacet } from "./livePreview";
 import { editorSearchPhrases } from "./searchCommands";
@@ -64,6 +66,19 @@ import { openWikilink, wikilinkTarget } from "./wikilinks";
 import { asciiDocLanguageSupport } from "./asciidocLanguage";
 import { adocXrefExtensions } from "./adocXref";
 import { adocChecklistWidgetExtensions } from "./adocChecklistWidget";
+import {
+  adocAssistExtensions,
+  adocCompletionSource,
+  adocSmartListExtension,
+} from "./asciiDocAssists";
+
+/** Markdown syntax assists (live preview decorations, emphasis wrap, list
+ *  continuation and hidden reference marks) apply only to Markdown/plain text.
+ *  Other formats get their own syntax assists or plain editing. */
+export function markdownAssistFormat(format: DocFormat): boolean {
+  return format === "md" || format === "txt";
+}
+
 
 /** Dispatched when the metadata index changes so wikilink resolution re-runs. */
 export const refreshWikilinks = StateEffect.define<null>();
@@ -129,7 +144,7 @@ const editorTheme = EditorView.theme({
   ".cm-content": {
     padding: "28px 0 45vh",
     // R50: readable line length — "none" (toggle off) → full-width editor body
-    maxWidth: "var(--readable-line-width, 46em)",
+    maxWidth: "var(--readable-line-width, 70em)",
     margin: "0 auto",
     /* --caret-color: Obsidian theme knob (R20 bridge defaults it to the
        interactive accent — identical to the old hard-coded accent) */
@@ -538,13 +553,17 @@ export function editorModeExtensions(
   getPath: () => string,
   mode: "live" | "source",
   hideMarks = true,
+  format: DocFormat = "md",
 ): Extension {
+  // Markdown Live Preview walks the Markdown syntax tree; never apply it to
+  // AsciiDoc or the optional formats. Such views edit raw source in place.
+  const markdownLive = mode === "live" && markdownAssistFormat(format);
   return [
-    // R260: expose live-preview mode to the obsidian editorLivePreviewField StateField.
+    // Expose live-preview mode to the obsidian editorLivePreviewField StateField.
     // Lives here (inside the mode compartment) so every live↔source reconfigure — all
     // three EditorPane sites route through editorModeExtensions — re-provides it for free.
-    editorLivePreviewModeFacet.of(mode === "live"),
-    mode === "live" ? livePreview(app, getPath, hideMarks) : [],
+    editorLivePreviewModeFacet.of(markdownLive),
+    markdownLive ? livePreview(app, getPath, hideMarks) : [],
   ];
 }
 
@@ -652,6 +671,8 @@ export function buildEditorExtensions(opts: {
   markdownWrapCompartment: Compartment;
   /** R232: owned by EditorPane — smartLists toggle reconfigures it in place */
   smartListCompartment: Compartment;
+  /** owned by EditorPane — AsciiDoc typing assists reconfigure it in place */
+  adocAssistCompartment: Compartment;
   /** R253: owned by EditorPane — vimMode toggle reconfigures it in place */
   vimCompartment: Compartment;
   /** R156: owned by EditorPane — the foldHeading toggle reconfigures it in place */
@@ -659,15 +680,18 @@ export function buildEditorExtensions(opts: {
   /** R115: owned by EditorPane — plugin-contributed CM6 extensions
    *  (Plugin.registerEditorExtension); editorExtensionsRevision reconfigures it */
   compatExtensionCompartment: Compartment;
-  /** T-067: owned by EditorPane — base language support compartment (Markdown / AsciiDoc) */
+  /** T-067 / #266: owned by EditorPane — base language support compartment */
   languageCompartment: Compartment;
-  /** T-067: true when the open file is `.adoc`; false keeps the Markdown stack untouched */
-  isAdoc: boolean;
+  /** T-067 / #266: format of the open file; drives language, folding and syntax assists */
+  format: DocFormat;
   /** stable container for the React PropertiesPanel portal (R22) */
   propertiesHost?: HTMLElement;
 }): Extension[] {
-  const { app, getPath, mode, modeCompartment, lineNumberCompartment, indentCompartment, closeBracketsCompartment, markdownWrapCompartment, smartListCompartment, vimCompartment, foldServiceCompartment, compatExtensionCompartment, languageCompartment, isAdoc } =
+  const { app, getPath, mode, modeCompartment, lineNumberCompartment, indentCompartment, closeBracketsCompartment, markdownWrapCompartment, smartListCompartment, adocAssistCompartment, vimCompartment, foldServiceCompartment, compatExtensionCompartment, languageCompartment, format } =
     opts;
+  const isAdoc = format === "adoc";
+  const isRstDjot = format === "rst" || format === "djot";
+  const isMarkdownAssist = markdownAssistFormat(format);
   return [
     // R33 — route command hotkeys through the app command layer (R32) while the
     // editor is focused, at the HIGHEST precedence so it runs BEFORE CM's own
@@ -689,7 +713,15 @@ export function buildEditorExtensions(opts: {
     propertiesHostFacet.of(opts.propertiesHost ?? null),
     // R260: rename-safe path closure for the obsidian editorInfoField StateField (compat reads it)
     editorPathFacet.of(getPath),
-    modeCompartment.of(editorModeExtensions(app, getPath, mode, hideReferenceMarks.get())),
+    modeCompartment.of(
+      editorModeExtensions(
+        app,
+        getPath,
+        mode,
+        hideReferenceMarks.get() && isMarkdownAssist,
+        format,
+      ),
+    ),
     // R88: line-number gutter — empty when off; EditorPane reconfigures on toggle
     lineNumberCompartment.of(showLineNumbers.get() ? [lineNumbers()] : []),
     // R92: indentation (tab width + indent unit) — EditorPane reconfigures on setting change
@@ -700,15 +732,28 @@ export function buildEditorExtensions(opts: {
     // order-independent updateListener, so a plugin extension can't outrank either by placement.)
     compatExtensionCompartment.of(getEditorExtensions()),
     revealFlashField,
-    // T-067: file-type language routing. `.md` keeps the bundled lang-markdown
-    // support (header-fold service stripped as before); `.adoc` gets the
-    // hand-written StreamLanguage lexer. Lives in a compartment so the slice
-    // can be swapped without rebuilding the view.
-    languageCompartment.of(isAdoc ? asciiDocLanguageSupport() : markdownSansHeaderFold()),
-    // R232: the markdownKeymap (list/quote continuation + dedent), gated by Obsidian's
-    // "Smart lists" toggle. Re-added here at the position+Prec.high it had inside markdown()'s
-    // support (addKeymap:false above), so OFF→plain Enter/Backspace, ON→byte-identical to pre-R232.
-    smartListCompartment.of(smartListExtension(smartLists.get())),
+    // T-067 / #266: file-type language routing. `.md` keeps the bundled
+    // lang-markdown support (header-fold service stripped as before); `.adoc`,
+    // `.rst` and `.djot` get hand-written StreamLanguage lexers. Lives in a
+    // compartment so the slice can be swapped without rebuilding the view.
+    languageCompartment.of(
+      isAdoc
+        ? asciiDocLanguageSupport()
+        : format === "rst"
+          ? rstLanguageSupport()
+          : format === "djot"
+            ? djotLanguageSupport()
+            : markdownSansHeaderFold(),
+    ),
+    // Smart-list behaviour is format-specific: Markdown keeps its bundled
+    // keymap, AsciiDoc uses list-marker continuation, other formats get none.
+    smartListCompartment.of(
+      isMarkdownAssist
+        ? smartListExtension(smartLists.get())
+        : isAdoc
+          ? adocSmartListExtension(smartLists.get())
+          : [],
+    ),
     syntaxHighlighting(mdHighlight),
     // R52 — markdown defines no comment tokens, so give the `editor:toggle-comment`
     // command (and CM's comment commands) Obsidian's `%%…%%` block comment. With no
@@ -754,9 +799,17 @@ export function buildEditorExtensions(opts: {
     // now lives in markdownWrapCompartment, gated by Obsidian's "Auto pair Markdown syntax" toggle.
     // `[` pairing coordinates with the wikilink `]]` completion via that source's
     // `sliceDoc(to,to+2)==="]]"` guard (no double `]]`).
-    markdownWrapCompartment.of(markdownWrapExtension(autoPairMarkdown.get())),
+    markdownWrapCompartment.of(
+      isMarkdownAssist ? markdownWrapExtension(autoPairMarkdown.get()) : [],
+    ),
+    adocAssistCompartment.of(isAdoc ? adocAssistExtensions(autoPairMarkdown.get()) : []),
     autocompletion({
-      override: [wikilinkCompletionSource(app, getPath), slashCommandSource(app), tagCompletionSource(app)],
+      override: [
+        wikilinkCompletionSource(app, getPath),
+        slashCommandSource(app),
+        tagCompletionSource(app),
+        adocCompletionSource(app, getPath),
+      ],
       icons: false,
     }),
     wikilinkDecorations(app, getPath),
@@ -773,8 +826,15 @@ export function buildEditorExtensions(opts: {
     markdownFolding(),
     // R156: the foldService (gated by Fold heading / Fold indent settings) — base list like
     // markdownFolding so it survives live↔source; EditorPane reconfigures it on toggle.
-    // T-071: `.adoc` installs the scanner-based adoc service; `.md` keeps the markdown one.
-    foldServiceCompartment.of(isAdoc ? adocFoldService(foldHeading.get()) : markdownFoldService(foldHeading.get())),
+    // T-071 / #266: `.adoc` installs the scanner-based adoc service, `.rst` /
+    // `.djot` their own scanner-based service, `.md` keeps the markdown one.
+    foldServiceCompartment.of(
+      isAdoc
+        ? adocFoldService(foldHeading.get())
+        : isRstDjot
+          ? rstDjotFoldService(format, foldHeading.get())
+          : markdownFoldService(foldHeading.get()),
+    ),
     // R29 — capture fold state to localStorage (base list like markdownFolding:
     // must survive live<->source reconfigures); restore happens in EditorPane
     foldPersistence(getPath),

@@ -35,6 +35,13 @@ import { drainGaps, resetGaps } from "./gaps";
 import * as obsidianModule from "./index";
 import { pathShim } from "./path-shim";
 import type { Plugin as ObsidianPlugin, PluginManifest } from "./plugin";
+import {
+  loadSandboxedObsidianPlugin,
+  loadSandboxedObsidianPlugins as loadSandboxedObsidianPluginsFrom,
+  sandboxInProcessFallbackIds,
+  unloadSandboxedObsidianPlugins,
+} from "./sandboxLoader";
+import { shouldUseSandboxByDefault } from "./sandboxComposition";
 import { apiVersion, moment, semverCompare } from "./util";
 
 /* ---------------- host require map ---------------- */
@@ -105,7 +112,7 @@ function hostRequire(id: string): unknown {
 
 const COMMUNITY_PLUGINS = "community-plugins.json";
 
-async function readEnabledIds(vault: Vault): Promise<string[]> {
+export async function readEnabledIds(vault: Vault): Promise<string[]> {
   try {
     const raw = await vault.adapter.readConfig(COMMUNITY_PLUGINS);
     if (!raw) return [];
@@ -120,7 +127,7 @@ async function readEnabledIds(vault: Vault): Promise<string[]> {
 /** Serialized read-modify-write preserving unknown ids and their order. */
 let persistChain: Promise<void> = Promise.resolve();
 
-function persistEnabledId(vault: Vault, id: string, enabled: boolean): void {
+export function persistEnabledId(vault: Vault, id: string, enabled: boolean): void {
   persistChain = persistChain
     .then(async () => {
       let list: unknown[] = [];
@@ -151,6 +158,7 @@ interface RawManifest extends Partial<PluginManifest> {
   id?: string;
   name?: string;
   version?: string;
+  sandbox?: unknown;
 }
 
 function isNonEmptyString(v: unknown): v is string {
@@ -194,6 +202,17 @@ export function loadObsidianPlugins(
   const run = loadChain.then(() => runLoad(app, vault));
   loadChain = run.catch(() => undefined);
   return run;
+}
+
+/** Opt-in entry: load only community plugins that declared `sandbox: true`. */
+export async function loadSandboxedObsidianPlugins(
+  app: Omit<AppHandle, "ui"> & { plugins: PluginManager },
+  vault: Vault,
+  options?: { pluginIds?: readonly string[] },
+): Promise<readonly ObsidianPluginReport[]> {
+  const report = await loadSandboxedObsidianPluginsFrom(app, vault, options);
+  obsidianLoadReport.set(report);
+  return report;
 }
 
 async function runLoad(
@@ -253,6 +272,7 @@ async function runLoad(
   (globalThis as { global?: unknown }).global ??= globalThis;
 
   // idempotent: unload the previous round first (does NOT persist enabled:false)
+  unloadSandboxedObsidianPlugins(plugins);
   for (const id of loadedIds.splice(0)) plugins.unregister(id);
   previousContext?.dispose();
   resetGaps(); // warn-once + report state is per load
@@ -396,6 +416,21 @@ async function runLoad(
         };
       }
       plugins.recordConsent(root, consentKey);
+    }
+
+    /* 1c. default isolated execution: manifests declaring supported capabilities
+       (or explicitly opting in) run inside the iframe guest runtime; a declared
+       `sandbox: false` or an explicit fallback id keeps the legacy in-process path. */
+    if (shouldUseSandboxByDefault(raw, sandboxInProcessFallbackIds.get())) {
+      return {
+        ...(await loadSandboxedObsidianPlugin(app, vault, source, {
+          manifest,
+          enabledIds,
+          consentGranted: true,
+        })),
+        ...(minAppWarning ? { minAppWarning } : {}),
+        ...(permissionWarning ? { permissionWarning } : {}),
+      };
     }
 
     /* 2. evaluate main.js as CommonJS and resolve the constructor */

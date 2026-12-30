@@ -12,7 +12,7 @@
 import type { Completion, CompletionContext, CompletionResult } from "@codemirror/autocomplete";
 import type { GeodeApp } from "@app/AppContext";
 import { getCommandName } from "@core/commands";
-import { fuzzyMatch } from "@core/fuzzy";
+import { fuzzyMatch } from "@core/search/fuzzy";
 import type { Command } from "@core/types";
 
 /** Shared trigger regex: `/` + command-name chars, at line start or after

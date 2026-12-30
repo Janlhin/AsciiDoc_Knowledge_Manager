@@ -2,8 +2,8 @@
  * R50 Appearance settings — readable line length + editor spellcheck (#⑲).
  * Mirrors the localStorage-backed Store + setter pattern (autoUpdateLinks /
  * templateFolder / dailyNoteFolder). App-level zoom reuses workspace.fontSize
- * (commands in App.tsx). Defaults preserve the prior behavior (readable line ON =
- * the existing 46em cap; spellcheck OFF).
+ * (commands in App.tsx). Defaults (issue #259 / #260): line numbers ON,
+ * readable line ON with a 70em cap, spellcheck OFF.
  */
 import { Store } from "./store";
 import {
@@ -11,6 +11,7 @@ import {
   clampReadableLineWidth,
 } from "./readableWidth";
 import type { ExplorerSortKey } from "./vault";
+import { formatOfPath } from "./parsers/indexable";
 
 const READABLE_KEY = "geode.readableLineLength";
 const READABLE_WIDTH_KEY = "geode.readableLineWidth";
@@ -36,7 +37,7 @@ function persistBool(key: string, value: boolean): void {
 
 /** Cap the editor/preview body width, centered (default ON = the prior
  *  always-on behavior). OFF → full width via `--readable-line-width: none`; the
- *  editor + preview CSS read `var(--readable-line-width, 46em)`. */
+ *  editor + preview CSS read `var(--readable-line-width, 70em)`. */
 export const readableLineLength = new Store<boolean>(readBool(READABLE_KEY, true));
 
 /* Bounds live in ./readableWidth so they can be verified without a DOM. */
@@ -143,11 +144,12 @@ export function setExplorerSort(key: ExplorerSortKey): void {
   persistString(EXPLORER_SORT_KEY, key === "name-asc" ? "" : key);
 }
 
-/** R88 (㊶ 续): show line-number gutter in the editor (live + source). Default OFF
- *  (Obsidian default, and zero-regression — Geode had no line numbers). Applied per
- *  CM view via a Compartment reconfigured reactively in EditorPane. */
+/** R88 (㊶ 续): show line-number gutter in the editor (live + source). Default ON
+ *  (issue #259: helps navigate long notes, reference line hints and error locations;
+ *  readers can still turn it off in Settings). Applied per CM view via a
+ *  Compartment reconfigured reactively in EditorPane. */
 const LINE_NUMBERS_KEY = "geode.showLineNumbers";
-export const showLineNumbers = new Store<boolean>(readBool(LINE_NUMBERS_KEY, false));
+export const showLineNumbers = new Store<boolean>(readBool(LINE_NUMBERS_KEY, true));
 
 export function setShowLineNumbers(on: boolean): void {
   showLineNumbers.set(on);
@@ -257,24 +259,43 @@ export function setFoldHeading(on: boolean): void {
   persistBool(FOLD_HEADING_KEY, on);
 }
 
-/** R88 (㊶ 续): the COMBINED mode a NEW markdown tab opens in. This stays the single
- *  source of truth consumed by workspace.openFile (R272: unchanged) — Obsidian's two
- *  orthogonal settings ("Default view" edit/read × "Default editing mode" live/source)
- *  are presented as two dropdowns over this combined value + `defaultEditMode` below.
- *  Default "live" = current behaviour (zero regression). */
+/** The combined mode a NEW tab opens in: reading view ("preview") or editing
+ *  view ("live" / "source"). An explicit persisted value always wins. Out of
+ *  the box the stored default is "source" so AsciiDoc notes never start in
+ *  Markdown Live Preview; `resolveDefaultNewTabMode` splits the fresh-install
+ *  default by file format so Markdown notes still open in Live Preview. */
 export type NewTabMode = "live" | "source" | "preview";
 const DEFAULT_TAB_MODE_KEY = "geode.defaultNewTabMode";
 
 function readTabMode(): NewTabMode {
   try {
     const v = localStorage.getItem(DEFAULT_TAB_MODE_KEY);
-    return v === "source" || v === "preview" ? v : "live";
+    return v === "source" || v === "preview" ? v : "source";
   } catch {
-    return "live";
+    return "source";
   }
 }
 
 export const defaultNewTabMode = new Store<NewTabMode>(readTabMode());
+
+/** True when the user has explicitly persisted an opening-mode preference. */
+export function hasExplicitDefaultNewTabMode(): boolean {
+  try {
+    return localStorage.getItem(DEFAULT_TAB_MODE_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/** Resolve the opening mode for one file. AsciiDoc never uses Markdown Live
+ *  Preview; an explicit user choice is otherwise honoured verbatim. */
+export function resolveDefaultNewTabMode(path: string): NewTabMode {
+  const configured = defaultNewTabMode.get();
+  const format = formatOfPath(path);
+  if (format === "adoc") return configured === "live" ? "source" : configured;
+  if (!hasExplicitDefaultNewTabMode()) return format === "md" ? "live" : "source";
+  return configured;
+}
 
 /** R272: the remembered "Default editing mode" (Obsidian splits 视图模式 × 编辑模式 into
  *  two independent dropdowns). Persisted separately so the edit-mode choice survives switching
@@ -392,6 +413,29 @@ export function setAttachmentDeleteMode(mode: AttachmentDeleteMode): void {
   persistString(ATTACHMENT_DELETE_KEY, mode);
 }
 
+/** Issue #273: how clicking a resolved cross-file AsciiDoc xref opens its target.
+ *  "new-window" (default) launches / focuses a dedicated Tauri WebviewWindow;
+ *  "same-window" restores the original `workspace.openFile` overwrite behaviour.
+ *  Scoped to `.adoc` cross-file xrefs only — same-document anchors, external
+ *  links, Markdown and wikilinks are untouched. */
+export type AdocXrefOpenMode = "new-window" | "same-window";
+const ADOC_XREF_OPEN_MODE_KEY = "geode.adocXrefOpenMode";
+
+function readAdocXrefOpenMode(): AdocXrefOpenMode {
+  try {
+    return localStorage.getItem(ADOC_XREF_OPEN_MODE_KEY) === "same-window" ? "same-window" : "new-window";
+  } catch {
+    return "new-window";
+  }
+}
+
+export const adocXrefOpenMode = new Store<AdocXrefOpenMode>(readAdocXrefOpenMode());
+
+export function setAdocXrefOpenMode(mode: AdocXrefOpenMode): void {
+  adocXrefOpenMode.set(mode);
+  persistString(ADOC_XREF_OPEN_MODE_KEY, mode === "same-window" ? "same-window" : "new-window");
+}
+
 /** R236: Obsidian native Note composer "Template file location" (模板文件位置). A vault-relative
  *  path to a template applied when extracting a selection into a new note ({{content}}/{{fromTitle}}/
  *  {{newTitle}}/{{date}} vars). Default "" = no template = verbatim content (zero regression).
@@ -443,9 +487,9 @@ export function setIndentUsingTabs(on: boolean): void {
 }
 
 /** R94 (㊺ 续续): Obsidian "Show inline title" — render the note's filename as an
- *  H1 at the top of the editor + reading view. Default ON = Obsidian's shipped
- *  default (a deliberate alignment; Geode had none). DISPLAY-ONLY in v1 — editing
- *  the title to rename the file is deferred. Consumed reactively by EditorPane. */
+ *  H1 at the top of the editor (source / live preview). #257: reading view hides it
+ *  so the note's own `# Heading` is not duplicated. Default ON = Obsidian's shipped
+ *  default (a deliberate alignment; Geode had none). Consumed reactively by EditorPane. */
 const INLINE_TITLE_KEY = "geode.showInlineTitle";
 export const showInlineTitle = new Store<boolean>(readBool(INLINE_TITLE_KEY, true));
 
@@ -505,7 +549,8 @@ export function setFocusNewTab(on: boolean): void {
 /** R231: Quick switcher settings (Obsidian core "Quick switcher"). All persisted, consumed by
  *  QuickSwitcher. existingOnly default OFF (create row shown = Geode prior); showAttachments
  *  default ON (Obsidian default — only adds rows when attachments exist, so zero-regression);
- *  showAllTypes default OFF. */
+ *  showAllTypes default ON (#297: ADKM is a knowledge base for every file in the
+ *  vault, not only notes and attachments; explicit opt-out is preserved). */
 const SWITCHER_EXISTING_KEY = "geode.switcherShowExistingOnly";
 export const switcherShowExistingOnly = new Store<boolean>(readBool(SWITCHER_EXISTING_KEY, false));
 export function setSwitcherShowExistingOnly(on: boolean): void {
@@ -521,7 +566,7 @@ export function setSwitcherShowAttachments(on: boolean): void {
 }
 
 const SWITCHER_ALL_TYPES_KEY = "geode.switcherShowAllTypes";
-export const switcherShowAllTypes = new Store<boolean>(readBool(SWITCHER_ALL_TYPES_KEY, false));
+export const switcherShowAllTypes = new Store<boolean>(readBool(SWITCHER_ALL_TYPES_KEY, true));
 export function setSwitcherShowAllTypes(on: boolean): void {
   switcherShowAllTypes.set(on);
   persistBool(SWITCHER_ALL_TYPES_KEY, on);
@@ -549,6 +594,14 @@ export const strictLineBreaks = new Store<boolean>(readBool(STRICT_LINEBREAKS_KE
 export function setStrictLineBreaks(on: boolean): void {
   strictLineBreaks.set(on);
   persistBool(STRICT_LINEBREAKS_KEY, on);
+}
+
+/** Markdown soft-break injection (`<br>` on a single newline) must never be
+ *  applied to AsciiDoc sources: their paragraph breaks belong to the AsciiDoc
+ *  renderer. Returning `true` for `.adoc` disables markdown-it's `breaks` flag;
+ *  `.md` and other formats keep the user's setting. */
+export function strictLineBreaksForPath(path: string, strict: boolean): boolean {
+  return formatOfPath(path) === "adoc" ? true : strict;
 }
 
 /* ---------------- R79: accent color ---------------- */

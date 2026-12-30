@@ -31,7 +31,12 @@ export interface PoolInitMessage {
   edgeByShard: Int32Array;
   es: Int32Array;
   et: Int32Array;
+  /** per-node repulsion charge weight (degree + 1). */
   mass: Float32Array;
+  /** per-node inverse inertial mass (degree-weighted). */
+  invMass: Float32Array;
+  /** per-node collision radius. */
+  radius: Float32Array;
   opts: Partial<LayoutOptions>;
   hops: number;
   /** initial seeded positions; ignored on the SAB path (already written into the SABs). */
@@ -71,10 +76,17 @@ export interface PoolPinMessage {
   y: number;
 }
 
+/** Live option refresh forwarded to every shard worker after a force-pref change. */
+export interface PoolOptionsMessage {
+  type: "options";
+  opts: Partial<LayoutOptions>;
+}
+
 export type PoolInMessage =
   | PoolInitMessage
   | PoolStepMessage
   | PoolPinMessage
+  | PoolOptionsMessage
   | { type: "unpin"; index: number }
   | { type: "freeze" }
   | { type: "thaw" }

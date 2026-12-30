@@ -228,6 +228,13 @@ export interface GraphNode {
   resolved: boolean;
   /** number of connections, useful for sizing */
   degree: number;
+  /**
+   * File modification time (epoch ms) carried from vault metadata for the
+   * note's source file. Optional: absent/0 means the metadata layer could not
+   * supply a time, and time-based coloring/filtering degrades gracefully
+   * (unknown bucket, never filtered out). Tag/attachment nodes carry no mtime.
+   */
+  mtime?: number;
 }
 
 export interface GraphEdge {
@@ -293,8 +300,8 @@ export type RightPanelKind =
   | "allproperties"
   | "fileproperties"
   | "tags"
-  | "calendar"
   | "ai"
+  | "syntax-guide"
   | (string & {});
 export type ModalKind = "palette" | "switcher" | "settings" | "templates" | "workspaces" | "recovery" | "slides" | "vaultswitcher" | null;
 export type ThemeKind = "dark" | "light" | "system";

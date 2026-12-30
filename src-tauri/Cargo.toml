@@ -1,6 +1,6 @@
 [package]
 name = "adkm"
-version = "0.0.1"
+version = "1.0.0"
 description = "ADKM — a local-first AsciiDoc/Markdown knowledge base, built on Geode"
 license = "Apache-2.0"
 edition = "2021"
@@ -17,6 +17,8 @@ tauri-plugin-process = "2"
 # dependency) unlocked by the user 2026-06-25 for THIS plugin only — scope is
 # vault files (reveal/open), never open_url/arbitrary URLs.
 tauri-plugin-opener = "2"
+# OS deep-link registration for adkm:// URIs (desktop protocol handler).
+tauri-plugin-deep-link = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 url = "2"

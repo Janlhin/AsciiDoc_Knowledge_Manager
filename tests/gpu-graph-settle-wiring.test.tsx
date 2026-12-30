@@ -125,6 +125,11 @@ beforeEach(async () => {
   destroy.mockClear();
   rafCallbacks.clear();
   rafCounter = 0;
+  localStorage.clear();
+  // Real laid-out container size so the settle auto-fit sees a non-degenerate viewport.
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => ({
+    x: 0, y: 0, top: 0, left: 0, right: 300, bottom: 150, width: 300, height: 150, toJSON: () => ({}),
+  } as DOMRect));
   globalThis.requestAnimationFrame = (cb: FrameRequestCallback) => {
     const id = ++rafCounter;
     rafCallbacks.set(id, cb);
@@ -217,6 +222,7 @@ afterEach(async () => {
     root.unmount();
   });
   host.remove();
+  vi.restoreAllMocks();
   globalThis.requestAnimationFrame = originalRaf;
   globalThis.cancelAnimationFrame = originalCancel;
 });

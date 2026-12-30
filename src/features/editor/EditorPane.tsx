@@ -20,6 +20,7 @@ import {
   showBacklinksInDocument,
   foldHeading,
   hideReferenceMarks,
+  strictLineBreaksForPath,
 } from "@core/appearance";
 import type { DocumentHandle } from "@core/documents";
 import { editorExtensionsRevision, getEditorExtensions } from "@core/editorExtensions";
@@ -42,6 +43,7 @@ import {
   clearRevealFlash,
   closeBracketsExtension,
   markdownWrapExtension,
+  markdownAssistFormat,
   smartListExtension,
   vimExtension,
   editorModeExtensions,
@@ -55,6 +57,8 @@ import { hydrateCodeCopy } from "./codeCopy";
 import { runMarkdownPostProcessors } from "./markdownPostProcess";
 import { renderPreview, toggleTaskOnLine } from "./preview";
 import { isAsciiDocPath, renderAsciiDocPreview } from "@core/asciidoctorPreview";
+import { formatOfPath } from "@core/parsers/indexable";
+import { isRstDjotPath, renderRstDjotPreview } from "@core/rstDjotPreview";
 import { localizeAdocImages } from "@core/adocImages";
 import type { IncludeWarning } from "@core/includeExpand";
 import { IncludeWarningBar } from "./IncludeWarningBar";
@@ -64,14 +68,16 @@ import {
   toggleAdocChecklistLine,
 } from "@core/adocChecklist";
 import { restrictAdocPassthrough } from "@core/security";
-import { adocFoldService, markdownFoldService } from "./folding";
+import { adocFoldService, markdownFoldService, rstDjotFoldService } from "./folding";
+import { adocAssistExtensions, adocSmartListExtension } from "./asciiDocAssists";
 import { PropertiesPanel } from "./PropertiesPanel";
 import { BacklinksInDocument } from "./BacklinksInDocument";
 import { openWikilink } from "./wikilinks";
-import { ReaderTtsBar } from "@features/readerTts/ReaderTtsBar";
+import { readerTtsSession } from "@core/tts/readerTtsSession";
 import { isReaderTtsEnabled } from "@features/readerTts/readerTtsEnabled";
 import { extractSelectionBlocks, requestReadSelection } from "@core/tts/readerSelection";
-import { handleObsidianUri } from "./obsidianUriHandler";
+import { isAppUri } from "@core/obsidianUri";
+import { handleAppUri } from "./obsidianUriHandler";
 import { uriLinksEnabled } from "@core/obsidianUri";
 import "./editor.scss";
 
@@ -185,9 +191,11 @@ function showLinkUpdateNotice(message: string): void {
 
 /**
  * R164: editable inline title (Obsidian "Show inline title" → click to rename).
- * The `.inline-title` div stays resident in both display/edit modes so the cm-host
- * sibling never remounts (R94). Commit routes through `renameWithLinkUpdate` (R16
- * vetted: flushes dirty body first, then renames; `file:renamed` retargets the tab).
+ * Rendered only in source/live modes (#257): reading preview hides it so the note's
+ * own `# Heading` is not duplicated. Within those edit modes the `.inline-title`
+ * div stays at a stable sibling index so cm-host never remounts (R94). Commit
+ * routes through `renameWithLinkUpdate` (R16 vetted: flushes dirty body first,
+ * then renames; `file:renamed` retargets the tab).
  */
 function InlineTitle({ tab }: { tab: TabState }) {
   const app = useApp();
@@ -410,6 +418,8 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
   const markdownWrapCompartmentRef = useRef<Compartment | null>(null);
   /** R232: compartment for the markdownKeymap (list continuation) — smartLists reconfigures it */
   const smartListCompartmentRef = useRef<Compartment | null>(null);
+  /** compartment for AsciiDoc typing assists — autoPairMarkdown reconfigures it */
+  const adocAssistCompartmentRef = useRef<Compartment | null>(null);
   /** R253: compartment for the vim() extension — vimMode reconfigures it */
   const vimCompartmentRef = useRef<Compartment | null>(null);
   /** R156: compartment for the fold service — the foldHeading toggle reconfigures it */
@@ -569,6 +579,8 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
     markdownWrapCompartmentRef.current = markdownWrapCompartment;
     const smartListCompartment = new Compartment();
     smartListCompartmentRef.current = smartListCompartment;
+    const adocAssistCompartment = new Compartment();
+    adocAssistCompartmentRef.current = adocAssistCompartment;
     const vimCompartment = new Compartment();
     vimCompartmentRef.current = vimCompartment;
     const foldServiceCompartment = new Compartment();
@@ -593,11 +605,12 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
           closeBracketsCompartment,
           markdownWrapCompartment,
           smartListCompartment,
+          adocAssistCompartment,
           vimCompartment,
           foldServiceCompartment,
           compatExtensionCompartment,
           languageCompartment,
-          isAdoc: isAsciiDocPath(handle.path),
+          format: formatOfPath(handle.path),
           // R22: portal target for the live-mode PropertiesPanel
           propertiesHost: propertiesHostRef.current ?? undefined,
         }),
@@ -674,6 +687,7 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
       closeBracketsCompartmentRef.current = null;
       markdownWrapCompartmentRef.current = null;
       smartListCompartmentRef.current = null;
+      adocAssistCompartmentRef.current = null;
       vimCompartmentRef.current = null;
       foldServiceCompartmentRef.current = null;
       compatExtensionCompartmentRef.current = null;
@@ -696,8 +710,17 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
     appliedModeRef.current = mode;
     // swaps ONLY the mode slice — selection, scroll and the handle-owned
     // history compartment (promoteHistoryHost) are untouched by design
+    const fmt = formatOfPath(handle.path);
     view.dispatch({
-      effects: modeCompartment.reconfigure(editorModeExtensions(app, () => handle.path, mode, hideReferenceMarks.get())),
+      effects: modeCompartment.reconfigure(
+        editorModeExtensions(
+          app,
+          () => handle.path,
+          mode,
+          hideReferenceMarks.get() && markdownAssistFormat(fmt),
+          fmt,
+        ),
+      ),
     });
   }, [app, handle, tab.mode]);
 
@@ -748,20 +771,38 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
     view.dispatch({ effects: compartment.reconfigure(closeBracketsExtension(autoPair)) });
   }, [autoPair]);
 
-  /* ---------- R225: auto-pair-Markdown-syntax preference → CM compartment ---------- */
+  /* ---------- syntax-assist toggle → format-specific CM compartments ---------- */
   useEffect(() => {
     const view = viewRef.current;
     const compartment = markdownWrapCompartmentRef.current;
-    if (!view || !compartment) return;
-    view.dispatch({ effects: compartment.reconfigure(markdownWrapExtension(autoPairMd)) });
+    const adocCompartment = adocAssistCompartmentRef.current;
+    if (!view || !compartment || !adocCompartment) return;
+    const fmt = handleRef.current ? formatOfPath(handleRef.current.path) : "md";
+    view.dispatch({
+      effects: [
+        compartment.reconfigure(
+          markdownAssistFormat(fmt) ? markdownWrapExtension(autoPairMd) : [],
+        ),
+        adocCompartment.reconfigure(fmt === "adoc" ? adocAssistExtensions(autoPairMd) : []),
+      ],
+    });
   }, [autoPairMd]);
 
-  /* ---------- R232: smart-lists preference → CM compartment (markdownKeymap) ---------- */
+  /* ---------- smart-lists preference → CM compartment (format-specific) ---------- */
   useEffect(() => {
     const view = viewRef.current;
     const compartment = smartListCompartmentRef.current;
     if (!view || !compartment) return;
-    view.dispatch({ effects: compartment.reconfigure(smartListExtension(smartList)) });
+    const fmt = handleRef.current ? formatOfPath(handleRef.current.path) : "md";
+    view.dispatch({
+      effects: compartment.reconfigure(
+        markdownAssistFormat(fmt)
+          ? smartListExtension(smartList)
+          : fmt === "adoc"
+            ? adocSmartListExtension(smartList)
+            : [],
+      ),
+    });
   }, [smartList]);
 
   /* ---------- R253: Vim key bindings preference → CM compartment (vim()) ---------- */
@@ -777,10 +818,16 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
     const view = viewRef.current;
     const compartment = foldServiceCompartmentRef.current;
     if (!view || !compartment) return;
-    // T-071: `.adoc` uses the scanner-based adoc fold service; `.md` keeps the markdown one.
-    // reconfiguring the foldService also forces the gutter to re-query → chevrons refresh.
-    const adoc = handleRef.current ? isAsciiDocPath(handleRef.current.path) : false;
-    view.dispatch({ effects: compartment.reconfigure(adoc ? adocFoldService(foldHeadingOn) : markdownFoldService(foldHeadingOn)) });
+    // T-071 / #266: `.adoc` and `.rst` / `.djot` use scanner-based fold services;
+    // `.md` keeps the markdown one. Reconfiguring also refreshes gutter chevrons.
+    const fmt = handleRef.current ? formatOfPath(handleRef.current.path) : "md";
+    const service =
+      fmt === "adoc"
+        ? adocFoldService(foldHeadingOn)
+        : fmt === "rst" || fmt === "djot"
+          ? rstDjotFoldService(fmt, foldHeadingOn)
+          : markdownFoldService(foldHeadingOn);
+    view.dispatch({ effects: compartment.reconfigure(service) });
   }, [foldHeadingOn]);
 
   /* ---------- indentation preference → CM compartment (R92) ---------- */
@@ -813,7 +860,18 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
     const modeCompartment = modeCompartmentRef.current;
     if (!view || !modeCompartment) return;
     const mode = tab.mode === "source" ? "source" : "live";
-    view.dispatch({ effects: modeCompartment.reconfigure(editorModeExtensions(app, () => handle.path, mode, hideReferenceMarks.get())) });
+    const fmt = formatOfPath(handle.path);
+    view.dispatch({
+      effects: modeCompartment.reconfigure(
+        editorModeExtensions(
+          app,
+          () => handle.path,
+          mode,
+          hideReferenceMarks.get() && markdownAssistFormat(fmt),
+          fmt,
+        ),
+      ),
+    });
   }, [cbProcRev]);
 
   /* ---------- R224: hide-reference-marks preference → mode compartment (live preview) ---------- */
@@ -825,7 +883,18 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
     const modeCompartment = modeCompartmentRef.current;
     if (!view || !modeCompartment) return;
     const mode = tab.mode === "source" ? "source" : "live";
-    view.dispatch({ effects: modeCompartment.reconfigure(editorModeExtensions(app, () => handle.path, mode, hideRefMarks)) });
+    const fmt = formatOfPath(handle.path);
+    view.dispatch({
+      effects: modeCompartment.reconfigure(
+        editorModeExtensions(
+          app,
+          () => handle.path,
+          mode,
+          hideRefMarks && markdownAssistFormat(fmt),
+          fmt,
+        ),
+      ),
+    });
   }, [hideRefMarks]);
 
   /* ---------- one-shot reveal consumption (R14: scroll + flash) ---------- */
@@ -1023,6 +1092,15 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
       if (adocResult) return adocResult.html;
       return `<div class="adoc-render-loading">${esc(t("editor.adocRendering"))}</div>`;
     }
+    // #266: optional RST / Djot use their own deterministic parser + sanitized
+    // HTML renderer; never routed to markdown-it.
+    if (isRstDjotPath(handle.path)) {
+      return renderRstDjotPreview(
+        handle.getText(),
+        handle.path,
+        (target) => app.metadata.resolveMarkdownLink(target, handle.path),
+      );
+    }
     return renderPreview(
       handle.getText(),
       (target) => app.metadata.resolveLink(target, handle.path),
@@ -1033,7 +1111,7 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
         resolveEmbed: (target) => app.metadata.resolveAttachment(target, handle.path),
         noteEmbeds: true,
         resolveMdLink: (href) => app.metadata.resolveMarkdownLink(href, handle.path),
-        strictLineBreaks: strict,
+        strictLineBreaks: strictLineBreaksForPath(handle.path, strict),
         sourcePos: true, // R136: emit data-line on blocks so getSectionInfo can map el→source
       },
     );
@@ -1075,6 +1153,40 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
     // (would duplicate non-idempotent processors / linger disposed output). Like Obsidian, processors
     // apply to SUBSEQUENT renders, not retroactively to an already-open view.
   }, [app, tab.mode, handle, previewHtml]);
+
+  /* Attach the reading view's DOM to the shared TTS session. Content refreshes
+     and plugin re-enables call attach(), which deduplicates unchanged docs and
+     blocks; no toolbar is rendered inside the reading body. */
+  useEffect(() => {
+    if (!isPreview || !handle || !readerTtsEnabled) return;
+    readerTtsSession.attach({
+      docPath: handle.path,
+      contentKey: previewHtml,
+      contentRef: previewContentRef,
+      scrollerRef: previewScrollRef,
+    });
+  }, [
+    isPreview,
+    handle,
+    handle?.path,
+    previewHtml,
+    previewContentRef,
+    previewScrollRef,
+    readerTtsEnabled,
+  ]);
+
+  /* Detach only when leaving reading view, switching documents, disabling the
+     plugin or unmounting this pane. Preview HTML refreshes keep the shared
+     session alive and let attach() recapture the updated reading blocks. */
+  useEffect(() => {
+    if (!isPreview || !handle || !readerTtsEnabled) return;
+    const attached = {
+      docPath: handle.path,
+      contentRef: previewContentRef,
+      scrollerRef: previewScrollRef,
+    };
+    return () => readerTtsSession.detach(attached);
+  }, [isPreview, handle?.path, previewContentRef, previewScrollRef, readerTtsEnabled]);
 
   /* ---------- one-shot reveal consumption (R14 editor / R15 preview) ---------- */
 
@@ -1301,13 +1413,13 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
           anchor.getAttribute("href") ??
           anchor.getAttributeNS("http://www.w3.org/1999/xlink", "href") ??
           "";
-        // R46/R275: obsidian:// links route in-app only when "Enable URI links" is
-        // ON (Files & Links → Advanced). When OFF, treat them like any other
+        // App URI links route in-app only when "Enable URI links" is ON
+        // (Files & Links → Advanced). When OFF, treat them like any other
         // non-HTTP anchor: preventDefault so the webview does not navigate.
-        if (/^obsidian:/i.test(href)) {
+        if (isAppUri(href)) {
           e.preventDefault();
           if (uriLinksEnabled.get()) {
-            void handleObsidianUri(app, href);
+            void handleAppUri(app, href);
           }
           return;
         }
@@ -1431,9 +1543,14 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
   })();
 
   // R94: Obsidian "Show inline title" — the note's filename (no extension) as an H1
-  // at the top of the content. R164: click to rename (→ renameWithLinkUpdate). It
-  // renders inside the live/source + reading bodies (below), never on empty/error/loading.
-  const inlineTitleEl = inlineTitleOn && tab.filePath ? <InlineTitle tab={tab} /> : null;
+  // at the top of the content. R164: click to rename (→ renameWithLinkUpdate).
+  // #257: rendered only in source/live bodies (below), never in reading preview
+  // (nor on empty/error/loading); index 0 of the editor fragment stays stable so
+  // toggling or hiding it never remounts the cm-host sibling (R94).
+  const inlineTitleEl =
+    inlineTitleOn && tab.filePath && tab.mode !== "preview" ? (
+      <InlineTitle tab={tab} />
+    ) : null;
 
   let body: React.ReactNode;
   if (!tab.filePath) {
@@ -1496,9 +1613,8 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
         onContextMenu={onPreviewContextMenu}
         ref={previewScrollRef}
       >
-        {/* R94: inline title at the very top of the scroller (scrolls with the note,
-            before properties — mirrors Obsidian's reading-view order) */}
-        {inlineTitleEl}
+        {/* #257: reading preview intentionally omits the inline title — notes
+            carry their own `# Heading`, so the filename heading would duplicate it. */}
         {/* R22: reading view renders the panel before the content, inside the
             same scroller (it scrolls with the note) */}
         {propsDisplay === "visible" && (
@@ -1513,14 +1629,6 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
             renders nothing when every include expanded cleanly. */}
         {isAsciiDocPath(handle.path) && adocResult && (
           <IncludeWarningBar warnings={adocResult.warnings} />
-        )}
-        {readerTtsEnabled && (
-          <ReaderTtsBar
-            scrollerRef={previewScrollRef}
-            contentRef={previewContentRef}
-            docPath={handle.path}
-            contentKey={previewHtml}
-          />
         )}
         <div
           className={

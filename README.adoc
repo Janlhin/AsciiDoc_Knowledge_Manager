@@ -2,7 +2,7 @@
 
 *本地优先的 AsciiDoc 知识库* · Local-first AsciiDoc knowledge base · link:docs/PROJECT-GOALS.adoc[项目目标]（AsciiDoc 优先 + 万物插件 + 兼容 Obsidian 插件） · #73 验收项：link:docs/format-contract.adoc[格式契约]
 
-版本 `0.0.1` · 预发布 · 暂无已发布的安装包，源码可直接构建运行
+版本 `1.0.0` · 正式签名安装包与公开发布渠道仍在准备中 · 源码可直接构建运行
 
 ADKM 把 `.adoc` 与 `.md` 收进同一个本地库：一套索引、一套图谱、一套交叉引用校验，离线可用。它基于 link:https://github.com/AlexHercules/geode[Geode]（Apache-2.0）深度改造而成，不是 Geode 的发行版。
 
@@ -90,7 +90,7 @@ src-tauri/target/release/adkm.exe demo-vault
 npx tauri build
 ----
 
-产物位于 `src-tauri/target/release/adkm.exe`（约 9.8 MiB，unsigned 构建实测 10,289,152 字节）与 `src-tauri/target/release/bundle/nsis/`。发版流程与产物校验见 `docs/release-checklist.adoc`。
+产物位于 `src-tauri/target/release/adkm.exe` 与 `src-tauri/target/release/bundle/nsis/`。1.0.0 于 2026-12-29 在本机用 `npm run tauri build -- --no-bundle` 复核：`adkm.exe` 实测 **12,119,552 字节（11.56 MiB）**，SHA256 `D5BC09FF759168F1A1B6BC147280E5A5041F0715D4AB93918D1964D33F79741E`；此为无签名构建，跨机器 / 工具链产物可能有细微差异。发版流程与产物校验见 `docs/release-checklist.adoc`。
 
 [quote]
 ____
@@ -195,4 +195,4 @@ assets/             图标等二进制素材
 
 == 状态
 
-`0.0.1` 是早期版本：功能不完整，接口与内部数据格式随时可能变化，不承诺使用支持。欢迎开 issue 讨论，但请不要把它当成可以直接存放唯一副本的工具——重要资料请自行另做备份。
+`1.0.0` 是首个正式版本：`.adoc` / `.md` 同索引、图谱、引用校验与多格式只读预览已可用，但「还不能用的」所列能力仍未完成，正式签名安装包与公开发布渠道尚在准备中。欢迎开 issue 讨论，但仍请不要把它当成可以直接存放唯一副本的工具——重要资料请自行另做备份。

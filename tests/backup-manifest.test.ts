@@ -11,7 +11,7 @@ import {
   parseManifest,
   serializeManifest,
   type FileSnapshot,
-} from "@core/backupManifest";
+} from "@core/backup/backupManifest";
 
 const snap = (path: string, mtime: number, size: number): FileSnapshot => ({ path, mtime, size });
 

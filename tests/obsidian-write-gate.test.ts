@@ -149,11 +149,28 @@ describe("metadata event compensation", () => {
   });
 
   it("does not auto-create a ghost .md for an unresolved openLinkText", async () => {
-    const { geode, ctx } = await makeContext({ "a.adoc": "= Title\n" });
+    const { geode, ctx } = await makeContext({ "a.adoc": "= Title\n\nxref:Missing.adoc[]\n" });
     const create = vi.spyOn(geode, "create");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       await ctx.workspace.openLinkText("Missing", "a.adoc");
+      await ctx.workspace.openLinkText("Missing.md", "a.adoc");
       expect(create).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("no file auto-created"));
+      expect(geode.fileExists("Missing.md")).toBe(false);
+      expect(geode.fileExists("Missing.adoc")).toBe(false);
+    } finally {
+      warn.mockRestore();
+      ctx.dispose();
+    }
+  });
+
+  it("keeps explicit note creation working through the compat vault", async () => {
+    const { geode, ctx } = await makeContext({ "a.adoc": "= Title\n" });
+    try {
+      const created = await ctx.vault.create("New.adoc", "= New\n");
+      expect(created.extension).toBe("adoc");
+      expect(await geode.read("New.adoc")).toBe("= New\n");
     } finally {
       ctx.dispose();
     }

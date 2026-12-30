@@ -94,13 +94,6 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     pluginId: "properties",
   },
   {
-    id: "calendar",
-    nameKey: "settings.corePlugin.calendar",
-    descKey: "settings.corePlugin.calendarDesc",
-    defaultEnabled: true,
-    pluginId: "calendar",
-  },
-  {
     id: "ai",
     nameKey: "settings.corePlugin.ai",
     descKey: "settings.corePlugin.aiDesc",
@@ -223,7 +216,7 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     id: "page-preview",
     nameKey: "settings.pagePreviewHeading",
     descKey: "settings.pagePreviewDesc",
-    defaultEnabled: true,
+    defaultEnabled: false, // issue #262: opt-in hover preview card
     pluginId: "page-preview",
     settingsSection: "page-preview",
   },
@@ -233,6 +226,7 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     descKey: "settings.corePlugin.readerTtsDesc",
     defaultEnabled: true,
     pluginId: "reader-tts",
+    settingsSection: "sidebar",
   },
   {
     id: "attachment",
@@ -275,6 +269,15 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     descKey: "settings.corePlugin.editorDesc",
     defaultEnabled: true,
     pluginId: "editor",
+  },
+  {
+    // #265: plugin enabled by default so the ribbon/command entry is available,
+    // while the panel itself is opt-in (not selected or auto-opened at startup).
+    id: "syntax-guide",
+    nameKey: "settings.corePlugin.syntaxGuide",
+    descKey: "settings.corePlugin.syntaxGuideDesc",
+    defaultEnabled: true,
+    pluginId: "syntax-guide",
   },
 ];
 

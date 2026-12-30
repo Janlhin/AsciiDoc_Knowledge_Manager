@@ -1,5 +1,5 @@
 = ADKM 1.0 发版检查清单（T-072）
-:revnumber: 0.0.1
+:revnumber: 1.0.0
 :revdate: 2026-11-27
 :status: draft（签名与正式发布 blocked）
 
@@ -43,7 +43,7 @@ README 仅在用户可见行为变化时更新：T-072 自身无可见行为变�
 4. `src-tauri/Cargo.toml` 的 `version`；
 5. `src-tauri/Cargo.lock` 中 `name = "adkm"` 条目下的 `version`。
 
-About 页版本取自 `package.json`，不需要另改界面文案。本轮未 bump：五处当前均为 `0.0.1`。
+About 页版本取自 `package.json`，不需要另改界面文案。2026-12-29 经 #155 已将五处同步 bump 为 `1.0.0`（决策留痕见 `DECISIONS.adoc` D-060）；下文 2026-11-27 / 2026-12-20 实测记录中的 `ADKM_0.0.1_x64-setup.exe` 为当时产物名，按历史原样保留。
 
 == 构建命令
 
@@ -54,6 +54,18 @@ npx tauri build --no-bundle
 ```
 
 产物：`src-tauri/target/release/adkm.exe`。用于本机冒烟与排查打包前的 Rust/前端问题。
+
+### A2. 快速迭代构建（#307，仅开发验证）
+
+`npm run tauri:fast` 通过 `scripts/tauri-fast.ps1` 仅在当前进程覆盖 Cargo release profile
+（`codegen-units=16` / `lto=thin` / `opt-level=1`），透传全部构建参数，显著缩短 Rust 增量编译时间；
+`src-tauri/Cargo.toml` 的正式 `[profile.release]`（`codegen-units=1` / `lto=true` / `opt-level="s"`）不变。
+
+```powershell
+npm run tauri:fast -- --config '{"bundle":{"createUpdaterArtifacts":false}}'
+```
+
+**不可用于正式发版**：快速档产物的体积与优化口径不同，正式安装包仍按 B / C 用 `npm run tauri build` 构建。
 
 ### B. unsigned NSIS 安装包（本轮验证链路；不带更新签名）
 
@@ -102,6 +114,12 @@ npm run tauri build
 
 3. **安装包**：在干净环境（或快照虚拟机）安装一次，确认快捷方式、卸载入口、首次启动
    与 `adkm.exe demo-vault` 一致；安装包内 WebView2 引导行为符合目标系统。
+
+4. **无控制台窗口（#263，1.0.0 发布硬门槛）**：在干净 Windows VM 上按「安装 →
+   启动 → 首次打开库 → 触发 Git 备份 → 检查更新 → 卸载」走一遍，全程不得出现任何
+   `pwsh.exe` / `powershell.exe` / `cmd.exe` / `conhost.exe` 可见窗口；有窗口即阻断
+   发布。代码侧所有运行期子进程经 `src-tauri/src/process.rs` 的 `silent_command`
+   统一设置 Windows `CREATE_NO_WINDOW`；该端到端验收仍需在 #151 干净 VM 实测。
 
 == CHANGELOG 与 TASKS 收口
 
@@ -213,10 +231,17 @@ adoc 夹具，夹具未入库，仓库源码未改。
 - 2026-11-27 记录里「一次性 vault 中 `.adoc` 阅读视图为空」的现象（T-049 待复核），本轮在该 adoc 夹具上未复现：预览正文、提示块、列表、代码块均渲染出来。
 - 五步全部 PASS，未发现需要另开 bug issue 的失败项。
 
+=== 1.0.0 版本号 bump 后复核（#155，2026-12-29）
+
+`npm run tauri build -- --no-bundle`（npm 12 需 `--` 分隔符，否则 `--no-bundle` 被当作 npm 自身标志报 `EUNKNOWNCONFIG`）：退出码 **0**，`adkm v1.0.0` 编译通过，产物 `src-tauri/target/release/adkm.exe` **12,119,552 字节（11.56 MiB）**，SHA256 `D5BC09FF759168F1A1B6BC147280E5A5041F0715D4AB93918D1964D33F79741E`。`README.adoc` 的 exe 体积表述已按此实测更新；仍为 unsigned 构建，签名与发布维持 blocked。
+
 == 本轮未验证项 / 已知缺口
 
 - GUI 真机冒烟已于 2026-12-20 执行（见上「真机 GUI 冒烟」记录，五步 PASS）；安装 / 卸载 / 升级链路仍未实测。
 - unsigned 包未在干净 Windows 环境安装验证；WebView2 引导模式未显式配置（走 Tauri 默认）。
+- 安装版零控制台窗口端到端验收（#263 / #151）：代码侧已统一 `CREATE_NO_WINDOW`，但干净
+  Windows VM 上的安装 → 启动 → 打开库 → Git 备份 → 检查更新 → 卸载全流程，以及 NSIS 安装器
+  与 updater 自定义动作，仍待实测。
 - 跨机器可复现性（不同 cargo / rustc / Node 版本下的产物哈希）未比对。
-- 版本号仍为 `0.0.1`；1.0.0 的功能范围、版本号决策与公告文案另立任务。
-- `README.adoc` 的 exe 体积表述已按本轮实测更新（约 9.8 MiB）；正式发版 bump 版本号时复核一次。
+- 版本号已于 2026-12-29 经 #155 升为 `1.0.0`（五处同步，D-060）；正式发布渠道、公告文案、`latest.json` 与签名仍 blocked。
+- `README.adoc` 的 exe 体积表述已按 1.0.0 发版复核结论更新；跨机器产物差异仍不作逐字节承诺。

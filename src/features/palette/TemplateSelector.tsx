@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from "react";
 import { useApp } from "@app/AppContext";
 import { useStore } from "@core/store";
+import { resolveNewNoteExtension } from "@core/newNote";
 import { useI18n } from "@core/i18n";
 import {
   expandTemplate,
@@ -9,7 +10,7 @@ import {
   templatePickerMode,
   type TemplateInfo,
 } from "@core/templates";
-import { fuzzyMatch, toSegments } from "@core/fuzzy";
+import { fuzzyMatch, toSegments } from "@core/search/fuzzy";
 import "./palette.scss";
 
 /**
@@ -136,7 +137,8 @@ export function TemplateSelector() {
     }
     // create mode: new note at the vault root, named after the template;
     // uniquePath never overwrites an existing file
-    let path = app.vault.uniquePath("", template.name);
+    const ext = resolveNewNoteExtension();
+    let path = app.vault.uniquePath("", template.name, ext);
     // case-insensitive collision layer on top (R17 attachments precedent):
     // macOS/Windows filesystems are case-insensitive — "readme.md" colliding
     // with an existing "README.md" passes uniquePath but is rejected on disk
@@ -144,8 +146,8 @@ export function TemplateSelector() {
     const lower = new Set(app.vault.getFiles().map((f) => f.path.toLowerCase()));
     if (lower.has(path.toLowerCase())) {
       let n = 1;
-      while (lower.has(`${template.name} ${n}.md`.toLowerCase())) n++;
-      path = `${template.name} ${n}.md`;
+      while (lower.has(`${template.name} ${n}.${ext}`.toLowerCase())) n++;
+      path = `${template.name} ${n}.${ext}`;
     }
     // title reflects the ACTUAL unique path ("Meeting 1", not "Meeting")
     const title = titleFromPath(path);

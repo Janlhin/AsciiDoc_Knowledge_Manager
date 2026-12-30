@@ -1,14 +1,17 @@
-import { isAsciiDocWorkerActive, renderAsciiDocPreview } from "@core/asciidoctorPreview";
+import { isAsciiDocWorkerActive, renderAsciiDocPreview, warmAsciidoctorPreview } from "@core/asciidoctorPreview";
 import { workerPool } from "@core/workers/workerPool";
 import { convertDocx, isDocxWorkerActive } from "@features/attachment/DocxPreview";
 import { isXlsxWorkerActive, parseXlsx } from "@features/attachment/XlsxPreview";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { App, LAST_VAULT_KEY } from "@app/App";
+import { ADOC_REVEAL_EVENT, parseAdocOpenParams } from "@core/adocWindow";
+import { revealAdocAnchor } from "@features/editor/adocXref";
 import { loadRecentVaults, pushRecentVault, removeRecentVault } from "@core/recentVaults";
 import { renameHeadingAt, type HeadingChange } from "@core/renameHeading";
 import { AppContext, GeodeApp } from "@app/AppContext";
 import { loadObsidianPlugins, obsidianLoadReport } from "@compat/obsidian/loader";
+import { installPhase3SandboxBridgeDefaults } from "@compat/obsidian/sandboxLoader";
 import {
   initObsidianCss,
   obsidianCssState,
@@ -60,7 +63,7 @@ import {
   type MentionSpan,
 } from "@core/unlinkedMentions";
 import { MetadataIndex, getCssClasses } from "@core/metadata";
-import { runQueryBlock } from "@core/queryEmbed";
+import { runQueryBlock } from "@core/search/queryEmbed";
 import { parseSearchQuery, evaluateSearch, type SearchInput } from "@core/search";
 import { PluginManager } from "@core/plugins";
 import { propertyTypes, buildRemoveProperty } from "@core/properties";
@@ -72,9 +75,11 @@ import {
   getWorkspaceLayout,
   listWorkspaceNames,
 } from "@core/workspaces";
-import { initSnapshots, recordSnapshot, listSnapshots, restoreSnapshot } from "@core/snapshots";
+import { initSnapshots, recordSnapshot, listSnapshots, restoreSnapshot } from "@core/backup/snapshots";
 import { backupSettings, pickBackupDir, resolveBackupDir, runBackup, tauriBackupIO } from "@core/backup";
 import { applyAppearanceSettings, setReadableLineLength, setSpellcheckEnabled, setAccentColor, sanitizeFontFamily, setInterfaceFont, setTextFont, setMonospaceFont, setDefaultNewTabMode, setTabIndentSize, setIndentUsingTabs, tabIndentSize, indentUsingTabs, setShowInlineTitle, setShowRibbon, showInlineTitle, showRibbon, setShowTabTitleBar, setShowStatusBar, showTabTitleBar, showStatusBar } from "@core/appearance";
+import { initMotionSettings, readMotionEnvironment } from "@core/motion";
+import { decideTier, probeEnvironment } from "@features/graph/gpu/layout/tier";
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { copyLineDown, copyLineUp, indentLess, indentMore, insertBlankLine, moveLineDown, moveLineUp, selectLine, toggleComment } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
@@ -82,7 +87,7 @@ import { EditorView } from "@codemirror/view";
 import { ensureSyntaxTree } from "@codemirror/language";
 import { renderMarkdownToHtml } from "@core/markdown";
 import { markdownWrapInput, type WrapEdit } from "@core/bracketWrap";
-import { searchHeadings, searchBlocks, switcherMode, stripSigil } from "@core/switcherSearch";
+import { searchHeadings, searchBlocks, switcherMode, stripSigil } from "@core/search/switcherSearch";
 import { applyFormatOp, insertFootnote, type FootnoteAction, type FormatEdit, type FormatOp } from "@core/format";
 import { applyTableOp, type TableOp } from "@core/tableEditor";
 import { linkAtCursor, type LinkAtCursor } from "@core/linkAtCursor";
@@ -96,11 +101,12 @@ import { revealInSystem, openInDefaultApp } from "@core/reveal";
 import { mergeNotes } from "@core/noteMerge";
 import { resolveDropTarget, wouldCollide } from "@core/explorerMove";
 import { loadFoldInfo, saveFoldInfo, type FoldInfo } from "@core/foldStore";
-import { parseObsidianUri } from "@core/obsidianUri";
+import { parseAppUri } from "@core/obsidianUri";
 import { slashCandidates, slashTrigger } from "@features/editor/slashCommands";
 import { tagCandidates, tagTrigger } from "@features/editor/tagCompletion";
 import { installSearchProbe } from "@features/editor/searchCommands";
-import { handleObsidianUri } from "@features/editor/obsidianUriHandler";
+import { handleAppUri } from "@features/editor/obsidianUriHandler";
+import { installAppDeepLinkHandler } from "@features/editor/appDeepLink";
 import { markdownFoldRange } from "@features/editor/folding";
 import { findTableRanges } from "@features/editor/liveTables";
 import { findMermaidRanges } from "@features/editor/liveMermaid";
@@ -115,15 +121,16 @@ import { buildTagGraph, buildAttachmentGraph } from "@features/graph/graphPrefs"
 import { isAttachmentPath, isImagePath, mediaKind, mediaMime } from "@core/attachments";
 import { blockRefAt } from "@core/blockId";
 import { sortResults } from "@features/search/SearchPanel";
-import { applyGraphFilters, nodeGroupColor, parseGraphPrefs, localSubgraph, localEdges, loadPrefs as loadGraphPrefs, type GraphPrefs } from "@features/graph/graphPrefs";
+import { applyGraphFilters, nodeGroupColor, parseGraphPrefs, localSubgraph, localEdges, loadPrefs as loadGraphPrefs, DEFAULT_PREFS, type GraphPrefs } from "@features/graph/graphPrefs";
 import { Workspace, resolveTheme, tabIdsToClose } from "@core/workspace";
 import { sortAndFilterLinks } from "@core/linkPanel";
 import { setNewNoteLocation, setNewNoteFolder, resolveNewNoteFolder, createNewNote } from "@core/newNote";
 import type { ThemeKind } from "@core/types";
 import { BUILTIN_PLUGINS } from "./plugins";
 import { pagePreviewInitiallyEnabled } from "./plugins/page-preview";
-import { builtinDefaultEnabledMap } from "@features/settings/corePluginRows";
+import { createSerializedProfileApplier, resolveBuiltinStates } from "@features/settings/pluginProfiles";
 import "./styles/app.scss";
+import "./styles/motion.scss";
 import "./styles/adoc-preview.scss";
 
 /* T-059: bundle-start marker. The E2E compares it with the inline bootstrap's
@@ -238,7 +245,15 @@ async function bootstrap() {
     },
   };
 
+  installPhase3SandboxBridgeDefaults(app, plugins);
+
   workspace.applyDocumentEffects();
+  // Global motion guard: install the OS reduced-motion listener and detect
+  // low-end capability before the first React render.
+  initMotionSettings({
+    ...readMotionEnvironment(),
+    gpuTier: decideTier(probeEnvironment(undefined), { nodes: 0, edges: 0 }, undefined).tier,
+  });
   workspace.watchSystemTheme(); // R79: re-resolve "system" theme on OS scheme flip
   watchSystemLocale(); // ADKM: re-resolve "system" language on OS locale flip
   // close-time flushing covers every open document (single source of dirty state)
@@ -538,7 +553,7 @@ async function bootstrap() {
     ) => string[];
   };
   graphFilterHost.__geodeGraphFilter = (nodes, edges, filters) =>
-    applyGraphFilters(nodes, edges, filters).nodes.map((n) => n.id);
+    applyGraphFilters(nodes, edges, { ...DEFAULT_PREFS.filters, ...filters }).nodes.map((n) => n.id);
 
   // always-on graph-group-color probe (R90, ㊵): runs the pure nodeGroupColor over
   // a {id,label} node + groups, returning the colour the node would be filled with.
@@ -1407,18 +1422,17 @@ async function bootstrap() {
     __geodeReveal?: { revealInSystem: typeof revealInSystem; openInDefaultApp: typeof openInDefaultApp };
   }).__geodeReveal = { revealInSystem, openInDefaultApp };
 
-  // always-on obsidian:// URI probe (R46): `parse` is the PURE parser
-  // (core/obsidianUri) so browser/desktop E2E can assert the action mapping
-  // deterministically; `handle` drives the impure executor (open/create/search)
-  // through the app layer. Same pure-gate approach as __geodeFormat; assigned
-  // BEFORE loadExternal so an external plugin's onload can capture it.
+  // Always-on URI probe: `parse` is the PURE parser so browser/desktop E2E can
+  // assert the action mapping deterministically; `handle` drives the impure
+  // executor through the app layer. Assigned BEFORE loadExternal so an external
+  // plugin's onload can capture it.
   const uriHost = globalThis as typeof globalThis & {
     __geodeUri?: { parse: (uri: string) => unknown; handle: (uri: string) => void };
   };
   uriHost.__geodeUri = {
-    parse: (uri) => parseObsidianUri(uri),
+    parse: (uri) => parseAppUri(uri),
     handle: (uri) => {
-      void handleObsidianUri(app, uri);
+      void handleAppUri(app, uri);
     },
   };
 
@@ -1680,20 +1694,25 @@ async function bootstrap() {
   // Awaited here; the vault:changed re-read below keeps it fresh on a vault-root switch.
   await bookmarks.init(vault);
 
-  // Issue #72: defaults come from the same CORE_PLUGIN_ROWS the settings UI
-  // renders, so a reset restores exactly what the UI calls "default".
-  plugins.setBuiltinDefaults(builtinDefaultEnabledMap());
+  // Defaults come from the same CORE_PLUGIN_ROWS the settings UI renders,
+  // resolved through the active bundle/profile for this vault.
+  const bootVaultRoot = vault.getVaultPath() ?? "";
+  const bootStates = resolveBuiltinStates(bootVaultRoot);
+  plugins.setBuiltinDefaults(bootStates);
   for (const plugin of BUILTIN_PLUGINS) {
     try {
-      // Issue #70: page-preview used to persist its own localStorage flag.
-      // Seed the plugin flag from it once so an existing "off" preference is
-      // not silently turned back on by pluginification; afterwards the plugin
-      // registry is the single source of truth.
-      const opts =
-        plugin.id === "page-preview"
-          ? { enabled: pagePreviewInitiallyEnabled() }
-          : undefined;
-      await plugins.register(plugin, "builtin", opts);
+      // page-preview used to persist its own localStorage flag. Seed the plugin
+      // flag from it once so an explicit "on" preference survives pluginification
+      // while unset users stay off.
+      const enabled =
+        plugin.id === "page-preview" && pagePreviewInitiallyEnabled()
+          ? true
+          : bootStates[plugin.id];
+      await plugins.register(plugin, "builtin", {
+        enabled,
+        persist: false,
+        profileManaged: true,
+      });
     } catch (err) {
       console.error(`[boot] failed to register plugin "${plugin.id}"`, err);
     }
@@ -1729,8 +1748,14 @@ async function bootstrap() {
   // R22: property type registry — initial load is now AWAITED above (before plugins, R268);
   // here we only keep it fresh when the vault ROOT switches (reason "load", initObsidianCss
   // precedent: per-file events never touch .obsidian config files).
+  const applyVaultProfile = createSerializedProfileApplier(async (states) => {
+    plugins.setBuiltinDefaults(states);
+    await plugins.applyBuiltinProfile(states);
+  });
   events.on("vault:changed", ({ reason }) => {
-    if (reason === "load") void propertyTypes.init(vault);
+    if (reason !== "load") return;
+    void propertyTypes.init(vault);
+    void applyVaultProfile(resolveBuiltinStates(vault.getVaultPath() ?? ""));
   });
 
   // R27: bookmarks (.obsidian/bookmarks.json) — initial load is hoisted ABOVE the plugin block
@@ -1756,6 +1781,33 @@ async function bootstrap() {
   // Cloud-drive placeholder probe: re-checks on every vault (re)load.
   void initCloudGuard(events);
 
+  // Issue #273: a dedicated xref window boots with `?adoc-open=<encoded path>&anchor=<subpath>`.
+  // Open the target in a fresh tab and reveal the anchor once the vault + metadata
+  // index are ready. Dedup clicks on an already-open window deliver the same
+  // payload via `adoc:reveal-anchor` instead of creating a second window.
+  const adocOpen = parseAdocOpenParams(window.location.search);
+  if (adocOpen && vault.fileExists(adocOpen.path)) {
+    if (workspace.getActiveFile() !== adocOpen.path) {
+      workspace.openFile(adocOpen.path, { newTab: true });
+    }
+    await revealAdocAnchor(app, adocOpen.path, adocOpen.anchor);
+  }
+  if (isTauri()) {
+    void import("@tauri-apps/api/event")
+      .then(({ listen }) =>
+        listen<{ path: string; anchor: string }>(ADOC_REVEAL_EVENT, (event) => {
+          const { path, anchor } = event.payload;
+          if (!vault.fileExists(path)) return;
+          if (workspace.getActiveFile() !== path) workspace.openFile(path, { newTab: true });
+          void revealAdocAnchor(app, path, anchor);
+        }),
+      )
+      .catch((err) => console.warn("[adoc-window] reveal listener failed", err));
+    void installAppDeepLinkHandler(app).catch((err) =>
+      console.warn("[deep-link] listener failed", err),
+    );
+  }
+
   ReactDOM.createRoot(document.getElementById("root")!).render(
     <React.StrictMode>
       <ErrorBoundary>
@@ -1765,6 +1817,10 @@ async function bootstrap() {
       </ErrorBoundary>
     </React.StrictMode>,
   );
+
+  // Issue #277 P1: preload @asciidoctor/core in the pooled worker during an
+  // idle slice so the first .adoc preview doesn't pay the lazy module load.
+  void warmAsciidoctorPreview();
 }
 
 bootstrap().catch((err: unknown) => {

@@ -12,6 +12,9 @@ import {
 } from "@core/appearance";
 import type { NewTabMode } from "@core/appearance";
 import { resolveAttachmentDeletion } from "@core/attachmentDeletion";
+import { resolveNewNoteExtension } from "@core/newNote";
+import { isEditableTextPath } from "@core/attachments";
+import { heavyLoadMode } from "@core/heavyLoad";
 import { MIN_PANE_FRACTION, findTabLeaf, isFilelessSingletonView } from "@core/workspace";
 import { getCommandName } from "@core/commands";
 import { startSearchIndex } from "@core/indexer";
@@ -20,6 +23,7 @@ import { workerPool } from "@core/workers/workerPool";
 import type { PaneLeaf, PaneNode, PaneSplit, TabState } from "@core/types";
 import type { SidebarPanelContribution } from "@core/plugins";
 import { Icon } from "./icons";
+import { isUiMotionReduced, useFlipMotion } from "./useFlipMotion";
 import { resolveRightPanel, isPanelAvailable } from "./rightPanelRegistry";
 import { Explorer } from "@features/explorer/Explorer";
 import { resolveLeftPanel } from "@features/explorer/explorerPanel";
@@ -34,6 +38,7 @@ import { isGraphEnabled } from "@features/graph/graphEnabled";
 import { AttachmentView } from "@features/attachment/AttachmentView";
 import { AttachmentDisabledPlaceholder } from "@features/attachment/AttachmentDisabledPlaceholder";
 import { isAttachmentEnabled } from "@features/attachment/attachmentEnabled";
+import { formatPreviewer } from "@features/attachment/formatPreview";
 import {
   DOC_AUDIT_PLUGIN_ID,
   BILINGUAL_ALIGN_PLUGIN_ID,
@@ -53,7 +58,10 @@ import { OutgoingLinksPanel } from "@features/outgoinglinks";
 import { FootnotesPanel } from "@features/footnotes";
 import { FilePropertiesPanel } from "@features/editor/FilePropertiesPanel";
 import { TagsPanel } from "@features/tags";
-import { CalendarPanel } from "@features/calendar";
+import { SyntaxGuidePanel } from "@features/syntaxGuide/SyntaxGuidePanel";
+import { ReaderTtsPanel } from "@features/readerTts/ReaderTtsPanel";
+import { READER_TTS_PLUGIN_ID } from "@features/readerTts/readerTtsEnabled";
+import { readerTtsSession } from "@core/tts/readerTtsSession";
 import { CommandPalette } from "@features/palette/CommandPalette";
 import { QuickSwitcher } from "@features/palette/QuickSwitcher";
 import { TemplateSelector } from "@features/palette/TemplateSelector";
@@ -67,7 +75,7 @@ import { SlidesOverlay } from "@features/slides";
 import { HoverPreview } from "@features/hover/HoverPreview";
 import { isTauri, basename } from "@core/vault";
 import { loadRecentVaults, pushRecentVault, removeRecentVault } from "@core/recentVaults";
-import { buildOpenUri } from "@core/obsidianUri";
+import { buildAdkmOpenUri } from "@core/obsidianUri";
 import { confirmAction } from "@core/confirm";
 import { updateSupported } from "@core/update";
 import {
@@ -79,9 +87,9 @@ import {
   saveBackupSettings,
   tauriBackupIO,
 } from "@core/backup";
-import { gitBackupSettings, REMOTE_KINDS } from "@core/gitBackup";
+import { gitBackupSettings, REMOTE_KINDS } from "@core/backup/gitBackup";
 import { requestBackupRunAll, requestSettingsSection } from "@core/settingsNav";
-import { decideReapproveNotice, evaluateSchedule, type ReapproveNotice } from "@core/backupSchedule";
+import { decideReapproveNotice, evaluateSchedule, type ReapproveNotice } from "@core/backup/backupSchedule";
 import { useI18n, locale } from "@core/i18n";
 import { PRODUCT } from "@core/product";
 import { pluginSafeMode } from "@core/pluginSafeMode";
@@ -193,9 +201,40 @@ export function App() {
     (id) => app.plugins.isEnabled(id),
   );
 
+  /* Disabling the read-aloud plugin stops any in-flight speech immediately. */
+  const pluginRevision = useStore(app.plugins.revision);
+  useEffect(() => {
+    readerTtsSession.setEnabled(app.plugins.isEnabled(READER_TTS_PLUGIN_ID));
+  }, [pluginRevision, app]);
+
   /* tab drag state shared by every TabBar / pane drop overlay */
   const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
   const tabDrag = useMemo<TabDragState>(() => ({ draggingTabId, setDraggingTabId }), [draggingTabId]);
+
+  /* Compositor-only position transitions for tab/pane reorders and theme fade. */
+  const mainRef = useRef<HTMLElement>(null);
+  const appBodyRef = useRef<HTMLDivElement>(null);
+  const previousThemeRef = useRef(ws.theme);
+  useFlipMotion(mainRef);
+  useEffect(() => {
+    if (previousThemeRef.current === ws.theme) return;
+    previousThemeRef.current = ws.theme;
+    const el = appBodyRef.current;
+    if (!el || isUiMotionReduced()) return;
+    el.classList.remove("ui-theme-fade");
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        el.classList.add("ui-theme-fade");
+        el.addEventListener("animationend", () => el.classList.remove("ui-theme-fade"), { once: true });
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+      el.classList.remove("ui-theme-fade");
+    };
+  }, [ws.theme]);
 
   /* if the dragged tab vanishes mid-drag (e.g. its file was deleted), dragend never
      fires on the removed element — clear the state so the drop overlay unmounts */
@@ -273,7 +312,7 @@ export function App() {
         hotkey: "Mod+N",
         callback: () => {
           void (async () => {
-            const path = vault.uniquePath("", "Untitled");
+            const path = vault.uniquePath("", "Untitled", resolveNewNoteExtension());
             await vault.create(path, "");
             workspace.openFile(path);
           })();
@@ -454,13 +493,13 @@ export function App() {
       // copy-path commands live in the file-explorer plugin (Issue #70).
       commands.register({
         id: "workspace:copy-url",
-        name: () => t("explorer.copyObsidianUrl"),
+        name: () => t("explorer.copyAdkmUrl"),
         available: () => workspace.getActiveFile() !== null,
         callback: () => {
           const path = workspace.getActiveFile();
           if (!path) return;
-          void navigator.clipboard.writeText(buildOpenUri(vault.vaultName, path)).catch(() => {});
-          showCommandNotice(t("explorer.copiedUrl"));
+          void navigator.clipboard.writeText(buildAdkmOpenUri(vault.vaultName, path)).catch(() => {});
+          showCommandNotice(t("explorer.copiedAdkmUrl"));
         },
       }),
       commands.register({
@@ -640,7 +679,7 @@ export function App() {
         hotkey: "Mod+T",
         callback: () => {
           void (async () => {
-            const path = vault.uniquePath("", "Untitled");
+            const path = vault.uniquePath("", "Untitled", resolveNewNoteExtension());
             await vault.create(path, "");
             // R233: an explicit new working tab always focuses (Always focus new tabs setting
             // governs file-opens from links/panels, not the Cmd+T new-tab command).
@@ -896,7 +935,7 @@ export function App() {
       <CloudGuardBanner />
       {/* R20: appended "workspace*" classes mirror Obsidian's DOM so community
           theme CSS can target them — resident, additive only (contract) */}
-      <div className="app-body workspace">
+      <div ref={appBodyRef} className="app-body workspace">
         {/* ribbon (R94: hidden when showRibbon is off) */}
         {ribbonVisible && (
         <nav className="ribbon workspace-ribbon side-dock-ribbon mod-left" aria-label={t("app.ribbonAria")}>
@@ -947,6 +986,15 @@ export function App() {
             title={t("app.ribbonPalette")}
             onClick={() => app.workspace.openModal("palette")}
           />
+          {rightPanelAvailable("syntax-guide") && (
+            <RibbonButton
+              icon="help-circle"
+              title={t("app.ribbonSyntaxGuide")}
+              testid="ribbon-syntax-guide"
+              active={ws.rightSidebarOpen && effectiveRight === "syntax-guide"}
+              onClick={() => app.workspace.setRightPanel("syntax-guide")}
+            />
+          )}
           {/* plugin-contributed sidebar panels (compat registerView): one selector button each */}
           {leftPanels.map((p) => (
             <button
@@ -1005,7 +1053,7 @@ export function App() {
         )}
 
         {/* main area: recursive pane tree */}
-        <main className="main workspace-split mod-vertical mod-root">
+        <main ref={mainRef} className="main workspace-split mod-vertical mod-root">
           <TabDragContext.Provider value={tabDrag}>
             <PaneTree node={ws.root} />
           </TabDragContext.Provider>
@@ -1020,6 +1068,18 @@ export function App() {
           >
             <SidebarResizer side="right" />
             <div className="right-tabs" role="tablist" aria-label={t("app.rightPanelAria")}>
+              {rightPanelAvailable("tts") && (
+                <button
+                  role="tab"
+                  aria-selected={effectiveRight === "tts"}
+                  className={`right-tab${effectiveRight === "tts" ? " is-active" : ""}`}
+                  title={t("app.tabTts")}
+                  data-testid="right-tab-tts"
+                  onClick={() => app.workspace.setRightPanel("tts")}
+                >
+                  <Icon name="volume" size={15} />
+                </button>
+              )}
               {rightPanelAvailable("backlinks") && (
                 <button
                   role="tab"
@@ -1104,18 +1164,6 @@ export function App() {
                   <Icon name="hash" size={15} />
                 </button>
               )}
-              {rightPanelAvailable("calendar") && (
-                <button
-                  role="tab"
-                  aria-selected={effectiveRight === "calendar"}
-                  className={`right-tab${effectiveRight === "calendar" ? " is-active" : ""}`}
-                  title={t("app.tabCalendar")}
-                  data-testid="right-tab-calendar"
-                  onClick={() => app.workspace.setRightPanel("calendar")}
-                >
-                  <Icon name="calendar" size={15} />
-                </button>
-              )}
               {rightPanelAvailable("ai") && (
                 <button
                   role="tab"
@@ -1126,6 +1174,18 @@ export function App() {
                   onClick={() => app.workspace.setRightPanel("ai")}
                 >
                   <Icon name="sparkles" size={15} />
+                </button>
+              )}
+              {rightPanelAvailable("syntax-guide") && (
+                <button
+                  role="tab"
+                  aria-selected={effectiveRight === "syntax-guide"}
+                  className={`right-tab${effectiveRight === "syntax-guide" ? " is-active" : ""}`}
+                  title={t("app.tabSyntaxGuide")}
+                  data-testid="right-tab-syntax-guide"
+                  onClick={() => app.workspace.setRightPanel("syntax-guide")}
+                >
+                  <Icon name="help-circle" size={15} />
                 </button>
               )}
               {/* plugin-contributed sidebar panels (compat registerView): one tab each */}
@@ -1158,12 +1218,14 @@ export function App() {
                 <FilePropertiesPanel />
               ) : effectiveRight === "tags" ? (
                 <TagsPanel />
-              ) : effectiveRight === "calendar" ? (
-                <CalendarPanel />
               ) : effectiveRight === "ai" ? (
                 <AiPanel />
+              ) : effectiveRight === "tts" ? (
+                <ReaderTtsPanel />
               ) : effectiveRight === "backlinks" ? (
                 <BacklinksPanel />
+              ) : effectiveRight === "syntax-guide" ? (
+                <SyntaxGuidePanel />
               ) : (
                 <div className="right-panel-disabled" data-testid="right-panel-disabled">
                   {t("app.rightPanelDisabled")}
@@ -1367,12 +1429,19 @@ function SidebarPanelIcon({ panel }: { panel: SidebarPanelContribution }) {
   );
 }
 
-function RibbonButton(props: { icon: string; title: string; active?: boolean; onClick: () => void }) {
+function RibbonButton(props: {
+  icon: string;
+  title: string;
+  active?: boolean;
+  testid?: string;
+  onClick: () => void;
+}) {
   return (
     <button
       className={`ribbon-btn${props.active ? " is-active" : ""}`}
       title={props.title}
       aria-label={props.title}
+      data-testid={props.testid}
       onClick={props.onClick}
     >
       <Icon name={props.icon} size={20} />
@@ -1428,6 +1497,7 @@ function PaneSplitView({ split }: { split: PaneSplit }) {
           {i > 0 && <PaneResizer split={split} index={i - 1} containerRef={containerRef} />}
           <div
             className="pane-split-child"
+            data-flip-id={`pane:${child.id}`}
             style={{ flexGrow: split.sizes[i] ?? 1, flexBasis: 0 }}
           >
             <PaneTree node={child} />
@@ -1482,7 +1552,9 @@ function PaneResizer({
       window.removeEventListener("mouseup", cleanup);
       window.removeEventListener("blur", cleanup);
       document.body.style.cursor = "";
+      delete document.body.dataset.motionDragging;
     };
+    document.body.dataset.motionDragging = "true";
     document.body.style.cursor = split.direction === "row" ? "col-resize" : "row-resize";
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", cleanup);
@@ -1494,6 +1566,67 @@ function PaneResizer({
       data-testid={`pane-resizer-${split.id}-${index}`}
       onMouseDown={onMouseDown}
     />
+  );
+}
+
+/**
+ * #267 / #268: editable text formats with a structured preview (csv / tsv /
+ * ass / ssa / srt / vtt) open in the editor by default (R105 denylist). In
+ * reading mode we render their registered FORMAT_PREVIEWERS entry with an
+ * explicit "Source / Preview" toggle so source editing stays intact with zero
+ * regression, while `heavyLoadMode === "onDemand"` still gates the load.
+ */
+function StructuredTextPreviewView({ tab }: { tab: TabState }) {
+  const app = useApp();
+  const t = useI18n();
+  const loadMode = useStore(heavyLoadMode);
+  const [armed, setArmed] = useState(loadMode !== "onDemand");
+
+  useEffect(() => {
+    setArmed(loadMode !== "onDemand");
+  }, [loadMode, tab.filePath]);
+
+  const entry = tab.filePath ? formatPreviewer(tab.filePath) : null;
+  if (entry === null || tab.filePath === null) return null;
+  const Preview = entry.Component;
+
+  return (
+    <div
+      className="structured-text-preview"
+      data-testid="structured-text-preview"
+      data-format={entry.label}
+    >
+      <div className="structured-text-preview-header">
+        <span className="structured-text-preview-title">{tab.title}</span>
+        <span className="structured-text-preview-label">{entry.label}</span>
+        <button
+          type="button"
+          className="editor-mode-btn structured-text-source-btn"
+          data-testid="structured-source-toggle"
+          title={t("attachment.previewSource")}
+          onClick={() => app.workspace.setTabMode(tab.id, "source")}
+        >
+          {t("attachment.previewSource")}
+        </button>
+      </div>
+      <div className="structured-text-preview-body">
+        {armed ? (
+          <Preview path={tab.filePath} />
+        ) : (
+          <div className="attachment-placeholder" data-testid="attachment-pdf-gated">
+            <span className="attachment-meta">{t("attachment.heavyOnDemand")}</span>
+            <button
+              type="button"
+              className="attachment-pdf-load"
+              data-testid="attachment-pdf-load"
+              onClick={() => setArmed(true)}
+            >
+              {t("attachment.pdfLoad")}
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -1568,6 +1701,13 @@ function PaneLeafView({ leaf }: { leaf: PaneLeaf }) {
     ) : tab.viewType === "attachment" ? (
       attachmentAvailable ? (
         <AttachmentView key={tab.id} tab={tab} />
+      ) : (
+        <AttachmentDisabledPlaceholder />
+      )
+    ) : tab.viewType === "markdown" && tab.mode === "preview" && tab.filePath !== null &&
+      isEditableTextPath(tab.filePath) && formatPreviewer(tab.filePath) !== null ? (
+      attachmentAvailable ? (
+        <StructuredTextPreviewView key={tab.id} tab={tab} />
       ) : (
         <AttachmentDisabledPlaceholder />
       )
@@ -1792,6 +1932,7 @@ function TabBar({ leaf }: { leaf: PaneLeaf }) {
         <div
           key={tab.id}
           role="tab"
+          data-flip-id={`tab:${tab.id}`}
           aria-selected={tab.id === leaf.activeTabId}
           className={`tab${tab.id === leaf.activeTabId ? " is-active" : ""}${
             tab.pinned ? " is-pinned" : ""

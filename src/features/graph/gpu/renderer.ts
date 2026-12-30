@@ -25,6 +25,7 @@
 import type {
   CameraState,
   GpuCapability,
+  GpuEdge,
   GpuGraph,
   GpuNode,
   GraphPalette,
@@ -37,9 +38,14 @@ import {
   EDGE_FRAGMENT_SRC,
   EDGE_VERTEX_SRC,
   NODE_FRAGMENT_SRC,
+  NODE_STATE,
   NODE_VERTEX_SRC,
   PICK_FRAGMENT_SRC,
+  THICK_EDGE_FRAGMENT_SRC,
+  THICK_EDGE_VERTEX_SRC,
   UNIFORM,
+  packNodeAlpha,
+  type NodeHighlight,
 } from "./shaders";
 import {
   META_STRIDE,
@@ -52,6 +58,7 @@ import {
   resolveNodeColor,
   type NodePack,
 } from "./geometry";
+import { edgeVisualWidth } from "./edgeStyle";
 import { FALLBACK_PALETTE } from "./palette";
 
 export interface RendererHooks {
@@ -65,9 +72,97 @@ export interface RendererHooks {
 /** Default GPU memory guard before VBOs are allocated. */
 const DEFAULT_BUDGET_BYTES = 256 * 1024 * 1024;
 
+/** Visual detail level, aligned with the layout capability grades plus an off switch. */
+export type VisualTier = "S" | "A" | "B" | "C" | "off";
+
+/** Strength of every tunable visual effect (0 = disabled). */
+export interface VisualProfile {
+  /** soft node halo / bloom strength */
+  halo: number;
+  /** animated hover / selected / anchored ripple strength */
+  ripple: number;
+  /** directional flowing light along resolved edges */
+  flow: number;
+  /** colour gradient along resolved edges */
+  gradient: number;
+  /** pulse amplitude on dashed broken edges */
+  pulse: number;
+  /** upper bound on the backing-store pixel ratio */
+  dprCap: number;
+  /** true while any time-varying shader effect is enabled */
+  animated: boolean;
+}
+
+const TIER_PROFILES: Record<VisualTier, Omit<VisualProfile, "animated">> = {
+  S: { halo: 0.9, ripple: 1, flow: 1, gradient: 1, pulse: 1, dprCap: 2 },
+  A: { halo: 0.65, ripple: 0.75, flow: 0.65, gradient: 0.85, pulse: 0.8, dprCap: 2 },
+  B: { halo: 0.4, ripple: 0.4, flow: 0.3, gradient: 0.6, pulse: 0.5, dprCap: 1.5 },
+  C: { halo: 0, ripple: 0, flow: 0, gradient: 0.3, pulse: 0, dprCap: 1 },
+  off: { halo: 0, ripple: 0, flow: 0, gradient: 0, pulse: 0, dprCap: 1 },
+};
+
+/**
+ * Resolve the concrete shader strengths. Lower tiers shed bloom and flowing
+ * light first; reduced motion keeps static gradients but removes every pulse,
+ * ripple and flow. The lowest grade and the explicit off switch remove all
+ * decorative lighting while keeping the three edge-state patterns readable.
+ */
+export function resolveVisualProfile(
+  tier: VisualTier,
+  reducedMotion: boolean,
+  enabled = true,
+): VisualProfile {
+  const base = TIER_PROFILES[tier] ?? TIER_PROFILES.C;
+  const halo = enabled ? base.halo : 0;
+  const gradient = enabled ? base.gradient : 0;
+  const ripple = enabled && !reducedMotion ? base.ripple : 0;
+  const flow = enabled && !reducedMotion ? base.flow : 0;
+  const pulse = enabled && !reducedMotion ? base.pulse : 0;
+  return {
+    halo,
+    ripple,
+    flow,
+    gradient,
+    pulse,
+    dprCap: enabled ? base.dprCap : 1,
+    animated: ripple > 0 || flow > 0 || pulse > 0,
+  };
+}
+
 /** Shared unit quad: 4 corners + 6 indices, reused by every node instance. */
 const QUAD_CORNERS = new Float32Array([-1, -1, 1, -1, 1, 1, -1, 1]);
 const QUAD_INDICES = new Uint16Array([0, 1, 2, 0, 2, 3]);
+
+/**
+ * Thick-edge geometry: one strip quad (2 triangles) followed by one arrowhead
+ * triangle. 9 vertices × [corner.x, corner.y, role] = 27 floats. `role` 0 is
+ * the strip, 1 the arrowhead (the shader collapses it when arrows are off).
+ */
+const THICK_EDGE_VERTICES = new Float32Array([
+  0, -1, 0, 1, -1, 0, 1, 1, 0,
+  0, -1, 0, 1, 1, 0, 0, 1, 0,
+  0, 0, 1, -1, 1, 1, -1, -1, 1,
+]);
+const THICK_EDGE_VERTEX_COUNT = 9;
+/** Per-instance floats: from(4) + to(4) + style(4). */
+const THICK_EDGE_STRIDE = 12;
+const THICK_EDGE_STRIDE_BYTES = THICK_EDGE_STRIDE * 4;
+
+interface EdgeStyle {
+  /** Multiplier relative to the base thickness (aggregated count / hot). */
+  widthScale: number;
+  arrowDir: 1 | -1 | 0;
+  targetDegree: number;
+  sourceDegree: number;
+  hot: boolean;
+}
+
+/** Per-vertex 0/1 marker: tells the edge shader which end of the segment a vert is. */
+function edgeEnds(count: number): Float32Array {
+  const out = new Float32Array(count);
+  for (let i = 1; i < count; i += 2) out[i] = 1;
+  return out;
+}
 
 /**
  * WebGL2 core base-instance draw (absent from the bundled TS DOM lib). The
@@ -97,12 +192,18 @@ interface RendererBuffers {
   meta: WebGLBuffer | null;
   normalEdge: WebGLBuffer | null;
   brokenEdge: WebGLBuffer | null;
+  normalEdgeEnd: WebGLBuffer | null;
+  brokenEdgeEnd: WebGLBuffer | null;
+  thickGeometry: WebGLBuffer | null;
+  normalThickEdge: WebGLBuffer | null;
+  brokenThickEdge: WebGLBuffer | null;
 }
 
 interface RendererVaos {
   node: WebGLVertexArrayObject | null;
   edge: WebGLVertexArrayObject | null;
   pick: WebGLVertexArrayObject | null;
+  thickEdge: WebGLVertexArrayObject | null;
 }
 
 const EMPTY_SELECTION: RenderSelection = {
@@ -138,8 +239,13 @@ export class GpuGraphRenderer {
     meta: null,
     normalEdge: null,
     brokenEdge: null,
+    normalEdgeEnd: null,
+    brokenEdgeEnd: null,
+    thickGeometry: null,
+    normalThickEdge: null,
+    brokenThickEdge: null,
   };
-  private vaos: RendererVaos = { node: null, edge: null, pick: null };
+  private vaos: RendererVaos = { node: null, edge: null, pick: null, thickEdge: null };
   private pickTexture: WebGLTexture | null = null;
   private pickFbo: WebGLFramebuffer | null = null;
 
@@ -157,10 +263,29 @@ export class GpuGraphRenderer {
   private introAlpha = 1;
   /** Node radius multiplier from the display prefs; 1 = the base formula. */
   private nodeScale = 1;
+  /** Edge stroke width (CSS px, before zoom division), mirrors the CPU pref. */
+  private edgeThickness = 1;
+  /** Directional arrowhead pref (drawn by the instanced thick-edge channel). */
+  private arrows = false;
+  /** Lazy instanced strip/arrow pass resources (only created when needed). */
+  private thickProgram: CompiledProgram | null = null;
+  private thickReady = false;
+  private thickFailed = false;
+  private thickNormalData = new Float32Array(0);
+  private thickBrokenData = new Float32Array(0);
+  private edgeStyles: { normal: EdgeStyle[]; broken: EdgeStyle[] } = {
+    normal: [],
+    broken: [],
+  };
   private camera: CameraState = { x: 0, y: 0, k: 1 };
   private selection: RenderSelection = { ...EMPTY_SELECTION, boxed: [] };
   private palette: GraphPalette = { ...FALLBACK_PALETTE };
   private view = { w: 0, h: 0, dpr: 1 };
+  private requestedDpr = 1;
+  private visualTier: VisualTier = "A";
+  private reducedMotion = false;
+  private visualEnabled = true;
+  private profile: VisualProfile = resolveVisualProfile("A", false);
 
   constructor(canvas: HTMLCanvasElement, hooks?: RendererHooks) {
     this.canvas = canvas;
@@ -277,7 +402,25 @@ export class GpuGraphRenderer {
     }
 
     const uniforms: Record<string, WebGLUniformLocation | null> = {};
-    for (const name of [UNIFORM.camera, UNIFORM.viewport, UNIFORM.tint, UNIFORM.t, UNIFORM.intro]) {
+    for (const name of [
+      UNIFORM.camera,
+      UNIFORM.viewport,
+      UNIFORM.tint,
+      UNIFORM.t,
+      UNIFORM.intro,
+      UNIFORM.dpr,
+      UNIFORM.dash,
+      UNIFORM.gap,
+      UNIFORM.thickness,
+      UNIFORM.arrows,
+      UNIFORM.halo,
+      UNIFORM.ripple,
+      UNIFORM.flow,
+      UNIFORM.gradient,
+      UNIFORM.pulse,
+      UNIFORM.edgeKind,
+      UNIFORM.unresolvedTint,
+    ]) {
       uniforms[name] = gl.getUniformLocation(program, name);
     }
     return { program, uniforms };
@@ -306,6 +449,10 @@ export class GpuGraphRenderer {
       perm: this.blockLayout?.perm,
       edgeOrder: this.blockLayout?.edgeOrder,
     });
+    this.edgeStyles = {
+      normal: collectEdgeStyles(g, false, this.blockLayout),
+      broken: collectEdgeStyles(g, true, this.blockLayout),
+    };
     this.toPositions = new Float32Array(this.pack.positions.length);
     if (!this.gl || !this.available || this.contextLost) return;
 
@@ -366,23 +513,86 @@ export class GpuGraphRenderer {
     return this.nodeScale;
   }
 
+  /**
+   * Edge stroke width from the display prefs. Widths above 1 switch the edge
+   * pass to the instanced screen-space strip channel; at 1 the legacy
+   * `GL_LINES` path stays in use (ANGLE otherwise clamps lineWidth to 1).
+   */
+  setLinkThickness(thickness: number): void {
+    this.edgeThickness = Number.isFinite(thickness) && thickness > 0 ? thickness : 1;
+  }
+
+  /** Directional arrowhead pref; the instanced edge pass draws filled glyphs. */
+  setArrows(arrows: boolean): void {
+    this.arrows = arrows;
+  }
+
+  /** Whether the arrowhead pref is currently on (read back by tests). */
+  get arrowsOn(): boolean {
+    return this.arrows;
+  }
+
   resize(w: number, h: number, dpr: number): void {
+    this.requestedDpr = Math.max(1, dpr);
     this.view = {
       w: Math.max(0, w),
       h: Math.max(0, h),
-      dpr: Math.max(1, dpr),
+      dpr: Math.min(this.requestedDpr, this.profile.dprCap),
     };
+    this.applyBackingSize();
+  }
+
+  /** Backing-store write, skipped when the pixel dimensions are unchanged. */
+  private applyBackingSize(): void {
     if (!this.gl) return;
     const pxW = Math.round(this.view.w * this.view.dpr);
     const pxH = Math.round(this.view.h * this.view.dpr);
     // Assigning width/height resets the drawing buffer. Skip the write when
     // the backing store is already correct, so measurement passes with an
-    // unchanged viewport cannot blank a frame; the logical view above is
-    // still refreshed for every resize.
+    // unchanged viewport cannot blank a frame.
     if (this.canvas.width === pxW && this.canvas.height === pxH) return;
     this.canvas.width = pxW;
     this.canvas.height = pxH;
     this.destroyPickTarget();
+  }
+
+  /** Select the visual grade; C and off remove bloom and flowing light. */
+  setVisualTier(tier: VisualTier): void {
+    if (tier === this.visualTier) return;
+    this.visualTier = tier;
+    this.updateVisualProfile();
+  }
+
+  /** Mirror the platform reduced-motion preference; disables all shader pulses. */
+  setReducedMotion(reduced: boolean): void {
+    if (reduced === this.reducedMotion) return;
+    this.reducedMotion = reduced;
+    this.updateVisualProfile();
+  }
+
+  /** Explicit switch to turn every decorative effect on or off. */
+  setVisualEffects(enabled: boolean): void {
+    if (enabled === this.visualEnabled) return;
+    this.visualEnabled = enabled;
+    this.updateVisualProfile();
+  }
+
+  get visualProfile(): VisualProfile {
+    return this.profile;
+  }
+
+  /** True while a time-varying effect needs another frame after layout settles. */
+  get visualAnimated(): boolean {
+    return this.profile.animated && (this.pack?.nodeCount ?? 0) > 0;
+  }
+
+  private updateVisualProfile(): void {
+    this.profile = resolveVisualProfile(this.visualTier, this.reducedMotion, this.visualEnabled);
+    const dpr = Math.min(this.requestedDpr, this.profile.dprCap);
+    if (dpr !== this.view.dpr) {
+      this.view.dpr = dpr;
+      this.applyBackingSize();
+    }
   }
 
   /** Per-frame motion state: interpolation factor 0..1 and intro alpha 0..1. */
@@ -440,6 +650,7 @@ export class GpuGraphRenderer {
     gl.bufferSubData(gl.ARRAY_BUFFER, byteOffset, pack.positions, packed * POS_STRIDE, POS_STRIDE);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffers.to);
     gl.bufferSubData(gl.ARRAY_BUFFER, byteOffset, this.toPositions, packed * POS_STRIDE, POS_STRIDE);
+    if (this.thickReady && this.needsThickPass()) this.updateThickInstances();
   }
 
   /** Push the latest layout positions into both dynamic position buffers (per-tick). */
@@ -477,6 +688,7 @@ export class GpuGraphRenderer {
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, pack.positions);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffers.to);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.toPositions);
+    if (this.thickReady && this.needsThickPass()) this.updateThickInstances();
   }
 
   // ----------------------------------------------------------------- render
@@ -505,31 +717,71 @@ export class GpuGraphRenderer {
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    if (typeof gl.lineWidth === "function") {
+      gl.lineWidth(Math.min(4, Math.max(1, this.edgeThickness)));
+    }
 
     const bg = hexToRgba(this.palette.bg);
     gl.clearColor(bg[0], bg[1], bg[2], 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
 
     let drawCalls = 0;
+    // CPU GraphView strokes resolved edges at globalAlpha 0.8, and broken ones
+    // as a 5px/4px dash in the same alpha. GPU edges used to be opaque solid
+    // lines, which read as a much heavier mesh than the Canvas2D view.
     const linkColor = hexToRgba(this.palette.link, [0.27, 0.27, 0.27, 0.8]);
-    const brokenColor = hexToRgba(this.palette.broken, [0.878, 0.424, 0.459, 1]);
+    linkColor[3] *= 0.8;
+    const brokenColor = hexToRgba(this.palette.broken, [0.878, 0.424, 0.459, 0.8]);
+    brokenColor[3] *= 0.8;
     let edgesDrawn = 0;
 
-    if (this.pack.normalEdges.length > 0 && this.buffers.normalEdge) {
+    const useThick = this.needsThickPass() && this.ensureThickResources();
+    if (useThick) {
+      if (this.pack.normalEdges.length > 0 && this.buffers.normalThickEdge) {
+        const pass = this.drawThickEdgePass(
+          this.buffers.normalThickEdge,
+          this.pack.normalEdges.length / 2,
+          linkColor,
+          0,
+          0,
+          this.visibleEdges?.normal ?? null,
+        );
+        drawCalls += pass.calls;
+        edgesDrawn += pass.edges;
+      }
+      if (this.pack.brokenEdges.length > 0 && this.buffers.brokenThickEdge) {
+        const pass = this.drawThickEdgePass(
+          this.buffers.brokenThickEdge,
+          this.pack.brokenEdges.length / 2,
+          brokenColor,
+          5,
+          4,
+          this.visibleEdges?.broken ?? null,
+        );
+        drawCalls += pass.calls;
+        edgesDrawn += pass.edges;
+      }
+    } else if (this.pack.normalEdges.length > 0 && this.buffers.normalEdge) {
       const pass = this.drawEdgePass(
         this.buffers.normalEdge,
+        this.buffers.normalEdgeEnd,
         this.pack.normalEdges.length,
         linkColor,
+        0,
+        0,
         this.visibleEdges?.normal ?? null,
       );
       drawCalls += pass.calls;
       edgesDrawn += pass.edges;
     }
-    if (this.pack.brokenEdges.length > 0 && this.buffers.brokenEdge) {
+    if (!useThick && this.pack.brokenEdges.length > 0 && this.buffers.brokenEdge) {
       const pass = this.drawEdgePass(
         this.buffers.brokenEdge,
+        this.buffers.brokenEdgeEnd,
         this.pack.brokenEdges.length,
         brokenColor,
+        5,
+        4,
         this.visibleEdges?.broken ?? null,
       );
       drawCalls += pass.calls;
@@ -590,20 +842,36 @@ export class GpuGraphRenderer {
 
   private drawEdgePass(
     indexBuffer: WebGLBuffer,
+    endBuffer: WebGLBuffer | null,
     indexCount: number,
     color: [number, number, number, number],
+    dash: number,
+    gap: number,
     blocks: readonly EdgeBlock[] | null,
   ): { calls: number; edges: number } {
     const gl = this.gl;
     const program = this.programs.edge;
     if (!gl || !program) return { calls: 0, edges: 0 };
+    // An empty visible set submits nothing at all — no program switch, no uniforms.
+    if (blocks !== null && blocks.length === 0) return { calls: 0, edges: 0 };
     gl.useProgram(program.program);
     this.uploadCommonUniforms(program);
     const tint = program.uniforms[UNIFORM.tint];
     if (tint) gl.uniform4f(tint, color[0], color[1], color[2], color[3]);
     const tLoc = program.uniforms[UNIFORM.t];
     if (tLoc) gl.uniform1f(tLoc, this.motionT);
+    const dashLoc = program.uniforms[UNIFORM.dash];
+    if (dashLoc) gl.uniform1f(dashLoc, dash);
+    const gapLoc = program.uniforms[UNIFORM.gap];
+    if (gapLoc) gl.uniform1f(gapLoc, gap);
+    const kindLoc = program.uniforms[UNIFORM.edgeKind];
+    if (kindLoc) gl.uniform1f(kindLoc, dash > 0 ? 1 : 0);
     gl.bindVertexArray(this.vaos.edge);
+    if (endBuffer) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, endBuffer);
+      gl.enableVertexAttribArray(2);
+      gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 0, 0);
+    }
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indexBuffer);
 
     // No culling data: submit the whole buffer, exactly as before.
@@ -619,6 +887,166 @@ export class GpuGraphRenderer {
     for (const block of blocks) {
       if (block.count <= 0) continue;
       gl.drawElements(gl.LINES, block.count * 2, gl.UNSIGNED_INT, block.base * 2 * 4);
+      calls++;
+      edges += block.count;
+    }
+    return { calls, edges };
+  }
+
+  // ---------------------------------------------------- thick edge / arrows
+
+  private needsThickPass(): boolean {
+    return this.arrows || this.edgeThickness > 1.0001;
+  }
+
+  /** Lazily create the instanced strip/arrow program + buffers on first use. */
+  private ensureThickResources(): boolean {
+    if (this.thickReady) return true;
+    if (this.thickFailed) return false;
+    const gl = this.gl;
+    const pack = this.pack;
+    if (!gl || !pack) return false;
+    const program = this.buildProgram(THICK_EDGE_VERTEX_SRC, THICK_EDGE_FRAGMENT_SRC);
+    if (!program) {
+      this.thickFailed = true;
+      return false;
+    }
+    this.thickProgram = program;
+    this.buffers.thickGeometry = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.buffers.thickGeometry);
+    gl.bufferData(gl.ARRAY_BUFFER, THICK_EDGE_VERTICES, gl.STATIC_DRAW);
+    this.vaos.thickEdge = gl.createVertexArray();
+    this.rebuildThickBuffers();
+    this.thickReady = true;
+    return true;
+  }
+
+  private rebuildThickBuffers(): void {
+    const gl = this.gl;
+    const pack = this.pack;
+    if (!gl || !pack || !this.vaos.thickEdge || !this.buffers.thickGeometry) return;
+    if (!this.buffers.normalThickEdge) this.buffers.normalThickEdge = gl.createBuffer();
+    if (!this.buffers.brokenThickEdge) this.buffers.brokenThickEdge = gl.createBuffer();
+    this.thickNormalData = this.buildThickData(pack.normalEdges, this.edgeStyles.normal);
+    this.thickBrokenData = this.buildThickData(pack.brokenEdges, this.edgeStyles.broken);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.buffers.normalThickEdge);
+    gl.bufferData(gl.ARRAY_BUFFER, this.thickNormalData, gl.DYNAMIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.buffers.brokenThickEdge);
+    gl.bufferData(gl.ARRAY_BUFFER, this.thickBrokenData, gl.DYNAMIC_DRAW);
+    this.bindThickVao();
+  }
+
+  private bindThickVao(): void {
+    const gl = this.gl;
+    const vao = this.vaos.thickEdge;
+    if (!gl || !vao || !this.buffers.thickGeometry) return;
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.buffers.thickGeometry);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 3 * 4, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 1, gl.FLOAT, false, 3 * 4, 2 * 4);
+    gl.bindVertexArray(null);
+  }
+
+  private buildThickData(pairs: Uint32Array, styles: readonly EdgeStyle[]): Float32Array<ArrayBuffer> {
+    const count = Math.floor(pairs.length / 2);
+    const out = new Float32Array(count * THICK_EDGE_STRIDE);
+    const from = this.pack?.positions ?? new Float32Array(0);
+    const to = this.toPositions;
+    for (let i = 0; i < count; i++) {
+      const s = pairs[i * 2] ?? 0;
+      const t = pairs[i * 2 + 1] ?? 0;
+      const base = i * THICK_EDGE_STRIDE;
+      out[base] = from[s * 2] ?? 0;
+      out[base + 1] = from[s * 2 + 1] ?? 0;
+      out[base + 2] = from[t * 2] ?? 0;
+      out[base + 3] = from[t * 2 + 1] ?? 0;
+      out[base + 4] = to[s * 2] ?? 0;
+      out[base + 5] = to[s * 2 + 1] ?? 0;
+      out[base + 6] = to[t * 2] ?? 0;
+      out[base + 7] = to[t * 2 + 1] ?? 0;
+      const style = styles[i];
+      out[base + 8] = style?.widthScale ?? 1;
+      out[base + 9] = style?.arrowDir ?? 1;
+      const arrowDir = style?.arrowDir ?? 1;
+      const radiusDegree = arrowDir < 0 ? style?.sourceDegree ?? 0 : style?.targetDegree ?? 0;
+      out[base + 10] = nodeRadius(radiusDegree, this.nodeScale);
+      out[base + 11] = style?.hot ? 1 : 0;
+    }
+    return out;
+  }
+
+  private updateThickInstances(): void {
+    const gl = this.gl;
+    const pack = this.pack;
+    if (!gl || !pack || !this.thickReady || !this.buffers.normalThickEdge || !this.buffers.brokenThickEdge) {
+      return;
+    }
+    this.thickNormalData = this.buildThickData(pack.normalEdges, this.edgeStyles.normal);
+    this.thickBrokenData = this.buildThickData(pack.brokenEdges, this.edgeStyles.broken);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.buffers.normalThickEdge);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.thickNormalData);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.buffers.brokenThickEdge);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.thickBrokenData);
+  }
+
+  private bindThickInstanceAttribs(buffer: WebGLBuffer, byteOffset: number): void {
+    const gl = this.gl;
+    if (!gl) return;
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.enableVertexAttribArray(3);
+    gl.vertexAttribPointer(3, 4, gl.FLOAT, false, THICK_EDGE_STRIDE_BYTES, byteOffset);
+    gl.vertexAttribDivisor(3, 1);
+    gl.enableVertexAttribArray(4);
+    gl.vertexAttribPointer(4, 4, gl.FLOAT, false, THICK_EDGE_STRIDE_BYTES, byteOffset + 4 * 4);
+    gl.vertexAttribDivisor(4, 1);
+    gl.enableVertexAttribArray(5);
+    gl.vertexAttribPointer(5, 4, gl.FLOAT, false, THICK_EDGE_STRIDE_BYTES, byteOffset + 8 * 4);
+    gl.vertexAttribDivisor(5, 1);
+  }
+
+  private drawThickEdgePass(
+    instanceBuffer: WebGLBuffer,
+    edgeCount: number,
+    color: [number, number, number, number],
+    dash: number,
+    gap: number,
+    blocks: readonly EdgeBlock[] | null,
+  ): { calls: number; edges: number } {
+    const gl = this.gl;
+    const program = this.thickProgram;
+    const vao = this.vaos.thickEdge;
+    if (!gl || !program || !vao || !instanceBuffer) return { calls: 0, edges: 0 };
+    gl.useProgram(program.program);
+    this.uploadCommonUniforms(program);
+    const tint = program.uniforms[UNIFORM.tint];
+    if (tint) gl.uniform4f(tint, color[0], color[1], color[2], color[3]);
+    const tLoc = program.uniforms[UNIFORM.t];
+    if (tLoc) gl.uniform1f(tLoc, this.motionT);
+    const dashLoc = program.uniforms[UNIFORM.dash];
+    if (dashLoc) gl.uniform1f(dashLoc, dash);
+    const gapLoc = program.uniforms[UNIFORM.gap];
+    if (gapLoc) gl.uniform1f(gapLoc, gap);
+    const kindLoc = program.uniforms[UNIFORM.edgeKind];
+    if (kindLoc) gl.uniform1f(kindLoc, dash > 0 ? 1 : 0);
+    const thicknessLoc = program.uniforms[UNIFORM.thickness];
+    if (thicknessLoc) gl.uniform1f(thicknessLoc, this.edgeThickness);
+    const arrowsLoc = program.uniforms[UNIFORM.arrows];
+    if (arrowsLoc) gl.uniform1f(arrowsLoc, this.arrows ? 1 : 0);
+
+    gl.bindVertexArray(vao);
+    if (blocks === null) {
+      this.bindThickInstanceAttribs(instanceBuffer, 0);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, THICK_EDGE_VERTEX_COUNT, edgeCount);
+      return { calls: 1, edges: edgeCount };
+    }
+    let calls = 0;
+    let edges = 0;
+    for (const block of blocks) {
+      if (block.count <= 0) continue;
+      this.bindThickInstanceAttribs(instanceBuffer, block.base * THICK_EDGE_STRIDE_BYTES);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, THICK_EDGE_VERTEX_COUNT, block.count);
       calls++;
       edges += block.count;
     }
@@ -784,9 +1212,18 @@ export class GpuGraphRenderer {
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.buffers.brokenEdge);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, pack.brokenEdges, gl.STATIC_DRAW);
 
+    this.buffers.normalEdgeEnd = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.buffers.normalEdgeEnd);
+    gl.bufferData(gl.ARRAY_BUFFER, edgeEnds(pack.normalEdges.length), gl.STATIC_DRAW);
+
+    this.buffers.brokenEdgeEnd = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.buffers.brokenEdgeEnd);
+    gl.bufferData(gl.ARRAY_BUFFER, edgeEnds(pack.brokenEdges.length), gl.STATIC_DRAW);
+
     this.bindNodeVao(this.vaos.node);
     this.bindNodeVao(this.vaos.pick);
     this.bindEdgeVao(this.vaos.edge);
+    if (this.thickReady) this.rebuildThickBuffers();
   }
 
   private bindNodeVao(vao: WebGLVertexArrayObject | null): void {
@@ -816,8 +1253,11 @@ export class GpuGraphRenderer {
     gl.vertexAttribPointer(3, 4, gl.FLOAT, false, META_STRIDE * 4, 4);
     gl.vertexAttribDivisor(3, 1);
     gl.enableVertexAttribArray(4);
-    gl.vertexAttribPointer(4, 1, gl.FLOAT, false, META_STRIDE * 4, (META_STRIDE - 1) * 4);
+    gl.vertexAttribPointer(4, 1, gl.FLOAT, false, META_STRIDE * 4, 5 * 4);
     gl.vertexAttribDivisor(4, 1);
+    gl.enableVertexAttribArray(5);
+    gl.vertexAttribPointer(5, 1, gl.FLOAT, false, META_STRIDE * 4, 6 * 4);
+    gl.vertexAttribDivisor(5, 1);
 
     // `drawElementsInstanced` needs an ELEMENT_ARRAY_BUFFER bound in this VAO.
     // The index buffer is uploaded on the default VAO, so binding it there
@@ -830,7 +1270,7 @@ export class GpuGraphRenderer {
 
   private bindEdgeVao(vao: WebGLVertexArrayObject | null): void {
     const gl = this.gl;
-    if (!gl || !vao || !this.buffers.from || !this.buffers.to) return;
+    if (!gl || !vao || !this.buffers.from || !this.buffers.to || !this.buffers.meta) return;
     gl.bindVertexArray(vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffers.from);
     gl.enableVertexAttribArray(0);
@@ -838,6 +1278,12 @@ export class GpuGraphRenderer {
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffers.to);
     gl.enableVertexAttribArray(1);
     gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 0, 0);
+    // Edge indices are node indices, so the packed meta alpha of each endpoint
+    // is available to the edge shader with no extra index or position buffer.
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.buffers.meta);
+    gl.enableVertexAttribArray(2);
+    // Meta floats: [0] radius, [1..4] RGBA, [5] pickId ⇒ alpha starts at byte 16.
+    gl.vertexAttribPointer(2, 1, gl.FLOAT, false, META_STRIDE * 4, 4 * 4);
     gl.bindVertexArray(null);
   }
 
@@ -848,21 +1294,32 @@ export class GpuGraphRenderer {
     // Meta slots are addressed in packed instance order, the same order the
     // block draws submit, so a slot has to describe `invPerm[slot]`, not `slot`.
     const invPerm = this.blockLayout?.invPerm;
+    const boxed = this.selection.boxed.length > 0 ? new Set(this.selection.boxed) : null;
     for (let i = 0; i < pack.nodeCount; i++) {
-      const node = this.nodes[invPerm ? (invPerm[i] ?? i) : i];
+      const original = invPerm ? (invPerm[i] ?? i) : i;
+      const node = this.nodes[original];
       if (!node) continue;
-      const [r, g, b, a] = resolveNodeColor(node, invPerm ? (invPerm[i] ?? i) : i, this.palette, this.selection);
+      const [r, g, b, a] = resolveNodeColor(node, original, this.palette, this.selection);
+      let flags: NodeHighlight = NODE_STATE.none;
+      if (this.selection.anchor === original || boxed?.has(original)) {
+        flags = NODE_STATE.anchor;
+      } else if (this.selection.selected === original) {
+        flags = NODE_STATE.selected;
+      } else if (this.selection.hovered === original) {
+        flags = NODE_STATE.hover;
+      }
       const offset = i * META_STRIDE;
       pack.meta[offset] = nodeRadius(node.degree, this.nodeScale);
       pack.meta[offset + 1] = r;
       pack.meta[offset + 2] = g;
       pack.meta[offset + 3] = b;
-      pack.meta[offset + 4] = a;
+      pack.meta[offset + 4] = packNodeAlpha(flags, !node.resolved, a);
     }
     if (gl && this.buffers.meta) {
       gl.bindBuffer(gl.ARRAY_BUFFER, this.buffers.meta);
       gl.bufferData(gl.ARRAY_BUFFER, pack.meta, gl.STATIC_DRAW);
     }
+    if (this.thickReady && this.needsThickPass()) this.updateThickInstances();
   }
 
   private uploadCommonUniforms(program: CompiledProgram): void {
@@ -876,6 +1333,25 @@ export class GpuGraphRenderer {
     if (tLoc) gl.uniform1f(tLoc, this.motionT);
     const introLoc = program.uniforms[UNIFORM.intro];
     if (introLoc) gl.uniform1f(introLoc, this.introAlpha);
+    const dprLoc = program.uniforms[UNIFORM.dpr];
+    if (dprLoc) gl.uniform1f(dprLoc, this.view.dpr);
+    const unresolvedLoc = program.uniforms[UNIFORM.unresolvedTint];
+    if (unresolvedLoc) {
+      const c = hexToRgba(this.palette.broken);
+      gl.uniform4f(unresolvedLoc, c[0], c[1], c[2], c[3]);
+    }
+    const prof = this.profile;
+    for (const [key, value] of [
+      [UNIFORM.halo, prof.halo],
+      [UNIFORM.ripple, prof.ripple],
+      [UNIFORM.flow, prof.flow],
+      [UNIFORM.gradient, prof.gradient],
+      [UNIFORM.pulse, prof.pulse],
+      [UNIFORM.dpr, prof.dprCap],
+    ] as const) {
+      const loc = program.uniforms[key];
+      if (loc) gl.uniform1f(loc, value);
+    }
   }
 
   private attachContextListeners(): void {
@@ -904,6 +1380,16 @@ export class GpuGraphRenderer {
     this.deleteBuffer("meta");
     this.deleteBuffer("normalEdge");
     this.deleteBuffer("brokenEdge");
+    this.deleteBuffer("normalEdgeEnd");
+    this.deleteBuffer("brokenEdgeEnd");
+    this.deleteBuffer("thickGeometry");
+    this.deleteBuffer("normalThickEdge");
+    this.deleteBuffer("brokenThickEdge");
+    if (this.vaos.thickEdge) {
+      gl.deleteVertexArray(this.vaos.thickEdge);
+      this.vaos.thickEdge = null;
+    }
+    this.thickReady = false;
   }
 
   private releaseAllResources(): void {
@@ -917,6 +1403,12 @@ export class GpuGraphRenderer {
         this.programs[key] = null;
       }
     }
+    if (this.thickProgram) {
+      gl.deleteProgram(this.thickProgram.program);
+      this.thickProgram = null;
+    }
+    this.thickReady = false;
+    this.thickFailed = false;
     for (const key of Object.keys(this.buffers) as Array<keyof RendererBuffers>) {
       this.deleteBuffer(key);
     }
@@ -951,6 +1443,55 @@ export class GpuGraphRenderer {
       this.pickFbo = null;
     }
   }
+}
+
+/** Collect width/arrow metadata in exactly the packed edge bucket order. */
+function collectEdgeStyles(
+  graph: GpuGraph,
+  broken: boolean,
+  blockLayout: BlockLayout | null,
+): EdgeStyle[] {
+  const nodeCount = graph.nodes.length;
+  const perm = blockLayout?.perm;
+  const remap = (index: number): number => {
+    if (index < 0 || index >= nodeCount) return -1;
+    return perm ? (perm[index] ?? -1) : index;
+  };
+  const styleFor = (edge: GpuEdge): EdgeStyle | null => {
+    const s = remap(edge.source);
+    const t = remap(edge.target);
+    if (s < 0 || t < 0) return null;
+    const count = edge.count && edge.count > 0 ? edge.count : 1;
+    return {
+      widthScale: edgeVisualWidth({
+        thickness: 1,
+        count,
+        kind: edge.edgeKind,
+        hot: false,
+      }),
+      arrowDir: edge.arrowDir ?? 1,
+      targetDegree: graph.nodes[edge.target]?.degree ?? 0,
+      sourceDegree: graph.nodes[edge.source]?.degree ?? 0,
+      hot: false,
+    };
+  };
+  const out: EdgeStyle[] = [];
+  const order = broken ? blockLayout?.edgeOrder?.broken : blockLayout?.edgeOrder?.normal;
+  if (order) {
+    for (let i = 0; i < order.length; i++) {
+      const edge = graph.edges[order[i] ?? -1];
+      if (!edge || edge.broken !== broken) continue;
+      const style = styleFor(edge);
+      if (style) out.push(style);
+    }
+    return out;
+  }
+  for (const edge of graph.edges) {
+    if (edge.broken !== broken) continue;
+    const style = styleFor(edge);
+    if (style) out.push(style);
+  }
+  return out;
 }
 
 function probeRenderer(gl: WebGL2RenderingContext): string {

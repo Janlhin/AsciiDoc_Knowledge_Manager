@@ -1,31 +1,25 @@
 /**
- * T-063 (#20) — pool worker entry.
+ * T-063 (#20) — pool worker: force proposal for one node shard.
  *
- * One worker owns one shard. It reads the shared position snapshot, accumulates
- * repulsion for its shard nodes (near field via a rebuilt uniform grid, far field
- * via per-shard summaries) and spring forces for the edges assigned to its shard,
- * then posts force slices back to the client. The client owns positions, velocity
- * and the integration pass, so workers stay stateless proposers.
+ * Runs off the main thread; never imports DOM or React (see D-020 / verify-gpu).
  *
- * No big array is allocated per tick: snapshot views, grid scratch and force
- * slices are allocated once at `init` and ping-pong / reused afterwards.
+ * Root-cause fix (supersedes the broken shard-local force model behind #272):
+ *  - Repulsion now runs the EXACT same {@link RepulsionKernel} over the FULL
+ *    position snapshot as the single-thread `layout.ts`, writing forces only for
+ *    this worker's owned nodes. Cross-shard near neighbours are therefore in the
+ *    grid and exert exact pairwise force (previously cross-shard near repulsion
+ *    was zero and other shards were reduced to single giant centroid masses).
+ *  - Springs apply Newton's third law to BOTH endpoints: source gets `+sp`, and
+ *    same-shard targets get `-sp` in `fx/fy` while cross-shard targets get `-sp`
+ *    in the remote arrays (previously same-shard targets got NO spring force!).
+ *  - Self-loops (`s === t`) are skipped so they cannot pull a node onto itself.
  */
 import { LAYOUT_DEFAULTS } from "../types";
 import type { LayoutOptions } from "../types";
-import { repelPair, springPair } from "./forces";
-import type {
-  PoolInMessage,
-  PoolOutMessage,
-  PoolTickMessage,
-  ShardSummarySync,
-} from "./protocol";
-
-const ctx = self as unknown as {
-  postMessage(message: PoolOutMessage, transfer?: Transferable[]): void;
-  onmessage: ((event: MessageEvent<PoolInMessage>) => void) | null;
-};
-
-const NEAR_FACTOR = 2;
+import { springPair } from "./forces";
+import { SOFT_EDGE_FACTOR, SOFT_EDGE_MAX_EXCESS, nodeCollisionRadius } from "./physics";
+import { RepulsionKernel } from "./repulsion";
+import type { PoolInMessage, PoolTickMessage } from "./protocol";
 
 interface WorkerState {
   workerId: number;
@@ -39,28 +33,19 @@ interface WorkerState {
   es: Int32Array;
   et: Int32Array;
   mass: Float32Array;
+  radius: Float32Array;
   opts: LayoutOptions;
   sab: boolean;
-  /** owned-node → scratch slot index; -1 for other shards. */
+  /** live SAB views on SAB transport (read only at step start to build snapshot). */
+  liveX: Float32Array;
+  liveY: Float32Array;
+  /** immutable per-tick worker-local snapshot of ALL node positions. */
+  px: Float32Array;
+  py: Float32Array;
   slotOf: Int32Array;
-  /** snapshot positions (private copy on the transferable path, SAB view otherwise). */
-  sx: Float32Array;
-  sy: Float32Array;
+  kernel: RepulsionKernel;
   fx: Float32Array;
   fy: Float32Array;
-  summaries: ShardSummarySync;
-  // grid scratch, reused every tick
-  cols: number;
-  rows: number;
-  minX: number;
-  minY: number;
-  cellSize: number;
-  near2: number;
-  cellCount: Int32Array;
-  cellStart: Int32Array;
-  cursor: Int32Array;
-  order: Int32Array;
-  /** flat remote spring deltas, reused every tick (no per-tick allocation). */
   remoteIdx: Uint32Array;
   remoteFx: Float32Array;
   remoteFy: Float32Array;
@@ -73,141 +58,58 @@ function nowMs(): number {
   return typeof performance !== "undefined" ? performance.now() : 0;
 }
 
-function buildGrid(st: WorkerState): void {
-  // Bounds and buckets cover only this shard's own nodes; the halo comes from
-  // the snapshot read during the 3x3 near-field scan. Building a whole-graph
-  // grid once per worker was pure duplicated O(n) work across the pool.
-  const start = st.shardStart[st.workerId];
-  const end = st.shardStart[st.workerId + 1];
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (let k = start; k < end; k++) {
-    const i = st.shardNodes[k];
-    const xi = st.sx[i];
-    const yi = st.sy[i];
-    if (xi < minX) minX = xi;
-    if (xi > maxX) maxX = xi;
-    if (yi < minY) minY = yi;
-    if (yi > maxY) maxY = yi;
-  }
-  const bw = Math.max(maxX - minX, 1e-6);
-  const bh = Math.max(maxY - minY, 1e-6);
-  const own = Math.max(1, end - start);
-  const targetCells = Math.max(1, Math.ceil(own / 3));
-  const span = Math.max(bw, bh);
-  const cs = Math.max(st.opts.linkDistance * 0.5, span / Math.sqrt(targetCells));
-  st.cellSize = cs;
-  st.cols = Math.max(1, Math.ceil(bw / cs));
-  st.rows = Math.max(1, Math.ceil(bh / cs));
-
-  st.minX = minX;
-  st.minY = minY;
-  st.near2 = (NEAR_FACTOR * st.opts.linkDistance) ** 2;
-
-  const cells = st.cols * st.rows;
-  st.cellCount.fill(0, 0, cells);
-  for (let k = start; k < end; k++) {
-    const i = st.shardNodes[k];
-    const cx = Math.min(st.cols - 1, Math.floor((st.sx[i] - minX) / cs));
-    const cy = Math.min(st.rows - 1, Math.floor((st.sy[i] - minY) / cs));
-    st.cellCount[cx + cy * st.cols]++;
-  }
-  let acc = 0;
-  for (let c = 0; c < cells; c++) {
-    st.cellStart[c] = acc;
-    acc += st.cellCount[c];
-  }
-  st.cursor.set(st.cellStart.subarray(0, cells));
-  for (let k = start; k < end; k++) {
-    const i = st.shardNodes[k];
-    const cx = Math.min(st.cols - 1, Math.floor((st.sx[i] - minX) / cs));
-    const cy = Math.min(st.rows - 1, Math.floor((st.sy[i] - minY) / cs));
-    const cell = cx + cy * st.cols;
-    st.order[st.cursor[cell]++] = i;
-  }
-}
-
-function repelNear(st: WorkerState, i: number, slot: number): void {
-  const xi = st.sx[i];
-  const yi = st.sy[i];
-  const cs = st.cellSize;
-  const cols = st.cols;
-  const rows = st.rows;
-  const ccx = Math.min(cols - 1, Math.max(0, Math.floor((xi - st.minX) / cs)));
-  const ccy = Math.min(rows - 1, Math.max(0, Math.floor((yi - st.minY) / cs)));
-
-  for (let ny = ccy - 1; ny <= ccy + 1; ny++) {
-    if (ny < 0 || ny >= rows) continue;
-    for (let nx = ccx - 1; nx <= ccx + 1; nx++) {
-      if (nx < 0 || nx >= cols) continue;
-      const cell = nx + ny * cols;
-      let k = st.cellStart[cell];
-      const end = k + st.cellCount[cell];
-      while (k < end) {
-        const j = st.order[k];
-        k++;
-        if (j === i) continue;
-        const dx = st.sx[j] - xi;
-        const dy = st.sy[j] - yi;
-        if (dx * dx + dy * dy > st.near2) continue;
-        const p = repelPair(st.opts.charge, st.mass[j], xi, yi, st.sx[j], st.sy[j]);
-        st.fx[slot] += p.fx;
-        st.fy[slot] += p.fy;
-      }
-    }
-  }
-}
-
-function repelFar(st: WorkerState, i: number, slot: number): void {
-  const xi = st.sx[i];
-  const yi = st.sy[i];
-  const sum = st.summaries;
-  for (let s = 0; s < sum.mass.length; s++) {
-    if (s === st.workerId) continue;
-    const m = sum.mass[s];
-    if (m <= 0) continue;
-    const dx = sum.comX[s] - xi;
-    const dy = sum.comY[s] - yi;
-    const d2 = dx * dx + dy * dy + 1;
-    const d = Math.sqrt(d2);
-    const f = (st.opts.charge * m) / d2;
-    st.fx[slot] -= (dx / d) * f;
-    st.fy[slot] -= (dy / d) * f;
-  }
-}
-
 function runStep(st: WorkerState, wakeSet: Int32Array | undefined): PoolTickMessage {
   const t0 = nowMs();
   st.fx.fill(0);
   st.fy.fill(0);
 
-  buildGrid(st);
+  // Freeze one coherent position snapshot before computing any force.
+  st.px.set(st.liveX);
+  st.py.set(st.liveY);
+
+  st.kernel.build(st.px, st.py);
   const tGrid = nowMs();
 
-  const active: readonly number[] = wakeSet ? Array.from(wakeSet) : ownNodes(st);
-  for (const i of active) {
-    const slot = st.slotOf[i];
-    if (slot < 0) continue;
-    repelNear(st, i, slot);
-    repelFar(st, i, slot);
+  const start = st.shardStart[st.workerId];
+  const end = st.shardStart[st.workerId + 1];
+  if (wakeSet) {
+    for (let w = 0; w < wakeSet.length; w++) {
+      const i = wakeSet[w];
+      if (i < 0 || i >= st.n) continue;
+      const slot = st.slotOf[i];
+      if (slot < 0) continue;
+      st.kernel.computeRepulsion(i, st.px, st.py, st.fx, st.fy, slot);
+    }
+  } else {
+    for (let k = start; k < end; k++) {
+      const i = st.shardNodes[k];
+      st.kernel.computeRepulsion(i, st.px, st.py, st.fx, st.fy, k - start);
+    }
   }
   const tRep = nowMs();
 
   const link = st.opts.linkDistance;
+  const _softLimit = link * SOFT_EDGE_FACTOR;
+  const _maxExcess = link * SOFT_EDGE_MAX_EXCESS;
   let remoteLen = 0;
   for (let k = st.edgeStart[st.workerId]; k < st.edgeStart[st.workerId + 1]; k++) {
     const e = st.edgeByShard[k];
     const s = st.es[e];
     const t = st.et[e];
-    const sp = springPair(link, st.sx[s], st.sy[s], st.sx[t], st.sy[t]);
-    const slot = st.slotOf[s];
-    if (slot >= 0) {
-      st.fx[slot] += sp.fx;
-      st.fy[slot] += sp.fy;
+    if (s === t) continue; // self-loop spring exerts no external force
+    const sp = springPair(link, st.px[s], st.py[s], st.px[t], st.py[t], st.opts.springStrength ?? 1);
+    const slotS = st.slotOf[s];
+    if (slotS >= 0) {
+      st.fx[slotS] += sp.fx;
+      st.fy[slotS] += sp.fy;
     }
-    if (st.shardOf[t] !== st.workerId) {
+    const slotT = st.slotOf[t];
+    if (slotT >= 0) {
+      // Same-shard target: apply the reaction force right here in fx/fy.
+      st.fx[slotT] -= sp.fx;
+      st.fy[slotT] -= sp.fy;
+    } else {
+      // Cross-shard target: return via remote deltas for the client merge.
       st.remoteIdx[remoteLen] = t;
       st.remoteFx[remoteLen] = -sp.fx;
       st.remoteFy[remoteLen] = -sp.fy;
@@ -233,13 +135,10 @@ function runStep(st: WorkerState, wakeSet: Int32Array | undefined): PoolTickMess
   };
 }
 
-function ownNodes(st: WorkerState): readonly number[] {
-  const out: number[] = [];
-  for (let k = st.shardStart[st.workerId]; k < st.shardStart[st.workerId + 1]; k++) {
-    out.push(st.shardNodes[k]);
-  }
-  return out;
-}
+const ctx: {
+  onmessage: ((event: MessageEvent<PoolInMessage>) => void) | null;
+  postMessage: (msg: PoolTickMessage | { type: "ready"; workerId: number } | { type: "settled"; workerId: number }) => void;
+} = self as unknown as typeof ctx;
 
 ctx.onmessage = (event: MessageEvent<PoolInMessage>) => {
   const msg = event.data;
@@ -252,24 +151,25 @@ ctx.onmessage = (event: MessageEvent<PoolInMessage>) => {
         slotOf[msg.shardNodes[k]] = k - msg.shardStart[msg.workerId];
       }
 
-      let sx: Float32Array;
-      let sy: Float32Array;
+      let liveX: Float32Array;
+      let liveY: Float32Array;
       if (msg.sab && msg.sabX && msg.sabY) {
-        sx = new Float32Array(msg.sabX);
-        sy = new Float32Array(msg.sabY);
+        liveX = new Float32Array(msg.sabX);
+        liveY = new Float32Array(msg.sabY);
       } else {
-        sx = msg.x.slice();
-        sy = msg.y.slice();
+        liveX = msg.x.slice();
+        liveY = msg.y.slice();
       }
+      const n = msg.shardOf.length;
+      const px = new Float32Array(n);
+      const py = new Float32Array(n);
+      px.set(liveX);
+      py.set(liveY);
 
-      const cellSlots = Math.max(
-        opts.gridTarget * opts.gridTarget,
-        Math.ceil(msg.shardOf.length / 3) + 32,
-      );
       const edgeCount = msg.edgeStart[msg.workerId + 1] - msg.edgeStart[msg.workerId];
       state = {
         workerId: msg.workerId,
-        n: msg.shardOf.length,
+        n,
         ownCount,
         shardOf: msg.shardOf,
         shardStart: msg.shardStart,
@@ -279,24 +179,17 @@ ctx.onmessage = (event: MessageEvent<PoolInMessage>) => {
         es: msg.es,
         et: msg.et,
         mass: msg.mass,
+        radius: msg.radius ?? new Float32Array(msg.shardOf.length).map((_, i) => nodeCollisionRadius(msg.mass[i] - 1)),
         opts,
         sab: msg.sab,
+        liveX,
+        liveY,
+        px,
+        py,
         slotOf,
-        sx,
-        sy,
+        kernel: new RepulsionKernel(n, opts, msg.mass),
         fx: new Float32Array(ownCount),
         fy: new Float32Array(ownCount),
-        summaries: { comX: new Float32Array(msg.shardCount), comY: new Float32Array(msg.shardCount), mass: new Float32Array(msg.shardCount) },
-        cols: 1,
-        rows: 1,
-        minX: 0,
-        minY: 0,
-        cellSize: 1,
-        near2: 1,
-        cellCount: new Int32Array(cellSlots),
-        cellStart: new Int32Array(cellSlots),
-        cursor: new Int32Array(cellSlots),
-        order: new Int32Array(msg.shardOf.length),
         remoteIdx: new Uint32Array(edgeCount),
         remoteFx: new Float32Array(edgeCount),
         remoteFy: new Float32Array(edgeCount),
@@ -308,17 +201,20 @@ ctx.onmessage = (event: MessageEvent<PoolInMessage>) => {
     case "step": {
       if (!state || state.frozen) return;
       if (!state.sab) {
-        if (msg.snapshotX) state.sx.set(msg.snapshotX);
-        if (msg.snapshotY) state.sy.set(msg.snapshotY);
-      }
-      if (msg.summaries) {
-        state.summaries.comX.set(msg.summaries.comX);
-        state.summaries.comY.set(msg.summaries.comY);
-        state.summaries.mass.set(msg.summaries.mass);
+        if (msg.snapshotX) state.liveX.set(msg.snapshotX);
+        if (msg.snapshotY) state.liveY.set(msg.snapshotY);
       }
       const tick = runStep(state, msg.wakeSet);
       tick.epoch = msg.epoch;
       ctx.postMessage(tick);
+      break;
+    }
+    case "options": {
+      if (!state) break;
+      state.opts = { ...state.opts, ...(msg.opts ?? {}) };
+      state.kernel.opts.charge = state.opts.charge;
+      state.kernel.opts.theta = state.opts.theta;
+      state.kernel.opts.repelCutoff = state.opts.repelCutoff;
       break;
     }
     case "freeze": {
@@ -338,5 +234,3 @@ ctx.onmessage = (event: MessageEvent<PoolInMessage>) => {
       break;
   }
 };
-
-export {};

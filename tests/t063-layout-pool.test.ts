@@ -258,7 +258,7 @@ describe("t063 pool — coordinator behaviour", () => {
     handle.destroy();
   });
 
-  it("wake() coalesces into a neighbourhood set and leaves other nodes untouched", async () => {
+  it("wake() coalesces into a 2-hop neighbourhood set and leaves other nodes untouched", async () => {
     const { handle, fakes } = makePool(2, ring(12));
     handle.wake([0]);
     handle.start();
@@ -266,13 +266,13 @@ describe("t063 pool — coordinator behaviour", () => {
 
     const step = stepMessage(fakes[0]);
     const wakeSet = step.wakeSet ? Array.from(step.wakeSet) : [];
-    expect([...wakeSet].sort((a, b) => a - b)).toEqual([0, 1, 11]);
+    expect([...wakeSet].sort((a, b) => a - b)).toEqual([0, 1, 2, 10, 11]);
     expect(handle.stats().queueDepth).toBe(0);
 
     const before = { x: handle.targets.x.slice(), y: handle.targets.y.slice() };
     replyZeroForce(handle, fakes);
-    // nodes outside the 1-hop set keep their target position exactly.
-    for (const i of [2, 3, 4, 5, 6, 7, 8, 9, 10]) {
+    // nodes outside the 2-hop set keep their target position exactly.
+    for (const i of [3, 4, 5, 6, 7, 8, 9]) {
       expect(handle.targets.x[i]).toBe(before.x[i]);
       expect(handle.targets.y[i]).toBe(before.y[i]);
     }

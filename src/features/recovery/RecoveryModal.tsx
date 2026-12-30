@@ -8,7 +8,7 @@ import {
   listSnapshots,
   restoreSnapshot,
   type Snapshot,
-} from "@core/snapshots";
+} from "@core/backup/snapshots";
 import "./recovery.scss";
 
 /**

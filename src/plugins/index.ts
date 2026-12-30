@@ -21,7 +21,6 @@ import { graphPlugin } from "./graph";
 import { readerTtsPlugin } from "./reader-tts";
 import { footnotesPlugin } from "./footnotes";
 import { propertiesPlugin } from "./properties";
-import { calendarPlugin } from "./calendar";
 import { aiPlugin } from "./ai";
 import { searchPlugin } from "./search";
 import { bookmarksPlugin } from "./bookmarks";
@@ -31,6 +30,7 @@ import { docAuditPlugin } from "./doc-audit";
 import { bilingualAlignPlugin } from "./bilingual-align";
 import { refCheckPlugin } from "./ref-check";
 import { exportPlugin } from "./export";
+import { syntaxGuidePlugin } from "./syntax-guide";
 
 /**
  * Built-in plugins, compiled into the app and registered at startup.
@@ -59,7 +59,6 @@ export const BUILTIN_PLUGINS: GeodePlugin[] = [
   readerTtsPlugin,
   footnotesPlugin,
   propertiesPlugin,
-  calendarPlugin,
   aiPlugin,
   searchPlugin,
   bookmarksPlugin,
@@ -69,4 +68,5 @@ export const BUILTIN_PLUGINS: GeodePlugin[] = [
   bilingualAlignPlugin,
   refCheckPlugin,
   exportPlugin,
+  syntaxGuidePlugin,
 ];

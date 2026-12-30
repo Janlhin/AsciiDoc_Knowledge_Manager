@@ -5,7 +5,8 @@
  * Backward compatible: an old `{mode,depth,showAll}` blob (or any missing/corrupt
  * field) falls back to the defaults below — forces/display simply default in.
  */
-import type { GraphNode, GraphEdge } from "@core/types";
+import type { GraphNode, GraphEdge, LinkRefStatus } from "@core/types";
+import { parseGroupRules, type GraphGroupRule } from "./graphGroupRules";
 
 export interface GraphForces {
   /** pull toward the origin (forceCenter strength) */
@@ -33,12 +34,45 @@ export interface GraphDisplay {
   /** R101: show attachments as their own (yellow) nodes, linked to the notes referencing them */
   attachments: boolean;
 }
+/** #324 P1: three-state edge filter for the CPU global/local graph.
+ *  `resolved` folds resolved + anchor-missing (effective), matching the folder-mode
+ *  three-state legend. */
+export type GraphStatusFilter = "all" | "resolved" | "broken" | "unresolved";
+/** #324 P1: degree-based node filter. */
+export type GraphDegreeFilter = "all" | "outgoing" | "incoming" | "orphan";
+
 export interface GraphFilters {
   /** show notes with no connections (degree 0). Obsidian default: ON */
   orphans: boolean;
   /** show ONLY existing files — hide linked-but-missing (unresolved) notes.
    *  Obsidian default: OFF (non-existent linked notes are shown) */
   existingOnly: boolean;
+  /** #324 P1: keep only edges of this three-state verdict. `all` = no status filter. */
+  statusFilter: GraphStatusFilter;
+  /** #324 P1: keep only nodes matching this degree profile. `all` defers to the
+   *  `orphans` checkbox above. */
+  degreeFilter: GraphDegreeFilter;
+}
+
+/** #324 P1: edge verdict bucket shared by the CPU graph's status filter and the
+ *  shortest-path hop list. `anchor-missing` counts as effective (resolved). */
+export type GraphEdgeStatus = "resolved" | "broken" | "unresolved";
+
+/** Map a reference-check status (with the plain getGraph `kind: "broken"` fallback)
+ *  onto the three-state bucket used by the CPU graph. Pure. */
+export function edgeStatusBucket(
+  status: LinkRefStatus | undefined,
+  edgeKind: string | undefined,
+): GraphEdgeStatus {
+  if (status === "broken") return "broken";
+  if (status === "unresolved") return "unresolved";
+  if (status === "resolved" || status === "anchor-missing") return "resolved";
+  return edgeKind === "broken" ? "broken" : "resolved";
+}
+
+/** Stable map key for a (source, target) edge. */
+export function edgeKey(source: string, target: string): string {
+  return `${source}${"\u0000"}${target}`;
 }
 /** R90 (㊵): a colour group — nodes matching `query` are filled with `color`.
  *  `query` supports `path:<folder>` (folder prefix on the node path) or bare text
@@ -47,6 +81,29 @@ export interface GraphGroup {
   query: string;
   color: string;
 }
+
+/** #324 P3: time dimension mode. `off` = no time coloring/filtering;
+ *  `color` = tint nodes by recency (recent / older / unknown);
+ *  `filter` = keep only nodes modified within the recent window (unknown kept). */
+export type GraphTimeMode = "off" | "color" | "filter";
+
+export interface GraphTimePrefs {
+  mode: GraphTimeMode;
+  /** recent window in days; older nodes are "older" (filtered out in `filter` mode). */
+  recentDays: number;
+}
+
+/** #324 P3: deterministic community/color-band detection toggle. */
+export interface GraphClusterPrefs {
+  enabled: boolean;
+}
+
+/** #324 P3: statistics insights panel state (collapsed + Top-N degree size). */
+export interface GraphInsightsPrefs {
+  collapsed: boolean;
+  topN: number;
+}
+
 export interface GraphPrefs {
   mode: "global" | "local" | "folder";
   /** R103: local-mode BFS depth (hops from the anchor), 1–5 (Obsidian range). */
@@ -61,12 +118,28 @@ export interface GraphPrefs {
   folderDepth: number;
   /** Folder mode: draw same-folder references as thin internal edges. default on. */
   folderInternal: boolean;
+  /** Folder mode: hide directories with no notes in their subtree. default on. */
+  folderHideEmpty: boolean;
+  /** Folder mode: hide the unattributable-target pseudo bucket. default off. */
+  folderHidePseudo: boolean;
   showAll: boolean;
   forces: GraphForces;
   display: GraphDisplay;
   filters: GraphFilters;
   groups: GraphGroup[];
+  /** #324 P2: colour-group rules (preset + custom). Legacy `groups` migrates in. */
+  groupRules: GraphGroupRule[];
+  /** #324 P3: time dimension (color by recency / recent-window filter). */
+  time: GraphTimePrefs;
+  /** #324 P3: deterministic community/color-band detection. */
+  clusters: GraphClusterPrefs;
+  /** #324 P3: statistics insights panel. */
+  insights: GraphInsightsPrefs;
 }
+
+
+/** Upper bound for the persisted folder depth cap (toolbar offers 1–5 plus full depth). */
+export const FOLDER_DEPTH_MAX = 8;
 
 /** Slider ranges (also the clamp bounds for parseGraphPrefs). */
 export const GRAPH_RANGES = {
@@ -79,6 +152,28 @@ export const GRAPH_RANGES = {
   linkThickness: { min: 0.5, max: 4, step: 0.5 },
   labelThreshold: { min: 0.3, max: 2, step: 0.1 },
 } as const;
+
+/** #324 P3: time-window + insights panel clamp bounds. */
+export const GRAPH_TIME_RANGES = {
+  recentDays: { min: 1, max: 365 },
+  topN: { min: 5, max: 50 },
+} as const;
+
+/** Selectable recent-day windows offered in the time settings row. */
+export const TIME_DAY_OPTIONS: readonly number[] = [7, 30, 90, 180];
+
+/** Thumb-centre fill percentage (0..100) for the custom graph range track (#274). */
+export function sliderFillPercent(value: number, range: { min: number; max: number }): string {
+  if (range.max <= range.min) return "0";
+  const pct = ((value - range.min) / (range.max - range.min)) * 100;
+  return String(Math.min(100, Math.max(0, pct)));
+}
+
+/** Display a slider value at the precision implied by its step, without float noise (#274). */
+export function formatSliderValue(value: number, step: number): string {
+  const decimals = (String(step).split(".")[1] ?? "").length;
+  return value.toFixed(decimals);
+}
 
 // frozen (incl. nested) so the parse/reset paths that hand back DEFAULT_PREFS by
 // reference can never be mutated into corrupting the defaults (review nit).
@@ -93,16 +188,71 @@ export const DEFAULT_PREFS: GraphPrefs = Object.freeze({
   // folder mode: only root-level folders expanded by default; same-folder thin edges on
   folderDepth: 1,
   folderInternal: true,
+  folderHideEmpty: true,
+  folderHidePseudo: false,
   showAll: false,
   forces: Object.freeze({ center: 0.06, circle: 0.06, repel: 200, linkForce: 0.5, linkDistance: 70 }),
   display: Object.freeze({ nodeSize: 1, linkThickness: 1, labelThreshold: 0.8, arrows: false, tags: false, attachments: false }),
   // defaults = "show everything" (zero regression vs the pre-R84 unfiltered graph)
-  filters: Object.freeze({ orphans: true, existingOnly: false }),
+  filters: Object.freeze({ orphans: true, existingOnly: false, statusFilter: "all", degreeFilter: "all" }),
   // no colour groups by default → every resolved node keeps the accent (zero regression)
   groups: Object.freeze([]) as unknown as GraphGroup[],
+  groupRules: Object.freeze([]) as unknown as GraphGroupRule[],
+  time: Object.freeze({ mode: "off", recentDays: 30 }),
+  clusters: Object.freeze({ enabled: false }),
+  insights: Object.freeze({ collapsed: false, topN: 10 }),
 }) as GraphPrefs;
 
+/** #323 visual-density preset: a one-shot bundle of force + display tuning.
+ *  The preset name is not persisted; applying a preset just writes its values
+ *  into `forces`/`display` like any other slider tweak. */
+export type GraphDensityPreset = "compact" | "balanced" | "spacious";
+
+/** Force/display values each density preset patches. All values sit inside
+ *  {@link GRAPH_RANGES}; `balanced` mirrors {@link DEFAULT_PREFS} exactly. */
+export interface GraphDensityPresetValues {
+  forces: GraphForces;
+  display: Pick<GraphDisplay, "nodeSize" | "linkThickness" | "labelThreshold">;
+}
+
+export const GRAPH_DENSITY_PRESETS: Record<GraphDensityPreset, GraphDensityPresetValues> = {
+  compact: {
+    forces: { center: 0.06, circle: 0.06, repel: 120, linkForce: 0.5, linkDistance: 55 },
+    display: { nodeSize: 0.85, linkThickness: 0.9, labelThreshold: 0.9 },
+  },
+  balanced: {
+    forces: { ...DEFAULT_PREFS.forces },
+    display: { ...DEFAULT_PREFS.display },
+  },
+  spacious: {
+    forces: { center: 0.06, circle: 0.06, repel: 320, linkForce: 0.5, linkDistance: 95 },
+    display: { nodeSize: 1.1, linkThickness: 1.1, labelThreshold: 0.7 },
+  },
+};
+
+/** Patch `forces`/`display` with a density preset, leaving mode, filters and
+ *  colour groups untouched. Pure; returns a new prefs object. */
+export function applyDensityPreset(
+  prefs: GraphPrefs,
+  preset: GraphDensityPreset,
+): GraphPrefs {
+  const p = GRAPH_DENSITY_PRESETS[preset] ?? GRAPH_DENSITY_PRESETS.balanced;
+  return {
+    ...prefs,
+    forces: { ...p.forces },
+    display: { ...prefs.display, ...p.display },
+  };
+}
+
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
+
+const STATUS_FILTERS: readonly GraphStatusFilter[] = ["all", "resolved", "broken", "unresolved"];
+const DEGREE_FILTERS: readonly GraphDegreeFilter[] = ["all", "outgoing", "incoming", "orphan"];
+const TIME_MODES: readonly GraphTimeMode[] = ["off", "color", "filter"];
+
+function oneOf<T extends string>(v: unknown, allowed: readonly T[], fallback: T): T {
+  return typeof v === "string" && (allowed as readonly string[]).includes(v) ? (v as T) : fallback;
+}
 
 const PREFS_KEY = "geode.graphPrefs";
 
@@ -121,8 +271,34 @@ export function parseGraphPrefs(raw: string | null): GraphPrefs {
     const f = (p.forces ?? {}) as Record<string, unknown>;
     const d = (p.display ?? {}) as Record<string, unknown>;
     const fl = (p.filters ?? {}) as Record<string, unknown>;
+    const tm = (p.time ?? {}) as Record<string, unknown>;
+    const cl = (p.clusters ?? {}) as Record<string, unknown>;
+    const insp = (p.insights ?? {}) as Record<string, unknown>;
     const D = DEFAULT_PREFS;
+    // R90: keep only well-formed groups (string query + #rrggbb color); cap the
+    // count so a corrupt blob can't blow up the settings list / draw batching.
+    const legacyGroups: GraphGroup[] = Array.isArray(p.groups)
+      ? (p.groups as unknown[])
+          .filter(
+            (g): g is GraphGroup =>
+              !!g &&
+              typeof (g as GraphGroup).query === "string" &&
+              HEX_RE.test((g as GraphGroup).color),
+          )
+          .map((g) => ({ query: g.query, color: g.color }))
+          .slice(0, 24)
+      : [];
     return {
+      // #324 P3: old blobs have no time/clusters/insights → defaults (off / off / expanded)
+      time: {
+        mode: oneOf(tm.mode, TIME_MODES, D.time.mode),
+        recentDays: Math.round(num(tm.recentDays, D.time.recentDays, GRAPH_TIME_RANGES.recentDays)),
+      },
+      clusters: { enabled: cl.enabled === true },
+      insights: {
+        collapsed: insp.collapsed === true,
+        topN: Math.round(num(insp.topN, D.insights.topN, GRAPH_TIME_RANGES.topN)),
+      },
       mode: p.mode === "local" ? "local" : p.mode === "folder" ? "folder" : "global",
       // R103: depth 1–5 (old blobs stored 1|2; clamp + round any out-of-range value)
       depth: typeof p.depth === "number" && Number.isFinite(p.depth)
@@ -132,11 +308,13 @@ export function parseGraphPrefs(raw: string | null): GraphPrefs {
       outgoing: p.outgoing !== false,
       incoming: p.incoming !== false,
       neighborLinks: p.neighborLinks !== false,
-      // folder mode: depth cap 1–3, default 1; same-folder thin edges default ON
+      // #271: folder depth cap 1–8 (toolbar 1–5 + dynamic full depth), default 1
       folderDepth: typeof p.folderDepth === "number" && Number.isFinite(p.folderDepth)
-        ? Math.min(3, Math.max(1, Math.round(p.folderDepth)))
+        ? Math.min(FOLDER_DEPTH_MAX, Math.max(1, Math.round(p.folderDepth)))
         : 1,
       folderInternal: p.folderInternal !== false,
+      folderHideEmpty: p.folderHideEmpty !== false,
+      folderHidePseudo: p.folderHidePseudo === true,
       showAll: p.showAll === true,
       forces: {
         center: num(f.center, D.forces.center, GRAPH_RANGES.center),
@@ -157,20 +335,15 @@ export function parseGraphPrefs(raw: string | null): GraphPrefs {
         // default ON unless explicitly false; old blobs (no `filters`) keep "show all"
         orphans: fl.orphans !== false,
         existingOnly: fl.existingOnly === true,
+        // #324 P1: new filter dimensions default to "all" (old blobs → unfiltered)
+        statusFilter: oneOf(fl.statusFilter, STATUS_FILTERS, D.filters.statusFilter),
+        degreeFilter: oneOf(fl.degreeFilter, DEGREE_FILTERS, D.filters.degreeFilter),
       },
       // R90: keep only well-formed groups (string query + #rrggbb color); cap the
       // count so a corrupt blob can't blow up the settings list / draw batching.
-      groups: Array.isArray(p.groups)
-        ? (p.groups as unknown[])
-            .filter(
-              (g): g is GraphGroup =>
-                !!g &&
-                typeof (g as GraphGroup).query === "string" &&
-                HEX_RE.test((g as GraphGroup).color),
-            )
-            .map((g) => ({ query: g.query, color: g.color }))
-            .slice(0, 24)
-        : [],
+      // #324 P2: legacy groups also seed the new rule list when `groupRules` is absent.
+      groups: legacyGroups,
+      groupRules: parseGroupRules(p.groupRules, legacyGroups, p.groupRules !== undefined),
     };
   } catch {
     return DEFAULT_PREFS; // corrupt → defaults
@@ -218,30 +391,65 @@ export function circleTargetRadius(
 
 /**
  * R84 (㊵): pure client-side graph filtering — drop unresolved (linked-but-missing)
- * nodes when `existingOnly`, then drop orphans (degree 0 in the remaining edge set)
- * when `!orphans`. Orphan-ness is computed AFTER existingOnly so a note linked only
- * to missing notes becomes an orphan (matches Obsidian). Pure; does not mutate input.
- * Exported for the probe + unit testability.
+ * nodes when `existingOnly`, then apply the #324 P1 three-state + degree filters.
+ * Orphan-ness is computed AFTER existingOnly so a note linked only to missing notes
+ * becomes an orphan (matches Obsidian). Pure; does not mutate input.
+ *
+ * `edgeStatus` (optional) maps `edgeKey(source, target)` to the three-state verdict;
+ * edges without an entry fall back to their plain `kind` (`"broken"`). Exported
+ * for the probe + unit testability.
  */
 export function applyGraphFilters<
   N extends { id: string; resolved: boolean },
-  E extends { source: string; target: string },
->(nodes: readonly N[], edges: readonly E[], filters: GraphFilters): { nodes: N[]; edges: E[] } {
+  E extends { source: string; target: string; kind?: string },
+>(
+  nodes: readonly N[],
+  edges: readonly E[],
+  filters: GraphFilters,
+  edgeStatus?: ReadonlyMap<string, GraphEdgeStatus>,
+): { nodes: N[]; edges: E[] } {
   let n: readonly N[] = nodes;
   let e: readonly E[] = edges;
+
   if (filters.existingOnly) {
     n = n.filter((x) => x.resolved);
     const keep = new Set(n.map((x) => x.id));
     e = e.filter((x) => keep.has(x.source) && keep.has(x.target));
   }
-  if (!filters.orphans) {
-    const deg = new Map<string, number>();
-    for (const x of e) {
-      deg.set(x.source, (deg.get(x.source) ?? 0) + 1);
-      deg.set(x.target, (deg.get(x.target) ?? 0) + 1);
-    }
+
+  // #324 P1: three-state edge filter (effective / broken / unresolved).
+  if (filters.statusFilter !== "all") {
+    e = e.filter((x) => {
+      const bucket =
+        edgeStatus?.get(edgeKey(x.source, x.target)) ?? edgeStatusBucket(undefined, x.kind);
+      return bucket === filters.statusFilter;
+    });
+  }
+
+  // degree over the current kept edge set
+  const outgoing = new Set<string>();
+  const incoming = new Set<string>();
+  const deg = new Map<string, number>();
+  for (const x of e) {
+    outgoing.add(x.source);
+    incoming.add(x.target);
+    deg.set(x.source, (deg.get(x.source) ?? 0) + 1);
+    deg.set(x.target, (deg.get(x.target) ?? 0) + 1);
+  }
+
+  // #324 P1: degree-based node filter. `all` defers to the legacy `orphans` toggle.
+  if (filters.degreeFilter === "outgoing") {
+    n = n.filter((x) => outgoing.has(x.id));
+  } else if (filters.degreeFilter === "incoming") {
+    n = n.filter((x) => incoming.has(x.id));
+  } else if (filters.degreeFilter === "orphan") {
+    n = n.filter((x) => (deg.get(x.id) ?? 0) === 0);
+  } else if (!filters.orphans) {
     n = n.filter((x) => (deg.get(x.id) ?? 0) > 0); // orphans have no edges → edges stay valid
   }
+
+  const keep = new Set(n.map((x) => x.id));
+  e = e.filter((x) => keep.has(x.source) && keep.has(x.target));
   return { nodes: [...n], edges: [...e] };
 }
 

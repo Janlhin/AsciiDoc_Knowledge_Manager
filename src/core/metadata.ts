@@ -16,9 +16,17 @@ import type {
 import type { Vault } from "./vault";
 import { EventBus } from "./events";
 import { Store } from "./store";
-import { RESOLVE_EXTENSIONS, extensionOf, isIndexable, stripDocExtension } from "./parsers/indexable";
-import { isAsciiDoc, parseAsciiDoc } from "./parsers/asciidoc";
+import {
+  formatOfPath,
+  formatPreferenceRank,
+  isIndexable,
+  resolveExtensionOrder,
+  stripDocExtension,
+} from "./parsers/indexable";
+import { parseAsciiDoc } from "./parsers/asciidoc";
 import { parsePlainText } from "./parsers/plaintext";
+import { parseRst } from "./parsers/rst";
+import { parseDjot } from "./parsers/djot";
 
 const WIKILINK_RE = /\[\[([^\[\]\|#]+)(?:#([^\[\]\|]*))?(?:\|([^\[\]]*))?\]\]/g;
 /** Standard markdown inline link/image `[text](href)` / `![alt](href "title")`
@@ -229,11 +237,22 @@ export function parseFootnoteDefinitions(content: string): FootnoteRef[] {
  * format-blind — only this dispatch and the resolvers know about extensions.
  */
 export function parseDocument(path: string, content: string): NoteMetadata {
-  if (isAsciiDoc(path)) return parseAsciiDoc(path, content);
-  // `.txt` 是无结构纯文本：不跑 Markdown 扫描（否则首行 `#`、`[[…]]`、`#tag`
-  // 都会被误判成标题/链接/标签），只留正文长度供索引与搜索使用（T-068）。
-  if (extensionOf(path) === "txt") return parsePlainText(path, content);
-  return parseNote(path, content);
+  // Format dispatch table — optional RST/Djot never fall through to Markdown
+  // or AsciiDoc parsing (issue #266). `.adoc` stays the fixed default format.
+  switch (formatOfPath(path)) {
+    case "adoc":
+      return parseAsciiDoc(path, content);
+    case "rst":
+      return parseRst(path, content);
+    case "djot":
+      return parseDjot(path, content);
+    // `.txt` 是无结构纯文本：不跑 Markdown 扫描（否则首行 `#`、`[[…]]`、`#tag`
+    // 都会被误判成标题/链接/标签），只留正文长度供索引与搜索使用（T-068）。
+    case "txt":
+      return parsePlainText(path, content);
+    default:
+      return parseNote(path, content);
+  }
 }
 
 /** Parse one markdown document into metadata. Exported for tests/reuse. */
@@ -753,11 +772,10 @@ export class MetadataIndex {
    *  - else basename match (case-insensitive); prefer file in same folder
    * Returns the resolved vault path or null (unresolved link).
    *
-   * ADKM: an explicit `.adoc` / `.md` suffix is honoured before the
-   * extension-less fallbacks, so `xref:a/Note.adoc[]` never lands on a
-   * same-named `a/Note.md`. Every extension-less probe still tries `.md`
-   * first (RESOLVE_EXTENSIONS), which is what keeps the Markdown-only
-   * graphs byte-identical to before adoc support existed.
+   * ADKM: an explicit suffix is honoured before extension-less fallbacks, so
+   * `xref:a/Note.adoc[]` never lands on a same-named `a/Note.md`. Extension-less
+   * probes prefer the referrer's own format, then `.adoc` → `.rst` / `.djot` →
+   * `.md` → `.txt` (`resolveExtensionOrder`), never defaulting to `.md`.
    */
   resolveLink(target: string, fromPath: string): string | null {
     const raw = target.trim();
@@ -765,40 +783,41 @@ export class MetadataIndex {
     if (!clean) return null;
     const explicitExt = clean !== raw;
     const hasDir = clean.includes("/");
+    const order = resolveExtensionOrder(fromPath);
     if (hasDir) {
       if (explicitExt) {
-        const exact = this.lowerPathToPath.get(raw.toLowerCase());
-        if (exact) return exact;
+        // An explicit suffix is authoritative: never probe another extension
+        // or basename-fuzz when the exact vault path is missing.
+        return this.lowerPathToPath.get(raw.toLowerCase()) ?? null;
       }
-      for (const ext of RESOLVE_EXTENSIONS) {
+      for (const ext of order) {
         const exact = this.lowerPathToPath.get((clean + ext).toLowerCase());
         if (exact) return exact;
       }
     }
     const byName = this.nameToPaths.get(clean.split("/").pop()!.toLowerCase());
     if (!byName || byName.size === 0) return null;
-    // An explicit suffix disambiguates same-named files in different formats;
-    // without one, prefer the referrer's own format (a .md note links to .md
-    // first, an .adoc note to .adoc) so merely adding an adoc file can never
-    // re-point an existing Markdown link at a different target.
+    // An explicit suffix disambiguates same-named files in different formats.
+    // Without one, rank by the referrer's format first, then the AsciiDoc-first
+    // order, with same-folder and lexicographic ties broken deterministically.
     const explicitSuffix = explicitExt ? raw.slice(raw.lastIndexOf(".")).toLowerCase() : "";
     let pool = [...byName];
     if (explicitSuffix) {
-      const sameExt = pool.filter((p) => p.toLowerCase().endsWith(explicitSuffix));
-      if (sameExt.length > 0) pool = sameExt;
-    } else {
-      const referrerSuffix = `.${extensionOf(fromPath)}`;
-      const sameFormat = pool.filter((p) => p.toLowerCase().endsWith(referrerSuffix));
-      if (sameFormat.length > 0) pool = sameFormat;
+      pool = pool.filter((p) => p.toLowerCase().endsWith(explicitSuffix));
+      if (pool.length === 0) return null;
     }
-    const candidates = new Set(pool);
-    if (candidates.size === 1) return [...candidates][0];
+    if (pool.length === 1) return pool[0];
     const fromFolder = fromPath.includes("/") ? fromPath.slice(0, fromPath.lastIndexOf("/")) : "";
-    const sameFolder = [...candidates].find((p) => {
-      const folder = p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "";
-      return folder === fromFolder;
+    const folderOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
+    pool.sort((a, b) => {
+      const rankDiff = formatPreferenceRank(a, fromPath) - formatPreferenceRank(b, fromPath);
+      if (rankDiff !== 0) return rankDiff;
+      const folderA = folderOf(a) === fromFolder ? 0 : 1;
+      const folderB = folderOf(b) === fromFolder ? 0 : 1;
+      if (folderA !== folderB) return folderA - folderB;
+      return a < b ? -1 : a > b ? 1 : 0;
     });
-    return sameFolder ?? [...candidates].sort()[0];
+    return pool[0] ?? null;
   }
 
   /**
@@ -864,7 +883,7 @@ export class MetadataIndex {
     const stripped = href.trim().split("#")[0].split("?")[0];
     if (stripped.startsWith("/") || stripped.startsWith("./") || stripped.startsWith("../")) {
       const base = stripDocExtension(p);
-      for (const ext of RESOLVE_EXTENSIONS) {
+      for (const ext of resolveExtensionOrder(fromPath)) {
         const exact = this.lowerPathToPath.get((base + ext).toLowerCase());
         if (exact) return exact;
       }
@@ -1168,9 +1187,21 @@ export class MetadataIndex {
     const edges: GraphEdge[] = [];
     const edgeSeen = new Set<string>();
 
+    // #324 P3: carry the vault file modification time onto each note node so the
+    // graph can color/filter by recency. Built from the cached indexable file
+    // listing; nodes whose time is absent/0 fall back to the "unknown" bucket
+    // in the feature layer (never silently dropped).
+    const mtimeByPath = new Map<string, number>();
+    for (const f of this.vault.getIndexableFiles()) {
+      if (typeof f.mtime === "number" && f.mtime > 0) mtimeByPath.set(f.path, f.mtime);
+    }
+
     for (const path of this.byPath.keys()) {
       const label = stripDocExtension(path.split("/").pop() ?? path);
-      nodes.set(path, { id: path, label, resolved: true, degree: 0 });
+      const mtime = mtimeByPath.get(path);
+      nodes.set(path, mtime === undefined
+        ? { id: path, label, resolved: true, degree: 0 }
+        : { id: path, label, resolved: true, degree: 0, mtime });
     }
     for (const meta of this.byPath.values()) {
       for (const link of meta.links) {
@@ -1189,6 +1220,19 @@ export class MetadataIndex {
           (resolvedRaw !== null || this.resolveAttachment(link.target, meta.path) !== null)
         ) {
           continue;
+        }
+        // R101 parallel (#322): a link to an EXISTING vault directory (e.g.
+        // `link:10%20Standard/`) names a folder, not a missing note — do not mint
+        // an `unresolved:` ghost node and red broken spoke for it.
+        if (resolved === null) {
+          const folderPath = this.normalizeMdHref(link.target, meta.path);
+          if (
+            folderPath !== null &&
+            typeof this.vault.folderExists === "function" &&
+            this.vault.folderExists(folderPath)
+          ) {
+            continue;
+          }
         }
         const targetId = resolved ?? `unresolved:${link.target.toLowerCase()}`;
         if (!resolved && !nodes.has(targetId)) {

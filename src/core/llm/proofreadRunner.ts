@@ -9,9 +9,10 @@
  * The same entry point serves the command palette and the AI panel button, so
  * the two can never drift.
  */
-import { auditNote, type AuditIssue } from "@core/docAudit";
+import { auditNote, type AuditIssue } from "@core/audit/docAudit";
 import { getAuditConfig } from "@core/auditSettings";
 import { parseDocument, type MetadataIndex } from "@core/metadata";
+import type { Locale } from "@core/i18n";
 import { requestSettingsSection } from "@core/settingsNav";
 import type { Vault } from "@core/vault";
 import type { Workspace } from "@core/workspace";
@@ -33,7 +34,7 @@ export interface ProofreadDeps {
   vault: Vault;
   metadata: MetadataIndex;
   workspace: Workspace;
-  locale: "en" | "zh";
+  locale: Locale;
 }
 
 /** Send one proofreading turn to the AI panel. */
