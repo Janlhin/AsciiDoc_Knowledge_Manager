@@ -77,6 +77,8 @@ import {
 import { initSnapshots, recordSnapshot, listSnapshots, restoreSnapshot } from "@core/backup/snapshots";
 import { backupSettings, pickBackupDir, resolveBackupDir, runBackup, tauriBackupIO } from "@core/backup";
 import { applyAppearanceSettings, setReadableLineLength, setSpellcheckEnabled, setAccentColor, sanitizeFontFamily, setInterfaceFont, setTextFont, setMonospaceFont, setDefaultNewTabMode, setTabIndentSize, setIndentUsingTabs, tabIndentSize, indentUsingTabs, setShowInlineTitle, setShowRibbon, showInlineTitle, showRibbon, setShowTabTitleBar, setShowStatusBar, showTabTitleBar, showStatusBar } from "@core/appearance";
+import { initMotionSettings, readMotionEnvironment } from "@core/motion";
+import { decideTier, probeEnvironment } from "@features/graph/gpu/layout/tier";
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { copyLineDown, copyLineUp, indentLess, indentMore, insertBlankLine, moveLineDown, moveLineUp, selectLine, toggleComment } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
@@ -127,6 +129,7 @@ import { BUILTIN_PLUGINS } from "./plugins";
 import { pagePreviewInitiallyEnabled } from "./plugins/page-preview";
 import { builtinDefaultEnabledMap } from "@features/settings/corePluginRows";
 import "./styles/app.scss";
+import "./styles/motion.scss";
 import "./styles/adoc-preview.scss";
 
 /* T-059: bundle-start marker. The E2E compares it with the inline bootstrap's
@@ -242,6 +245,12 @@ async function bootstrap() {
   };
 
   workspace.applyDocumentEffects();
+  // Global motion guard: install the OS reduced-motion listener and detect
+  // low-end capability before the first React render.
+  initMotionSettings({
+    ...readMotionEnvironment(),
+    gpuTier: decideTier(probeEnvironment(undefined), { nodes: 0, edges: 0 }, undefined).tier,
+  });
   workspace.watchSystemTheme(); // R79: re-resolve "system" theme on OS scheme flip
   watchSystemLocale(); // ADKM: re-resolve "system" language on OS locale flip
   // close-time flushing covers every open document (single source of dirty state)

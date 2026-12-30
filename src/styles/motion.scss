@@ -1,0 +1,112 @@
+/* Shared motion tokens, compositor-only utilities and global accessibility guards.
+ * Values mirror `motionCssVariables()` in `src/core/motion.ts` (checked by tests).
+ * Animated properties are limited to `transform` and `opacity`. */
+
+:root {
+  --motion-duration-instant: 0ms;
+  --motion-duration-fast: 120ms;
+  --motion-duration-normal: 220ms;
+  --motion-duration-expressive: 360ms;
+  --motion-ease-linear: linear;
+  --motion-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --motion-ease-decelerate: cubic-bezier(0.16, 1, 0.3, 1);
+  --motion-ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html[data-motion-intensity="restricted"] {
+  --motion-duration-instant: 0ms;
+  --motion-duration-fast: 80ms;
+  --motion-duration-normal: 120ms;
+  --motion-duration-expressive: 160ms;
+}
+
+html[data-motion-intensity="off"],
+html[data-motion-reduced="true"] {
+  --motion-duration-instant: 0ms;
+  --motion-duration-fast: 0ms;
+  --motion-duration-normal: 0ms;
+  --motion-duration-expressive: 0ms;
+}
+
+/* Compositor-only building blocks for view transitions. */
+
+@keyframes motion-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes motion-rise-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes motion-scale-in {
+  from {
+    opacity: 0;
+    transform: scale3d(0.97, 0.97, 1);
+  }
+  to {
+    opacity: 1;
+    transform: scale3d(1, 1, 1);
+  }
+}
+
+.motion-transition {
+  transition:
+    transform var(--motion-duration-normal) var(--motion-ease-standard),
+    opacity var(--motion-duration-normal) var(--motion-ease-standard);
+  will-change: transform, opacity;
+}
+
+.motion-fade-in {
+  animation: motion-fade-in var(--motion-duration-normal) var(--motion-ease-decelerate) both;
+}
+
+.motion-rise-in {
+  animation: motion-rise-in var(--motion-duration-expressive) var(--motion-ease-spring) both;
+}
+
+.motion-scale-in {
+  animation: motion-scale-in var(--motion-duration-expressive) var(--motion-ease-spring) both;
+}
+
+/* Reduced-motion guard: land on the final state immediately, no keyframes or transitions. */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+html[data-motion-intensity="off"] *,
+html[data-motion-intensity="off"] *::before,
+html[data-motion-intensity="off"] *::after,
+html[data-motion-reduced="true"] *,
+html[data-motion-reduced="true"] *::before,
+html[data-motion-reduced="true"] *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+
+/* The restrained tier keeps short interactive fades but suppresses decorative keyframes. */
+
+html[data-motion-intensity="restricted"] *,
+html[data-motion-intensity="restricted"] *::before,
+html[data-motion-intensity="restricted"] *::after {
+  animation: none !important;
+}

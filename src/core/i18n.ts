@@ -144,7 +144,7 @@ export function t(key: I18nKey, params?: Record<string, string | number>): strin
  *  a keyword works regardless of the current UI language, including future
  *  zh-Hant dictionaries added alongside en/zh). */
 export function localizedTexts(key: I18nKey): string[] {
-  const values = [en[key], zh[key]];
+  const values = [en[key], zh[key], dictZhHant.zhHant[key]];
   return values.filter((v): v is string => typeof v === "string" && v.length > 0);
 }
 

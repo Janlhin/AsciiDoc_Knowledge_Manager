@@ -148,6 +148,7 @@ export const DISPLAY_SETTING_TESTIDS = [
   "settings-readable-toggle",
   "settings-readable-width",
   "settings-detect-extensions-toggle",
+  "settings-motion-intensity",
 ] as const;
 
 /** Sidebar controls consolidated under their own Appearance & display section. */

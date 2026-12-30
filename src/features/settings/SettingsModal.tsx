@@ -133,6 +133,13 @@ import {
   setPagePreviewRequireModifier,
 } from "@core/hover";
 import { localePref, setLocale, useI18n, type I18nKey, type LocalePref } from "@core/i18n";
+import {
+  isMotionDowngraded,
+  motionIntensity,
+  reducedMotion,
+  setMotionIntensity,
+  type MotionIntensity,
+} from "@core/motion";
 import { PRODUCT } from "@core/product";
 import { getPluginDescription } from "@core/plugins";
 import { useStore } from "@core/store";
@@ -563,6 +570,9 @@ function AppearanceSection() {
   const lineWidth = useStore(readableLineWidth);
   const lineNo = useStore(showLineNumbers);
   const detectExt = useStore(detectAllExtensions);
+  const intensity = useStore(motionIntensity);
+  const systemReduced = useStore(reducedMotion);
+  const motionDowngraded = isMotionDowngraded(intensity);
   const activeThemeListed =
     obsidianCss.activeTheme === "" ||
     obsidianCss.themes.some((th) => th.dir === obsidianCss.activeTheme);
@@ -823,6 +833,34 @@ function AppearanceSection() {
         >
           <span className="settings-toggle-thumb" />
         </button>
+      </div>
+
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.motionIntensity")}</div>
+          <div className="setting-desc">{t("settings.motionIntensityDesc")}</div>
+          {motionDowngraded && (
+            <div className="setting-desc" data-testid="settings-motion-downgrade-hint">
+              {t("settings.motionDowngradeHint")}
+            </div>
+          )}
+          {systemReduced && (
+            <div className="setting-desc" data-testid="settings-motion-reduced-hint">
+              {t("settings.motionReducedHint")}
+            </div>
+          )}
+        </div>
+        <select
+          className="settings-select"
+          data-testid="settings-motion-intensity"
+          value={intensity}
+          aria-label={t("settings.motionIntensity")}
+          onChange={(e) => setMotionIntensity(e.target.value as MotionIntensity)}
+        >
+          <option value="off">{t("settings.motionIntensityOff")}</option>
+          <option value="restricted">{t("settings.motionIntensityRestricted")}</option>
+          <option value="expressive">{t("settings.motionIntensityExpressive")}</option>
+        </select>
       </div>
       </div>
 
