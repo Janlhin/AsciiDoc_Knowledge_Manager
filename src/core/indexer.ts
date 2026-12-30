@@ -27,7 +27,7 @@ import {
   indexUpsert,
   type IndexedNote,
   type IndexSearchHit,
-} from "./searchIndex";
+} from "@core/search/searchIndex";
 
 /** Enough context to index, without depending on the app bundle (layering). */
 export interface IndexHost {

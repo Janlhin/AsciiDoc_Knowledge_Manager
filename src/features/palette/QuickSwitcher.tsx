@@ -11,8 +11,8 @@ import { useI18n } from "@core/i18n";
 import type { FileNode, HeadingRef, BlockRef } from "@core/types";
 import { allTabs } from "@core/workspace";
 import { createNewNote } from "@core/newNote";
-import { fuzzyMatch, toSegments } from "@core/fuzzy";
-import { searchHeadings, searchBlocks, switcherMode, stripSigil } from "@core/switcherSearch";
+import { fuzzyMatch, toSegments } from "@core/search/fuzzy";
+import { searchHeadings, searchBlocks, switcherMode, stripSigil } from "@core/search/switcherSearch";
 import { mergeTargetMode, mergeNotes } from "@core/noteMerge";
 import "./palette.scss";
 

@@ -62,7 +62,7 @@ import {
   type MentionSpan,
 } from "@core/unlinkedMentions";
 import { MetadataIndex, getCssClasses } from "@core/metadata";
-import { runQueryBlock } from "@core/queryEmbed";
+import { runQueryBlock } from "@core/search/queryEmbed";
 import { parseSearchQuery, evaluateSearch, type SearchInput } from "@core/search";
 import { PluginManager } from "@core/plugins";
 import { propertyTypes, buildRemoveProperty } from "@core/properties";
@@ -84,7 +84,7 @@ import { EditorView } from "@codemirror/view";
 import { ensureSyntaxTree } from "@codemirror/language";
 import { renderMarkdownToHtml } from "@core/markdown";
 import { markdownWrapInput, type WrapEdit } from "@core/bracketWrap";
-import { searchHeadings, searchBlocks, switcherMode, stripSigil } from "@core/switcherSearch";
+import { searchHeadings, searchBlocks, switcherMode, stripSigil } from "@core/search/switcherSearch";
 import { applyFormatOp, insertFootnote, type FootnoteAction, type FormatEdit, type FormatOp } from "@core/format";
 import { applyTableOp, type TableOp } from "@core/tableEditor";
 import { linkAtCursor, type LinkAtCursor } from "@core/linkAtCursor";

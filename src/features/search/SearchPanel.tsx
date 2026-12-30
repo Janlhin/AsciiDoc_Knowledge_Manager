@@ -10,7 +10,7 @@ import { excludedRaw, isExcluded } from "@core/excludedFiles";
 import type { SearchInput, SearchMatchRange, SearchParseErrorCode } from "@core/search";
 import "./search.scss";
 import { searchIndexed } from "@core/indexer";
-import type { IndexSearchHit } from "@core/searchIndex";
+import type { IndexSearchHit } from "@core/search/searchIndex";
 import { orderIndexHits, parseSnippetParts } from "./indexResults";
 
 interface LineHit {

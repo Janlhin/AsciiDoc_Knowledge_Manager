@@ -10,7 +10,7 @@ import {
   templatePickerMode,
   type TemplateInfo,
 } from "@core/templates";
-import { fuzzyMatch, toSegments } from "@core/fuzzy";
+import { fuzzyMatch, toSegments } from "@core/search/fuzzy";
 import "./palette.scss";
 
 /**

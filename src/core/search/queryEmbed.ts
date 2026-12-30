@@ -9,10 +9,10 @@
  * so the caller's existing click delegation navigates (no HydrateContext change).
  * Per-line match snippets are deferred (deriveLineHits is still SearchPanel-local).
  */
-import { t } from "./i18n";
+import { t } from "../i18n";
 import { evaluateSearch, parseSearchQuery, type SearchInput } from "./search";
-import type { MetadataIndex } from "./metadata";
-import type { Vault } from "./vault";
+import type { MetadataIndex } from "../metadata";
+import type { Vault } from "../vault";
 
 export interface QueryFileHit {
   path: string;

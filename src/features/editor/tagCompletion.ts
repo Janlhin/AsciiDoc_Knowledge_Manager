@@ -6,7 +6,7 @@
  */
 import type { Completion, CompletionContext, CompletionResult } from "@codemirror/autocomplete";
 import type { GeodeApp } from "@app/AppContext";
-import { fuzzyMatch } from "@core/fuzzy";
+import { fuzzyMatch } from "@core/search/fuzzy";
 
 /** `#` + tag chars, at line start / after whitespace / after `(` — same leading
  *  gate as metadata's TAG_RE (R41 review: `(#tag` is indexed, so completion must
