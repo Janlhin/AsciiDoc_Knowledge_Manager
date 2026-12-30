@@ -55,6 +55,18 @@ npx tauri build --no-bundle
 
 产物：`src-tauri/target/release/adkm.exe`。用于本机冒烟与排查打包前的 Rust/前端问题。
 
+### A2. 快速迭代构建（#307，仅开发验证）
+
+`npm run tauri:fast` 通过 `scripts/tauri-fast.ps1` 仅在当前进程覆盖 Cargo release profile
+（`codegen-units=16` / `lto=thin` / `opt-level=1`），透传全部构建参数，显著缩短 Rust 增量编译时间；
+`src-tauri/Cargo.toml` 的正式 `[profile.release]`（`codegen-units=1` / `lto=true` / `opt-level="s"`）不变。
+
+```powershell
+npm run tauri:fast -- --config '{"bundle":{"createUpdaterArtifacts":false}}'
+```
+
+**不可用于正式发版**：快速档产物的体积与优化口径不同，正式安装包仍按 B / C 用 `npm run tauri build` 构建。
+
 ### B. unsigned NSIS 安装包（本轮验证链路；不带更新签名）
 
 缺私钥时**不要**改仓库里的 `createUpdaterArtifacts: true`（那是正式发版链路的默认值），
