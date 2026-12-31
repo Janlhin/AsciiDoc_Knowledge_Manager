@@ -14,7 +14,7 @@
 import { CompletionContext, type Completion, type CompletionResult } from "@codemirror/autocomplete";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GeodeApp } from "@app/AppContext";
 import { EventBus } from "@core/events";
 import { listTemplates, setTemplateFolder, templateFolder } from "@core/templates";
@@ -223,6 +223,78 @@ describe("#471 loadSnippets", () => {
     expect(snippets.map((s) => s.trigger)).toEqual(["note", "plain"]);
     expect(snippets[0].description).toBe("提示");
     expect(snippets[1].body).toBe("= Plain");
+  });
+
+  it("caches by mtime+size: unchanged files are not re-read, edits invalidate", async () => {
+    const vault = await memoryVault({
+      "snippets/a.txt": ";note old body\nold body",
+      "notes/b.md": "= B",
+    });
+    let reads = 0;
+    const rawRead = vault.read.bind(vault);
+    (vault as unknown as { read: (p: string) => Promise<string> }).read = async (p: string) => {
+      reads += 1;
+      return rawRead(p);
+    };
+
+    const first = await loadSnippets(vault);
+    expect(first.map((s) => s.body)).toEqual(["old body"]);
+    expect(reads).toBe(1);
+
+    // Same metadata → served from cache, zero re-reads.
+    const second = await loadSnippets(vault);
+    expect(second.map((s) => s.body)).toEqual(["old body"]);
+    expect(reads).toBe(1);
+
+    // Any vault change (modify emits vault:changed + file:modified) drops the
+    // cache → the edited snippet is re-read on the next load.
+    await vault.modify("snippets/a.txt", ";note newer body\nnewer body");
+    const third = await loadSnippets(vault);
+    expect(third.map((s) => s.body)).toEqual(["newer body"]);
+    expect(reads).toBe(2);
+  });
+
+  it("re-validates mtime+size when no change events fire", async () => {
+    const contents: Record<string, string> = { "snippets/a.txt": ";note old body\nold body" };
+    const stats: Record<string, { mtime: number; size: number }> = {
+      "snippets/a.txt": { mtime: 100, size: 23 },
+    };
+    let reads = 0;
+    const vault = {
+      getFiles: () =>
+        Object.keys(contents).map((p) => ({ ...fileNode(p), mtime: stats[p].mtime, size: stats[p].size })),
+      read: async (p: string) => {
+        reads += 1;
+        return contents[p];
+      },
+    };
+    const first = await loadSnippets(vault as unknown as Vault);
+    expect(first.map((s) => s.body)).toEqual(["old body"]);
+    expect(reads).toBe(1);
+    // Unchanged metadata → cache hit.
+    await loadSnippets(vault as unknown as Vault);
+    expect(reads).toBe(1);
+    // Metadata bumped (no events) → re-read + new content.
+    contents["snippets/a.txt"] = ";note newer body\nnewer body";
+    stats["snippets/a.txt"] = { mtime: 200, size: 27 };
+    const third = await loadSnippets(vault as unknown as Vault);
+    expect(third.map((s) => s.body)).toEqual(["newer body"]);
+    expect(reads).toBe(2);
+  });
+
+  it("does not cache metadata-less sources (re-reads every time)", async () => {
+    const files: Record<string, string> = { "snippets/a.txt": "body" };
+    let reads = 0;
+    const vault = {
+      getFiles: () => Object.keys(files).map(fileNode),
+      read: async (p: string) => {
+        reads += 1;
+        return files[p];
+      },
+    };
+    await loadSnippets(vault as unknown as Vault);
+    await loadSnippets(vault as unknown as Vault);
+    expect(reads).toBe(2);
   });
 });
 

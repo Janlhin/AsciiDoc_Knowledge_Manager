@@ -133,11 +133,62 @@ function snippetFiles(vault: Pick<Vault, "getFiles">): FileNode[] {
     .sort((a, b) => a.path.localeCompare(b.path));
 }
 
+/** Per-vault snippet cache (review of #471): the completion source runs on
+ *  every keystroke, so unchanged files must not be re-read. Two layers:
+ *  - per-file mtime + size validation — files that report no metadata (some
+ *    test doubles) are simply re-read every time;
+ *  - any vault change event drops that vault's whole cache, so in-session
+ *    edits invalidate even when the tree's metadata snapshot is stale. */
+interface CachedSnippet {
+  mtime: number;
+  size: number;
+  /** parsed snippet, or null for a file that read/parse-filtered out */
+  snippet: Snippet | null;
+}
+const snippetCache = new WeakMap<object, Map<string, CachedSnippet>>();
+
+/** Vault change events that make cached snippet entries suspect. */
+const SNIPPET_CACHE_RESETS = [
+  "vault:changed",
+  "vault:external-changed",
+  "file:modified",
+  "file:created",
+  "file:deleted",
+  "file:renamed",
+] as const;
+
+function snippetCacheFor(vault: Pick<Vault, "getFiles" | "read">): Map<string, CachedSnippet> {
+  let cache = snippetCache.get(vault);
+  if (cache === undefined) {
+    cache = new Map();
+    snippetCache.set(vault, cache);
+    const events = (vault as Partial<Vault>).events;
+    if (events !== undefined && typeof events.on === "function") {
+      for (const event of SNIPPET_CACHE_RESETS) {
+        events.on(event, () => cache!.clear());
+      }
+    }
+  }
+  return cache;
+}
+
 /** Read + parse every snippet file under the configured folder (recursive).
  *  Unreadable / invalid files are skipped; never throws. */
 export async function loadSnippets(vault: Pick<Vault, "getFiles" | "read">): Promise<Snippet[]> {
+  const cache = snippetCacheFor(vault);
   const out: Snippet[] = [];
   for (const file of snippetFiles(vault)) {
+    const cached = cache.get(file.path);
+    if (
+      cached !== undefined &&
+      file.mtime !== undefined &&
+      file.size !== undefined &&
+      cached.mtime === file.mtime &&
+      cached.size === file.size
+    ) {
+      if (cached.snippet !== null) out.push(cached.snippet);
+      continue;
+    }
     let content: string;
     try {
       content = await vault.read(file.path);
@@ -146,6 +197,9 @@ export async function loadSnippets(vault: Pick<Vault, "getFiles" | "read">): Pro
     }
     const snippet = parseSnippetFile(file.path, content);
     if (snippet !== null) out.push(snippet);
+    if (file.mtime !== undefined && file.size !== undefined) {
+      cache.set(file.path, { mtime: file.mtime, size: file.size, snippet });
+    }
   }
   return out;
 }
