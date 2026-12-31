@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { MenuContribution } from "@core/plugins";
 import type { FolderNode, VaultNode } from "@core/types";
 import { parentPath, basename, sortTreeNodes, isTauri, toAbsolutePath, type ExplorerSortKey } from "@core/vault";
@@ -223,6 +223,7 @@ export function Explorer() {
   const [selection, setSelection] = useState<Set<string>>(new Set());
   const [renaming, setRenaming] = useState<string | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
+  const [menuPos, setMenuPos] = useState<{ menu: MenuState; left: number; top: number } | null>(null);
   /* R97: path being moved via the "Move to…" folder picker (null = closed) */
   const [movePath, setMovePath] = useState<string | null>(null);
   /* R140: paths being bulk-moved via the "Move to…" picker (null = closed); separate from the
@@ -383,6 +384,33 @@ export function Explorer() {
       window.removeEventListener("mousedown", onMouseDown, true);
       window.removeEventListener("keydown", onKeyDown, true);
     };
+  }, [menu]);
+
+  /* #364: measure the mounted menu's real size instead of guessing 200x240 —
+     flip left/up when it would overflow, then clamp inside the viewport. */
+  useLayoutEffect(() => {
+    if (!menu) {
+      setMenuPos(null);
+      return;
+    }
+    const place = () => {
+      const el = menuRef.current;
+      if (!el) return;
+      const width = el.offsetWidth;
+      const height = el.offsetHeight;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const x = menu.x + width <= vw ? menu.x : menu.x - width;
+      const y = menu.y + height <= vh ? menu.y : menu.y - height;
+      setMenuPos({
+        menu,
+        left: Math.max(0, Math.min(x, Math.max(0, vw - width))),
+        top: Math.max(0, Math.min(y, Math.max(0, vh - height))),
+      });
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
   }, [menu]);
 
   /* ---------------- actions ---------------- */
@@ -1100,9 +1128,12 @@ export function Explorer() {
           className="explorer-menu"
           data-testid="explorer-menu"
           style={{
-            // R81 two-axis clamp — keep the menu fully on-screen
-            left: Math.max(0, Math.min(menu.x, window.innerWidth - 200)),
-            top: Math.max(0, Math.min(menu.y, window.innerHeight - 240)),
+            // #364: measured flip + clamp; hidden until placement is computed
+            left: menuPos?.menu === menu ? menuPos.left : menu.x,
+            top: menuPos?.menu === menu ? menuPos.top : menu.y,
+            visibility: menuPos?.menu === menu ? undefined : "hidden",
+            maxHeight: Math.max(0, window.innerHeight - 8),
+            overflowY: "auto",
           }}
         >
           {menu.files ? (
