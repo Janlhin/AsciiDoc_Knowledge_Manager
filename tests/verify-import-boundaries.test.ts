@@ -132,4 +132,23 @@ describe("template literal ${...} substitutions (#413)", () => {
     ].join("\n");
     expect(findSpecifiers(text)).toEqual([{ value: "@features/foo/Bar", line: 3 }]);
   });
+
+  it("lexes consecutive substitutions and skips prose between them", () => {
+    const text =
+      "const a = `x ${await import('@features/foo/Bar')} mid {braces} ${await import('@core/types')} end`;";
+    expect(findSpecifiers(text).map((s) => s.value)).toEqual([
+      "@features/foo/Bar",
+      "@core/types",
+    ]);
+  });
+
+  it("does not treat import-looking prose in template body after a substitution as an import", () => {
+    const text = "const note = `prose ${1} then import '@app/AppContext' here`;";
+    expect(findSpecifiers(text)).toEqual([]);
+  });
+
+  it("keeps braces and escaped backticks in template body out of the token stream", () => {
+    const text = "const t = `a {b} \\`c\\` ${1} tail`;";
+    expect(findSpecifiers(text)).toEqual([]);
+  });
 });
