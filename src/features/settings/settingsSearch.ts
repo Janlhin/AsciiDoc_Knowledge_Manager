@@ -124,8 +124,10 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   // ---- Files & links ----
   { id: "files-new-note-location", sectionId: "files-and-links", kind: "setting", nameKey: "settings.newNoteLocation", descKey: "settings.newNoteLocationDesc", extraKeys: ["settings.newNoteLocationRoot", "settings.newNoteLocationCurrent", "settings.newNoteLocationFolder"], targetTestId: "settings-newnote-location" },
   { id: "files-new-note-folder", sectionId: "files-and-links", kind: "setting", nameKey: "settings.newNoteFolder", targetTestId: "settings-newnote-folder-path" },
+  { id: "files-new-note-format", sectionId: "files-and-links", kind: "setting", nameKey: "settings.newNoteFormat", descKey: "settings.newNoteFormatDesc", extraKeys: ["settings.newNoteFormatAdoc", "settings.newNoteFormatMd", "settings.newNoteFormatRst", "settings.newNoteFormatDjot", "settings.newNoteFormatTxt"], targetTestId: "settings-newnote-format" },
   { id: "files-attachment-folder", sectionId: "files-and-links", kind: "setting", nameKey: "settings.attachmentFolder", descKey: "settings.attachmentFolderDesc", extraKeys: ["settings.attachmentLocationRoot", "settings.attachmentLocationSpecified", "settings.attachmentLocationCurrent", "settings.attachmentLocationSubfolder"], targetTestId: "settings-attachment-folder" },
   { id: "files-attachment-folder-path", sectionId: "files-and-links", kind: "setting", nameKey: "settings.attachmentFolderPath", targetTestId: "settings-attachment-folder-path" },
+  { id: "files-adoc-xref-open-mode", sectionId: "files-and-links", kind: "setting", nameKey: "settings.adocXrefOpenMode", descKey: "settings.adocXrefOpenModeDesc", extraKeys: ["settings.adocXrefNewWindow", "settings.adocXrefSameWindow"], targetTestId: "settings-adoc-xref-open-mode" },
   { id: "files-link-path-format", sectionId: "files-and-links", kind: "setting", nameKey: "settings.linkPathFormat", descKey: "settings.linkPathFormatDesc", extraKeys: ["settings.linkPathShortest", "settings.linkPathRelative", "settings.linkPathAbsolute"], targetTestId: "settings-link-path-format" },
   { id: "files-auto-update-links", sectionId: "files-and-links", kind: "setting", nameKey: "settings.autoUpdateLinks", descKey: "settings.autoUpdateLinksDesc", targetTestId: "settings-auto-update-links" },
   { id: "files-link-use-markdown", sectionId: "files-and-links", kind: "setting", nameKey: "settings.linkUseMarkdown", descKey: "settings.linkUseMarkdownDesc", targetTestId: "settings-link-use-markdown" },
@@ -165,8 +167,25 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   { id: "hotkeys-filter", sectionId: "hotkeys", kind: "setting", nameKey: "settings.hotkeysSearchTitle", descKey: "settings.hotkeysFilter", targetTestId: "settings-hotkeys-filter" },
   { id: "command-palette-pinned", sectionId: "command-palette", kind: "setting", nameKey: "settings.cmdPalette.newPinned", descKey: "settings.cmdPalette.note", extraKeys: ["settings.cmdPalette.pinnedHeading"], targetTestId: "cmdpalette-add-input" },
 
+  // ---- Backup (#137) ----
+  { id: "backup-schedule-toggle", sectionId: "backup", kind: "setting", nameKey: "backup.scheduleLabel", descKey: "backup.scheduleDesc", targetTestId: "settings-backup-schedule-toggle" },
+  { id: "backup-frequency", sectionId: "backup", kind: "setting", nameKey: "backup.frequencyLabel", extraKeys: ["backup.frequencyDaily", "backup.frequencyWeekly"], targetTestId: "settings-backup-frequency" },
+  { id: "backup-weekday", sectionId: "backup", kind: "setting", nameKey: "backup.weekdayLabel", extraKeys: ["backup.frequencyWeekly", "backup.weekday.0", "backup.weekday.1", "backup.weekday.2", "backup.weekday.3", "backup.weekday.4", "backup.weekday.5", "backup.weekday.6"], targetTestId: "settings-backup-weekday" },
+  { id: "backup-hour", sectionId: "backup", kind: "setting", nameKey: "backup.timeLabel", targetTestId: "settings-backup-hour" },
+  { id: "backup-minute", sectionId: "backup", kind: "setting", nameKey: "backup.timeLabel", targetTestId: "settings-backup-minute" },
+  { id: "backup-encrypt-pw", sectionId: "backup", kind: "setting", nameKey: "backup.encryptPasswordLabel", descKey: "backup.encryptPasswordHint", extraKeys: ["backup.encryptAction", "backup.recoveryCodeTitle", "backup.recoveryCodeHint"], targetTestId: "settings-backup-encrypt-pw" },
+  { id: "backup-encrypt-btn", sectionId: "backup", kind: "setting", nameKey: "backup.encryptAction", extraKeys: ["backup.encryptPasswordLabel", "backup.recoveryCodeTitle"], targetTestId: "settings-backup-encrypt-btn" },
+  { id: "backup-restore-pw", sectionId: "backup", kind: "setting", nameKey: "backup.restorePasswordPlaceholder", extraKeys: ["backup.restoreCredentialLabel", "backup.restoreAction", "backup.restoreCodePlaceholder"], targetTestId: "settings-backup-restore-pw" },
+  { id: "backup-restore-code", sectionId: "backup", kind: "setting", nameKey: "backup.restoreCodePlaceholder", extraKeys: ["backup.restoreCredentialLabel", "backup.restoreAction", "backup.recoveryCodeTitle"], targetTestId: "settings-backup-restore-code" },
+  { id: "backup-restore-btn", sectionId: "backup", kind: "setting", nameKey: "backup.restoreAction", extraKeys: ["backup.restoreCredentialLabel", "backup.recoveryCodeTitle"], targetTestId: "settings-backup-restore-btn" },
+
   // ---- Core plugins / Community plugins / Doc audit ----
   { id: "core-plugins-warnings-muted", sectionId: "core-plugins", kind: "setting", nameKey: "settings.pluginWarnMuted", descKey: "settings.pluginWarnMutedDesc", targetTestId: "settings-plugin-warnings-muted" },
+  { id: "core-plugins-reset", sectionId: "core-plugins", kind: "setting", nameKey: "settings.resetCorePlugins", targetTestId: "settings-reset-core-plugins" },
+  { id: "plugins-bundle-panel", sectionId: "plugins", kind: "setting", nameKey: "settings.bundleTemplates", descKey: "settings.bundleTemplatesDesc", extraKeys: ["settings.bundleGlobalTemplate", "settings.bundleVaultProfile", "settings.bundleClearVault", "settings.bundleUseGlobal"], targetTestId: "settings-bundle-panel" },
+  { id: "plugins-bundle-global-template", sectionId: "plugins", kind: "setting", nameKey: "settings.bundleGlobalTemplate", extraKeys: ["settings.bundleTemplates", "settings.bundleVaultProfile"], targetTestId: "settings-global-template" },
+  { id: "plugins-bundle-vault-profile", sectionId: "plugins", kind: "setting", nameKey: "settings.bundleVaultProfile", extraKeys: ["settings.bundleTemplates", "settings.bundleUseGlobal", "settings.bundleClearVault"], targetTestId: "settings-vault-profile" },
+  { id: "plugins-bundle-vault-clear", sectionId: "plugins", kind: "setting", nameKey: "settings.bundleClearVault", extraKeys: ["settings.bundleVaultProfile"], targetTestId: "settings-vault-clear-profile" },
   { id: "plugins-safe-mode", sectionId: "plugins", kind: "setting", nameKey: "settings.pluginSafeMode", descKey: "settings.pluginSafeModeDesc", targetTestId: "settings-plugin-safe-mode" },
   { id: "plugins-reload", sectionId: "plugins", kind: "setting", nameKey: "settings.reloadPlugins", descKey: "settings.reloadPluginsTitle", targetTestId: "settings-reload-plugins" },
   { id: "doc-audit-max-jump", sectionId: "doc-audit", kind: "setting", nameKey: "settings.auditMaxJump", descKey: "settings.auditRulesDesc", targetTestId: "settings-audit-max-jump" },

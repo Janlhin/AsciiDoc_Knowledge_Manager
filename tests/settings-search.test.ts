@@ -32,6 +32,18 @@ const read = (p: string) => {
   return [readFileSync(file, "utf8"), ...parts].join("\n");
 };
 
+const settingsUiSource = () => {
+  const dir = fileURLToPath(new URL("../src/features/settings", import.meta.url));
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    if (e.isFile() && e.name.endsWith(".tsx")) return [readFileSync(join(dir, e.name), "utf8")];
+    if (e.isDirectory() && e.name === "settingsSections") {
+      const sub = join(dir, e.name);
+      return readdirSync(sub).filter((f) => f.endsWith(".tsx")).map((f) => readFileSync(join(sub, f), "utf8"));
+    }
+    return [];
+  }).join("\n");
+};
+
 const pluginTabs: PluginTabSearchInput[] = [
   {
     id: "demo-plugin:settings:1",
@@ -63,15 +75,7 @@ describe("settings search index coverage (#275)", () => {
   it("indexes individual setting rows with existing data-testid targets", () => {
     expect(SETTING_ROW_INDEX.length).toBeGreaterThan(70);
 
-    const dir = fileURLToPath(new URL("../src/features/settings", import.meta.url));
-    const source = readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
-      if (e.isFile() && e.name.endsWith(".tsx")) return [readFileSync(join(dir, e.name), "utf8")];
-      if (e.isDirectory() && e.name === "settingsSections") {
-        const sub = join(dir, e.name);
-        return readdirSync(sub).filter((f) => f.endsWith(".tsx")).map((f) => readFileSync(join(sub, f), "utf8"));
-      }
-      return [];
-    }).join("\n");
+    const source = settingsUiSource();
     const entries = buildSettingsSearchIndex(pluginTabs);
     for (const row of SETTING_ROW_INDEX) {
       expect(row.targetTestId).toBeDefined();
@@ -83,6 +87,47 @@ describe("settings search index coverage (#275)", () => {
           source.includes('data-testid={`settings-heavy-load-${opt.value}`}'));
       expect(literal || template, `unknown targetTestId ${row.targetTestId}`).toBe(true);
       expect(entries.some((e) => e.targetTestId === row.targetTestId && e.sectionId === row.sectionId)).toBe(true);
+    }
+  });
+
+  it("indexes every rendered setting control testid (#444)", () => {
+    const source = settingsUiSource();
+    const rendered = new Set([...source.matchAll(/data-testid=["']([^"']+)["']/g)].map((m) => m[1]));
+    const indexed = new Set(SETTING_ROW_INDEX.map((row) => row.targetTestId));
+    // Modal/search chrome, subheaders, value/hint/banner/empty/status readouts
+    // and one-off action buttons are not addressable setting rows.
+    const nonRowChrome = new Set([
+      "settings-ai-add", "settings-ai-remove", "settings-ai-save", "settings-ai-test",
+      "settings-backup-recovery-code", "settings-check-updates", "settings-core-plugin-list",
+      "settings-install-update", "settings-obsidian-errors", "settings-switch-vault",
+      "settings-untrusted-plugins", "settings-vault-inherits-global",
+    ]);
+    const isChrome = (id: string) =>
+      /^settings-(?:search|nav|modal|overlay|close|subheader-)/.test(id) ||
+      /(?:-value|-hint|-empty|-status|-progress|-error|-notice|-banner|-count|-detail|-reset|-search)$/.test(id) ||
+      nonRowChrome.has(id);
+    const missing = [...rendered].filter(
+      (id) => id.startsWith("settings-") && !isChrome(id) && !indexed.has(id),
+    );
+    expect(missing, `rendered setting controls missing from SETTING_ROW_INDEX`).toEqual([]);
+
+    const entries = buildSettingsSearchIndex();
+    for (const [query, testid] of [
+      ["新笔记默认格式", "settings-newnote-format"],
+      ["Default format for new notes", "settings-newnote-format"],
+      ["xref 打开", "settings-adoc-xref-open-mode"],
+      ["AsciiDoc file link open mode", "settings-adoc-xref-open-mode"],
+      ["自动计划备份", "settings-backup-schedule-toggle"],
+      ["scheduled backup", "settings-backup-schedule-toggle"],
+      ["bundle 模板", "settings-bundle-panel"],
+      ["Bundle templates", "settings-bundle-panel"],
+    ] as const) {
+      expect(
+        searchSettingsEntries(entries, query).some(
+          (e) => e.kind === "setting" && e.targetTestId === testid,
+        ),
+        `${query} should jump to ${testid}`,
+      ).toBe(true);
     }
   });
 
