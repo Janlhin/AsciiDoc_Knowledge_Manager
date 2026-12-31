@@ -404,7 +404,7 @@ async function attach() {
     await waitForCdp(port, 8000);
   } catch {
     throw new Error(
-      `CDP port ${port} is not open. Start the app first://n` +
+      `CDP port ${port} is not open. Start the app first:\n` +
       `  WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=${port} ./src-tauri/target/release/adkm.exe "<vault>"\n` +
       `Then re-run: node tests/e2e/run.mjs --port=${port}`,
     );
