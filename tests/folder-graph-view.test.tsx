@@ -979,8 +979,13 @@ describe("folder-mode graph shell", () => {
     const target = visibleLinks(snap).find((l) => l.status === "broken")!;
     const src = snap.nodes.find((n) => n.id === target.source)!;
     const dst = snap.nodes.find((n) => n.id === target.target)!;
-    const mx = (src.x + dst.x) / 2;
-    const my = (src.y + dst.y) / 2;
+    // aggregated edges carry a deterministic bow (edgeBow); aim at the curve,
+    // not the straight midpoint, which drifts outside the hit slop on long edges.
+    const len = Math.hypot(dst.x - src.x, dst.y - src.y);
+    const sign = ((src.id.charCodeAt(0) ?? 0) + (dst.id.charCodeAt(0) ?? 0)) % 2 === 0 ? 1 : -1;
+    const bow = len * 0.04 * sign;
+    const mx = (src.x + dst.x) / 2 - ((dst.y - src.y) / len) * bow;
+    const my = (src.y + dst.y) / 2 + ((dst.x - src.x) / len) * bow;
     await react.act(() => {
       fireAt(snap, mx, my, "pointermove");
     });

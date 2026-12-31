@@ -41,15 +41,34 @@ export interface RstDjotBlockState {
   fence: string;
   /** RST literal block started by `.. code-block::` / `::` */
   inLiteral: boolean;
-  /** true when the next line is an overline-delimited RST title */
+  /** true when the next non-blank line is an overline-delimited RST title */
   expectTitle: boolean;
+  /** adornment char of the pending overline; "" when none is active */
+  titleAdornment: string;
+  /** previous non-blank line was plain text, so an adornment below is an underline */
+  prevText: boolean;
 }
 
 export function initialRstDjotState(): RstDjotBlockState {
-  return { inCode: false, fence: "", inLiteral: false, expectTitle: false };
+  return {
+    inCode: false,
+    fence: "",
+    inLiteral: false,
+    expectTitle: false,
+    titleAdornment: "",
+    prevText: false,
+  };
 }
 
 const ADORNMENTS = new Set(["=", "-", "~", "^", '"', "'", "`", ":", ".", "_", "*", "+", "#"]);
+const ADORNMENT_ORDER = ["=", "-", "~", "^", '"', "'", "`", ":", ".", "_", "*", "+", "#"];
+
+/** Blank lines end RST title look-ahead (StreamLanguage does not call scanRstLine for them). */
+export function resetRstTitleState(state: RstDjotBlockState): void {
+  state.expectTitle = false;
+  state.titleAdornment = "";
+  state.prevText = false;
+}
 const RST_CODE_DIRECTIVE = /^\.\.\s+(?:code-block|code|sourcecode|literalinclude)::/;
 const RST_DIRECTIVE = /^\.\.\s+[A-Za-z][A-Za-z0-9_-]*::/;
 const RST_TARGET = /^\.\.\s+_([^:]+):/;
@@ -152,17 +171,34 @@ export function scanRstLine(
     next.inLiteral = false;
   }
 
-  if (isAdornmentLine(line)) {
-    tokens.push({ type: "underline", from: 0, to: len });
-    next.expectTitle = false;
+  if (line.trim() === "") {
+    resetRstTitleState(next);
     return { tokens, state: next };
   }
-  if (state.expectTitle && line.trim() !== "") {
-    tokens.push({ type: "heading", from: 0, to: len, level: 1 });
+  const adornment = isAdornmentLine(line);
+  if (adornment !== null) {
+    tokens.push({ type: "underline", from: 0, to: len });
+    if (state.titleAdornment !== "" || state.prevText) {
+      // Either the closing line of an overline title or the underline of a
+      // plain title line: no title text is expected after it.
+      resetRstTitleState(next);
+    } else {
+      // Overline: the following non-blank line is the title text.
+      next.expectTitle = true;
+      next.titleAdornment = adornment;
+      next.prevText = false;
+    }
+    return { tokens, state: next };
+  }
+  if (state.expectTitle && !line.startsWith("..")) {
+    const level = Math.min(6, Math.max(1, ADORNMENT_ORDER.indexOf(state.titleAdornment) + 1));
+    tokens.push({ type: "heading", from: 0, to: len, level });
     next.expectTitle = false;
+    next.prevText = false;
     return { tokens, state: next };
   }
   next.expectTitle = false;
+  next.prevText = false;
 
   if (RST_CODE_DIRECTIVE.test(line) || RST_DIRECTIVE.test(line)) {
     tokens.push({ type: "directive", from: 0, to: len });
@@ -180,6 +216,7 @@ export function scanRstLine(
   else if (line.startsWith(".. ")) tokens.push({ type: "comment", from: 0, to: len });
   if (/::\s*$/.test(line)) next.inLiteral = true;
 
+  next.prevText = true;
   addInline(line, RST_INLINE, tokens);
   return { tokens, state: next };
 }
@@ -308,6 +345,7 @@ function makeLanguage(scan: typeof scanRstLine | typeof scanDjotLine): StreamLan
     startState: (): StreamState => ({ block: initialRstDjotState(), queue: [] }),
     blankLine: (state) => {
       state.queue = [];
+      resetRstTitleState(state.block);
     },
     copyState: (state) => ({ block: { ...state.block }, queue: [...state.queue] }),
     token(stream, state) {

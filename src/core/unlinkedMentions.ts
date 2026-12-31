@@ -24,6 +24,7 @@ import type { NoteMetadata } from "./types";
 import type { Vault } from "./vault";
 import { formatLink, linkUseMarkdown } from "./linkFormat";
 import { maskCodeRegions, parseNote, type MetadataIndex } from "./metadata";
+import { stripDocExtension } from "./parsers/indexable";
 import type { DocumentManager } from "./documents";
 
 /** One plain-text mention: [from,to) is a code-unit span of the source file's
@@ -98,10 +99,10 @@ function edgesOk(content: string, from: number, to: number): boolean {
 }
 
 /**
- * The active note's matching terms = basename (without `.md`) + every
- * frontmatter alias. Trimmed, empty dropped, case-insensitively de-duplicated
- * (first authored casing wins). Derived once per active note and reused across
- * every source file in the scan.
+ * The active note's matching terms = basename (without its document extension)
+ * + every frontmatter alias. Trimmed, empty dropped, case-insensitively
+ * de-duplicated (first authored casing wins). Derived once per active note and
+ * reused across every source file in the scan.
  */
 export function deriveMentionTerms(meta: NoteMetadata): string[] {
   const out: string[] = [];
@@ -114,7 +115,7 @@ export function deriveMentionTerms(meta: NoteMetadata): string[] {
     seen.add(key);
     out.push(t);
   };
-  add((meta.path.split("/").pop() ?? meta.path).replace(/\.md$/i, ""));
+  add(stripDocExtension(meta.path.split("/").pop() ?? meta.path));
   for (const alias of meta.aliases) add(alias);
   return out;
 }
@@ -270,7 +271,7 @@ function buildLinkInsert(
   if (metadata.resolveLink(surfaceText, sourcePath) === activePath) {
     return `[[${surfaceText}]]`;
   }
-  const fullPathNoExt = activePath.replace(/\.md$/i, "");
+  const fullPathNoExt = stripDocExtension(activePath);
   if (metadata.resolveLink(fullPathNoExt, sourcePath) === activePath) {
     return `[[${fullPathNoExt}|${surfaceText}]]`;
   }

@@ -33,8 +33,9 @@ type State = "normal" | "code" | "comment";
  * Inside verbatim/comment regions content is copied verbatim; outside them:
  *  - a `++++` passthrough block becomes a four-dot literal block, so its HTML
  *    shows as plain text instead of rendering;
- *  - inline `pass:[...]` and `+++...+++` introducers are backslash-escaped so
- *    the macro/passthrough no longer activates.
+ *  - inline `pass:[...]` (including substitution-list variants such as
+ *    `pass:q[...]` / `pass:a,q[...]`) and `+++...+++` introducers are
+ *    backslash-escaped so the macro/passthrough no longer activates.
  */
 export function restrictAdocPassthrough(source: string): string {
   if (source === "") return source;
@@ -114,8 +115,10 @@ export function restrictAdocPassthrough(source: string): string {
       continue;
     }
 
-    // Inline `pass:[...]` macro: escape the colon so it renders as plain text.
-    let next = line.replace(/pass:\[/g, "pass\\:[");
+    // Inline `pass:[...]` macro (and all `pass:<subs>[...]` variants): escape
+    // the first colon so it renders as plain text. Mirrors Asciidoctor's
+    // InlinePassMacroRx subs grammar (`pass:([a-z]+(?:,[a-z-]+)*)?\[`).
+    let next = line.replace(/pass:([a-z]+(?:,[a-z-]+)*)?\[/g, "pass\\:$1[");
     // Inline three-plus passthrough: escape every plus run.
     next = next.replace(/\+\+\+/g, "\\+\\+\\+");
     out.push(next);

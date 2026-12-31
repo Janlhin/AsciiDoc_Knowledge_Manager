@@ -78,8 +78,7 @@ import {
 import { initSnapshots, recordSnapshot, listSnapshots, restoreSnapshot } from "@core/backup/snapshots";
 import { backupSettings, pickBackupDir, resolveBackupDir, runBackup, tauriBackupIO } from "@core/backup";
 import { applyAppearanceSettings, setReadableLineLength, setSpellcheckEnabled, setAccentColor, sanitizeFontFamily, setInterfaceFont, setTextFont, setMonospaceFont, setDefaultNewTabMode, setTabIndentSize, setIndentUsingTabs, tabIndentSize, indentUsingTabs, setShowInlineTitle, setShowRibbon, showInlineTitle, showRibbon, setShowTabTitleBar, setShowStatusBar, showTabTitleBar, showStatusBar } from "@core/appearance";
-import { initMotionSettings, readMotionEnvironment } from "@core/motion";
-import { decideTier, probeEnvironment } from "@features/graph/gpu/layout/tier";
+import { initMotionSettings } from "@core/motion";
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { copyLineDown, copyLineUp, indentLess, indentMore, insertBlankLine, moveLineDown, moveLineUp, selectLine, toggleComment } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
@@ -249,16 +248,23 @@ async function bootstrap() {
 
   workspace.applyDocumentEffects();
   // Global motion guard: install the OS reduced-motion listener and detect
-  // low-end capability before the first React render.
-  initMotionSettings({
-    ...readMotionEnvironment(),
-    gpuTier: decideTier(probeEnvironment(undefined), { nodes: 0, edges: 0 }, undefined).tier,
-  });
+  // low-end capability before the first React render. The empty-graph GPU
+  // tier probe belongs to graph physics, not global UI motion intensity.
+  initMotionSettings();
   workspace.watchSystemTheme(); // R79: re-resolve "system" theme on OS scheme flip
   watchSystemLocale(); // ADKM: re-resolve "system" language on OS locale flip
   // close-time flushing covers every open document (single source of dirty state)
   workspace.registerFlusher(() => documents.flushAll());
 
+  // #407: real app initialization (must always run).
+  applyAppearanceSettings();
+
+  // #407: probe gate START — E2E probes + window.geode are test-only surfaces.
+  // The `import.meta.env` condition is written inline (same truth table as
+  // `shouldEnableProbes` in @app/probeGate) so Vite statically folds it to
+  // `false` in production and rolldown drops this entire branch, including the
+  // probe implementations and their exclusive imports.
+  if (import.meta.env.DEV === true || import.meta.env.VITE_ENABLE_PROBES === "1") {
   // expose the plugin API for external extension (the "extensibility story")
   (window as unknown as Record<string, unknown>).geode = {
     app,
@@ -1587,7 +1593,6 @@ async function bootstrap() {
   poolHost.__geodePoolStats = () => workerPool.getPoolStats();
 
   // R50: apply DOM appearance settings (readable line length) on boot + probe.
-  applyAppearanceSettings();
   const apprHost = globalThis as typeof globalThis & {
     __geodeAppearance?: {
       setReadable: (on: boolean) => void;
@@ -1633,6 +1638,7 @@ async function bootstrap() {
   // on the active view from browser/desktop E2E (WKWebView has no CDP). Assigned
   // BEFORE loadExternal, same as __geodeFormat/__geodeHotkey/__geodeSlash.
   installSearchProbe(app);
+  } // #407: probe gate END
 
   // load vault: memory adapter is always ready; desktop restores the last vault
   if (adapter.kind === "memory") {

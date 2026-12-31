@@ -38,6 +38,7 @@ import {
 } from "./shard";
 import {
   ALPHA_MIN,
+  DAMPING_BASE,
   MAX_STEP_FACTOR,
   WAKE_ALPHA,
   WAKE_HOPS,
@@ -49,8 +50,6 @@ import type { PoolInMessage, PoolOutMessage, PoolTickMessage } from "./protocol"
 import { MainLayoutHandle } from "./main-handle";
 
 /** frame cadence driving the pool tick loop. */
-const DAMPING = 0.9;
-
 const FRAME_MS = 16;
 /** rolling sample window for tick timing statistics. */
 const SAMPLE_WINDOW = 64;
@@ -268,7 +267,8 @@ export class PoolLayoutHandle implements AsyncLayoutHandle {
   private readyCount = 0;
 
   private pendingWake: number[] = [];
-  private lastWakeSet: Int32Array | null = null;
+  /** active local neighbourhood, held for the entire WAKE_TICKS window. */
+  private activeWakeSet: Int32Array | null = null;
   private wakeRemaining = 0;
   private preWakeAlpha = 1;
   private preWakeSettled = false;
@@ -403,16 +403,22 @@ export class PoolLayoutHandle implements AsyncLayoutHandle {
       return;
     }
     const neigh = localNeighborhood(this.adj, indices, WAKE_HOPS);
-    const merged = new Set(this.pendingWake);
-    for (const i of neigh) merged.add(i);
-    this.pendingWake = [...merged].sort((a, b) => a - b);
+    if (this.wakeRemaining === 0) {
+      // Fresh window: keep this neighbourhood active for all WAKE_TICKS frames.
+      this.activeWakeSet = Int32Array.from(neigh);
+      this.pendingWake = [];
+      this.preWakeAlpha = this.alphaVal;
+      this.preWakeSettled = this.settledFlag;
+    } else {
+      // Coalesce new wake requests arriving inside the window; step() folds
+      // them into activeWakeSet before dispatching the next tick.
+      const merged = new Set(this.pendingWake);
+      for (const i of neigh) merged.add(i);
+      this.pendingWake = [...merged].sort((a, b) => a - b);
+    }
     this.queueDepth = this.pendingWake.length;
 
     // Local alpha reheat: a settled or frozen layout must not ignore the wake.
-    if (this.wakeRemaining === 0) {
-      this.preWakeAlpha = this.alphaVal;
-      this.preWakeSettled = this.settledFlag;
-    }
     this.alphaVal = Math.max(this.alphaVal, WAKE_ALPHA);
     this.settledFlag = false;
     this.wakeRemaining = WAKE_TICKS;
@@ -457,6 +463,12 @@ export class PoolLayoutHandle implements AsyncLayoutHandle {
     this.alphaVal = 1;
     this.settledFlag = false;
     this.refreeze = false;
+    // A full reheat cancels any narrowed wake window and resumes full integration.
+    this.activeWakeSet = null;
+    this.pendingWake = [];
+    this.wakeRemaining = 0;
+    this.queueDepth = 0;
+    this.targets.localWake = false;
     if (this.delegate) {
       this.delegate.reheat();
       return;
@@ -706,10 +718,14 @@ export class PoolLayoutHandle implements AsyncLayoutHandle {
     this.ax.fill(0);
     this.ay.fill(0);
 
-    this.lastWakeSet = this.pendingWake.length > 0 ? Int32Array.from(this.pendingWake) : null;
-    this.pendingWake = [];
-    this.queueDepth = 0;
-    this.targets.localWake = this.lastWakeSet !== null || this.wakeRemaining > 0;
+    if (this.pendingWake.length > 0) {
+      const merged = new Set(this.activeWakeSet ?? []);
+      for (const i of this.pendingWake) merged.add(i);
+      this.activeWakeSet = Int32Array.from([...merged].sort((a, b) => a - b));
+      this.pendingWake = [];
+      this.queueDepth = 0;
+    }
+    this.targets.localWake = this.activeWakeSet !== null || this.wakeRemaining > 0;
 
     const tSummary = performance.now();
     fillShardSummaries(this.plan, this.x, this.y, this.mass, this.summaries);
@@ -725,11 +741,11 @@ export class PoolLayoutHandle implements AsyncLayoutHandle {
       // SAB workers read positions straight from the shared buffers; do not
       // clone the snapshot arrays into every message.
       const msg: PoolInMessage = sab
-        ? { type: "step", epoch: this.epoch, wakeSet: this.lastWakeSet ?? undefined, summaries }
+        ? { type: "step", epoch: this.epoch, wakeSet: this.activeWakeSet ?? undefined, summaries }
         : {
             type: "step",
             epoch: this.epoch,
-            wakeSet: this.lastWakeSet ?? undefined,
+            wakeSet: this.activeWakeSet ?? undefined,
             summaries,
             snapshotX: this.x,
             snapshotY: this.y,
@@ -749,7 +765,7 @@ export class PoolLayoutHandle implements AsyncLayoutHandle {
     this.alphaVal = Math.max(this.alphaVal * (1 - options.alphaDecay), ALPHA_MIN);
     if (this.alphaVal <= ALPHA_MIN) this.settledFlag = true;
 
-    const active = this.lastWakeSet;
+    const active = this.activeWakeSet;
     const maxStep = options.linkDistance * MAX_STEP_FACTOR;
     const radial = options.radial ?? 0;
     const radialRadius = options.radialRadius ?? options.linkDistance * 1.4;
@@ -772,8 +788,8 @@ export class PoolLayoutHandle implements AsyncLayoutHandle {
           fy -= (ry / rd) * rf;
         }
       }
-      let nvx = this.vx[i] * DAMPING + fx * this.alphaVal;
-      let nvy = this.vy[i] * DAMPING + fy * this.alphaVal;
+      let nvx = this.vx[i] * DAMPING_BASE + fx * this.alphaVal;
+      let nvy = this.vy[i] * DAMPING_BASE + fy * this.alphaVal;
       const speed = Math.hypot(nvx, nvy);
       if (speed > maxStep) {
         const k = maxStep / speed;
@@ -818,6 +834,9 @@ export class PoolLayoutHandle implements AsyncLayoutHandle {
       this.wakeRemaining -= 1;
     }
     if (this.wakeRemaining === 0) {
+      this.activeWakeSet = null;
+      this.pendingWake = [];
+      this.queueDepth = 0;
       this.targets.localWake = false;
       if (this.refreeze) {
         this.refreeze = false;

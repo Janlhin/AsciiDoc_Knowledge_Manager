@@ -27,6 +27,7 @@ export function RecoveryModal() {
   const activePath = app.workspace.getActiveFile();
   const [snaps, setSnaps] = useState<Snapshot[]>([]);
   const [sel, setSel] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const close = () => app.workspace.closeModal();
 
@@ -38,9 +39,11 @@ export function RecoveryModal() {
     if (!activePath) {
       setSnaps([]);
       setSel(null);
+      setError(null);
       return;
     }
     let alive = true;
+    setError(null);
     void listSnapshots(app.vault, activePath).then((list) => {
       if (!alive) return;
       // listSnapshots returns old→new; show newest at the top
@@ -51,6 +54,13 @@ export function RecoveryModal() {
       setSel((prev) =>
         prev !== null && ordered.some((s) => s.ts === prev) ? prev : ordered.length ? ordered[0]!.ts : null,
       );
+    }).catch((err: unknown) => {
+      if (!alive) return;
+      // Surface snapshot-list IO failures instead of leaving an unhandled
+      // rejection and an empty "no snapshots" list that looks like success.
+      setSnaps([]);
+      setSel(null);
+      setError(err instanceof Error ? err.message : String(err));
     });
     return () => {
       alive = false;
@@ -69,6 +79,7 @@ export function RecoveryModal() {
       .catch((err) => {
         // never swallow a restore failure silently (R49 review) — keep the modal open
         console.error("[recovery] restore failed", err);
+        setError(err instanceof Error ? err.message : String(err));
       });
   };
 
@@ -99,10 +110,15 @@ export function RecoveryModal() {
         data-testid="recovery-modal"
       >
         <div className="recovery-header">{t("recovery.title")}</div>
+        {error !== null && (
+          <div className="recovery-error" data-testid="recovery-error" role="alert">
+            {error}
+          </div>
+        )}
 
         <div className="recovery-body">
           <div className="recovery-list">
-            {snaps.length === 0 ? (
+            {snaps.length === 0 && error === null ? (
               <div className="recovery-empty" data-testid="recovery-empty">
                 {t("recovery.empty")}
               </div>

@@ -42,6 +42,8 @@ const CDP_PORT = Number(process.env.ADKM_E2E_CDP_PORT || 9222);
 const EXE_ENV = process.env.ADKM_EXE || process.env.GEODE_EXE || "";
 
 const LIMIT = Math.max(1, Number(process.env.ADKM_E2E_LOG_LIMIT || 4000));
+// 与 cdp.mjs 的 getJson 保持同一双栈顺序：WebView2 的调试端口绑定在 IPv6 ::1。
+const CDP_HOSTS = ["::1", "127.0.0.1"];
 
 /* ------------------------------------------------------------------ */
 /* 前置条件探测                                                        */
@@ -86,7 +88,12 @@ function findReleaseExe() {
 const PREREQUISITES = {
   "dev-server": async () => ({ ok: await httpUp(DEV_SERVER_URL), detail: `dev server ${DEV_SERVER_URL}` }),
   "release-exe": async () => findReleaseExe(),
-  cdp: async () => ({ ok: await tcpUp(CDP_PORT), detail: `CDP :${CDP_PORT}` }),
+  cdp: async () => {
+    for (const host of CDP_HOSTS) {
+      if (await tcpUp(CDP_PORT, host)) return { ok: true, detail: `CDP [${host}]:${CDP_PORT}` };
+    }
+    return { ok: false, detail: `CDP :${CDP_PORT}（已探测 ${CDP_HOSTS.join(", ")}）` };
+  },
 };
 
 /* ------------------------------------------------------------------ */

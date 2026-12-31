@@ -261,6 +261,13 @@ export class ReaderTtsSession {
     this.captureBlocks();
     const fresh = ctl.getSnapshot();
     if (fresh.chunkCount === 0) return;
+    // Resuming a pause keeps the controller's current chunk: the reading view
+    // does not auto-scroll while speaking, so deriving the start index from
+    // scrollFraction would send a long document back to the beginning.
+    if (fresh.status === "paused") {
+      ctl.play();
+      return;
+    }
     ctl.play(chunkIndexForFraction(scrollFraction(this.context?.scrollerRef.current ?? null), fresh.chunkCount));
   }
 

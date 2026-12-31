@@ -149,4 +149,65 @@ describe("command registry verification", () => {
     expect(result.status, result.stderr + result.stdout).toBe(1);
     expect(result.stdout + result.stderr).toContain("factory command without callback");
   });
+
+  it("accepts a trailing shorthand callback without a comma on literal registrations", () => {
+    const result = runRegistryCheck([
+      {
+        path: join("src", "command.ts"),
+        content: [
+          'function register(callback: () => void) {',
+          '  commands.register({',
+          '    id: "app:foo",',
+          '    name: () => t("cmd.open"),',
+          '    callback',
+          '  })',
+          '}',
+        ].join("\n"),
+      },
+      { path: join("src", "core", "i18n", "en.ts"), content: I18N },
+    ]);
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr + result.stdout).toBe(0);
+    expect(result.stdout).toContain("command ids: 1 unique / 1 literals | i18n keys used: 1");
+  });
+
+  it("accepts a trailing shorthand callback without a comma on factory families", () => {
+    const result = runRegistryCheck([
+      {
+        path: join("src", "command.ts"),
+        content: [
+          'function register(callback: () => void) {',
+          '  commands.register({',
+          '    id: `${this.manifest.id}:${command.id}`,',
+          '    name: `${this.manifest.name}: ${command.name}`,',
+          '    callback',
+          '  })',
+          '}',
+        ].join("\n"),
+      },
+      { path: join("src", "core", "i18n", "en.ts"), content: I18N },
+    ]);
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr + result.stdout).toBe(0);
+    expect(result.stdout).toContain("declared families: 1");
+  });
+
+  it("does not count a callback mentioned only in a comment or string", () => {
+    const result = runRegistryCheck([
+      {
+        path: join("src", "command.ts"),
+        content: [
+          'commands.register({',
+          '  id: "fixture:commented-callback",',
+          '  name: () => t("cmd.open"),',
+          '  // callback',
+          '  note: "callback"',
+          '});',
+        ].join("\n"),
+      },
+      { path: join("src", "core", "i18n", "en.ts"), content: I18N },
+    ]);
+    expect(result.status, result.stderr + result.stdout).toBe(1);
+    expect(result.stdout + result.stderr).toContain("no callback for fixture:commented-callback");
+  });
 });

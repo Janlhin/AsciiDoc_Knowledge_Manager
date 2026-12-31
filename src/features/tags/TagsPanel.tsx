@@ -250,6 +250,9 @@ export function TagsPanel() {
         return;
       }
       setResult(t("tags.renameDone", { old: tag, new: newTag, changed: res.filesChanged }) + skipNote);
+    })
+    .catch((err: unknown) => {
+      setResult(err instanceof Error ? err.message : String(err));
     });
   };
 

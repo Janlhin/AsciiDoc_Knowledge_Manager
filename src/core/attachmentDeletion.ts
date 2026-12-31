@@ -9,7 +9,7 @@ import { t } from "./i18n";
  * AFTER trashing the notes (the caller owns the flush→trash ordering). Empty when the mode is "keep",
  * there are no orphans, or the user declines the "ask" prompt.
  *
- * - `deletedNotePaths` = the .md notes being deleted (the caller expands folders to their notes).
+ * - `deletedNotePaths` = the indexable notes being deleted (the caller expands folders to their notes).
  * - `deletedRoots` = the actual paths handed to vault.trash (may be folders). An orphan that lives
  *   INSIDE a deleted root is dropped here: it gets trashed with the folder, so trashing it again
  *   would double-trash (the second trash hits a moved path).

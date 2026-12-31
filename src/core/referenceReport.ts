@@ -96,17 +96,6 @@ function formatOf(path: string): RefFormat {
   return formatOfPath(path);
 }
 
-/** Split a raw target into its path part and trailing anchor, if any. */
-function splitAnchor(raw: string): { pathPart: string; anchor: string } {
-  const hash = raw.indexOf("#");
-  if (hash < 0) return { pathPart: raw, anchor: "" };
-  return { pathPart: raw.slice(0, hash), anchor: raw.slice(hash + 1).trim() };
-}
-
-/** Explicit AsciiDoc anchors: `[[block-id]]` and `[#block-id]`. */
-const ADOC_BLOCK_ANCHOR = /\[\[([^\]]+)\]\]/g;
-const ADOC_ATTR_ANCHOR = /\[#([^\]]+)\]/g;
-
 /** Percent-decode an anchor, falling back to the raw text on a malformed escape. */
 function decodeAnchor(anchor: string): string {
   try {
@@ -114,26 +103,6 @@ function decodeAnchor(anchor: string): string {
   } catch {
     return anchor;
   }
-}
-
-/** Does the target note expose `anchor` — as a heading title or an explicit id? */
-function anchorExists(target: ReferenceReportNote, anchor: string): boolean {
-  const decoded = decodeAnchor(anchor);
-  const wanted = decoded.toLowerCase();
-  const headings = target.meta.headings ?? [];
-  const byTitle = headings.some(
-    (h) => h.text.toLowerCase() === wanted || stripHeadingText(h.text) === stripHeadingText(decoded),
-  );
-  if (byTitle) return true;
-
-  const explicit = new Set<string>();
-  for (const m of target.content.matchAll(ADOC_BLOCK_ANCHOR)) explicit.add(m[1].trim().toLowerCase());
-  for (const m of target.content.matchAll(ADOC_ATTR_ANCHOR)) explicit.add(m[1].trim().toLowerCase());
-  // Optional RST / Djot exact block anchors (`.. _id:`, `{#id}`, `:id=...`).
-  for (const a of target.meta.anchors ?? []) {
-    if (!a.conditional && a.exact) explicit.add(a.id.toLowerCase());
-  }
-  return explicit.has(wanted);
 }
 
 /** 1-based line number of a char offset; fallback for hydrated metadata that
@@ -238,7 +207,6 @@ export function buildReferenceReport(
   const byFormat = { ...EMPTY_FORMAT };
   const byReason = { ...EMPTY_REASON };
   const metaByPath = new Map<string, NoteMetadata>(notes.map((n) => [n.path, n.meta as NoteMetadata]));
-  const noteByPath = new Map<string, ReferenceReportNote>(notes.map((n) => [n.path, n]));
 
   for (const note of notes) {
     const { path, content, meta } = note;
@@ -294,14 +262,17 @@ export function buildReferenceReport(
       }
 
       // A5: inject the anchor verdict against the target document's model.
+      // Wikilinks keep their fragment in `link.subpath`; xref / markdown hrefs
+      // carry it in the raw target. Both go through this single anchorCheck gate.
       const parsed = parseXref(raw);
+      const anchor = parsed.anchor || link.subpath?.trim() || "";
       let anchorCheck: AnchorCheck | undefined;
-      if (parsed.anchor) {
+      if (anchor) {
         const targetPath = parsed.anchorOnly ? path : (resolvedPath ?? docResolution?.path ?? null);
         const targetMeta = targetPath
           ? (metaByPath.get(targetPath) as NoteMetadata | undefined)
           : (note.meta as NoteMetadata);
-        anchorCheck = buildAnchorCheck(targetMeta, parsed.anchor, index, env.antora);
+        anchorCheck = buildAnchorCheck(targetMeta, anchor, index, env.antora);
       }
 
       const escapesRoot = isInclude ? includeEscapesVaultRoot(path, raw) : false;
@@ -313,19 +284,8 @@ export function buildReferenceReport(
         anchorCheck,
       });
 
-      // File resolved, but the referenced anchor/heading is not in that file.
-      // This is distinct from a missing file: the edge still points at a real
-      // note, so the graph keeps the plain edge (its broken flag follows a
-      // null resolved path only).
-      const anchor = link.subpath || splitAnchor(raw).anchor;
-      if (status === "resolved" && anchor && resolvedPath !== null) {
-        const target = noteByPath.get(resolvedPath);
-        if (target && !anchorExists(target, anchor)) {
-          status = "anchor-missing";
-          reason = "anchor";
-        }
-      }
-
+      // A5 verdict comes solely from `classifyReferenceStatus`/`anchorCheck`:
+      // do not overwrite it with a weaker regex-based second opinion.
       seenStatus(byStatus, status);
       seenFormat(byFormat, formatOf(path));
       byReason[reason] += 1;

@@ -341,15 +341,14 @@ function ProviderEditor({ provider }: { provider: LlmProvider }) {
       const result = await testProvider(saved);
       setStatus({
         kind: "ok",
-        text: t("settings.aiTestOk").replace("{reply}", result.reply),
+        text: t("settings.aiTestOk", { reply: result.reply }),
       });
     } catch (e) {
       setStatus({
         kind: "err",
-        text: t("settings.aiTestFail").replace(
-          "{message}",
-          e instanceof Error ? e.message : String(e),
-        ),
+        text: t("settings.aiTestFail", {
+          message: e instanceof Error ? e.message : String(e),
+        }),
       });
     } finally {
       setBusy(false);

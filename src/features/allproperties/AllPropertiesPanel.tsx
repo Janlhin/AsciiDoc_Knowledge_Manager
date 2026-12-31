@@ -185,6 +185,9 @@ export function AllPropertiesPanel() {
         msg += t("allproperties.renameSkipped", { skip: res.skipped.length });
       }
       setResult(msg);
+    })
+    .catch((err: unknown) => {
+      setResult(err instanceof Error ? err.message : String(err));
     });
   };
 

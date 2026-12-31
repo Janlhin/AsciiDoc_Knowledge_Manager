@@ -111,18 +111,22 @@ export function saveWorkspaceLayout(
   return persist(vault);
 }
 
-/** Remove the layout for `name` (no-op if absent), then persist. */
+/** Remove the layout for `name` (no-op if absent), then persist. A legitimate
+ *  deletion may empty the store — `allowEmpty` lets that write through instead
+ *  of being mistaken for a failed init read (#418). */
 export function deleteWorkspaceLayout(vault: Vault, name: string): Promise<void> {
-  const next = { ...workspacesStore.get() };
+  const current = workspacesStore.get();
+  if (!Object.prototype.hasOwnProperty.call(current, name)) return Promise.resolve();
+  const next = { ...current };
   delete next[name];
   workspacesStore.set(next);
-  return persist(vault);
+  return persist(vault, { allowEmpty: true });
 }
 
 /** Enqueue a write of the current in-memory layouts into workspaces.json,
  *  preserving unknown top-level keys via a fresh read-modify-write. A malformed
  *  existing file aborts the write (never erase Obsidian's data). */
-function persist(vault: Vault): Promise<void> {
+function persist(vault: Vault, options: { allowEmpty?: boolean } = {}): Promise<void> {
   return enqueue(async () => {
     if (!vault.isOpen) {
       console.warn(`[workspaces] vault closed — ${WORKSPACES_CONFIG} write skipped`);
@@ -152,11 +156,12 @@ function persist(vault: Vault): Promise<void> {
       root = { ...parsed };
     }
 
-    // an empty in-memory store + a non-empty on-disk `workspaces` almost always
-    // means a transient init read failed (not the user emptying everything) —
-    // refuse to wipe the saved/Obsidian layouts (R45 review).
+    // an empty in-memory store + a non-empty on-disk `workspaces` usually means
+    // a transient init read failed — refuse to wipe the saved/Obsidian layouts
+    // (R45 review), unless the caller explicitly deleted the last layout (#418).
     const store = workspacesStore.get();
     if (
+      !options.allowEmpty &&
       Object.keys(store).length === 0 &&
       isPlainObject(root.workspaces) &&
       Object.keys(root.workspaces).length > 0

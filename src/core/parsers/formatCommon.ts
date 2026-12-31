@@ -84,12 +84,22 @@ export function renderLinkHtml(
   return `<a href="${url}">${label}</a>`;
 }
 
+/** Per-render footnote id prefix (same PIPE-06 invariant as markdown.ts's
+ *  `footnoteRenderSeq`): two separately rendered notes embedded in one host
+ *  document must never share a footnote DOM id. */
+let footnoteRenderSeq = 0;
+
 /** Footnote definitions + first-reference-order numbering, shared by both renderers. */
 export class FootnoteCollector {
   readonly defs = new Map<string, string>();
   readonly order = new Map<string, number>();
   readonly list: string[] = [];
-  private seq = 0;
+  private readonly seq: number;
+  private readonly refCounts = new Map<number, number>();
+
+  constructor() {
+    this.seq = footnoteRenderSeq++;
+  }
 
   define(id: string, body: string): void {
     if (!this.defs.has(id)) this.defs.set(id, body);
@@ -105,18 +115,21 @@ export class FootnoteCollector {
       n = this.list.length;
       this.order.set(id, n);
     }
-    this.seq += 1;
-    return `<sup class="footnote-ref"><a id="fnref-${this.seq}-${n}" href="#fn-${this.seq}-${n}" class="footnote-link" data-footnote="${n}">[${n}]</a></sup>`;
+    const count = (this.refCounts.get(n) ?? 0) + 1;
+    this.refCounts.set(n, count);
+    // All references to the same footnote share the stable footer target
+    // `#fn-${seq}-${n}`; only the first keeps the backref target id.
+    const fnrefId = count === 1 ? `fnref-${this.seq}-${n}` : `fnref-${this.seq}-${n}-${count}`;
+    return `<sup class="footnote-ref"><a id="${fnrefId}" href="#fn-${this.seq}-${n}" class="footnote-link" data-footnote="${n}">[${n}]</a></sup>`;
   }
 
   /** The footer section (only referenced definitions render), or "" when empty. */
   tail(inlineRenderer: (body: string) => string): string {
     if (this.list.length === 0) return "";
-    const seq = Math.max(1, this.seq);
     const parts = [`<hr class="footnotes-sep"><section class="footnotes"><ol class="footnotes-list">`];
     for (let i = 0; i < this.list.length; i += 1) {
       const n = i + 1;
-      parts.push(`<li id="fn-${seq}-${n}" class="footnote-item">${inlineRenderer(this.list[i])} <a href="#fnref-${seq}-${n}" class="footnote-backref">↩</a></li>`);
+      parts.push(`<li id="fn-${this.seq}-${n}" class="footnote-item">${inlineRenderer(this.list[i])} <a href="#fnref-${this.seq}-${n}" class="footnote-backref">↩</a></li>`);
     }
     parts.push(`</ol></section>`);
     return parts.join("");

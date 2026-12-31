@@ -246,3 +246,68 @@ describe("#324 P3: time dimension", () => {
     expect(ids).toContain(D);
   });
 });
+
+describe("#449 folder mode hides CPU-only cluster/time settings", () => {
+  const click = async (testId: string) => {
+    const react = await import("react");
+    await react.act(async () => {
+      host.querySelector(`[data-testid="${testId}"]`)!.dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
+    });
+    await settle();
+  };
+  const storedPrefs = () => JSON.parse(localStorage.getItem("geode.graphPrefs")!) as {
+    mode: string;
+    clusters: { enabled: boolean };
+    time: { mode: string; recentDays: number };
+  };
+
+  it("hides cluster/time controls and legends in folder mode, explains why, and ignores writes", async () => {
+    await click("graph-settings-toggle");
+    const react = await import("react");
+    await react.act(async () => {
+      probe("__geodeGraphCluster", true);
+      probe("__geodeGraphTime", "color", 30);
+    });
+    await settle();
+
+    expect(host.querySelector('[data-testid="graph-clusters"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="graph-time-mode"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="graph-time-days"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="graph-legend-clusters"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="graph-legend-time"]')).not.toBeNull();
+    expect(storedPrefs().clusters.enabled).toBe(true);
+    expect(storedPrefs().time.mode).toBe("color");
+
+    await click("graph-mode-folder");
+    expect(storedPrefs().mode).toBe("folder");
+    expect(host.querySelector('[data-testid="graph-clusters"]')).toBeNull();
+    expect(host.querySelector('[data-testid="graph-time-mode"]')).toBeNull();
+    expect(host.querySelector('[data-testid="graph-time-days"]')).toBeNull();
+    expect(host.querySelector('[data-testid="graph-cpu-only-note"]')?.textContent).toBe(
+      "graph.folderCpuOnlyHint",
+    );
+    expect(host.querySelector('[data-testid="graph-legend-clusters"]')).toBeNull();
+    expect(host.querySelector('[data-testid="graph-legend-time"]')).toBeNull();
+    expect(cpuState()!.clusters).toBe(0);
+    expect(cpuState()!.timeTally).toEqual({ recent: 0, older: 0, unknown: 0 });
+
+    await react.act(async () => {
+      probe("__geodeGraphCluster", false);
+      probe("__geodeGraphTime", "filter", 7);
+    });
+    await settle();
+    expect(storedPrefs().clusters.enabled).toBe(true);
+    expect(storedPrefs().time).toEqual({ mode: "color", recentDays: 30 });
+    expect(host.querySelector('[data-testid="graph-legend-clusters"]')).toBeNull();
+    expect(host.querySelector('[data-testid="graph-legend-time"]')).toBeNull();
+
+    await click("graph-mode-global");
+    expect(host.querySelector('[data-testid="graph-clusters"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="graph-time-mode"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="graph-cpu-only-note"]')).toBeNull();
+    expect(host.querySelector('[data-testid="graph-legend-clusters"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="graph-legend-time"]')).not.toBeNull();
+  });
+});

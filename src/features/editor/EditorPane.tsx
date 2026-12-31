@@ -40,6 +40,7 @@ import { Icon } from "@app/icons";
 import { ContextMenu, type ContextMenuEntry } from "@features/contextmenu/ContextMenu";
 import {
   buildEditorExtensions,
+  formatReconfigureEffects,
   clearRevealFlash,
   closeBracketsExtension,
   markdownWrapExtension,
@@ -428,8 +429,12 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
   const compatExtensionCompartmentRef = useRef<Compartment | null>(null);
   /** T-067: compartment for the base language support (Markdown / AsciiDoc) */
   const languageCompartmentRef = useRef<Compartment | null>(null);
+  /** #421: compartment for AsciiDoc-only xref/checklist extensions */
+  const formatExtrasCompartmentRef = useRef<Compartment | null>(null);
   /** the editor mode the current view's compartment is configured with */
   const appliedModeRef = useRef<"live" | "source">("live");
+  /** #421: the format the current view's format-dependent slices use */
+  const appliedFormatRef = useRef<string | null>(null);
   /** render-time mirror of tab.mode — the CM effect reads it without depending
    *  on it (live↔source must NOT rebuild the view) */
   const latestModeRef = useRef<ViewMode>(tab.mode);
@@ -589,7 +594,10 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
     compatExtensionCompartmentRef.current = compatExtensionCompartment;
     const languageCompartment = new Compartment();
     languageCompartmentRef.current = languageCompartment;
+    const formatExtrasCompartment = new Compartment();
+    formatExtrasCompartmentRef.current = formatExtrasCompartment;
     appliedModeRef.current = mode;
+    appliedFormatRef.current = formatOfPath(handle.path);
     const view = new EditorView({
       // per-view state seeded with the shared doc + the handle's sync glue;
       // undo history is managed by the handle (one history per FILE)
@@ -611,6 +619,7 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
           compatExtensionCompartment,
           languageCompartment,
           format: formatOfPath(handle.path),
+          formatExtrasCompartment,
           // R22: portal target for the live-mode PropertiesPanel
           propertiesHost: propertiesHostRef.current ?? undefined,
         }),
@@ -692,11 +701,73 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
       foldServiceCompartmentRef.current = null;
       compatExtensionCompartmentRef.current = null;
       languageCompartmentRef.current = null;
+      formatExtrasCompartmentRef.current = null;
+      appliedFormatRef.current = null;
       view.destroy();
       // no flush here: pending saves belong to the handle, which outlives the
       // view (other panes / the manager's deferred-drop flush / flushAll)
     };
   }, [app, tab.id, handle, isPreview]);
+
+  /* ---------- #421: rename changing extension → reconfigure format slices ---------- */
+  // `file:renamed` retargets the DocumentHandle in place without rebuilding the
+  // CM view. Re-derive the format from the live path on render so a .md ↔ .adoc
+  // (or .rst / .djot) rename swaps the language, live-preview gate, syntax
+  // assists, fold service and AsciiDoc xref/checklist slices in place — keeping
+  // selection, scroll and the handle-owned undo history untouched.
+  const fileFormat = handle ? formatOfPath(handle.path) : null;
+  useEffect(() => {
+    if (!handle || !fileFormat || isPreview || !viewRef.current) return;
+    if (appliedFormatRef.current === fileFormat) return;
+    const modeCompartment = modeCompartmentRef.current;
+    const languageCompartment = languageCompartmentRef.current;
+    const markdownWrapCompartment = markdownWrapCompartmentRef.current;
+    const adocAssistCompartment = adocAssistCompartmentRef.current;
+    const smartListCompartment = smartListCompartmentRef.current;
+    const foldServiceCompartment = foldServiceCompartmentRef.current;
+    const formatExtrasCompartment = formatExtrasCompartmentRef.current;
+    if (
+      !modeCompartment ||
+      !languageCompartment ||
+      !markdownWrapCompartment ||
+      !adocAssistCompartment ||
+      !smartListCompartment ||
+      !foldServiceCompartment ||
+      !formatExtrasCompartment
+    ) {
+      return;
+    }
+    appliedFormatRef.current = fileFormat;
+    viewRef.current.dispatch({
+      effects: formatReconfigureEffects({
+        app,
+        getPath: () => handle.path,
+        mode: tab.mode === "source" ? "source" : "live",
+        format: fileFormat,
+        hideReferenceMarks: hideRefMarks,
+        autoPairMarkdown: autoPairMd,
+        smartLists: smartList,
+        foldHeading: foldHeadingOn,
+        modeCompartment,
+        languageCompartment,
+        markdownWrapCompartment,
+        adocAssistCompartment,
+        smartListCompartment,
+        foldServiceCompartment,
+        formatExtrasCompartment,
+      }),
+    });
+  }, [
+    app,
+    handle,
+    fileFormat,
+    isPreview,
+    tab.mode,
+    hideRefMarks,
+    autoPairMd,
+    smartList,
+    foldHeadingOn,
+  ]);
 
   /* ---------- live ↔ source: reconfigure in place (no rebuild) ---------- */
 

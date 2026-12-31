@@ -8,6 +8,7 @@
  * distorted by scaling, and reduced-motion users get instant relocation.
  */
 import { useLayoutEffect, useRef, type RefObject } from "react";
+import { isMotionReduced } from "@core/motion";
 
 interface Rect {
   x: number;
@@ -17,7 +18,6 @@ interface Rect {
 }
 
 const FLIP_SELECTOR = "[data-flip-id]";
-const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 const GEOMETRY_EPSILON_PX = 1;
 const POSITION_EPSILON_PX = 1;
 const CLEANUP_FALLBACK_MS = 400;
@@ -25,11 +25,7 @@ const CLEANUP_FALLBACK_MS = 400;
 /** True when the OS or the app asks for motion to be suppressed. */
 export function isUiMotionReduced(): boolean {
   if (typeof window === "undefined" || typeof document === "undefined") return true;
-  if (window.matchMedia?.(REDUCED_MOTION_QUERY)?.matches) return true;
-  return (
-    document.documentElement.dataset.motionReduced === "true" ||
-    document.documentElement.dataset.motionIntensity === "off"
-  );
+  return isMotionReduced();
 }
 
 /** Compute the inverse translation for a moved element, or null when no FLIP applies. */
@@ -65,7 +61,7 @@ function playFlip(node: HTMLElement, dx: number, dy: number): void {
     requestAnimationFrame(() => {
       if (!node.isConnected) return;
       node.style.transition =
-        "transform var(--ui-motion-duration-normal) var(--ui-motion-ease-standard)";
+        "transform var(--motion-duration-normal) var(--motion-ease-standard)";
       node.style.transform = "";
       const finish = () => {
         node.removeEventListener("transitionend", finish);

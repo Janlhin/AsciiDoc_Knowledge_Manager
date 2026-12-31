@@ -106,6 +106,7 @@ export const TERM_OVERRIDES: Readonly<Record<string, string>> = {
   "时间戳": "時間戳記",
   "禁用": "停用",
   "启用": "啟用",
+  "指向当前笔记的链接": "指向當前筆記的連結",
 };
 
 /** OpenCC s2t phrase exceptions (STPhrases.txt subset used by ADKM strings). */

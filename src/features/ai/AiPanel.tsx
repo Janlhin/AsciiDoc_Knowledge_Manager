@@ -237,8 +237,14 @@ export function AiPanel() {
         setProofreads((prev) => ({ ...prev, [assistantIndex]: parsed }));
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-      // Remove an empty placeholder so a failed request leaves no blank bubble.
+      // A user-initiated "Stop" (or unmount cleanup) aborts the browser fetch
+      // with AbortError, while Tauri's cancel path resolves cleanly. Treat an
+      // aborted turn as a normal stop, never as a red error banner.
+      if (!controller.signal.aborted && !(e instanceof Error && e.name === "AbortError")) {
+        setError(e instanceof Error ? e.message : String(e));
+      }
+      // Remove an empty placeholder so a failed or stopped request leaves no
+      // blank bubble; any partial streamed text is kept.
       setMessages((prev) => {
         const last = prev[prev.length - 1];
         return last?.role === "assistant" && last.content === ""

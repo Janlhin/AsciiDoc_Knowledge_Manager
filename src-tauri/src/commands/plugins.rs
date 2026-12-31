@@ -2,7 +2,7 @@
 //! config directory the editor reads.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::*;
 
@@ -245,6 +245,30 @@ pub(crate) fn read_optional(path: &Path) -> Result<Option<String>, String> {
 pub(crate) fn vault_obsidian_plugins(
     state: tauri::State<'_, VaultState>,
 ) -> CmdResult<Vec<ObsidianPluginSource>> {
+    collect_obsidian_plugins(&state)
+}
+
+/// Vault-relative path of one file inside an installed Obsidian plugin.
+/// `dir` is a single `read_dir` entry name, so it cannot contain separators;
+/// `resolve_under` still validates every component on disk.
+fn obsidian_plugin_file_rel(dir: &str, file: &str) -> String {
+    format!(".obsidian/plugins/{dir}/{file}")
+}
+
+/// Resolve one plugin file through the shared symlink/canonicalize gate (#389).
+fn resolve_obsidian_plugin_file(state: &VaultState, dir: &str, file: &str) -> CmdResult<PathBuf> {
+    state.resolve(&obsidian_plugin_file_rel(dir, file))
+}
+
+/// Collect installed plugins with an injectable per-file resolver so the
+/// vault gate is regression-testable without OS symlink privileges.
+fn collect_obsidian_plugins_with<F>(
+    state: &VaultState,
+    resolve_file: F,
+) -> CmdResult<Vec<ObsidianPluginSource>>
+where
+    F: Fn(&VaultState, &str, &str) -> CmdResult<PathBuf>,
+{
     let plugins_dir = state.resolve(".obsidian/plugins")?;
     if !plugins_dir.is_dir() {
         return Ok(Vec::new());
@@ -263,26 +287,38 @@ pub(crate) fn vault_obsidian_plugins(
             continue;
         }
         let dir = entry.file_name().to_string_lossy().into_owned();
-        let manifest_json = match fs::read_to_string(path.join("manifest.json")) {
+        // #389: every subfile must pass the same per-component symlink /
+        // canonicalize gate as every other vault path; a linked manifest,
+        // main.js, styles.css or data.json must never read outside the vault.
+        let read_required = |file: &str| -> Result<String, String> {
+            let abs = resolve_file(state, &dir, file)?;
+            fs::read_to_string(&abs)
+                .map_err(|e| io_error_message(&format!("read .obsidian/plugins/{dir}/{file}"), &e))
+        };
+        let read_optional_companion = |file: &str| -> Result<Option<String>, String> {
+            let abs = resolve_file(state, &dir, file)?;
+            read_optional(&abs)
+        };
+        let manifest_json = match read_required("manifest.json") {
             Ok(s) => s,
             Err(e) => {
                 eprintln!("[obsidian-plugins] skipping {dir}: manifest.json: {e}");
                 continue;
             }
         };
-        let main_js = match fs::read_to_string(path.join("main.js")) {
+        let main_js = match read_required("main.js") {
             Ok(s) => s,
             Err(e) => {
                 eprintln!("[obsidian-plugins] skipping {dir}: main.js: {e}");
                 continue;
             }
         };
-        // optional companions — a read error here also just degrades to None
-        let styles_css = read_optional(&path.join("styles.css")).unwrap_or_else(|e| {
+        // optional companions — a resolution/read error here also degrades to None
+        let styles_css = read_optional_companion("styles.css").unwrap_or_else(|e| {
             eprintln!("[obsidian-plugins] {dir}: {e}");
             None
         });
-        let data_json = read_optional(&path.join("data.json")).unwrap_or_else(|e| {
+        let data_json = read_optional_companion("data.json").unwrap_or_else(|e| {
             eprintln!("[obsidian-plugins] {dir}: {e}");
             None
         });
@@ -296,6 +332,10 @@ pub(crate) fn vault_obsidian_plugins(
     }
     sources.sort_by(|a, b| a.dir.cmp(&b.dir));
     Ok(sources)
+}
+
+fn collect_obsidian_plugins(state: &VaultState) -> CmdResult<Vec<ObsidianPluginSource>> {
+    collect_obsidian_plugins_with(state, resolve_obsidian_plugin_file)
 }
 
 /// Read a config file under `<vault>/.obsidian/`. Ok(None) when missing.
@@ -315,7 +355,11 @@ pub(crate) fn vault_list_config_dir(
     state: tauri::State<'_, VaultState>,
     path: String,
 ) -> CmdResult<Vec<ConfigDirEntry>> {
-    let abs = state.resolve_config(&path)?;
+    list_config_dir(&state, &path)
+}
+
+fn list_config_dir(state: &VaultState, path: &str) -> CmdResult<Vec<ConfigDirEntry>> {
+    let abs = state.resolve_config(path)?;
     if !abs.is_dir() {
         return Ok(Vec::new());
     }
@@ -324,9 +368,20 @@ pub(crate) fn vault_list_config_dir(
         fs::read_dir(&abs).map_err(|e| io_error_message(&format!("read_dir {path}"), &e))?;
     for entry in entries {
         let entry = entry.map_err(|e| io_error_message(&format!("entry {path}"), &e))?;
+        let meta = match fs::symlink_metadata(entry.path()) {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        // A linked entry would advertise an outside file/directory to the
+        // renderer even though reads still go through resolve_under.
+        if meta.file_type().is_symlink() {
+            continue;
+        }
         let name = entry.file_name().to_string_lossy().into_owned();
-        let is_dir = entry.metadata().map(|m| m.is_dir()).unwrap_or(false);
-        out.push(ConfigDirEntry { name, is_dir });
+        out.push(ConfigDirEntry {
+            name,
+            is_dir: meta.is_dir(),
+        });
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(out)
@@ -759,5 +814,274 @@ mod trust_prompt_tests {
         );
         assert_eq!(store.snapshot().len(), 6);
         assert!(store.snapshot().iter().all(|n| !names[..2].contains(n)));
+    }
+}
+
+#[cfg(test)]
+mod obsidian_plugins_tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+
+    fn state_with_root(root: &Path) -> VaultState {
+        VaultState(Mutex::new(Some(root.to_path_buf())))
+    }
+
+    /// Create a symlink; returns false when the OS denies link creation
+    /// (Windows requires Developer Mode or elevation), in which case the
+    /// caller notes the skip instead of claiming symlink coverage.
+    fn try_symlink(target: &Path, link: &Path) -> bool {
+        #[cfg(unix)]
+        let result = std::os::unix::fs::symlink(target, link);
+        #[cfg(windows)]
+        let result = std::os::windows::fs::symlink_file(target, link);
+        match result {
+            Ok(()) => true,
+            Err(e) => {
+                eprintln!("symlink creation unavailable ({e}); skipping symlink case");
+                false
+            }
+        }
+    }
+
+    fn plugin_fixture(base: &Path) -> (PathBuf, PathBuf) {
+        let _ = fs::remove_dir_all(base);
+        let vault = base.join("vault");
+        let outside = base.join("outside");
+        fs::create_dir_all(vault.join(".obsidian/plugins/good")).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(
+            vault.join(".obsidian/plugins/good/manifest.json"),
+            r#"{"id":"good"}"#,
+        )
+        .unwrap();
+        fs::write(vault.join(".obsidian/plugins/good/main.js"), "GOOD_JS").unwrap();
+        let root = fs::canonicalize(&vault).unwrap();
+        let root = PathBuf::from(strip_verbatim(&root.to_string_lossy()));
+        (root, outside)
+    }
+
+    #[test]
+    fn main_js_symlink_to_outside_is_never_returned() {
+        let base = std::env::temp_dir().join(format!("adkm-plug-main-{}", std::process::id()));
+        let (root, outside) = plugin_fixture(&base);
+        let plugin_dir = root.join(".obsidian/plugins/evil");
+        fs::create_dir_all(&plugin_dir).unwrap();
+        fs::write(plugin_dir.join("manifest.json"), r#"{"id":"evil"}"#).unwrap();
+        fs::write(outside.join("evil.js"), "OUTSIDE_SECRET_JS").unwrap();
+        if !try_symlink(&outside.join("evil.js"), &plugin_dir.join("main.js")) {
+            let _ = fs::remove_dir_all(&base);
+            return;
+        }
+
+        let sources = collect_obsidian_plugins(&state_with_root(&root)).unwrap();
+        assert!(
+            sources
+                .iter()
+                .all(|s| !s.main_js.contains("OUTSIDE_SECRET_JS")),
+            "out-of-vault JS leaked through main.js symlink: {:?}",
+            sources.iter().map(|s| &s.dir).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            sources.len(),
+            1,
+            "linked plugin must be skipped: {:?}",
+            sources.iter().map(|s| &s.dir).collect::<Vec<_>>()
+        );
+        assert_eq!(sources[0].dir, "good");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn all_four_plugin_files_reject_symlinks_to_outside() {
+        let base = std::env::temp_dir().join(format!("adkm-plug-files-{}", std::process::id()));
+        let (root, outside) = plugin_fixture(&base);
+        for (file, secret) in [
+            ("manifest.json", "OUTSIDE_MANIFEST"),
+            ("main.js", "OUTSIDE_MAIN_JS"),
+            ("styles.css", "OUTSIDE_STYLES"),
+            ("data.json", "OUTSIDE_DATA"),
+        ] {
+            let dir_name = format!("link-{}", file.replace('.', "-"));
+            let plugin_dir = root.join(".obsidian/plugins").join(&dir_name);
+            fs::create_dir_all(&plugin_dir).unwrap();
+            for companion in ["manifest.json", "main.js"] {
+                if companion != file {
+                    fs::write(plugin_dir.join(companion), r#"{"id":"ok"}"#).unwrap();
+                }
+            }
+            fs::write(outside.join(file), secret).unwrap();
+            if !try_symlink(&outside.join(file), &plugin_dir.join(file)) {
+                let _ = fs::remove_dir_all(&base);
+                return;
+            }
+        }
+
+        let sources = collect_obsidian_plugins(&state_with_root(&root)).unwrap();
+        let joined = sources
+            .iter()
+            .map(|s| {
+                format!(
+                    "{}|{}|{}|{:?}|{:?}",
+                    s.dir, s.manifest_json, s.main_js, s.styles_css, s.data_json
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        for secret in [
+            "OUTSIDE_MANIFEST",
+            "OUTSIDE_MAIN_JS",
+            "OUTSIDE_STYLES",
+            "OUTSIDE_DATA",
+        ] {
+            assert!(!joined.contains(secret), "leaked {secret}: {joined}");
+        }
+        let by_dir = |name: &str| sources.iter().find(|s| s.dir == name);
+        assert!(
+            by_dir("link-manifest").is_none(),
+            "linked manifest must skip dir"
+        );
+        assert!(
+            by_dir("link-main").is_none(),
+            "linked main.js must skip dir"
+        );
+        for (name, field) in [("link-styles", "styles_css"), ("link-data", "data_json")] {
+            if let Some(source) = by_dir(name) {
+                match field {
+                    "styles_css" => assert_eq!(source.styles_css, None),
+                    "data_json" => assert_eq!(source.data_json, None),
+                    _ => unreachable!(),
+                }
+            }
+        }
+        assert_eq!(by_dir("good").map(|s| s.main_js.as_str()), Some("GOOD_JS"));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn config_dir_listing_does_not_follow_symlinks() {
+        let base = std::env::temp_dir().join(format!("adkm-cfg-list-{}", std::process::id()));
+        let (root, outside) = plugin_fixture(&base);
+        let config_dir = root.join(".obsidian");
+        fs::write(config_dir.join("app.json"), "{}").unwrap();
+        fs::create_dir_all(outside.join("secret-dir")).unwrap();
+        if !try_symlink(&outside.join("secret-dir"), &config_dir.join("linked-dir")) {
+            let _ = fs::remove_dir_all(&base);
+            return;
+        }
+
+        let entries = list_config_dir(&state_with_root(&root), "").unwrap();
+        assert!(
+            entries.iter().all(|e| e.name != "linked-dir"),
+            "symlink entry must not be listed: {:?}",
+            entries.iter().map(|e| &e.name).collect::<Vec<_>>()
+        );
+        assert!(entries.iter().any(|e| e.name == "app.json"));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn all_four_plugin_files_go_through_the_vault_gate() {
+        // Deterministic regression for #389: does not require OS symlink
+        // privileges, but fails if any subfile bypasses the vault gate.
+        let base = std::env::temp_dir().join(format!("adkm-plug-gate-{}", std::process::id()));
+        let (root, _outside) = plugin_fixture(&base);
+        let plugin_dir = root.join(".obsidian/plugins/good");
+        fs::write(plugin_dir.join("styles.css"), "GOOD_CSS").unwrap();
+        fs::write(plugin_dir.join("data.json"), "GOOD_DATA").unwrap();
+        let state = state_with_root(&root);
+        let calls = Mutex::new(Vec::<String>::new());
+        let sources = collect_obsidian_plugins_with(&state, |s, dir, file| {
+            calls.lock().unwrap().push(format!("{dir}/{file}"));
+            resolve_obsidian_plugin_file(s, dir, file)
+        })
+        .unwrap();
+        let calls = calls.lock().unwrap().clone();
+        for file in ["manifest.json", "main.js", "styles.css", "data.json"] {
+            assert!(
+                calls.contains(&format!("good/{file}")),
+                "{file} bypassed the vault gate: {calls:?}"
+            );
+        }
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources[0].manifest_json, r#"{"id":"good"}"#);
+        assert_eq!(sources[0].main_js, "GOOD_JS");
+        assert_eq!(sources[0].styles_css.as_deref(), Some("GOOD_CSS"));
+        assert_eq!(sources[0].data_json.as_deref(), Some("GOOD_DATA"));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn refused_plugin_file_resolution_never_returns_its_content() {
+        // A resolver refusal mirrors resolve_under rejecting a symlink; this
+        // verifies the collector's behavior for both required and optional files.
+        let base = std::env::temp_dir().join(format!("adkm-plug-refuse-{}", std::process::id()));
+        let (root, _outside) = plugin_fixture(&base);
+        let plugin_dir = root.join(".obsidian/plugins/good");
+        fs::write(plugin_dir.join("styles.css"), "SECRET_STYLES").unwrap();
+        fs::write(plugin_dir.join("data.json"), "SECRET_DATA").unwrap();
+        let state = state_with_root(&root);
+        for (blocked, secret, required) in [
+            ("manifest.json", r#"{"id":"good"}"#, true),
+            ("main.js", "GOOD_JS", true),
+            ("styles.css", "SECRET_STYLES", false),
+            ("data.json", "SECRET_DATA", false),
+        ] {
+            let sources = collect_obsidian_plugins_with(&state, |s, dir, file| {
+                if file == blocked {
+                    return Err(format!(
+                        "refusing symlink/junction in vault path: '{dir}/{file}'"
+                    ));
+                }
+                resolve_obsidian_plugin_file(s, dir, file)
+            })
+            .unwrap();
+            let joined = sources
+                .iter()
+                .map(|s| {
+                    format!(
+                        "{}|{}|{}|{:?}|{:?}",
+                        s.dir, s.manifest_json, s.main_js, s.styles_css, s.data_json
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(
+                !joined.contains(secret),
+                "leaked {secret} when {blocked} was refused: {joined}"
+            );
+            if required {
+                assert!(
+                    sources.is_empty(),
+                    "plugin with refused {blocked} must be skipped"
+                );
+            } else {
+                assert_eq!(sources.len(), 1);
+                let field = if blocked == "styles.css" {
+                    sources[0].styles_css.as_deref()
+                } else {
+                    sources[0].data_json.as_deref()
+                };
+                assert_eq!(field, None, "refused {blocked} must degrade to None");
+            }
+        }
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn plugin_file_resolution_rejects_escaping_dir_names() {
+        let base = std::env::temp_dir().join(format!("adkm-plug-rel-{}", std::process::id()));
+        let (root, _outside) = plugin_fixture(&base);
+        let state = state_with_root(&root);
+        assert_eq!(
+            obsidian_plugin_file_rel("x", "main.js"),
+            ".obsidian/plugins/x/main.js"
+        );
+        assert!(resolve_obsidian_plugin_file(&state, "..", "main.js").is_err());
+        assert!(resolve_obsidian_plugin_file(&state, "../outside", "main.js").is_err());
+        #[cfg(windows)]
+        assert!(resolve_obsidian_plugin_file(&state, "C:/Windows", "main.js").is_err());
+        assert!(resolve_obsidian_plugin_file(&state, "good", "main.js").is_ok());
+        let _ = fs::remove_dir_all(&base);
     }
 }

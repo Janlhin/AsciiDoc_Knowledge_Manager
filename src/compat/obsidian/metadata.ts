@@ -14,6 +14,7 @@
  */
 import type { AppHandle } from "@core/plugins";
 import type { NoteMetadata } from "@core/types";
+import { findFrontmatterClose } from "@core/frontmatter";
 import { Events, type EventRef } from "./events";
 import type { FileRegistry, TFile } from "./files";
 import { parseYaml } from "./yaml";
@@ -196,9 +197,10 @@ function typedFrontmatter(
   const nl = block.indexOf("\n");
   if (nl === -1) return null;
   // mirror core parseFrontmatter's fence detection: the YAML body is between the
-  // opening line's newline and the closing `\n---` (or the end if unterminated).
-  const close = block.indexOf("\n---", nl);
-  const body = close === -1 ? block.slice(nl + 1) : block.slice(nl + 1, close + 1);
+  // opening line's newline and the strict closing `---`/`...` line (or the end
+  // if unterminated).
+  const close = findFrontmatterClose(block, nl + 1);
+  const body = close === null ? block.slice(nl + 1) : block.slice(nl + 1, close.bodyTo);
   let parsed: unknown;
   try {
     parsed = parseYaml(body);
