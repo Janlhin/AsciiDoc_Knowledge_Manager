@@ -599,6 +599,20 @@
   border-top: 1.5px dotted var(--link-unresolved, #8b7cf680);
 }
 
+.graph-legend-internal {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-muted);
+}
+
+.graph-legend-internal-ring {
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid var(--text-muted);
+  border-radius: 50%;
+}
+
 .graph-edge-tip {
   position: absolute;
   z-index: 6;
