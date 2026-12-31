@@ -100,7 +100,8 @@ describe("settings search index coverage (#275)", () => {
       "settings-ai-add", "settings-ai-remove", "settings-ai-save", "settings-ai-test",
       "settings-backup-recovery-code", "settings-check-updates", "settings-core-plugin-list",
       "settings-install-update", "settings-obsidian-errors", "settings-switch-vault",
-      "settings-untrusted-plugins", "settings-vault-inherits-global",
+      "settings-untrusted-plugins", "settings-update-release-only", "settings-update-retry",
+      "settings-vault-inherits-global",
     ]);
     const isChrome = (id: string) =>
       /^settings-(?:search|nav|modal|overlay|close|subheader-)/.test(id) ||
