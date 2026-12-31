@@ -63,6 +63,9 @@ import { isRstDjotPath, renderRstDjotPreview } from "@core/rstDjotPreview";
 import { localizeAdocImages } from "@core/adocImages";
 import type { IncludeWarning } from "@core/includeExpand";
 import { IncludeWarningBar } from "./IncludeWarningBar";
+import { IncludeRelationsBar } from "./IncludeRelationsBar";
+import { buildDocIndex, includeRelationsFor, type IncludeRelations } from "@core/docsAsCode";
+import { parseAsciiDoc } from "@core/parsers/asciidoc";
 import {
   hydrateAdocChecklists,
   parseAdocChecklist,
@@ -1215,6 +1218,24 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
     // apply to SUBSEQUENT renders, not retroactively to an already-open view.
   }, [app, tab.mode, handle, previewHtml]);
 
+  /* #387: direct include:: assembly relations (included-by / includes) for the
+     open AsciiDoc file. The current buffer is parsed live so unsaved include
+     edits show up immediately; other notes come from the cached metadata. */
+  const includeRelations = useMemo<IncludeRelations | null>(() => {
+    if (!handle || !isAsciiDocPath(handle.path)) return null;
+    const files = app.vault.getIndexableFiles();
+    const index = buildDocIndex(files.map((f) => f.path));
+    const notes: Array<{ path: string; links?: ReturnType<typeof parseAsciiDoc>["links"] }> = [];
+    for (const f of files) {
+      const meta = app.metadata.getMetadata(f.path);
+      if (meta?.links.length) notes.push({ path: f.path, links: meta.links });
+    }
+    notes.push({ path: handle.path, links: parseAsciiDoc(handle.path, handle.getText()).links });
+    return includeRelationsFor(handle.path, notes, index);
+    // docRevision / metaRevision are the render triggers, not direct inputs
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [app, handle, docRevision, metaRevision]);
+
   /* Attach the reading view's DOM to the shared TTS session. Content refreshes
      and plugin re-enables call attach(), which deduplicates unchanged docs and
      blocks; no toolbar is rendered inside the reading body. */
@@ -1786,6 +1807,12 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
           </div>
         )}
       </div>
+      {includeRelations !== null && (
+        <IncludeRelationsBar
+          relations={includeRelations}
+          onJump={(path) => void openWikilink(app, path, handle?.path ?? "")}
+        />
+      )}
       {body}
       {previewMenu !== null && (
         <ContextMenu

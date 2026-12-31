@@ -253,9 +253,36 @@ function degradeRemoteImages(doc: Document, notice: string): void {
 }
 
 /**
+ * #387: Asciidoctor emits `[source,query]` as a listing block with
+ * `<code class="language-query" data-lang="query">`. Rewrite it into the same
+ * `.geode-query[data-query]` placeholder that `core/markdown.ts` emits for
+ * ```` ```query ```` fences, so the shared `hydrateEmbeds` query pass fills it
+ * with live search results (and keeps the source as a readable fallback).
+ */
+function convertQueryBlocks(doc: Document): void {
+  for (const code of Array.from(
+    doc.body.querySelectorAll<HTMLElement>('code.language-query, code[data-lang="query"]'),
+  )) {
+    const pre = code.closest("pre");
+    const host = pre?.closest(".listingblock") ?? pre ?? code;
+    const query = code.textContent ?? "";
+    const placeholder = doc.createElement("div");
+    placeholder.className = "geode-query";
+    placeholder.setAttribute("data-query", query);
+    const source = doc.createElement("pre");
+    source.className = "geode-query-source";
+    const fallback = doc.createElement("code");
+    fallback.textContent = query;
+    source.appendChild(fallback);
+    placeholder.appendChild(source);
+    host.replaceWith(placeholder);
+  }
+}
+
+/**
  * Sanitize Asciidoctor output with the shared DOMPurify policy, then rewrite
- * vault-local xrefs on the resulting DOM (never on the raw string).
- * Exported for the issue #31 regression suite.
+ * vault-local xrefs and `#387` query blocks on the resulting DOM (never on the
+ * raw string). Exported for the issue #31 regression suite.
  */
 export function sanitizeAsciiDocHtml(html: string, options: SanitizeOptions = {}): string {
   if (typeof window === "undefined" || typeof DOMParser === "undefined") {
@@ -263,6 +290,7 @@ export function sanitizeAsciiDocHtml(html: string, options: SanitizeOptions = {}
   }
   const clean = sanitizeHtml(html, { restrict: options.restrict });
   const doc = new DOMParser().parseFromString(clean, "text/html");
+  convertQueryBlocks(doc);
   for (const anchor of Array.from(doc.body.querySelectorAll<HTMLAnchorElement>("a[href]"))) {
     const href = anchor.getAttribute("href") ?? "";
     // Same-document anchor (AsciiDoc :toc: / intra-page xref): keep as-is.

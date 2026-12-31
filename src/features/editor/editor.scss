@@ -2108,3 +2108,42 @@ mark {
   flex: 1 1 100%;
   word-break: break-word;
 }
+
+/* #387: include:: assembly relations bar (shown above the editor body) */
+.adoc-include-relations {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-panel-alt);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.adoc-include-relations-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.adoc-include-relations-label {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.adoc-include-relations-link {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-accent, var(--accent));
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  word-break: break-all;
+}
+
+.adoc-include-relations-link:hover {
+  color: var(--accent-hover, var(--accent));
+}

@@ -48,16 +48,18 @@ export interface EdgeBlock {
   maxY: number;
 }
 
-/** Edge blocks per draw bucket (normal / broken keep their own colour pass). */
+/** Edge blocks per draw bucket (normal / broken / include keep their own colour pass). */
 export interface EdgeBuckets {
   normal: EdgeBlock[];
   broken: EdgeBlock[];
+  include: EdgeBlock[];
 }
 
 /** `graph.edges` ordinals in block order, per bucket. */
 export interface EdgeOrder {
   normal: Int32Array;
   broken: Int32Array;
+  include: Int32Array;
 }
 
 /** The coarse grid shared by node and edge blocks. */
@@ -121,8 +123,8 @@ export function buildBlockLayout(
       blocks,
       grid: { minX: 0, minY: 0, cellSize: MIN_CELL, cols: 1, rows: 1 },
       edges: graph.edges,
-      edgeOrder: { normal: new Int32Array(0), broken: new Int32Array(0) },
-      edgeBlocks: { normal: [], broken: [] },
+      edgeOrder: { normal: new Int32Array(0), broken: new Int32Array(0), include: new Int32Array(0) },
+      edgeBlocks: { normal: [], broken: [], include: [] },
     };
   }
 
@@ -224,7 +226,11 @@ export function buildEdgeOrder(
   grid: BlockGrid,
 ): { edgeOrder: EdgeOrder; edgeBlocks: EdgeBuckets } {
   const n = graph.nodes.length;
-  const cells = { normal: new Map<number, EdgeCell>(), broken: new Map<number, EdgeCell>() };
+  const cells = {
+    normal: new Map<number, EdgeCell>(),
+    broken: new Map<number, EdgeCell>(),
+    include: new Map<number, EdgeCell>(),
+  };
 
   for (let e = 0; e < graph.edges.length; e++) {
     const edge = graph.edges[e];
@@ -236,7 +242,7 @@ export function buildEdgeOrder(
     const tx = x[t] ?? 0;
     const ty = y[t] ?? 0;
     const cell = cellIndex(grid, (sx + tx) / 2, (sy + ty) / 2);
-    const bucket = edge.broken ? cells.broken : cells.normal;
+    const bucket = edge.include ? cells.include : edge.broken ? cells.broken : cells.normal;
     let acc = bucket.get(cell);
     if (!acc) {
       acc = {
@@ -282,9 +288,10 @@ export function buildEdgeOrder(
 
   const normal = emit(cells.normal);
   const broken = emit(cells.broken);
+  const include = emit(cells.include);
   return {
-    edgeOrder: { normal: normal.order, broken: broken.order },
-    edgeBlocks: { normal: normal.blocks, broken: broken.blocks },
+    edgeOrder: { normal: normal.order, broken: broken.order, include: include.order },
+    edgeBlocks: { normal: normal.blocks, broken: broken.blocks, include: include.blocks },
   };
 }
 
@@ -406,6 +413,7 @@ export function refreshEdgeBounds(
   const buckets: Array<[EdgeBlock[], Int32Array]> = [
     [edgeBlocks.normal, edgeOrder.normal],
     [edgeBlocks.broken, edgeOrder.broken],
+    [edgeBlocks.include, edgeOrder.include],
   ];
   for (const [blocks, order] of buckets) {
     for (const block of blocks) {

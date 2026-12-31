@@ -514,6 +514,9 @@ export const en = {
   "conflict.resolveFailed": "Failed to resolve conflict: {error}",
   // ---- A6: include expansion warning bar ----
   "preview.includeWarnings": "{n} includes not expanded or truncated",
+  // ---- #387: include assembly relations ----
+  "editor.includeIncludedBy": "Included by {n} note(s)",
+  "editor.includeIncludes": "Includes fragments",
   "preview.includeWarningLine": "line {line}",
   "preview.warnRemote": "Remote URL",
   "preview.warnEscape": "Out of vault",
@@ -572,6 +575,7 @@ export const en = {
   "graph.densitySpacious": "Spacious",
   "graph.showTags": "Tags",
   "graph.showAttachments": "Attachments",
+  "graph.showIncludeEdges": "Include assembly edges",
   "graph.filters": "Filters",
   "graph.filterExisting": "Existing files only",
   "graph.filterOrphans": "Orphans",
@@ -1289,6 +1293,9 @@ export const zh: Record<keyof typeof en, string> = {
   "conflict.resolveFailed": "解决冲突失败：{error}",
   // ---- A6: include 展开警告条 ----
   "preview.includeWarnings": "{n} 个 include 未展开或被截断",
+  // ---- #387: include 组装关系 ----
+  "editor.includeIncludedBy": "被 {n} 篇引用",
+  "editor.includeIncludes": "本文件引入了片段",
   "preview.includeWarningLine": "第 {line} 行",
   "preview.warnRemote": "远程地址",
   "preview.warnEscape": "越出仓库",
@@ -1347,6 +1354,7 @@ export const zh: Record<keyof typeof en, string> = {
   "graph.densitySpacious": "舒展",
   "graph.showTags": "标签",
   "graph.showAttachments": "附件",
+  "graph.showIncludeEdges": "显示组装边",
   "graph.filters": "过滤",
   "graph.filterExisting": "仅现有文件",
   "graph.filterOrphans": "孤立笔记",

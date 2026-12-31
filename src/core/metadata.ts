@@ -28,6 +28,7 @@ import { parsePlainText } from "./parsers/plaintext";
 import { parseRst } from "./parsers/rst";
 import { parseDjot } from "./parsers/djot";
 import { findFrontmatterClose } from "./frontmatter";
+import { buildDocIndex, includeEdges, type IncludeEdge } from "./docsAsCode";
 
 const WIKILINK_RE = /\[\[([^\[\]\|#]+)(?:#([^\[\]\|]*))?(?:\|([^\[\]]*))?\]\]/g;
 /** Standard markdown inline link/image `[text](href)` / `![alt](href "title")`
@@ -482,6 +483,8 @@ export class MetadataIndex {
   private attachmentRefMapCache: { rev: number; map: Map<string, Set<string>> } | null = null;
   /** R106 (㉟ 续): note path → its frontmatter aliases (only notes that have any) */
   private aliasMapCache: { rev: number; map: Map<string, string[]> } | null = null;
+  /** #387: resolved `include::` assembly edges, cached per index revision. */
+  private includeEdgeCache: { rev: number; edges: IncludeEdge[] } | null = null;
   /** §9.2: path → parse/read failure message for files the last index pass could
    *  not ingest. Cleared on successful rebuild; re-registered on the next failure. */
   private parseErrors = new Map<string, string>();
@@ -1182,6 +1185,23 @@ export class MetadataIndex {
       }
     }
     return [...seen].sort();
+  }
+
+  /**
+   * #387: resolved `include::` assembly edges (from → to), cached per index
+   * revision. Uses the strict AsciiDoc include resolver (file-relative / root)
+   * rather than the wiki link resolver so unresolved includes produce no edge.
+   */
+  getIncludeEdges(): IncludeEdge[] {
+    const rev = this.revision.get();
+    if (this.includeEdgeCache?.rev === rev) return this.includeEdgeCache.edges;
+    const notes = [...this.byPath.values()].map((meta) => ({
+      path: meta.path,
+      links: meta.links,
+    }));
+    const edges = includeEdges(notes, buildDocIndex(notes.map((n) => n.path)));
+    this.includeEdgeCache = { rev, edges };
+    return edges;
   }
 
   /** Global graph including unresolved (phantom) nodes. */
