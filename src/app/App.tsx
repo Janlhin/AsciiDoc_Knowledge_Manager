@@ -62,6 +62,7 @@ import { FootnotesPanel } from "@features/footnotes";
 import { FilePropertiesPanel } from "@features/editor/FilePropertiesPanel";
 import { TagsPanel } from "@features/tags";
 import { SyntaxGuidePanel } from "@features/syntaxGuide/SyntaxGuidePanel";
+import { DailyCalendarPanel } from "@features/dailyNotes/DailyCalendarPanel";
 import { ReaderTtsPanel } from "@features/readerTts/ReaderTtsPanel";
 import { READER_TTS_PLUGIN_ID } from "@features/readerTts/readerTtsEnabled";
 import { readerTtsSession } from "@core/tts/readerTtsSession";
@@ -1181,6 +1182,18 @@ export function App() {
                   <Icon name="sparkles" size={15} />
                 </button>
               )}
+              {rightPanelAvailable("calendar") && (
+                <button
+                  role="tab"
+                  aria-selected={effectiveRight === "calendar"}
+                  className={`right-tab${effectiveRight === "calendar" ? " is-active" : ""}`}
+                  title={t("app.tabCalendar")}
+                  data-testid="right-tab-calendar"
+                  onClick={() => app.workspace.setRightPanel("calendar")}
+                >
+                  <Icon name="calendar" size={15} />
+                </button>
+              )}
               {rightPanelAvailable("syntax-guide") && (
                 <button
                   role="tab"
@@ -1231,6 +1244,8 @@ export function App() {
                 <BacklinksPanel />
               ) : effectiveRight === "syntax-guide" ? (
                 <SyntaxGuidePanel />
+              ) : effectiveRight === "calendar" ? (
+                <DailyCalendarPanel />
               ) : (
                 <div className="right-panel-disabled" data-testid="right-panel-disabled">
                   {t("app.rightPanelDisabled")}

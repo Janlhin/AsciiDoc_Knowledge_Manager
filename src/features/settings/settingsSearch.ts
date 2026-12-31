@@ -146,6 +146,7 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   { id: "daily-folder", sectionId: "daily-notes", kind: "setting", nameKey: "settings.dailyNoteFolder", targetTestId: "settings-daily-folder" },
   { id: "daily-format", sectionId: "daily-notes", kind: "setting", nameKey: "settings.dailyNoteFormat", targetTestId: "settings-daily-format" },
   { id: "daily-template", sectionId: "daily-notes", kind: "setting", nameKey: "settings.dailyNoteTemplate", targetTestId: "settings-daily-template" },
+  { id: "daily-extension", sectionId: "daily-notes", kind: "setting", nameKey: "settings.dailyNoteExtension", targetTestId: "settings-daily-extension" },
   { id: "unique-folder", sectionId: "unique-notes", kind: "setting", nameKey: "settings.uniqueNoteFolder", targetTestId: "settings-unique-folder" },
   { id: "unique-format", sectionId: "unique-notes", kind: "setting", nameKey: "settings.uniqueNoteFormat", targetTestId: "settings-unique-format" },
   { id: "unique-template", sectionId: "unique-notes", kind: "setting", nameKey: "settings.uniqueNoteTemplate", targetTestId: "settings-unique-template" },

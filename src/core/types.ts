@@ -301,6 +301,7 @@ export type RightPanelKind =
   | "fileproperties"
   | "tags"
   | "ai"
+  | "calendar"
   | "syntax-guide"
   | (string & {});
 export type ModalKind = "palette" | "switcher" | "settings" | "templates" | "workspaces" | "recovery" | "slides" | "vaultswitcher" | null;
