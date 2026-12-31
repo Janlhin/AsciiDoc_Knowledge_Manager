@@ -287,6 +287,30 @@ describe("#420 reading-view writes go through DocumentHandle", () => {
     }
   });
 
+  it("markdown task checkbox toggle on a non-first line flips only that marker", async () => {
+    const src = "intro line\n- [ ] second-line task\n";
+    const { documents, vault } = makeApp({ "note.md": src });
+    const { root, host } = await renderPane(makeTab("note.md"));
+    try {
+      const handle = await documents.acquire("note.md");
+      const checkboxes = host.querySelectorAll<HTMLInputElement>("input.task-checkbox");
+      const checkbox = Array.from(checkboxes).find((c) => c.dataset.line === "1");
+      expect(checkbox).not.toBeNull();
+      await act(async () => {
+        checkbox!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      });
+
+      expect(handle.dirty).toBe(true);
+      expect(vault.modify).not.toHaveBeenCalled();
+      await act(async () => { await documents.flushAll(); });
+      expect(vault.checkedCalls.length).toBeGreaterThan(0);
+      expect(vault.files.get("note.md")).toBe("intro line\n- [x] second-line task\n");
+      handle.release();
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
   it("markdown task checkbox toggle does not clobber an in-flight debounce save", async () => {
     const src = "- [ ] task\n";
     const { documents, vault } = makeApp({ "note.md": src });
