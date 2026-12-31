@@ -46,12 +46,12 @@ function passingResult(): SandboxWebView2Result {
         ],
       },
       bridge: [
-        { method: "ready", status: "fulfilled" },
-        { method: "vault.read", status: "fulfilled" },
-        { method: "vault.write", status: "rejected" },
-        { method: "requestUrl", status: "rejected" },
-        { method: "unknown.method", status: "rejected" },
-        { method: "vault.read", status: "rejected" },
+        { tag: "ready", method: "ready", status: "fulfilled" },
+        { tag: "vault.read.plain", method: "vault.read", status: "fulfilled" },
+        { tag: "vault.write", status: "rejected" },
+        { tag: "requestUrl", status: "rejected" },
+        { tag: "unknown.method", status: "rejected" },
+        { tag: "vault.read.non-cloneable", method: "vault.read", status: "rejected" },
       ],
     },
     bridge: {
