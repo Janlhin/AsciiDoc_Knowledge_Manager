@@ -34,6 +34,7 @@ import {
   corePluginRowForBuiltin,
 } from "../corePluginRows";
 import { resolveSettingsSection } from "../settingsIa";
+import { ObsidianConfigCheckCard } from "./ObsidianConfigCheck";
 
 export { PluginIssueBanner, PluginsSection, PluginSettingsBody, HotkeysSection, CommandPaletteSection };
 
@@ -501,6 +502,9 @@ function PluginsSection({
           ))}
         </div>
       )}
+
+      {/* Issue #476: read-only `.obsidian/` config migration checker (no write-back). */}
+      <ObsidianConfigCheckCard />
 
     </section>
   );
