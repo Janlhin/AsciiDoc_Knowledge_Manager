@@ -106,7 +106,6 @@ async function blur(testid: string) {
 function resetStores() {
   batch3.setReviewDueField("review_due");
   batch3.setReviewMaxPerDay(20);
-  batch3.setSnippetFolder("snippets");
   batch3.setSearchConfirmBatchSize(10);
   batch3.setAttachmentDedupeByHash(true);
   batch3.setFocusAutoHideSidebars(true);
@@ -165,15 +164,6 @@ describe("issue #482 settings UI — controls live in the sections from the issu
     await blur("settings-review-due-field");
     expect(localStorage.getItem("adkm.review.dueField")).toBe("review_due");
 
-    await closeModal();
-  });
-
-  it("templates: snippet folder", async () => {
-    await renderSettings("templates");
-    expect((query("settings-snippet-folder") as HTMLInputElement).value).toBe("snippets");
-    await typeInto("settings-snippet-folder", "library/snips");
-    expect(localStorage.getItem("adkm.snippets.folder")).toBe("library/snips");
-    expect(batch3.snippetFolder.get()).toBe("library/snips");
     await closeModal();
   });
 

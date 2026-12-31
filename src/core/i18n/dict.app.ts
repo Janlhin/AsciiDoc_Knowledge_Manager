@@ -478,9 +478,6 @@ export const en = {
     "Document attribute / frontmatter key holding the next due date. Use SR-Due to share dates with Obsidian Spaced Repetition.",
   "settings.reviewMaxPerDay": "Notes per day",
   "settings.reviewMaxPerDayDesc": "Maximum number of due notes listed in the review queue each day.",
-  "settings.snippetFolder": "Snippet folder location",
-  "settings.snippetFolderDesc":
-    "Folder holding inline snippet files (.txt / .adoc), kept separate from the template folder. Type ;trigger in the editor to expand one.",
   "settings.searchConfirmBatchSize": "Batch confirmation threshold",
   "settings.searchConfirmBatchSizeDesc":
     "Batch actions that touch more than this many files ask for a second confirmation first.",
@@ -1021,9 +1018,6 @@ export const zh: Record<keyof typeof en, string> = {
     "保存下次复习日期的文档属性 / frontmatter 键名；填 SR-Due 可与 Obsidian Spaced Repetition 互通。",
   "settings.reviewMaxPerDay": "每日笔记数",
   "settings.reviewMaxPerDayDesc": "复习队列每天最多列出的到期笔记数。",
-  "settings.snippetFolder": "片段文件夹位置",
-  "settings.snippetFolderDesc":
-    "存放行内片段文件（.txt / .adoc）的文件夹，与模板文件夹分开。在编辑器中输入 ;trigger 即可展开片段。",
   "settings.searchConfirmBatchSize": "批量操作确认阈值",
   "settings.searchConfirmBatchSizeDesc": "批量操作涉及的文件数超过该值时，先弹出二次确认。",
   "settings.attachmentDedupe": "按内容去重附件",

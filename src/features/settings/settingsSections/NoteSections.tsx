@@ -38,8 +38,6 @@ import {
 import { useI18n } from "@core/i18n";
 import { useStore } from "@core/store";
 import {
-  snippetFolder,
-  setSnippetFolder,
   asciidoctorRespectHeaderAttributes,
   setAsciidoctorRespectHeaderAttributes,
 } from "@core/settingsBatch3";
@@ -62,8 +60,6 @@ function TemplatesSection() {
   const tplFolder = useStore(templateFolder);
   const tplDateFormat = useStore(templateDateFormat);
   const tplTimeFormat = useStore(templateTimeFormat);
-  /* Issue #482: inline snippet folder — separate from the template folder */
-  const snipFolder = useStore(snippetFolder);
 
   return (
     <section>
@@ -117,23 +113,6 @@ function TemplatesSection() {
         />
       </div>
 
-      {/* Issue #482: inline snippet library folder (separate from templates) */}
-      <div className="setting-item">
-        <div className="setting-info">
-          <div className="setting-name">{t("settings.snippetFolder")}</div>
-          <div className="setting-desc">{t("settings.snippetFolderDesc")}</div>
-        </div>
-        <input
-          className="settings-text-input"
-          type="text"
-          value={snipFolder}
-          placeholder="snippets"
-          spellCheck={false}
-          aria-label={t("settings.snippetFolder")}
-          data-testid="settings-snippet-folder"
-          onChange={(e) => setSnippetFolder(e.target.value)}
-        />
-      </div>
     </section>
   );
 }

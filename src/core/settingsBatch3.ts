@@ -1,8 +1,8 @@
 /**
  * Issue #482 — third-round settings skeleton.
  *
- * Registers the ten standalone settings from the issue's table (review queue,
- * inline snippets, batch confirmation, attachment dedupe, focus mode, workspace
+ * Registers the standalone settings from the issue's table (review queue,
+ * batch confirmation, attachment dedupe, focus mode, workspace
  * startup template, Asciidoctor header attributes, AI diff gate, compat gap
  * log). Feature bodies live in their own issues; this module owns the persisted
  * `adkm.*` keys, defaults and sanitizers so every setting has one observable
@@ -30,16 +30,6 @@ function persistString(key: string, value: string): void {
   try {
     if (value === "") localStorage.removeItem(key);
     else localStorage.setItem(key, value);
-  } catch {
-    /* storage unavailable — session-only */
-  }
-}
-
-/** Snippet folder is stored RAW (trimming happens at consumption, mirroring
- *  `templateFolder`): an explicitly cleared folder stays cleared after reload. */
-function persistRawString(key: string, value: string): void {
-  try {
-    localStorage.setItem(key, value);
   } catch {
     /* storage unavailable — session-only */
   }
@@ -149,21 +139,6 @@ export function setReviewMaxPerDay(value: number): void {
   const next = sanitizeReviewMaxPerDay(value);
   reviewMaxPerDay.set(next);
   persistNumber(REVIEW_MAX_PER_DAY_KEY, next);
-}
-
-/* ---------------- inline snippets (templates) ---------------- */
-
-/** Folder holding inline snippet files; separate from the template folder. */
-export const SNIPPET_FOLDER_KEY = "adkm.snippets.folder";
-export const SNIPPET_FOLDER_DEFAULT = "snippets";
-
-/** Snippet folder (default "snippets", persisted RAW — trimming and validation
- *  happen at consumption; an empty value disables snippets). */
-export const snippetFolder = new Store<string>(readString(SNIPPET_FOLDER_KEY, SNIPPET_FOLDER_DEFAULT));
-
-export function setSnippetFolder(value: string): void {
-  snippetFolder.set(value);
-  persistRawString(SNIPPET_FOLDER_KEY, value);
 }
 
 /* ---------------- batch operations (files & links) ---------------- */

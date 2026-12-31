@@ -439,8 +439,6 @@ export const zhHant = {
   "settings.reviewDueFieldDesc": "儲存下次複習日期的檔案屬性 / frontmatter 鍵名；填 SR-Due 可與 Obsidian Spaced Repetition 互通。",
   "settings.reviewMaxPerDay": "每日筆記數",
   "settings.reviewMaxPerDayDesc": "復習隊列每天最多列出的到期筆記數。",
-  "settings.snippetFolder": "片段資料夾位置",
-  "settings.snippetFolderDesc": "存放行內片段檔案（.txt / .adoc）的資料夾，與範本資料夾分開。在編輯器中輸入 ;trigger 即可展開片段。",
   "settings.searchConfirmBatchSize": "批量操作確認閾值",
   "settings.searchConfirmBatchSizeDesc": "批量操作涉及的檔案數超過該值時，先彈出二次確認。",
   "settings.attachmentDedupe": "按內容去重附件",

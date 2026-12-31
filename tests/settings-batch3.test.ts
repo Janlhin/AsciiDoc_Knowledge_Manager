@@ -42,7 +42,6 @@ const settingsUiSource = (): string => {
 const EXPECTED_ROWS = [
   { id: "editor-review-due-field", sectionId: "editor", nameKey: "settings.reviewDueField", descKey: "settings.reviewDueFieldDesc", targetTestId: "settings-review-due-field" },
   { id: "editor-review-max-per-day", sectionId: "editor", nameKey: "settings.reviewMaxPerDay", descKey: "settings.reviewMaxPerDayDesc", targetTestId: "settings-review-max-per-day" },
-  { id: "templates-snippet-folder", sectionId: "templates", nameKey: "settings.snippetFolder", descKey: "settings.snippetFolderDesc", targetTestId: "settings-snippet-folder" },
   { id: "files-search-confirm-batch-size", sectionId: "files-and-links", nameKey: "settings.searchConfirmBatchSize", descKey: "settings.searchConfirmBatchSizeDesc", targetTestId: "settings-search-confirm-batch-size" },
   { id: "files-attachment-dedupe", sectionId: "files-and-links", nameKey: "settings.attachmentDedupe", descKey: "settings.attachmentDedupeDesc", targetTestId: "settings-attachment-dedupe-toggle" },
   { id: "appearance-focus-auto-hide-sidebars", sectionId: "appearance", nameKey: "settings.focusAutoHideSidebars", descKey: "settings.focusAutoHideSidebarsDesc", targetTestId: "settings-focus-auto-hide-sidebars" },
@@ -55,7 +54,6 @@ const EXPECTED_ROWS = [
 const NEW_KEYS: I18nKey[] = [
   "settings.reviewDueField", "settings.reviewDueFieldDesc",
   "settings.reviewMaxPerDay", "settings.reviewMaxPerDayDesc",
-  "settings.snippetFolder", "settings.snippetFolderDesc",
   "settings.searchConfirmBatchSize", "settings.searchConfirmBatchSizeDesc",
   "settings.attachmentDedupe", "settings.attachmentDedupeDesc",
   "settings.focusAutoHideSidebars", "settings.focusAutoHideSidebarsDesc",
@@ -77,7 +75,6 @@ describe("issue #482 settings table — keys and defaults", () => {
     const m = await freshModule();
     expect(m.REVIEW_DUE_FIELD_KEY).toBe("adkm.review.dueField");
     expect(m.REVIEW_MAX_PER_DAY_KEY).toBe("adkm.review.maxPerDay");
-    expect(m.SNIPPET_FOLDER_KEY).toBe("adkm.snippets.folder");
     expect(m.SEARCH_CONFIRM_BATCH_SIZE_KEY).toBe("adkm.search.confirmBatchSize");
     expect(m.ATTACHMENT_DEDUPE_BY_HASH_KEY).toBe("adkm.attachments.dedupeByHash");
     expect(m.FOCUS_AUTO_HIDE_SIDEBARS_KEY).toBe("adkm.focus.autoHideSidebars");
@@ -91,7 +88,6 @@ describe("issue #482 settings table — keys and defaults", () => {
     const m = await freshModule();
     expect(m.reviewDueField.get()).toBe("review_due");
     expect(m.reviewMaxPerDay.get()).toBe(20);
-    expect(m.snippetFolder.get()).toBe("snippets");
     expect(m.searchConfirmBatchSize.get()).toBe(10);
     expect(m.attachmentDedupeByHash.get()).toBe(true);
     expect(m.focusAutoHideSidebars.get()).toBe(true);
@@ -105,7 +101,6 @@ describe("issue #482 settings table — keys and defaults", () => {
     const m = await freshModule();
     m.setReviewDueField("SR-Due");
     m.setReviewMaxPerDay(35);
-    m.setSnippetFolder("library/snips");
     m.setSearchConfirmBatchSize(25);
     m.setAttachmentDedupeByHash(false);
     m.setFocusAutoHideSidebars(false);
@@ -116,7 +111,6 @@ describe("issue #482 settings table — keys and defaults", () => {
 
     expect(localStorage.getItem("adkm.review.dueField")).toBe("SR-Due");
     expect(localStorage.getItem("adkm.review.maxPerDay")).toBe("35");
-    expect(localStorage.getItem("adkm.snippets.folder")).toBe("library/snips");
     expect(localStorage.getItem("adkm.search.confirmBatchSize")).toBe("25");
     expect(localStorage.getItem("adkm.attachments.dedupeByHash")).toBe("false");
     expect(localStorage.getItem("adkm.focus.autoHideSidebars")).toBe("false");
@@ -128,7 +122,6 @@ describe("issue #482 settings table — keys and defaults", () => {
     const reloaded = await freshModule();
     expect(reloaded.reviewDueField.get()).toBe("SR-Due");
     expect(reloaded.reviewMaxPerDay.get()).toBe(35);
-    expect(reloaded.snippetFolder.get()).toBe("library/snips");
     expect(reloaded.searchConfirmBatchSize.get()).toBe(25);
     expect(reloaded.attachmentDedupeByHash.get()).toBe(false);
     expect(reloaded.focusAutoHideSidebars.get()).toBe(false);
@@ -145,7 +138,6 @@ describe("issue #482 settings table — keys and defaults", () => {
   it("falls back to defaults and clamps out-of-range stored values", async () => {
     localStorage.setItem("adkm.review.dueField", "bad field!");
     localStorage.setItem("adkm.review.maxPerDay", "0");
-    localStorage.setItem("adkm.snippets.folder", "");
     localStorage.setItem("adkm.search.confirmBatchSize", "not-a-number");
     localStorage.setItem("adkm.attachments.dedupeByHash", "maybe");
     localStorage.setItem("adkm.focus.autoHideSidebars", "maybe");
@@ -156,7 +148,6 @@ describe("issue #482 settings table — keys and defaults", () => {
     const m = await freshModule();
     expect(m.reviewDueField.get()).toBe("review_due");
     expect(m.reviewMaxPerDay.get()).toBe(1);
-    expect(m.snippetFolder.get()).toBe("");
     expect(m.searchConfirmBatchSize.get()).toBe(10);
     expect(m.attachmentDedupeByHash.get()).toBe(true);
     expect(m.focusAutoHideSidebars.get()).toBe(true);
