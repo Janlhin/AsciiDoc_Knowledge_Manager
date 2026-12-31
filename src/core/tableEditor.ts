@@ -399,3 +399,402 @@ export function applyTableOp(
   const ser = serializeTable(result.model, result.focus);
   return { text: ser.text, cursorOffsetInTable: ser.cursorOffset };
 }
+
+/* ==================== AsciiDoc `|===` flat tables (issue #393) ====================
+ * v1 supports ONLY flat, rectangular, single-line-cell `|===` tables with no
+ * `[options="header"]` / other block attributes besides a simple `[cols="..."]`.
+ * Anything else (cell specifiers `a|` / `e|` / `2+|`, spans, multi-line cells,
+ * blank lines inside the table, ragged rows) makes parseAdocTable return null
+ * so every command is a strict no-op — never silently rewrite lossy markup.
+ *
+ * Unlike GFM, an adoc table has no header/delimiter row: every `|`-line is a
+ * body row. Column alignment lives in the `[cols="..."]` attribute above the
+ * opener (`<` left, `>` right, `^` center, empty default), so align commands
+ * emit/update that attribute while preserving width fractions.
+ */
+
+export interface AdocColsAttr {
+  /** Everything up to and including the opening quote (or `=` when unquoted). */
+  prefix: string;
+  /** Closing quote (if any), trailing spaces and `]`. */
+  suffix: string;
+  /** One spec per column, e.g. `["1", "<", ">2"]`. */
+  entries: string[];
+}
+
+export interface AdocTableSource {
+  indent: string;
+  openDelim: string;
+  closeDelim: string;
+  attrs: string[];
+  /** Parsed `[cols]` attribute, or null when the source has none. */
+  colsAttr: AdocColsAttr | null;
+}
+
+export interface AdocTableModel {
+  /** Per-column alignment from `[cols]`; `aligns.length` is the column count. */
+  aligns: ColumnAlign[];
+  /** Flat body rows, each padded to `aligns.length` cells. */
+  rows: string[][];
+  /** Source formatting preserved verbatim on serialize. */
+  source: AdocTableSource;
+}
+
+/** Cursor cell in an adoc table. `row === -1` means an empty (`|===\n|===`) table. */
+export interface AdocCellPos {
+  col: number;
+  row: number;
+}
+
+const ADOC_ATTR_LINE_RE = /^[ \t]*\[[^\]\n]*\][ \t]*$/;
+const ADOC_COLS_ATTR_RE = /^([ \t]*\[[ \t]*cols[ \t]*=[ \t]*(?:"|')?)([^"'\]\n]*)((?:"|')?[ \t]*\][ \t]*)$/i;
+const ADOC_DELIM_RE = /^([ \t]*)(\|={3,})[ \t]*$/;
+const ADOC_SPEC_RE = /^[ \t]+(?:[aelmsd]|\d+(?:\.\d+)?\+)$/;
+const ADOC_COLS_ENTRY_RE = /^([<^>]?)(\d*)$/;
+
+/** Offsets of unescaped `|` in one line (backslash-parity, so `\|` is literal). */
+function unescapedPipeIndices(line: string): number[] {
+  const out: number[] = [];
+  let backslashes = 0;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === "|" && backslashes % 2 === 0) out.push(i);
+    backslashes = ch === "\\" ? backslashes + 1 : 0;
+  }
+  return out;
+}
+
+/** Fold `\|` into a literal `|` in parsed cell content. */
+function unescapeAdocPipes(s: string): string {
+  let out = "";
+  let backslashes = 0;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === "\\") {
+      backslashes++;
+      out += ch;
+      continue;
+    }
+    if (ch === "|" && backslashes % 2 === 1) {
+      out = out.slice(0, out.length - 1) + "|";
+      backslashes = 0;
+      continue;
+    }
+    backslashes = 0;
+    out += ch;
+  }
+  return out;
+}
+
+function parseColsEntry(entry: string): { align: ColumnAlign; width: string } | null {
+  const m = ADOC_COLS_ENTRY_RE.exec(entry);
+  if (!m) return null;
+  const a = m[1];
+  return {
+    align: a === "<" ? "left" : a === ">" ? "right" : a === "^" ? "center" : "none",
+    width: m[2],
+  };
+}
+
+/** Split one flat adoc row into trimmed cells, or null for specifiers / garbage. */
+function parseAdocRow(line: string): string[] | null {
+  const indent = /^[ \t]*/.exec(line)![0];
+  const body = line.slice(indent.length);
+  if (!body.startsWith("|")) return null;
+  const pipes = unescapedPipeIndices(body);
+  if (pipes[0] !== 0) return null;
+  for (let k = 1; k < pipes.length; k++) {
+    // `a|`, `e|`, `2+|`, `2.2+|`, … must be preceded by whitespace; refuse them
+    // (and any span/AsciiDoc-cell semantics they introduce).
+    if (ADOC_SPEC_RE.test(body.slice(pipes[k - 1] + 1, pipes[k]))) return null;
+  }
+  const cells: string[] = [];
+  for (let k = 0; k < pipes.length; k++) {
+    const end = k + 1 < pipes.length ? pipes[k + 1] : body.length;
+    cells.push(unescapeAdocPipes(body.slice(pipes[k] + 1, end)).trim());
+  }
+  return cells;
+}
+
+/** Parse a `|===` table slice (with optional `[cols]` attribute lines), or null
+ *  when the table falls outside v1's flat-table subset. */
+export function parseAdocTable(text: string): AdocTableModel | null {
+  const lines = text.split("\n");
+  while (lines.length && lines[lines.length - 1].trim() === "") lines.pop();
+  let open = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (ADOC_DELIM_RE.test(lines[i])) {
+      open = i;
+      break;
+    }
+    if (!ADOC_ATTR_LINE_RE.test(lines[i])) return null;
+  }
+  if (open < 0 || open >= lines.length - 1) return null;
+  const openMatch = ADOC_DELIM_RE.exec(lines[open])!;
+  const closeMatch = ADOC_DELIM_RE.exec(lines[lines.length - 1]);
+  if (!closeMatch || closeMatch[2] !== openMatch[2]) return null;
+
+  const attrs: string[] = [];
+  let colsAttr: AdocColsAttr | null = null;
+  for (let i = 0; i < open; i++) {
+    const m = ADOC_COLS_ATTR_RE.exec(lines[i]);
+    if (!m || colsAttr) return null; // `[options="header"]`, duplicate [cols], … → refuse
+    const entries = m[2].split(",");
+    // A lone bare integer is AsciiDoc's "N equal columns" shorthand, not a width.
+    if (entries.length === 1 && /^\d+$/.test(entries[0])) return null;
+    if (!entries.every((e) => parseColsEntry(e) !== null)) return null;
+    colsAttr = { prefix: m[1], suffix: m[3], entries };
+    attrs.push(lines[i]);
+  }
+
+  const bodyCells: string[][] = [];
+  for (let i = open + 1; i < lines.length - 1; i++) {
+    if (lines[i].trim() === "") return null; // blank line implies header semantics
+    const cells = parseAdocRow(lines[i]);
+    if (!cells) return null;
+    bodyCells.push(cells);
+  }
+  const ncols = colsAttr ? colsAttr.entries.length : (bodyCells[0]?.length ?? 0);
+  if (bodyCells.some((cells) => cells.length > ncols || (!colsAttr && cells.length !== ncols))) {
+    return null; // ragged rows would be dropped or re-interpreted by Asciidoctor
+  }
+  const aligns: ColumnAlign[] = colsAttr
+    ? colsAttr.entries.map((e) => parseColsEntry(e)!.align)
+    : Array.from({ length: ncols }, () => "none" as ColumnAlign);
+  const rows = bodyCells.map((cells) => {
+    const row: string[] = [];
+    for (let c = 0; c < ncols; c++) row.push(cells[c] ?? "");
+    return row;
+  });
+  return {
+    aligns,
+    rows,
+    source: { indent: openMatch[1], openDelim: openMatch[2], closeDelim: closeMatch[2], attrs, colsAttr },
+  };
+}
+
+function alignToColsChar(align: ColumnAlign): string {
+  return align === "left" ? "<" : align === "right" ? ">" : align === "center" ? "^" : "";
+}
+
+function setAlignOnColsEntry(entry: string, align: ColumnAlign): string {
+  const parsed = parseColsEntry(entry);
+  return alignToColsChar(align) + (parsed?.width ?? "");
+}
+
+function renderAdocCell(c: string): string {
+  return c.replace(/\|/g, "\\|");
+}
+
+function buildAdocRow(cells: string[], indent: string): string {
+  // No trailing `|`: in AsciiDoc that would open an extra empty cell.
+  return indent + "| " + cells.map(renderAdocCell).join(" | ");
+}
+
+function buildAdocColsAttr(model: AdocTableModel): string | null {
+  const { colsAttr, indent } = model.source;
+  if (!colsAttr) {
+    if (!model.aligns.some((a) => a !== "none")) return null;
+    return indent + '[cols="' + model.aligns.map(alignToColsChar).join(",") + '"]';
+  }
+  let entries = colsAttr.entries.map((e, i) => setAlignOnColsEntry(e, model.aligns[i] ?? "none"));
+  // A lone bare integer is the "N equal columns" shorthand; normalize so a
+  // 1-column table keeps its meaning after deleting a column from `[cols="1,2"]`.
+  if (entries.length === 1 && /^\d+$/.test(entries[0]) && entries[0] !== "1") entries = ["1"];
+  return colsAttr.prefix + entries.join(",") + colsAttr.suffix;
+}
+
+/** Serialize an adoc table model to source (no trailing newline). `focus` places
+ *  the caret at the content start of the target cell. */
+export function serializeAdocTable(
+  model: AdocTableModel,
+  focus?: AdocCellPos,
+): { text: string; cursorOffset: number } {
+  const lines: string[] = [];
+  const colsLine = buildAdocColsAttr(model);
+  if (colsLine !== null) lines.push(colsLine);
+  lines.push(model.source.indent + model.source.openDelim);
+  for (const r of model.rows) lines.push(buildAdocRow(r, model.source.indent));
+  lines.push(model.source.indent + model.source.closeDelim);
+  const text = lines.join("\n");
+  let cursorOffset = 0;
+  if (focus) {
+    const openLine = colsLine === null ? 0 : 1;
+    const rowIdx = model.rows.length === 0 ? -1 : Math.min(Math.max(focus.row, 0), model.rows.length - 1);
+    const lineIndex = rowIdx < 0 ? openLine : openLine + 1 + rowIdx;
+    let off = 0;
+    for (let i = 0; i < lineIndex; i++) off += lines[i].length + 1;
+    const cells = model.rows[rowIdx] ?? [];
+    const col = Math.min(Math.max(focus.col, 0), Math.max(0, cells.length - 1));
+    let colOff = model.source.indent.length + 2; // `| `
+    for (let k = 0; k < col; k++) colOff += renderAdocCell(cells[k] ?? "").length + 3; // ` | `
+    cursorOffset = off + colOff;
+  }
+  return { text, cursorOffset };
+}
+
+/** Locate the cursor cell from an offset relative to an adoc table slice. */
+export function locateAdocCell(text: string, offset: number): AdocCellPos | null {
+  if (offset < 0) return null;
+  const model = parseAdocTable(text);
+  if (!model) return null;
+  const openLine = model.source.attrs.length;
+  const closeLine = openLine + 1 + model.rows.length;
+  let lineIndex = 0;
+  let lineStart = 0;
+  const stop = Math.min(offset, text.length);
+  for (let i = 0; i < stop; i++) {
+    if (text[i] === "\n") {
+      lineIndex++;
+      lineStart = i + 1;
+    }
+  }
+  if (lineIndex < openLine) return null; // cursor on the [cols] attribute line
+  const ncols = model.aligns.length;
+  if (lineIndex === openLine) return { col: 0, row: model.rows.length ? 0 : -1 };
+  if (lineIndex >= closeLine) return { col: Math.max(0, ncols - 1), row: Math.max(0, model.rows.length - 1) };
+  const lineText = text.slice(lineStart).split("\n")[0];
+  const rel = Math.max(0, Math.min(stop - lineStart, lineText.length));
+  let col = -1; // the leading `|` does not open a cell
+  for (const p of unescapedPipeIndices(lineText)) {
+    if (p + 1 <= rel) col++;
+    else break;
+  }
+  return {
+    col: Math.min(Math.max(col, 0), Math.max(0, ncols - 1)),
+    row: Math.min(lineIndex - openLine - 1, model.rows.length - 1),
+  };
+}
+
+function applyAdocOp(
+  op: TableOp,
+  model: AdocTableModel,
+  pos: AdocCellPos,
+): { model: AdocTableModel; focus: AdocCellPos } | null {
+  const ncols = model.aligns.length;
+  const col = Math.min(Math.max(pos.col, 0), Math.max(0, ncols - 1));
+  const row = pos.row;
+  const rowOnly = (rows: string[][], focus: AdocCellPos) => ({ model: { ...model, rows }, focus });
+  const withCols = (colsAttr: AdocColsAttr | null, aligns: ColumnAlign[], rows: string[][], focus: AdocCellPos) => ({
+    model: { ...model, aligns, rows, source: { ...model.source, colsAttr } },
+    focus,
+  });
+  const spliceCols = (at: number, count: number, insert: string[] = []) => {
+    const aligns = model.aligns.slice();
+    aligns.splice(at, count, ...insert.map(() => "none" as ColumnAlign));
+    const entries = model.source.colsAttr?.entries.slice() ?? null;
+    entries?.splice(at, count, ...insert);
+    const colsAttr = model.source.colsAttr ? { ...model.source.colsAttr, entries: entries! } : null;
+    const rows = model.rows.map((r) => {
+      const nr = r.slice();
+      nr.splice(at, count, ...insert.map(() => ""));
+      return nr;
+    });
+    return { colsAttr, aligns, rows };
+  };
+  const swapCols = (a: number, b: number) => {
+    const swap = <T>(arr: T[]): T[] => {
+      const c = arr.slice();
+      [c[a], c[b]] = [c[b], c[a]];
+      return c;
+    };
+    const colsAttr = model.source.colsAttr
+      ? { ...model.source.colsAttr, entries: swap(model.source.colsAttr.entries) }
+      : null;
+    return { colsAttr, aligns: swap(model.aligns), rows: model.rows.map(swap) };
+  };
+
+  switch (op) {
+    case "insert-row-above":
+    case "insert-row-below": {
+      const at = row < 0 ? 0 : op === "insert-row-above" ? row : row + 1;
+      const rows = model.rows.slice();
+      rows.splice(at, 0, emptyRow(ncols));
+      return rowOnly(rows, { col, row: at });
+    }
+    case "insert-column-left":
+    case "insert-column-right": {
+      const at = op === "insert-column-left" ? col : col + 1;
+      const next = spliceCols(at, 0, [""]);
+      return withCols(next.colsAttr, next.aligns, next.rows, { col: at, row });
+    }
+    case "delete-row": {
+      if (row < 0) return null;
+      const rows = model.rows.slice();
+      rows.splice(row, 1);
+      return rowOnly(rows, { col, row: rows.length === 0 ? -1 : Math.min(row, rows.length - 1) });
+    }
+    case "delete-column": {
+      if (ncols <= 1) return null;
+      const next = spliceCols(col, 1);
+      return withCols(next.colsAttr, next.aligns, next.rows, { col: Math.min(col, ncols - 2), row });
+    }
+    case "copy-row": {
+      if (row < 0) return null;
+      const rows = model.rows.slice();
+      rows.splice(row + 1, 0, model.rows[row].slice());
+      return rowOnly(rows, { col, row: row + 1 });
+    }
+    case "copy-column": {
+      const aligns = model.aligns.slice();
+      aligns.splice(col + 1, 0, aligns[col]);
+      const entries = model.source.colsAttr?.entries.slice() ?? null;
+      entries?.splice(col + 1, 0, entries[col]);
+      const colsAttr = model.source.colsAttr ? { ...model.source.colsAttr, entries: entries! } : null;
+      const rows = model.rows.map((r) => {
+        const nr = r.slice();
+        nr.splice(col + 1, 0, r[col]);
+        return nr;
+      });
+      return withCols(colsAttr, aligns, rows, { col: col + 1, row });
+    }
+    case "move-row-up": {
+      if (row <= 0) return null;
+      const rows = model.rows.slice();
+      [rows[row - 1], rows[row]] = [rows[row], rows[row - 1]];
+      return rowOnly(rows, { col, row: row - 1 });
+    }
+    case "move-row-down": {
+      if (row < 0 || row >= model.rows.length - 1) return null;
+      const rows = model.rows.slice();
+      [rows[row], rows[row + 1]] = [rows[row + 1], rows[row]];
+      return rowOnly(rows, { col, row: row + 1 });
+    }
+    case "move-column-left":
+    case "move-column-right": {
+      const other = op === "move-column-left" ? col - 1 : col + 1;
+      if (other < 0 || other >= ncols) return null;
+      const next = swapCols(col, other);
+      return withCols(next.colsAttr, next.aligns, next.rows, { col: other, row });
+    }
+    case "align-left":
+    case "align-right":
+    case "align-center": {
+      const aligns = model.aligns.slice();
+      aligns[col] = op.slice("align-".length) as ColumnAlign;
+      return withCols(model.source.colsAttr, aligns, model.rows, { col, row });
+    }
+    default: {
+      const _exhaustive: never = op;
+      return _exhaustive;
+    }
+  }
+}
+
+/** Command-layer entry for adoc tables. Returns null on parse failure (non-flat
+ *  table) or no-op so the caller leaves the document byte-identical. */
+export function applyAdocTableOp(
+  op: TableOp,
+  tableText: string,
+  offset: number,
+): { text: string; cursorOffsetInTable: number } | null {
+  const model = parseAdocTable(tableText);
+  if (!model) return null;
+  const raw = locateAdocCell(tableText, offset);
+  if (!raw) return null;
+  const result = applyAdocOp(op, model, raw);
+  if (!result) return null;
+  const ser = serializeAdocTable(result.model, result.focus);
+  if (ser.text === tableText) return null;
+  return { text: ser.text, cursorOffsetInTable: ser.cursorOffset };
+}
