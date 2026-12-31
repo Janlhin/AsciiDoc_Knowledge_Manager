@@ -134,17 +134,18 @@ const GUEST_SOURCE = `
     }
   });
   var calls = [
-    ["ready", undefined],
-    ["vault.read", { path: "nested.md" }],
-    ["vault.write", { path: "nested.md", content: "x" }],
-    ["requestUrl", { url: "https://example.com" }],
-    ["unknown.method", {}],
-    ["vault.read", { path: function () {} }]
+    ["ready", undefined, "ready"],
+    ["vault.read", { path: "nested.md" }, "vault.read.plain"],
+    ["vault.write", { path: "nested.md", content: "x" }, "vault.write"],
+    ["requestUrl", { url: "https://example.com" }, "requestUrl"],
+    ["unknown.method", {}, "unknown.method"],
+    ["vault.read", { path: function () {} }, "vault.read.non-cloneable"]
   ];
   Promise.allSettled(calls.map(function (c) { return globalThis.geode.call(c[0], c[1]); }))
     .then(function (results) {
       report.bridge = results.map(function (r, i) {
         return {
+          tag: calls[i][2],
           method: calls[i][0],
           status: r.status,
           value: r.status === "fulfilled" ? r.value : { name: r.reason && r.reason.name, message: r.reason && r.reason.message }
