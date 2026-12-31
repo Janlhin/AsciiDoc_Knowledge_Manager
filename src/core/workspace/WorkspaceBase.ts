@@ -13,6 +13,8 @@ import { Store } from "../store";
 import { isTauri } from "../vault";
 import { LEGACY_WORKSPACE_KEY, workspaceStateKey } from "../workspaceKeys";
 import { shouldPersistSession, shouldRestoreSession } from "../startup";
+import { buildWorkspacePreset } from "../workspacePresets";
+import { startupTemplate, startupTemplateMode } from "../workspaceStartup";
 import {
   allTabs,
   defaultState,
@@ -320,8 +322,14 @@ export class WorkspaceBase {
    *  `sanitizeState` used by `restore()`, so a malformed/foreign snapshot can
    *  never corrupt the workspace. Setting `state` drives EditorPane remounts
    *  (identical to `restore()`); then tabs pointing at now-missing files are
-   *  pruned via `exists`, and the result is persisted. */
-  applyLayout(raw: unknown, exists: (path: string) => boolean): void {
+   *  pruned via `exists`, and the result is persisted — unless the caller passes
+   *  `{ persist: false }` (issue #474: the startup-template apply must not
+   *  overwrite the user's saved last layout). */
+  applyLayout(
+    raw: unknown,
+    exists: (path: string) => boolean,
+    options: { persist?: boolean } = {},
+  ): void {
     const current = this.state.get();
     const next = sanitizeState(raw);
     // appearance stays global — a saved layout must never change theme/fontSize
@@ -335,7 +343,19 @@ export class WorkspaceBase {
     // derived panels (backlinks/outline) for the new active tab (R45 review).
     this.pruneTabHistory();
     this.emitActiveFile();
-    this.persist();
+    if (options.persist !== false) this.persist();
+  }
+
+  /** Issue #474: apply the configured startup template on vault open. `hasSavedLayout`
+   *  says whether this vault already has a persisted layout snapshot. "first" only
+   *  seeds a vault that has none; "always" is the explicit opt-in that re-applies
+   *  the template on every open — and persists NOTHING, so `applyLayout`'s own
+   *  persist can never overwrite the user's saved last layout. */
+  private applyStartupTemplate(hasSavedLayout: boolean): void {
+    const template = startupTemplate.get();
+    if (template === "") return;
+    if (hasSavedLayout && startupTemplateMode.get() === "first") return;
+    this.applyLayout(buildWorkspacePreset(template), () => true, { persist: !hasSavedLayout });
   }
 
   /* ---------- properties-in-document display preference (R22) ---------- */
@@ -612,7 +632,13 @@ export class WorkspaceBase {
    */
   private adoptVaultStorage(vaultPath: string | null): void {
     const nextKey = workspaceStateKey(vaultPath);
-    if (nextKey === this.storageKey) return;
+    if (nextKey === this.storageKey) {
+      // Same storage slot (memory vault / no path, or a reload of the same
+      // vault): keep the live state, but still honour a configured startup
+      // template on this open (#474).
+      this.applyStartupTemplate(this.readPersisted(this.storageKey) !== null);
+      return;
+    }
     this.storageKey = nextKey;
 
     let raw = this.readPersisted(nextKey);
@@ -639,6 +665,9 @@ export class WorkspaceBase {
     }
     this.lastActiveFile.set(this.getActiveFile());
     this.emitActiveFile();
+    // #474: startup template, gated so it can never replace a saved last layout
+    // in "first" mode (and never persists over it in "always" mode).
+    this.applyStartupTemplate(raw !== null);
   }
 
   private readPersisted(key: string): string | null {

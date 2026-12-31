@@ -31,6 +31,15 @@ import {
   monospaceFont,
   setMonospaceFont,
 } from "@core/appearance";
+import {
+  setStartupTemplate,
+  setStartupTemplateMode,
+  startupTemplate,
+  startupTemplateMode,
+  type StartupTemplateMode,
+  type WorkspaceStartupTemplate,
+} from "@core/workspaceStartup";
+import { WORKSPACE_PRESETS } from "@core/workspacePresets";
 import { useI18n } from "@core/i18n";
 import type { ThemeKind } from "@core/types";
 import { useStore } from "@core/store";
@@ -53,6 +62,10 @@ function StartupSection() {
   const t = useI18n();
   const mode = useStore(startupMode);
   const loadMode = useStore(heavyLoadMode);
+  /* #474: startup workspace template — "" restores the last layout; a preset id
+     applies that preset when a vault opens, gated by the apply mode below. */
+  const template = useStore(startupTemplate);
+  const templateMode = useStore(startupTemplateMode);
   const options: Array<{ value: StartupMode; label: string; desc: string }> = [
     { value: "restore", label: t("settings.startup.restore"), desc: t("settings.startup.restoreDesc") },
     { value: "fresh", label: t("settings.startup.fresh"), desc: t("settings.startup.freshDesc") },
@@ -89,6 +102,46 @@ function StartupSection() {
       </div>
       <div className="setting-desc" data-testid="settings-startup-hint">
         {t("settings.startup.hint")}
+      </div>
+
+      {/* #474: startup workspace template + "first open only / explicit always" gate */}
+      <div className="settings-card">
+        <div className="setting-item">
+          <div className="setting-info">
+            <div className="setting-name">{t("settings.startup.template")}</div>
+            <div className="setting-desc">{t("settings.startup.templateDesc")}</div>
+          </div>
+          <select
+            className="settings-select"
+            value={template}
+            aria-label={t("settings.startup.template")}
+            data-testid="settings-startup-template"
+            onChange={(e) => setStartupTemplate(e.target.value as WorkspaceStartupTemplate)}
+          >
+            <option value="">{t("settings.startup.templateRestore")}</option>
+            {WORKSPACE_PRESETS.map((preset) => (
+              <option key={preset.id} value={preset.id}>
+                {t(preset.nameKey)}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="setting-item">
+          <div className="setting-info">
+            <div className="setting-name">{t("settings.startup.templateMode")}</div>
+            <div className="setting-desc">{t("settings.startup.templateModeDesc")}</div>
+          </div>
+          <select
+            className="settings-select"
+            value={templateMode}
+            aria-label={t("settings.startup.templateMode")}
+            data-testid="settings-startup-template-mode"
+            onChange={(e) => setStartupTemplateMode(e.target.value as StartupTemplateMode)}
+          >
+            <option value="first">{t("settings.startup.templateModeFirst")}</option>
+            <option value="always">{t("settings.startup.templateModeAlways")}</option>
+          </select>
+        </div>
       </div>
       <h3 className="settings-subheader" data-testid="settings-subheader-heavy-load">
         {t("settings.heavyLoadHeading")}
