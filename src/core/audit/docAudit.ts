@@ -363,7 +363,12 @@ export function auditNote(note: AuditNoteInput, env: AuditEnv): AuditIssue[] {
       const present = adoc
         ? adocHeaderAttributeNames(content)
         : null;
-      const fields = meta.frontmatter?.fields;
+      // For a hybrid YAML-frontmatter `.adoc` file the header parser yields
+      // null (`present === null`), so fall back to the YAML fields parsed from
+      // the content itself — `meta.frontmatter` is never set for `.adoc`.
+      const fields = adoc && present === null
+        ? parseFrontmatter(content)?.fields
+        : meta.frontmatter?.fields;
       for (const field of cfg.requiredFrontmatter) {
         const ok = present !== null
           ? present.has(field.toLowerCase())

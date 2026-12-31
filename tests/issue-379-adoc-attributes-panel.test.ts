@@ -214,6 +214,21 @@ describe("issue #379 — doc audit frontmatter-missing on .adoc", () => {
       (i) => i.category === "frontmatter-missing",
     )).toBe(false);
   });
+
+  it("does not flag a hybrid YAML-frontmatter .adoc file as missing title", () => {
+    // YAML frontmatter wins over `:attr:` parsing; the audit must fall back to
+    // the frontmatter fields instead of producing a false "missing title".
+    const hybrid = adocNote("docs/hybrid.adoc", "---\ntitle: Hybrid\n---\n\n# Hybrid\n");
+    const issues = auditNote(hybrid, { resolveLink: () => null })
+      .filter((i) => i.category === "frontmatter-missing");
+    expect(issues).toEqual([]);
+    // and it still flags a hybrid file whose frontmatter lacks the field
+    const lacking = adocNote("docs/lacking.adoc", "---\nstatus: draft\n---\n\n# Lacking\n");
+    const flagged = auditNote(lacking, { resolveLink: () => null })
+      .filter((i) => i.category === "frontmatter-missing");
+    expect(flagged).toHaveLength(1);
+    expect(flagged[0].message).toContain("title");
+  });
 });
 
 describe("issue #379 — metadata index property aggregation (All Properties)", () => {

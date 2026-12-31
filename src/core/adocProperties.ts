@@ -175,11 +175,14 @@ export function adocHeaderFields(content: string): Record<string, string> {
   return out;
 }
 
-/** Lowercased header attribute names — used by the audit rule (case-insensitive). */
-export function adocHeaderAttributeNames(content: string): Set<string> {
-  const names = new Set<string>();
+/** Lowercased header attribute names — used by the audit rule (case-insensitive).
+ *  Returns null when the file carries a YAML frontmatter block (YAML wins, the
+ *  audit rule then falls back to the frontmatter fields instead of producing
+ *  false "missing title" positives for hybrid YAML+`.adoc` documents). */
+export function adocHeaderAttributeNames(content: string): Set<string> | null {
   const parsed = parseAdocHeader(content);
-  if (!parsed) return names;
+  if (!parsed) return null;
+  const names = new Set<string>();
   for (const e of parsed.entries) {
     if (!e.opaque && e.key !== "") names.add(e.key.toLowerCase());
   }
