@@ -331,6 +331,80 @@ describe("useFlipMotion structural gate", () => {
     });
     host.remove();
   });
+
+  it("keeps the baseline across a suppression toggle and rebuilds it on re-enable", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
+    vi.stubGlobal("requestAnimationFrame", () => 0);
+    const rectSpy = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        const idx = Number(this.dataset.testid ?? 0);
+        return {
+          x: idx * 50,
+          y: 0,
+          left: idx * 50,
+          top: 0,
+          width: 40,
+          height: 20,
+          right: idx * 50 + 40,
+          bottom: 20,
+          toJSON: () => {},
+        } as DOMRect;
+      });
+    let setStatus!: (v: number) => void;
+    let setOrder!: (v: string[]) => void;
+    function Shell() {
+      const ref = useRef<HTMLDivElement>(null);
+      const [status, updateStatus] = useState(0);
+      const [order, updateOrder] = useState(["a", "b"]);
+      setStatus = updateStatus;
+      setOrder = updateOrder;
+      useFlipMotion(ref);
+      return createElement(
+        "div",
+        { ref },
+        createElement("span", { "data-status": status }, String(status)),
+        ...order.map((id, i) =>
+          createElement("span", { key: id, "data-flip-id": id, "data-testid": String(i) }, id),
+        ),
+      );
+    }
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root: Root = createRoot(host);
+    await act(async () => {
+      root.render(createElement(Shell));
+    });
+    expect(rectSpy.mock.calls.length).toBe(2);
+
+    // Enter suppressed (dragging) with an unchanged structure: no layout read,
+    // baseline must be retained rather than wiped.
+    document.body.dataset.motionDragging = "true";
+    await act(async () => {
+      setStatus(1);
+    });
+    expect(rectSpy.mock.calls.length).toBe(2);
+
+    // Reordering while suppressed still captures no layout.
+    await act(async () => {
+      setOrder(["b", "a"]);
+    });
+    expect(rectSpy.mock.calls.length).toBe(2);
+
+    // Re-enable motion: the baseline is rebuilt even on this otherwise
+    // unchanged commit, so the later structural change has before-rectangles.
+    delete document.body.dataset.motionDragging;
+    await act(async () => {
+      setStatus(2);
+    });
+    expect(rectSpy.mock.calls.length).toBe(4);
+
+    await act(async () => {
+      root.unmount();
+    });
+    host.remove();
+  });
 });
 
 describe("embeds invalidation per app instance", () => {
