@@ -7,6 +7,7 @@ import {
   localePref,
   setLocale,
   useI18n,
+  type I18nKey,
   type LocalePref,
 } from "@core/i18n";
 import { PRODUCT } from "@core/product";
@@ -15,8 +16,11 @@ import { useStore } from "@core/store";
 import { resolveSettingsSection } from "./settingsIa";
 import {
   checkForUpdate,
+  classifyUpdateError,
   downloadAndInstallUpdate,
+  isReleaseBuild,
   updateSupported,
+  type UpdateErrorInfo,
   type UpdateInfo,
 } from "@core/update";
 import { BackupSection } from "./BackupSection";
@@ -391,14 +395,25 @@ interface UpdateProgressState {
   contentLength: number | null;
 }
 
-interface UpdateErrorState {
+interface UpdateErrorState extends UpdateErrorInfo {
   stage: "check" | "install";
-  /** full error text — shown verbatim inside the localized wrapper */
-  message: string;
 }
 
-function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+/** Map a classified updater error to a localized, non-technical message key. */
+function updateErrorKey(error: UpdateErrorState): I18nKey {
+  if (error.stage === "install") {
+    return error.kind === "security" ? "settings.update.securityError" : "settings.update.installFailed";
+  }
+  switch (error.kind) {
+    case "no-channel":
+      return "settings.update.noChannel";
+    case "network":
+      return "settings.update.networkError";
+    case "security":
+      return "settings.update.securityError";
+    default:
+      return "settings.update.checkFailed";
+  }
 }
 
 function formatBytes(n: number): string {
@@ -443,7 +458,7 @@ function UpdateSection() {
       }
     } catch (err) {
       if (!aliveRef.current) return;
-      setError({ stage: "check", message: errorText(err) });
+      setError({ stage: "check", ...classifyUpdateError(err, isReleaseBuild()) });
       setPhase("idle");
     }
   };
@@ -461,8 +476,15 @@ function UpdateSection() {
       // on success relaunch() exits the app — nothing to do here
     } catch (err) {
       if (!aliveRef.current) return;
-      setError({ stage: "install", message: errorText(err) });
-      setPhase("available"); // keep the install button so the user can retry
+      const classified = classifyUpdateError(err, isReleaseBuild());
+      setError({ stage: "install", ...classified });
+      if (classified.kind === "security") {
+        // Never offer another install attempt after a verification failure.
+        setInfo(null);
+        setPhase("idle");
+      } else {
+        setPhase("available"); // keep the install button so the user can retry
+      }
     }
   };
 
@@ -494,6 +516,11 @@ function UpdateSection() {
           <div className="setting-name">{t("settings.update.title")}</div>
           <div className="setting-desc">
             {t("settings.update.currentVersion", { version: APP_VERSION })}
+            {!isReleaseBuild() && (
+              <div className="update-release-only" data-testid="settings-update-release-only">
+                {t("settings.update.releaseOnly")}
+              </div>
+            )}
           </div>
         </div>
         <button
@@ -556,12 +583,18 @@ function UpdateSection() {
       )}
 
       {error !== null && (
-        <div className="update-error" data-testid="settings-update-error">
-          {t(
-            error.stage === "check"
-              ? "settings.update.checkFailed"
-              : "settings.update.installFailed",
-            { error: error.message },
+        <div className="update-error-row">
+          <div className="update-error" data-testid="settings-update-error">
+            {t(updateErrorKey(error))}
+          </div>
+          {error.retryable && (
+            <button
+              className="update-error-retry"
+              data-testid="settings-update-retry"
+              onClick={() => void (error.stage === "check" ? runCheck() : runInstall())}
+            >
+              {t("settings.update.retry")}
+            </button>
           )}
         </div>
       )}
