@@ -92,7 +92,7 @@ describe("settings search index coverage (#275)", () => {
 
   it("indexes every rendered setting control testid (#444)", () => {
     const source = settingsUiSource();
-    const rendered = new Set([...source.matchAll(/data-testid="([^"]+)"/g)].map((m) => m[1]));
+    const rendered = new Set([...source.matchAll(/data-testid=["']([^"']+)["']/g)].map((m) => m[1]));
     const indexed = new Set(SETTING_ROW_INDEX.map((row) => row.targetTestId));
     // Modal/search chrome, subheaders, value/hint/banner/empty/status readouts
     // and one-off action buttons are not addressable setting rows.
