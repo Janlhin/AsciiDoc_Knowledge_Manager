@@ -170,4 +170,34 @@ describe("issue #367 — rounded table frame", () => {
       }
     }
   });
+
+  it("cells draw one shared edge (right/bottom) with outer top/left supplements", () => {
+    const cellSelectors = [
+      ".preview-content th",
+      ".preview-content td",
+      ".cm-live-table th",
+      ".cm-live-table td",
+      ".adoc-preview-view table.tableblock th",
+      ".adoc-preview-view table.tableblock td",
+      ".adoc-preview-view table th",
+      ".adoc-preview-view table td",
+    ];
+    for (const selector of cellSelectors) {
+      expect(valuesFor(ALL_RULES, selector, "border-right"), selector).toEqual([
+        "1px solid var(--border)",
+      ]);
+      expect(valuesFor(ALL_RULES, selector, "border-bottom"), selector).toEqual([
+        "1px solid var(--border)",
+      ]);
+      // No four-side shorthand: adjacent cells must not stack double borders.
+      expect(valuesFor(ALL_RULES, selector, "border"), selector).toEqual([]);
+    }
+    // Outer frame supplements: first row top edge, first column left edge.
+    expect(
+      ALL_RULES.some((r) => r.decls["border-top"] === "1px solid var(--border)"),
+    ).toBe(true);
+    expect(
+      ALL_RULES.some((r) => r.decls["border-left"] === "1px solid var(--border)"),
+    ).toBe(true);
+  });
 });
