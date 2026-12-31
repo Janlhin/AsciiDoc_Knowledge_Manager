@@ -157,9 +157,9 @@ export interface SidebarPanelContribution {
   side: "left" | "right";
   title: string;
   /**
-   * Raw <svg> markup for the selector button. MUST come from a trusted source:
-   * it is rendered via dangerouslySetInnerHTML (the shell only validates that
-   * the markup is a single <svg> root element).
+   * Raw <svg> markup for the selector button. Rebuilt through the strict
+   * allowlist in `@core/iconSvg` before dangerouslySetInnerHTML, so event
+   * handlers, href, foreignObject and style never reach the DOM.
    */
   iconSvg?: string;
   /** panel body, owned by the contributor */

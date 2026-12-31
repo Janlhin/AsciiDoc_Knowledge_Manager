@@ -3,6 +3,8 @@
  * stroke icons (drawn here, NOT copied from any icon library). Unknown icons
  * resolve to an empty placeholder span — never a crash.
  */
+import { sanitizeSvgIconMarkup } from "@core/iconSvg";
+
 export type IconName = string;
 
 /** addIcon()-registered icons (svgContent drawn on a 0 0 100 100 viewBox). */
@@ -75,12 +77,19 @@ export function addIcon(iconId: string, svgContent: string): void {
   registered.set(iconId, svgContent);
 }
 
-/** @internal full <svg> markup for an icon id, or null when unknown. */
+/** @internal full <svg> markup for an icon id, or null when unknown/unsafe. */
 export function getIconSvg(iconId: string): string | null {
   const custom = registered.get(iconId);
-  if (custom !== undefined) return wrap(custom, "0 0 100 100");
+  if (custom !== undefined) {
+    // Plugin-supplied markup is rebuilt through the core allowlist here, at the
+    // registry source, so every downstream injection point (setIcon,
+    // addRibbonIcon, getIcon, the workspace panel icon) only receives
+    // whitelist-rebuilt SVG — on* handlers, href/xlink:href, style, image,
+    // foreignObject and script never reach the host DOM.
+    return sanitizeSvgIconMarkup(wrap(custom, "0 0 100 100"));
+  }
   const builtin = BUILTIN[iconId];
-  return builtin !== undefined ? wrap(builtin, "0 0 24 24") : null;
+  return builtin !== undefined ? sanitizeSvgIconMarkup(wrap(builtin, "0 0 24 24")) : null;
 }
 
 /**
