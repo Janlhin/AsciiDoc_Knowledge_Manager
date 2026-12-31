@@ -205,7 +205,12 @@ function tokenize(text: string): Token[] {
         if (ch === "{") top.braceDepth++;
         else if (top.braceDepth > 0) {
           top.braceDepth--;
-          if (top.braceDepth === 0) templateStack.pop();
+          if (top.braceDepth === 0) {
+            // Restore the enclosing template-body frame so prose after this
+            // substitution stays lexed as template text, not plain code.
+            templateStack.pop();
+            templateStack.push(null);
+          }
         }
       }
     }
