@@ -572,6 +572,32 @@ export function setSwitcherShowAllTypes(on: boolean): void {
   persistBool(SWITCHER_ALL_TYPES_KEY, on);
 }
 
+/** Issue #383: `@` / `anchor:` AsciiDoc anchor jump mode in the Quick Switcher. */
+const SWITCHER_ANCHOR_MODE_KEY = "geode.switcherAnchorModeEnabled";
+export const switcherAnchorModeEnabled = new Store<boolean>(readBool(SWITCHER_ANCHOR_MODE_KEY, true));
+export function setSwitcherAnchorModeEnabled(on: boolean): void {
+  switcherAnchorModeEnabled.set(on);
+  persistBool(SWITCHER_ANCHOR_MODE_KEY, on);
+}
+
+/** Issue #383: max rendered rows in the Quick Switcher (replaces the hardcoded
+ *  CAP of 100). Clamped to 1–1000; junk values fall back to the default. */
+export const SWITCHER_MAX_RESULTS_DEFAULT = 100;
+const SWITCHER_MAX_RESULTS_KEY = "geode.switcherMaxResults";
+export function clampSwitcherMaxResults(n: number): number {
+  return Number.isFinite(n)
+    ? Math.min(1000, Math.max(1, Math.round(n)))
+    : SWITCHER_MAX_RESULTS_DEFAULT;
+}
+export const switcherMaxResults = new Store<number>(
+  clampSwitcherMaxResults(readNumber(SWITCHER_MAX_RESULTS_KEY, SWITCHER_MAX_RESULTS_DEFAULT)),
+);
+export function setSwitcherMaxResults(n: number): void {
+  const value = clampSwitcherMaxResults(n);
+  switcherMaxResults.set(value);
+  persistString(SWITCHER_MAX_RESULTS_KEY, String(value));
+}
+
 /** R100 (㊺ 续续续): show the bottom status bar. Default ON. OFF hides it (status-bar
  *  plugin items like word count keep working — only the display is hidden). */
 const STATUS_BAR_KEY = "geode.showStatusBar";

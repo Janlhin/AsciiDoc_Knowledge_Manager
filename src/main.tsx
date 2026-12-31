@@ -1019,7 +1019,7 @@ async function bootstrap() {
   // assigned BEFORE loadExternal.
   const switcherHost = globalThis as typeof globalThis & {
     __geodeSwitcher?: {
-      mode: (q: string) => "file" | "heading" | "block";
+      mode: (q: string) => "file" | "heading" | "block" | "anchor";
       headings: (q: string) => Array<{ path: string; text: string; from: number }>;
       blocks: (q: string) => Array<{ path: string; id: string }>;
     };
