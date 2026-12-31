@@ -298,7 +298,7 @@ function listFiles(dir, out = []) {
 }
 
 /** Summarise the real vault on disk: real corpus, no synthetic fixtures. */
-function scanCorpus(vault) {
+export function scanCorpus(vault) {
   const files = listFiles(vault);
   const docs = files.filter((f) => INDEXABLE.has(path.extname(f).slice(1).toLowerCase()));
   const byName = new Map();
@@ -362,13 +362,14 @@ function scanCorpus(vault) {
     if (d > maxIncludeDepth) maxIncludeDepth = d;
   }
 
+  const indexableDocs = docs.length - skippedLargeFiles;
   return {
     vaultPath: vault,
-    indexableDocs: docs.length - skippedLargeFiles,
+    indexableDocs,
     adocDocs,
     mdDocs,
     totalBytes,
-    meanBytes: docs.length > 0 ? Math.round(totalBytes / docs.length) : 0,
+    meanBytes: indexableDocs > 0 ? Math.round(totalBytes / indexableDocs) : 0,
     maxBytes,
     chineseChars,
     includeDocs,
@@ -377,8 +378,8 @@ function scanCorpus(vault) {
   };
 }
 
-/** Sum OS WorkingSetSize across the process tree rooted at rootPid. */
-function osProcessTreeRss(rootPid, shell) {
+/** Sum OS WorkingSetSize across the process tree rooted at rootPid (including rootPid itself). */
+export function osProcessTreeRss(rootPid, shell) {
   if (process.platform !== "win32" || shell === null) {
     return {
       available: false,
@@ -417,6 +418,7 @@ function osProcessTreeRss(rootPid, shell) {
     if (!children.has(key)) children.set(key, []);
     children.get(key).push(row);
   }
+  const byPid = new Map(rows.map((row) => [row.ProcessId, row]));
   const tree = [];
   const queue = [rootPid];
   const seen = new Set();
@@ -424,15 +426,14 @@ function osProcessTreeRss(rootPid, shell) {
     const pid = queue.shift();
     if (seen.has(pid)) continue;
     seen.add(pid);
-    for (const child of children.get(pid) ?? []) {
-      tree.push(child);
-      queue.push(child.ProcessId);
-    }
+    const self = byPid.get(pid);
+    if (self) tree.push(self);
+    for (const child of children.get(pid) ?? []) queue.push(child.ProcessId);
   }
   const rssBytes = tree.reduce((sum, p) => sum + Number(p.WorkingSetSize || 0), 0);
   return {
     available: tree.length > 0,
-    reason: tree.length > 0 ? null : "未找到启动进程的 OS 子进程树",
+    reason: tree.length > 0 ? null : "未找到启动进程的 OS 进程树",
     rssMb: tree.length > 0 ? Math.round((rssBytes / 1024 / 1024) * 100) / 100 : null,
     processCount: tree.length,
     childNames: [...new Set(tree.map((p) => p.Name))],
