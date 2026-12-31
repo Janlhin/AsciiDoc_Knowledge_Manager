@@ -21,7 +21,9 @@ import {
   foldHeading,
   hideReferenceMarks,
   strictLineBreaksForPath,
+  adocCompletionRankByRecent,
 } from "@core/appearance";
+import { recordRecentXrefPath } from "@core/adocXrefMru";
 import type { DocumentHandle } from "@core/documents";
 import { editorExtensionsRevision, getEditorExtensions } from "@core/editorExtensions";
 import { codeBlockProcessorsRevision } from "@core/markdownPostProcessors";
@@ -534,6 +536,8 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
         }
         acquired = h;
         setLoadError(null);
+        // #380: remember recently opened targets for xref completion ranking.
+        if (adocCompletionRankByRecent.get()) recordRecentXrefPath(app.vault.vaultName, path);
         setHandle(h); // same object on rename → no downstream effect re-runs
       },
       (err: unknown) => {

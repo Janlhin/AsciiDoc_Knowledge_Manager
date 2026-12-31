@@ -41,6 +41,12 @@ import {
   type AttachmentDeleteMode,
   adocXrefOpenMode,
   setAdocXrefOpenMode,
+  adocCompletionEnabled,
+  setAdocCompletionEnabled,
+  adocCompletionMaxItems,
+  setAdocCompletionMaxItems,
+  adocCompletionRankByRecent,
+  setAdocCompletionRankByRecent,
 } from "@core/appearance";
 import { excludedRaw, setExcludedFiles } from "@core/excludedFiles";
 import {
@@ -91,6 +97,9 @@ function EditorSection() {
   const rtl = useStore(rightToLeft);
   const autoPair = useStore(autoPairBrackets);
   const autoPairMd = useStore(autoPairMarkdown);
+  const adocCompletionOn = useStore(adocCompletionEnabled);
+  const adocCompletionMax = useStore(adocCompletionMaxItems);
+  const adocRankRecent = useStore(adocCompletionRankByRecent);
   const smartList = useStore(smartLists);
   const vim = useStore(vimMode);
   const backlinksInDoc = useStore(showBacklinksInDocument);
@@ -354,6 +363,65 @@ function EditorSection() {
           aria-label={t("settings.autoPairMarkdown")}
           data-testid="settings-autopair-markdown-toggle"
           onClick={() => setAutoPairMarkdown(!autoPairMd)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+
+      {/* #380: AsciiDoc smart completion — independent of autoPairMarkdown */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.adocCompletionEnabled")}</div>
+          <div className="setting-desc">{t("settings.adocCompletionEnabledDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${adocCompletionOn ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={adocCompletionOn}
+          aria-label={t("settings.adocCompletionEnabled")}
+          data-testid="settings-adoc-completion-enabled"
+          onClick={() => setAdocCompletionEnabled(!adocCompletionOn)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+
+      {/* #380: cap the xref popup to keep large vaults responsive (10–200, default 40) */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.adocCompletionMaxItems")}</div>
+          <div className="setting-desc">{t("settings.adocCompletionMaxItemsDesc")}</div>
+        </div>
+        <div className="settings-slider">
+          <input
+            type="range"
+            min={10}
+            max={200}
+            step={1}
+            value={adocCompletionMax}
+            aria-label={t("settings.adocCompletionMaxItems")}
+            data-testid="settings-adoc-completion-max-items"
+            onChange={(e) => setAdocCompletionMaxItems(Number(e.target.value))}
+          />
+          <span className="settings-slider-value" data-testid="settings-adoc-completion-max-items-value">
+            {adocCompletionMax}
+          </span>
+        </div>
+      </div>
+
+      {/* #380: rank by recent opens / reference frequency */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.adocCompletionRankByRecent")}</div>
+          <div className="setting-desc">{t("settings.adocCompletionRankByRecentDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${adocRankRecent ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={adocRankRecent}
+          aria-label={t("settings.adocCompletionRankByRecent")}
+          data-testid="settings-adoc-completion-rank-recent"
+          onClick={() => setAdocCompletionRankByRecent(!adocRankRecent)}
         >
           <span className="settings-toggle-thumb" />
         </button>

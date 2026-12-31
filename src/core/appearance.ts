@@ -191,6 +191,63 @@ export function setAutoPairMarkdown(on: boolean): void {
   persistBool(AUTO_PAIR_MD_KEY, on);
 }
 
+/* ---------------- Issue #380: AsciiDoc xref completion ---------------- */
+
+/** Independent toggle for AsciiDoc completion (decoupled from autoPairMarkdown). */
+const ADOC_COMPLETION_ENABLED_KEY = "geode.adocCompletionEnabled";
+const ADOC_COMPLETION_MAX_ITEMS_KEY = "geode.adocCompletionMaxItems";
+const ADOC_COMPLETION_RANK_BY_RECENT_KEY = "geode.adocCompletionRankByRecent";
+
+export const ADOC_COMPLETION_MAX_ITEMS_DEFAULT = 40;
+export const ADOC_COMPLETION_MAX_ITEMS_MIN = 10;
+export const ADOC_COMPLETION_MAX_ITEMS_MAX = 200;
+
+/** Clamp the completion popup size to 10–200 (junk → 40). */
+export function clampAdocCompletionMaxItems(n: number): number {
+  if (!Number.isFinite(n)) return ADOC_COMPLETION_MAX_ITEMS_DEFAULT;
+  return Math.min(
+    ADOC_COMPLETION_MAX_ITEMS_MAX,
+    Math.max(ADOC_COMPLETION_MAX_ITEMS_MIN, Math.round(n)),
+  );
+}
+
+function readAdocCompletionMaxItems(): number {
+  try {
+    const raw = localStorage.getItem(ADOC_COMPLETION_MAX_ITEMS_KEY);
+    return raw === null
+      ? ADOC_COMPLETION_MAX_ITEMS_DEFAULT
+      : clampAdocCompletionMaxItems(Number(raw));
+  } catch {
+    return ADOC_COMPLETION_MAX_ITEMS_DEFAULT;
+  }
+}
+
+export const adocCompletionEnabled = new Store<boolean>(readBool(ADOC_COMPLETION_ENABLED_KEY, true));
+export const adocCompletionMaxItems = new Store<number>(readAdocCompletionMaxItems());
+export const adocCompletionRankByRecent = new Store<boolean>(
+  readBool(ADOC_COMPLETION_RANK_BY_RECENT_KEY, true),
+);
+
+export function setAdocCompletionEnabled(on: boolean): void {
+  adocCompletionEnabled.set(on);
+  persistBool(ADOC_COMPLETION_ENABLED_KEY, on);
+}
+
+export function setAdocCompletionMaxItems(n: number): void {
+  const clamped = clampAdocCompletionMaxItems(n);
+  adocCompletionMaxItems.set(clamped);
+  try {
+    localStorage.setItem(ADOC_COMPLETION_MAX_ITEMS_KEY, String(clamped));
+  } catch {
+    /* storage unavailable — session-only */
+  }
+}
+
+export function setAdocCompletionRankByRecent(on: boolean): void {
+  adocCompletionRankByRecent.set(on);
+  persistBool(ADOC_COMPLETION_RANK_BY_RECENT_KEY, on);
+}
+
 /** R232: Obsidian's "Smart lists" (智能列表) — auto-continue/renumber/outdent list markup
  *  (and the bundled blockquote-continuation + backspace-dedent) as you type. Default ON
  *  (Obsidian default + zero-regression — Geode's markdownKeymap was always on, bundled inside
