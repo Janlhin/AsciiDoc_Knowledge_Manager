@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { convert } from "@asciidoctor/core";
-import { rewriteAdocImageSources } from "@core/adocImages";
+import { rewriteAdocImageSources, stripConsumedImagesdir } from "@core/adocImages";
 import { expandIncludes } from "@core/includeExpand";
 
 async function render(source: string): Promise<string> {
@@ -52,5 +52,36 @@ describe("#428 image target rewrite", () => {
     expect(srcs).toContain("/images/logo.png");
     expect(srcs).toContain("partials/logo.png");
     expect(srcs).not.toContain("images/partials/logo.png");
+  });
+
+  it("④ keeps the :imagesdir: declaration an active {imagesdir} target references", () => {
+    const source = ":imagesdir: images\n\nimage::{imagesdir}/logo.png[Logo]\n";
+    const stripped = stripConsumedImagesdir(source);
+    expect(stripped).toContain(":imagesdir: images");
+    expect(stripped).toContain("image::{imagesdir}/logo.png[Logo]");
+  });
+
+  it("⑤ does not let a {imagesdir} mention in a verbatim block or comment block declarations", () => {
+    const source = [
+      ":imagesdir: images",
+      "",
+      "----",
+      "image::{imagesdir}/code.png[]",
+      "----",
+      "",
+      "// image::{imagesdir}/comment.png[]",
+      "",
+      "image::logo.png[Real]",
+    ].join("\n");
+    const stripped = stripConsumedImagesdir(source);
+    expect(stripped).not.toContain(":imagesdir: images");
+    expect(stripped).toContain("image::{imagesdir}/code.png[]");
+    expect(stripped).toContain("image::{imagesdir}/comment.png[]");
+  });
+
+  it("⑥ passes an unresolved non-{imagesdir} placeholder target through untouched", () => {
+    const source = ":imagesdir: images\n\nimage::{category}/logo.png[Logo]\n";
+    const stripped = stripConsumedImagesdir(source);
+    expect(stripped).toContain("image::{category}/logo.png[Logo]");
   });
 });
