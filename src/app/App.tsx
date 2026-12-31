@@ -946,7 +946,7 @@ export function App() {
         <nav className="ribbon workspace-ribbon side-dock-ribbon mod-left" aria-label={t("app.ribbonAria")}>
           {explorerEnabled && (
             <RibbonButton
-              icon="files"
+              icon="folder"
               title={t("app.ribbonExplorer")}
               active={ws.leftSidebarOpen && effectiveLeft === "explorer"}
               onClick={() =>
