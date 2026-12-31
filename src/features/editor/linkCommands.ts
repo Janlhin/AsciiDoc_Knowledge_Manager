@@ -56,9 +56,11 @@ export function followLinkAtCursor(
     // a tab/split is meaningless for an external URL — always open the OS browser
     const url = link.subpath ? `${link.target}#${link.subpath}` : link.target;
     // #411: EXTERNAL_RE accepts any `scheme://` — re-check against the shared
-    // preview allowlist before handing the target to window.open.
+    // preview allowlist before handing the target to window.open. A bare or
+    // fragment-only `#…` same-document anchor must never leave the app in a
+    // new browser tab; in-app anchors are resolved by the internal branch below.
     const safe = normalizeSafeUrl(url);
-    if (safe !== null && safe !== "#") window.open(safe, "_blank", "noopener");
+    if (safe !== null && !safe.startsWith("#")) window.open(safe, "_blank", "noopener");
     return true;
   }
   if (link.kind === "wikilink") {
