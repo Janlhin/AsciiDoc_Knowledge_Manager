@@ -30,22 +30,32 @@ export function CbzPreview({ path }: { path: string }) {
 
     const urls: string[] = [];
     const images: ReaderImage[] = [];
-    for (const name of names) {
-      const entry = zip.file(name);
-      if (!entry) continue;
-      const raw = await entry.async("uint8array");
-      if (isCancelled()) break;
-      // Adapter bytes can be a view over a larger buffer; Blob needs an exact copy.
-      const copy = new Uint8Array(raw.byteLength);
-      copy.set(raw);
-      const url = URL.createObjectURL(new Blob([copy], { type: mediaMime(name) }));
-      urls.push(url);
-      images.push({ src: url, name });
+    const dispose = () => { for (const url of urls) URL.revokeObjectURL(url); };
+    try {
+      for (const name of names) {
+        const entry = zip.file(name);
+        if (!entry) continue;
+        const raw = await entry.async("uint8array");
+        if (isCancelled()) break;
+        // Adapter bytes can be a view over a larger buffer; Blob needs an exact copy.
+        const copy = new Uint8Array(raw.byteLength);
+        copy.set(raw);
+        const url = URL.createObjectURL(new Blob([copy], { type: mediaMime(name) }));
+        urls.push(url);
+        images.push({ src: url, name });
+      }
+    } catch (e) {
+      // Never leak URLs already allocated before a read/parse failure.
+      dispose();
+      throw e;
     }
-    return {
-      data: images,
-      dispose: () => { for (const url of urls) URL.revokeObjectURL(url); },
-    };
+    if (isCancelled()) {
+      // The hook's dispose() only runs for a settled result; on a break we own
+      // the cleanup of every blob URL created before cancellation.
+      dispose();
+      return { data: [] };
+    }
+    return { data: images, dispose };
   });
 
   if (failed) {
