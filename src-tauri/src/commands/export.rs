@@ -53,6 +53,41 @@ pub(crate) fn export_save_text(
     Ok(Some(strip_verbatim(&abs.to_string_lossy()).to_string()))
 }
 
+/// #400: write a binary export (the batch HTML site ZIP) through the same
+/// backend-native save dialog. The bytes travel as base64 because the IPC
+/// bridge is JSON; the renderer still never supplies a target path.
+/// Same contract as `export_save_text`: `Ok(Some(path))` = written,
+/// `Ok(None)` = dialog dismissed.
+#[tauri::command(async)]
+pub(crate) fn export_save_binary(
+    app: tauri::AppHandle,
+    suggested_name: String,
+    filter_name: String,
+    extensions: Vec<String>,
+    data: String,
+) -> CmdResult<Option<String>> {
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .map_err(|e| format!("export_save_binary: invalid base64 payload: {e}"))?;
+    let ext_refs: Vec<&str> = extensions.iter().map(|e| e.as_str()).collect();
+    let Some(picked) = app
+        .dialog()
+        .file()
+        .set_title("Save exported archive")
+        .set_file_name(&suggested_name)
+        .add_filter(&filter_name, &ext_refs)
+        .blocking_save_file()
+    else {
+        return Ok(None);
+    };
+    let abs = picked.into_path().map_err(|e| {
+        eprintln!("[export] save dialog invalid path: {e}");
+        "save dialog returned an invalid path".to_string()
+    })?;
+    write_atomic(&abs, &bytes).map_err(|e| io_error_message("export_save_binary", &e))?;
+    Ok(Some(strip_verbatim(&abs.to_string_lossy()).to_string()))
+}
+
 /// T-057: name contract for off-disk backup archives. Pruning/deleting outside
 /// the vault is only ever allowed on files this app itself named, so a bug can
 /// never eat a user's unrelated file in the backup folder.

@@ -128,6 +128,7 @@ fn main() {
             open_in_default_app,
             http_request,
             export_save_text,
+            export_save_binary,
             export_pick_backup_dir,
             export_resolve_backup_dir,
             export_begin_binary,

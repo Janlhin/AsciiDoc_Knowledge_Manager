@@ -72,6 +72,10 @@ import {
   setLinkPathFormat,
   setLinkUseMarkdown,
 } from "@core/linkFormat";
+import {
+  exportPreserveInternalLinks,
+  setExportPreserveInternalLinks,
+} from "@core/exportSettings";
 import { useStore } from "@core/store";
 import { coerceNewNoteFormat } from "@core/newNote";
 
@@ -449,6 +453,7 @@ function FilesAndLinksSection() {
   const app = useApp();
   const t = useI18n();
   const autoUpdate = useStore(autoUpdateLinks);
+  const preserveExportLinks = useStore(exportPreserveInternalLinks);
   const askDelete = useStore(deleteConfirm);
   const attachMode = useStore(attachmentDeleteMode);
   const useMdLinks = useStore(linkUseMarkdown);
@@ -634,6 +639,24 @@ function FilesAndLinksSection() {
           aria-label={t("settings.autoUpdateLinks")}
           data-testid="settings-auto-update-links"
           onClick={() => setAutoUpdateLinks(!autoUpdate)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+
+      {/* #400: batch HTML site export — rewrite internal links to ./<page>.html */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.exportPreserveInternalLinks")}</div>
+          <div className="setting-desc">{t("settings.exportPreserveInternalLinksDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${preserveExportLinks ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={preserveExportLinks}
+          aria-label={t("settings.exportPreserveInternalLinks")}
+          data-testid="settings-export-preserve-internal-links"
+          onClick={() => setExportPreserveInternalLinks(!preserveExportLinks)}
         >
           <span className="settings-toggle-thumb" />
         </button>

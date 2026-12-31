@@ -73,6 +73,7 @@ import { buildDebugInfo } from "@core/debugInfo";
 import { WorkspacesModal } from "@features/workspaces";
 import { RecoveryModal } from "@features/recovery";
 import { ConflictHost } from "@features/conflict";
+import { ExportSiteDialog } from "@features/export/ExportSiteDialog";
 import { CloudGuardBanner } from "@features/cloud-guard/CloudGuardBanner";
 import { SlidesOverlay } from "@features/slides";
 import { HoverPreview } from "@features/hover/HoverPreview";
@@ -1304,6 +1305,9 @@ export function App() {
 
       {/* A3: blocked save-conflict resolution dialog (event-driven, one per path) */}
       <ConflictHost />
+
+      {/* #400: batch HTML site export options dialog (event-driven one-shot) */}
+      <ExportSiteDialog />
     </div>
   );
 }

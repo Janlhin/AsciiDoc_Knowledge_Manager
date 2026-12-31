@@ -235,6 +235,9 @@ export const en = {
   "settings.autoUpdateLinks": "Automatically update internal links",
   "settings.autoUpdateLinksDesc":
     "When a file is renamed or moved, automatically rewrite the links that point to it.",
+  "settings.exportPreserveInternalLinks": "Rewrite internal links in exported HTML sites",
+  "settings.exportPreserveInternalLinksDesc":
+    "When a folder or search results are exported as an HTML site package, point links between exported notes to their relative pages (./note.html). Off: links stay inert and readers browse via index.html.",
   "settings.deleteConfirm": "Confirm file deletion",
   "settings.deleteConfirmDesc":
     "Show a confirmation dialog before deleting a file. Deleted files always move to the recoverable .trash folder.",
@@ -801,6 +804,24 @@ export const en = {
   "export.success": 'Exported "{name}"',
   "export.failed": "Export failed: {error}",
   "export.printFailed": "Print failed: {error}",
+  // #400: batch HTML site package export
+  "export.siteDialogAria": "Export notes as an HTML site",
+  "export.siteDialogTitle": "Export “{title}” as an HTML site",
+  "export.siteDialogDesc":
+    "{count} notes will be exported as standalone HTML pages plus an index.html table of contents, packed into one ZIP.",
+  "export.siteIncludeImages": "Include images",
+  "export.siteIncludeImagesDesc":
+    "Off: images and media are not embedded, keeping large attachment folders out of the ZIP. On: local attachments are inlined into each page for fully self-contained pages.",
+  "export.sitePreserveLinks": "Rewrite internal links to relative pages",
+  "export.sitePreserveLinksDesc":
+    "On: links to exported notes point to ./page.html. Off: internal links stay inert and readers use index.html.",
+  "export.siteCancel": "Cancel",
+  "export.siteConfirm": "Export ZIP",
+  "export.siteTitleSearch": 'Search: "{query}"',
+  "export.siteSuccess": 'Exported {count} page(s) to "{name}"',
+  "export.sitePartial": 'Exported {count} page(s) to "{name}"; {failed} note(s) failed (see console)',
+  "export.siteEmpty": "No exportable notes in this selection.",
+  "export.siteAllFailed": "Export failed: all {count} note(s) could not be rendered.",
 } as const;
 
 export const zh: Record<keyof typeof en, string> = {
@@ -1030,6 +1051,8 @@ export const zh: Record<keyof typeof en, string> = {
   "settings.rebuildCacheButton": "重建",
   "settings.autoUpdateLinks": "自动更新内部链接",
   "settings.autoUpdateLinksDesc": "重命名或移动文件时，自动改写指向它的链接。",
+  "settings.exportPreserveInternalLinks": "导出 HTML 站点时重写内链",
+  "settings.exportPreserveInternalLinksDesc": "将文件夹或搜索结果导出为 HTML 站点包时，把导出笔记之间的内链改写为相对页面链接（./笔记.html）。关闭时内链保持置灰，通过 index.html 目录页浏览。",
   "settings.deleteConfirm": "删除文件时确认",
   "settings.deleteConfirmDesc": "删除文件前弹确认对话框。删除的文件始终移入可恢复的 .trash 文件夹。",
   "settings.attachmentDelete": "删除文件时删除附件",
@@ -1576,4 +1599,19 @@ export const zh: Record<keyof typeof en, string> = {
   "export.success": "已导出“{name}”",
   "export.failed": "导出失败：{error}",
   "export.printFailed": "打印失败：{error}",
+  // #400: batch HTML site package export
+  "export.siteDialogAria": "将笔记导出为 HTML 站点",
+  "export.siteDialogTitle": "将“{title}”导出为 HTML 站点",
+  "export.siteDialogDesc": "将导出 {count} 篇笔记为独立 HTML 页面，并生成 index.html 目录页，打包为一个 ZIP。",
+  "export.siteIncludeImages": "包含图片",
+  "export.siteIncludeImagesDesc": "关闭：不嵌入图片与媒体，避免大量附件塞进 ZIP。开启：把本地附件内联到每个页面，生成完全自包含的页面。",
+  "export.sitePreserveLinks": "将内链重写为相对页面链接",
+  "export.sitePreserveLinksDesc": "开启：指向本次导出笔记的链接改为 ./页面.html。关闭：内链保持置灰，通过 index.html 目录页浏览。",
+  "export.siteCancel": "取消",
+  "export.siteConfirm": "导出 ZIP",
+  "export.siteTitleSearch": "搜索：“{query}”",
+  "export.siteSuccess": "已导出 {count} 个页面到“{name}”",
+  "export.sitePartial": "已导出 {count} 个页面到“{name}”；{failed} 篇笔记导出失败（详见控制台）",
+  "export.siteEmpty": "所选内容中没有可导出的笔记。",
+  "export.siteAllFailed": "导出失败：{count} 篇笔记全部无法渲染。",
 };

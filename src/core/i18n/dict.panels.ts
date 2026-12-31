@@ -21,6 +21,8 @@ export const en = {
   "explorer.newFolderHere": "New folder here",
   "explorer.setAttachmentFolder": "Set as attachment folder",
   "explorer.setAttachmentFolderDone": "New attachments will be saved to “{folder}”",
+  // #400: folder context-menu entry for the batch HTML site package export
+  "explorer.exportSite": "Export folder as HTML site…",
   "explorer.openInNewTab": "Open in new tab",
   "explorer.openToRight": "Open to the right",
   "explorer.makeCopy": "Make a copy",
@@ -74,6 +76,8 @@ export const en = {
   "search.matchCase": "Match case",
   "search.copyResults": "Copy results",
   "search.copied": "Copied",
+  // #400: export the current search result set as an HTML site package (ZIP)
+  "search.exportResults": "Export results as HTML site…",
   "search.hintType": "Type to search all notes.",
   // rendered around a literal <code>#</code> element
   "search.hintTagsBefore": "Start with ",
@@ -281,6 +285,7 @@ export const zh: Record<keyof typeof en, string> = {
   "explorer.newFolderHere": "在此新建文件夹",
   "explorer.setAttachmentFolder": "设为附件文件夹",
   "explorer.setAttachmentFolderDone": "新附件将保存到「{folder}」",
+  "explorer.exportSite": "导出文件夹为 HTML 站点…",
   "explorer.openInNewTab": "在新标签页打开",
   "explorer.openToRight": "在右侧打开",
   "explorer.makeCopy": "制作副本",
@@ -333,6 +338,7 @@ export const zh: Record<keyof typeof en, string> = {
   "search.matchCase": "区分大小写",
   "search.copyResults": "复制结果",
   "search.copied": "已复制",
+  "search.exportResults": "导出结果为 HTML 站点…",
   "search.hintType": "输入以搜索所有笔记。",
   "search.hintTagsBefore": "以 ",
   "search.hintTagsAfter": " 开头可搜索标签。",

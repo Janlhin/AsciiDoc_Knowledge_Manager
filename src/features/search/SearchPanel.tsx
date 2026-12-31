@@ -434,6 +434,18 @@ export function SearchPanel() {
       /* clipboard unavailable (insecure context) — no feedback */
     }
   };
+  /** #400: batch-export the current result set as an HTML site package — the
+   *  full untruncated match list (substring mode) or the index hits. Read-only:
+   *  the export feature's options dialog consumes the one-shot request. */
+  const exportSite = () => {
+    const paths =
+      searchMode === "index" ? indexHits.map((hit) => hit.path) : allResults.map((r) => r.path);
+    if (paths.length === 0) return;
+    app.workspace.exportSiteRequest.set({
+      title: t("export.siteTitleSearch", { query: trimmed }),
+      paths,
+    });
+  };
   const allCollapsed = results.length > 0 && results.every((r) => collapsed.has(r.path));
 
   const changeSearchMode = (mode: "substring" | "index"): void => {
@@ -716,6 +728,28 @@ export function SearchPanel() {
             title={copied ? t("search.copied") : t("search.copyResults")}
           >
             <Icon name={copied ? "check" : "copy"} size={14} />
+          </button>
+          <button
+            className="search-tool-btn"
+            data-testid="search-export"
+            onClick={exportSite}
+            aria-label={t("search.exportResults")}
+            title={t("search.exportResults")}
+          >
+            <Icon name="download" size={14} />
+          </button>
+        </div>
+      )}
+      {searchMode === "index" && indexHits.length > 0 && (
+        <div className="search-toolbar" data-testid="search-toolbar">
+          <button
+            className="search-tool-btn"
+            data-testid="search-export"
+            onClick={exportSite}
+            aria-label={t("search.exportResults")}
+            title={t("search.exportResults")}
+          >
+            <Icon name="download" size={14} />
           </button>
         </div>
       )}
