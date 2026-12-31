@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { useApp } from "@app/AppContext";
+import { confirmAction } from "@core/confirm";
 import { useI18n } from "@core/i18n";
 import { useStore } from "@core/store";
 import {
@@ -9,6 +10,7 @@ import {
   getWorkspaceLayout,
   saveWorkspaceLayout,
   deleteWorkspaceLayout,
+  layoutLoadImpact,
 } from "@core/workspaces";
 import "./workspaces.scss";
 
@@ -42,8 +44,19 @@ export function WorkspacesModal() {
     setName("");
   };
 
-  const load = (n: string) => {
-    app.workspace.applyLayout(getWorkspaceLayout(n), (p) => app.vault.fileExists(p));
+  /** Issue #482: loading a layout closes every open tab it does not keep —
+   *  state the impact first and only apply after confirmation. */
+  const load = async (n: string) => {
+    const target = getWorkspaceLayout(n);
+    const impact = layoutLoadImpact(app.workspace.state.get(), target);
+    if (impact.closingTabs > 0) {
+      const ok = await confirmAction(
+        t("workspaces.loadClosesTabs", { n: impact.closingTabs }),
+        t("workspaces.title"),
+      );
+      if (!ok) return;
+    }
+    app.workspace.applyLayout(target, (p) => app.vault.fileExists(p));
     close();
   };
 
@@ -100,7 +113,7 @@ export function WorkspacesModal() {
                 <div className="workspaces-item-actions">
                   <button
                     className="workspaces-btn"
-                    onClick={() => load(n)}
+                    onClick={() => void load(n)}
                     data-testid="workspaces-load"
                   >
                     {t("workspaces.load")}

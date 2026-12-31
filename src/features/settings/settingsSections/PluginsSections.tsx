@@ -21,6 +21,12 @@ import { pluginWarningsMuted, setPluginWarningsMuted } from "@core/pluginWarning
 import { useStore } from "@core/store";
 import { pluginSafeMode, setPluginSafeMode } from "@core/pluginSafeMode";
 import {
+  COMPAT_GAP_LOG_LIMIT_MAX,
+  COMPAT_GAP_LOG_LIMIT_MIN,
+  compatGapLogLimit,
+  setCompatGapLogLimit,
+} from "@core/settingsBatch3";
+import {
   PLUGIN_BUNDLES,
   readProfileStore,
   resolveBuiltinStates,
@@ -96,6 +102,17 @@ function PluginsSection({
   const obsidianReport = useStore(app.obsidianLoadReport);
   const warningsMuted = useStore(pluginWarningsMuted);
   const safeMode = useStore(pluginSafeMode);
+  /* Issue #482: API gap records kept by the compatibility diagnostics panel. */
+  const gapLimit = useStore(compatGapLogLimit);
+  const [gapLimitDraft, setGapLimitDraft] = useState(String(gapLimit));
+  useEffect(() => {
+    setGapLimitDraft(String(gapLimit));
+  }, [gapLimit]);
+  const commitGapLimit = (): void => {
+    const raw = gapLimitDraft.trim();
+    if (/^\d+$/.test(raw)) setCompatGapLogLimit(Number(raw));
+    setGapLimitDraft(String(compatGapLogLimit.get()));
+  };
   const [coreQuery, setCoreQuery] = useState("");
   const [profileVersion, setProfileVersion] = useState(0);
   void profileVersion; // forces a re-render after profile writes
@@ -395,6 +412,29 @@ function PluginsSection({
         >
           <span className="settings-toggle-thumb" />
         </button>
+      </div>
+
+      {/* Issue #482: capacity of the compatibility diagnostics API gap log */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.compatGapLogLimit")}</div>
+          <div className="setting-desc">{t("settings.compatGapLogLimitDesc")}</div>
+        </div>
+        <input
+          className="settings-text-input"
+          type="number"
+          min={COMPAT_GAP_LOG_LIMIT_MIN}
+          max={COMPAT_GAP_LOG_LIMIT_MAX}
+          step={1}
+          value={gapLimitDraft}
+          aria-label={t("settings.compatGapLogLimit")}
+          data-testid="settings-compat-gap-log-limit"
+          onChange={(e) => setGapLimitDraft(e.target.value)}
+          onBlur={commitGapLimit}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") e.currentTarget.blur();
+          }}
+        />
       </div>
 
       <div className="plugin-group-header">

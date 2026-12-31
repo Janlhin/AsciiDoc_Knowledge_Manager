@@ -38,6 +38,12 @@ import {
 import { useI18n } from "@core/i18n";
 import { useStore } from "@core/store";
 import {
+  snippetFolder,
+  setSnippetFolder,
+  asciidoctorRespectHeaderAttributes,
+  setAsciidoctorRespectHeaderAttributes,
+} from "@core/settingsBatch3";
+import {
   setTemplateDateFormat,
   setTemplateFolder,
   setTemplateTimeFormat,
@@ -56,6 +62,8 @@ function TemplatesSection() {
   const tplFolder = useStore(templateFolder);
   const tplDateFormat = useStore(templateDateFormat);
   const tplTimeFormat = useStore(templateTimeFormat);
+  /* Issue #482: inline snippet folder — separate from the template folder */
+  const snipFolder = useStore(snippetFolder);
 
   return (
     <section>
@@ -106,6 +114,24 @@ function TemplatesSection() {
           aria-label={t("settings.templateTimeFormat")}
           data-testid="settings-template-time-format"
           onChange={(e) => setTemplateTimeFormat(e.target.value)}
+        />
+      </div>
+
+      {/* Issue #482: inline snippet library folder (separate from templates) */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.snippetFolder")}</div>
+          <div className="setting-desc">{t("settings.snippetFolderDesc")}</div>
+        </div>
+        <input
+          className="settings-text-input"
+          type="text"
+          value={snipFolder}
+          placeholder="snippets"
+          spellCheck={false}
+          aria-label={t("settings.snippetFolder")}
+          data-testid="settings-snippet-folder"
+          onChange={(e) => setSnippetFolder(e.target.value)}
         />
       </div>
     </section>
@@ -384,6 +410,8 @@ function PagePreviewSection() {
   const pagePreview = useStore(pagePreviewEnabled);
   useStore(app.plugins.revision); // mirror Core-plugins toggle changes
   const pagePreviewModifier = useStore(pagePreviewRequireModifier);
+  /* Issue #482: AsciiDoc preview/export honors :toc: / :sectnums: / :icons: (default OFF) */
+  const respectHeaders = useStore(asciidoctorRespectHeaderAttributes);
 
   return (
     <section>
@@ -421,6 +449,24 @@ function PagePreviewSection() {
           aria-label={t("settings.pagePreviewModifier")}
           data-testid="settings-page-preview-modifier"
           onClick={() => setPagePreviewRequireModifier(!pagePreviewModifier)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+
+      {/* Issue #482: respect document header attributes when rendering / exporting AsciiDoc */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.asciidoctorRespectHeaderAttributes")}</div>
+          <div className="setting-desc">{t("settings.asciidoctorRespectHeaderAttributesDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${respectHeaders ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={respectHeaders}
+          aria-label={t("settings.asciidoctorRespectHeaderAttributes")}
+          data-testid="settings-asciidoctor-respect-header-toggle"
+          onClick={() => setAsciidoctorRespectHeaderAttributes(!respectHeaders)}
         >
           <span className="settings-toggle-thumb" />
         </button>

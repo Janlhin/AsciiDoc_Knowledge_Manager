@@ -1,5 +1,16 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useApp } from "@app/AppContext";
+import {
+  reviewDueField,
+  reviewMaxPerDay,
+  setReviewDueField,
+  setReviewMaxPerDay,
+  sanitizeReviewDueField,
+  searchConfirmBatchSize,
+  setSearchConfirmBatchSize,
+  attachmentDedupeByHash,
+  setAttachmentDedupeByHash,
+} from "@core/settingsBatch3";
 import {
   spellcheckEnabled,
   setSpellcheckEnabled,
@@ -103,6 +114,28 @@ function EditorSection() {
   const indentSize = useStore(tabIndentSize);
   /* R22: in-document properties display (visible | hidden | source) */
   const propsDisplay = useStore(app.workspace.propertiesInDocument);
+  /* Issue #482: review queue (due field + daily cap). Drafts commit on blur /
+     Enter so a partially typed field name is never sanitized mid-keystroke. */
+  const reviewDue = useStore(reviewDueField);
+  const reviewMax = useStore(reviewMaxPerDay);
+  const [dueDraft, setDueDraft] = useState(reviewDue);
+  const [maxDraft, setMaxDraft] = useState(String(reviewMax));
+  useEffect(() => {
+    setDueDraft(reviewDue);
+  }, [reviewDue]);
+  useEffect(() => {
+    setMaxDraft(String(reviewMax));
+  }, [reviewMax]);
+  const commitDueField = (): void => {
+    const next = sanitizeReviewDueField(dueDraft);
+    setReviewDueField(next);
+    setDueDraft(next);
+  };
+  const commitMaxPerDay = (): void => {
+    const raw = maxDraft.trim();
+    if (/^\d+$/.test(raw)) setReviewMaxPerDay(Number(raw));
+    setMaxDraft(String(reviewMaxPerDay.get()));
+  };
 
   return (
     <section>
@@ -439,6 +472,50 @@ function EditorSection() {
           <span className="settings-toggle-thumb" />
         </button>
       </div>
+
+      {/* Issue #482: spaced-repetition review queue — due-date field key + daily cap */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.reviewDueField")}</div>
+          <div className="setting-desc">{t("settings.reviewDueFieldDesc")}</div>
+        </div>
+        <input
+          className="settings-text-input"
+          type="text"
+          value={dueDraft}
+          placeholder="review_due"
+          spellCheck={false}
+          aria-label={t("settings.reviewDueField")}
+          data-testid="settings-review-due-field"
+          onChange={(e) => setDueDraft(e.target.value)}
+          onBlur={commitDueField}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") e.currentTarget.blur();
+          }}
+        />
+      </div>
+
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.reviewMaxPerDay")}</div>
+          <div className="setting-desc">{t("settings.reviewMaxPerDayDesc")}</div>
+        </div>
+        <input
+          className="settings-text-input"
+          type="number"
+          min={1}
+          max={999}
+          step={1}
+          value={maxDraft}
+          aria-label={t("settings.reviewMaxPerDay")}
+          data-testid="settings-review-max-per-day"
+          onChange={(e) => setMaxDraft(e.target.value)}
+          onBlur={commitMaxPerDay}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") e.currentTarget.blur();
+          }}
+        />
+      </div>
     </section>
   );
 }
@@ -474,6 +551,18 @@ function FilesAndLinksSection() {
   /* R275: enable obsidian:// URI in-app routing (Files & Links → Advanced). */
   const uriLinks = useStore(uriLinksEnabled);
   const restrictAdoc = useStore(restrictAdocPassthrough);
+  /* Issue #482: batch-action confirm threshold + attachment dedupe by hash. */
+  const batchSize = useStore(searchConfirmBatchSize);
+  const [batchDraft, setBatchDraft] = useState(String(batchSize));
+  useEffect(() => {
+    setBatchDraft(String(batchSize));
+  }, [batchSize]);
+  const commitBatchSize = (): void => {
+    const raw = batchDraft.trim();
+    if (/^\d+$/.test(raw)) setSearchConfirmBatchSize(Number(raw));
+    setBatchDraft(String(searchConfirmBatchSize.get()));
+  };
+  const dedupe = useStore(attachmentDedupeByHash);
 
   return (
     <section>
@@ -579,6 +668,47 @@ function FilesAndLinksSection() {
           />
         </div>
       )}
+
+      {/* Issue #482: reuse an existing attachment with identical SHA-256 content (default ON) */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.attachmentDedupe")}</div>
+          <div className="setting-desc">{t("settings.attachmentDedupeDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${dedupe ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={dedupe}
+          aria-label={t("settings.attachmentDedupe")}
+          data-testid="settings-attachment-dedupe-toggle"
+          onClick={() => setAttachmentDedupeByHash(!dedupe)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+
+      {/* Issue #482: batch actions touching more files than this ask first */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.searchConfirmBatchSize")}</div>
+          <div className="setting-desc">{t("settings.searchConfirmBatchSizeDesc")}</div>
+        </div>
+        <input
+          className="settings-text-input"
+          type="number"
+          min={1}
+          max={1000}
+          step={1}
+          value={batchDraft}
+          aria-label={t("settings.searchConfirmBatchSize")}
+          data-testid="settings-search-confirm-batch-size"
+          onChange={(e) => setBatchDraft(e.target.value)}
+          onBlur={commitBatchSize}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") e.currentTarget.blur();
+          }}
+        />
+      </div>
 
       <h3 className="settings-subheader" data-testid="settings-subheader-links">{t("settings.subheaderLinks")}</h3>
 

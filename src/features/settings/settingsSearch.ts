@@ -75,6 +75,7 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   { id: "startup-fresh", sectionId: "startup", kind: "setting", nameKey: "settings.startup.fresh", descKey: "settings.startup.freshDesc", targetTestId: "settings-startup-fresh" },
   { id: "heavy-load-auto", sectionId: "startup", kind: "setting", nameKey: "settings.heavyLoad.auto", descKey: "settings.heavyLoad.autoDesc", targetTestId: "settings-heavy-load-auto" },
   { id: "heavy-load-on-demand", sectionId: "startup", kind: "setting", nameKey: "settings.heavyLoad.onDemand", descKey: "settings.heavyLoad.onDemandDesc", targetTestId: "settings-heavy-load-onDemand" },
+  { id: "startup-workspace-template", sectionId: "startup", kind: "setting", nameKey: "settings.workspaceStartupTemplate", descKey: "settings.workspaceStartupTemplateDesc", targetTestId: "settings-startup-template" },
 
   // ---- Sidebar ----
   { id: "sidebar-show-right", sectionId: "sidebar", kind: "setting", nameKey: "settings.showRightSidebar", descKey: "settings.showRightSidebarDesc", extraKeys: ["settings.section.sidebar"], targetTestId: "settings-right-sidebar-toggle" },
@@ -98,6 +99,7 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   { id: "appearance-motion-intensity", sectionId: "appearance", kind: "setting", nameKey: "settings.motionIntensity", descKey: "settings.motionIntensityDesc", extraKeys: ["settings.motionIntensityOff", "settings.motionIntensityRestricted", "settings.motionIntensityExpressive", "settings.motionDowngradeHint"], targetTestId: "settings-motion-intensity" },
   { id: "appearance-obsidian-css", sectionId: "appearance", kind: "setting", nameKey: "settings.obsidianCss", descKey: "settings.obsidianCssDesc", targetTestId: "obsidian-css-toggle" },
   { id: "appearance-obsidian-snippets", sectionId: "appearance", kind: "setting", nameKey: "settings.obsidianSnippets", descKey: "settings.obsidianSnippetsDesc", extraKeys: ["settings.obsidianSnippetsEmpty"], targetTestId: "settings-subheader-appearance-advanced" },
+  { id: "appearance-focus-auto-hide-sidebars", sectionId: "appearance", kind: "setting", nameKey: "settings.focusAutoHideSidebars", descKey: "settings.focusAutoHideSidebarsDesc", targetTestId: "settings-focus-auto-hide-sidebars" },
 
   // ---- Editor ----
   { id: "editor-focus-new-tab", sectionId: "editor", kind: "setting", nameKey: "settings.focusNewTab", descKey: "settings.focusNewTabDesc", targetTestId: "settings-focus-new-tab-toggle" },
@@ -120,6 +122,8 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   { id: "editor-indent-using-tabs", sectionId: "editor", kind: "setting", nameKey: "settings.indentUsingTabs", descKey: "settings.indentUsingTabsDesc", targetTestId: "settings-indent-tabs-toggle" },
   { id: "editor-tab-indent-size", sectionId: "editor", kind: "setting", nameKey: "settings.tabIndentSize", descKey: "settings.tabIndentSizeDesc", targetTestId: "settings-tab-indent-size" },
   { id: "editor-vim-mode", sectionId: "editor", kind: "setting", nameKey: "settings.vimMode", descKey: "settings.vimModeDesc", targetTestId: "settings-vim-mode-toggle" },
+  { id: "editor-review-due-field", sectionId: "editor", kind: "setting", nameKey: "settings.reviewDueField", descKey: "settings.reviewDueFieldDesc", targetTestId: "settings-review-due-field" },
+  { id: "editor-review-max-per-day", sectionId: "editor", kind: "setting", nameKey: "settings.reviewMaxPerDay", descKey: "settings.reviewMaxPerDayDesc", targetTestId: "settings-review-max-per-day" },
 
   // ---- Files & links ----
   { id: "files-new-note-location", sectionId: "files-and-links", kind: "setting", nameKey: "settings.newNoteLocation", descKey: "settings.newNoteLocationDesc", extraKeys: ["settings.newNoteLocationRoot", "settings.newNoteLocationCurrent", "settings.newNoteLocationFolder"], targetTestId: "settings-newnote-location" },
@@ -127,6 +131,8 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   { id: "files-new-note-format", sectionId: "files-and-links", kind: "setting", nameKey: "settings.newNoteFormat", descKey: "settings.newNoteFormatDesc", extraKeys: ["settings.newNoteFormatAdoc", "settings.newNoteFormatMd", "settings.newNoteFormatRst", "settings.newNoteFormatDjot", "settings.newNoteFormatTxt"], targetTestId: "settings-newnote-format" },
   { id: "files-attachment-folder", sectionId: "files-and-links", kind: "setting", nameKey: "settings.attachmentFolder", descKey: "settings.attachmentFolderDesc", extraKeys: ["settings.attachmentLocationRoot", "settings.attachmentLocationSpecified", "settings.attachmentLocationCurrent", "settings.attachmentLocationSubfolder"], targetTestId: "settings-attachment-folder" },
   { id: "files-attachment-folder-path", sectionId: "files-and-links", kind: "setting", nameKey: "settings.attachmentFolderPath", targetTestId: "settings-attachment-folder-path" },
+  { id: "files-attachment-dedupe", sectionId: "files-and-links", kind: "setting", nameKey: "settings.attachmentDedupe", descKey: "settings.attachmentDedupeDesc", targetTestId: "settings-attachment-dedupe-toggle" },
+  { id: "files-search-confirm-batch-size", sectionId: "files-and-links", kind: "setting", nameKey: "settings.searchConfirmBatchSize", descKey: "settings.searchConfirmBatchSizeDesc", targetTestId: "settings-search-confirm-batch-size" },
   { id: "files-adoc-xref-open-mode", sectionId: "files-and-links", kind: "setting", nameKey: "settings.adocXrefOpenMode", descKey: "settings.adocXrefOpenModeDesc", extraKeys: ["settings.adocXrefNewWindow", "settings.adocXrefSameWindow"], targetTestId: "settings-adoc-xref-open-mode" },
   { id: "files-link-path-format", sectionId: "files-and-links", kind: "setting", nameKey: "settings.linkPathFormat", descKey: "settings.linkPathFormatDesc", extraKeys: ["settings.linkPathShortest", "settings.linkPathRelative", "settings.linkPathAbsolute"], targetTestId: "settings-link-path-format" },
   { id: "files-auto-update-links", sectionId: "files-and-links", kind: "setting", nameKey: "settings.autoUpdateLinks", descKey: "settings.autoUpdateLinksDesc", targetTestId: "settings-auto-update-links" },
@@ -143,6 +149,7 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   { id: "templates-folder", sectionId: "templates", kind: "setting", nameKey: "settings.templateFolder", targetTestId: "settings-template-folder" },
   { id: "templates-date-format", sectionId: "templates", kind: "setting", nameKey: "settings.templateDateFormat", targetTestId: "settings-template-date-format" },
   { id: "templates-time-format", sectionId: "templates", kind: "setting", nameKey: "settings.templateTimeFormat", targetTestId: "settings-template-time-format" },
+  { id: "templates-snippet-folder", sectionId: "templates", kind: "setting", nameKey: "settings.snippetFolder", descKey: "settings.snippetFolderDesc", targetTestId: "settings-snippet-folder" },
   { id: "daily-folder", sectionId: "daily-notes", kind: "setting", nameKey: "settings.dailyNoteFolder", targetTestId: "settings-daily-folder" },
   { id: "daily-format", sectionId: "daily-notes", kind: "setting", nameKey: "settings.dailyNoteFormat", targetTestId: "settings-daily-format" },
   { id: "daily-template", sectionId: "daily-notes", kind: "setting", nameKey: "settings.dailyNoteTemplate", targetTestId: "settings-daily-template" },
@@ -159,10 +166,12 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   { id: "composer-extract-template", sectionId: "note-composer", kind: "setting", nameKey: "settings.extractTemplate", descKey: "settings.extractTemplateDesc", targetTestId: "settings-extract-template" },
   { id: "page-preview-enable", sectionId: "page-preview", kind: "setting", nameKey: "settings.pagePreview", descKey: "settings.pagePreviewDesc", targetTestId: "settings-page-preview" },
   { id: "page-preview-modifier", sectionId: "page-preview", kind: "setting", nameKey: "settings.pagePreviewModifier", descKey: "settings.pagePreviewModifierDesc", targetTestId: "settings-page-preview-modifier" },
+  { id: "page-preview-respect-header-attributes", sectionId: "page-preview", kind: "setting", nameKey: "settings.asciidoctorRespectHeaderAttributes", descKey: "settings.asciidoctorRespectHeaderAttributesDesc", targetTestId: "settings-asciidoctor-respect-header-toggle" },
 
   // ---- Keychain / AI / Hotkeys / Command palette ----
   { id: "keychain-overview", sectionId: "keychain", kind: "setting", nameKey: "settings.section.keychain", descKey: "settings.keychainEmpty", extraKeys: ["settings.keychainHint"], targetTestId: "settings-keychain-empty" },
   { id: "ai-preset", sectionId: "ai", kind: "setting", nameKey: "settings.aiPreset", descKey: "settings.aiDesc", extraKeys: ["settings.aiAdd"], targetTestId: "settings-ai-preset" },
+  { id: "ai-apply-require-diff", sectionId: "ai", kind: "setting", nameKey: "settings.aiApplyRequireDiff", descKey: "settings.aiApplyRequireDiffDesc", targetTestId: "settings-ai-apply-require-diff-toggle" },
   { id: "hotkeys-assigned-only", sectionId: "hotkeys", kind: "setting", nameKey: "settings.hotkeysAssignedOnly", extraKeys: ["settings.hotkeysFilter"], targetTestId: "settings-hotkeys-assigned-toggle" },
   { id: "hotkeys-filter", sectionId: "hotkeys", kind: "setting", nameKey: "settings.hotkeysSearchTitle", descKey: "settings.hotkeysFilter", targetTestId: "settings-hotkeys-filter" },
   { id: "command-palette-pinned", sectionId: "command-palette", kind: "setting", nameKey: "settings.cmdPalette.newPinned", descKey: "settings.cmdPalette.note", extraKeys: ["settings.cmdPalette.pinnedHeading"], targetTestId: "cmdpalette-add-input" },
@@ -187,6 +196,7 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   { id: "plugins-bundle-vault-profile", sectionId: "plugins", kind: "setting", nameKey: "settings.bundleVaultProfile", extraKeys: ["settings.bundleTemplates", "settings.bundleUseGlobal", "settings.bundleClearVault"], targetTestId: "settings-vault-profile" },
   { id: "plugins-bundle-vault-clear", sectionId: "plugins", kind: "setting", nameKey: "settings.bundleClearVault", extraKeys: ["settings.bundleVaultProfile"], targetTestId: "settings-vault-clear-profile" },
   { id: "plugins-safe-mode", sectionId: "plugins", kind: "setting", nameKey: "settings.pluginSafeMode", descKey: "settings.pluginSafeModeDesc", targetTestId: "settings-plugin-safe-mode" },
+  { id: "plugins-compat-gap-log-limit", sectionId: "plugins", kind: "setting", nameKey: "settings.compatGapLogLimit", descKey: "settings.compatGapLogLimitDesc", targetTestId: "settings-compat-gap-log-limit" },
   { id: "plugins-reload", sectionId: "plugins", kind: "setting", nameKey: "settings.reloadPlugins", descKey: "settings.reloadPluginsTitle", targetTestId: "settings-reload-plugins" },
   { id: "doc-audit-max-jump", sectionId: "doc-audit", kind: "setting", nameKey: "settings.auditMaxJump", descKey: "settings.auditRulesDesc", targetTestId: "settings-audit-max-jump" },
   { id: "doc-audit-single-h1", sectionId: "doc-audit", kind: "setting", nameKey: "settings.auditSingleH1", descKey: "settings.auditRulesDesc", targetTestId: "settings-audit-single-h1" },

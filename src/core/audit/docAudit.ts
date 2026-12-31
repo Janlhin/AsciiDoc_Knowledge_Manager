@@ -24,6 +24,7 @@
 import { buildDocIndex, findIncludeCycles, includeEdges, resolveInclude, resolveXref, type DocIndex } from "@core/docsAsCode";
 import type { AntoraIndex, AntoraVersionInfo } from "@core/antora";
 import { maskCodeRegions, parseFrontmatter } from "@core/metadata";
+import { findDuplicateAnchorsInNote } from "@core/duplicateAnchors";
 import type { NoteMetadata } from "@core/types";
 
 export type AuditCategory =
@@ -34,13 +35,14 @@ export type AuditCategory =
   | "heading-skip"
   | "frontmatter-missing"
   | "structure"
-  | "punctuation";
+  | "punctuation"
+  | "duplicate-anchor";
 
 export type AuditSeverity = "error" | "warning" | "info";
 
 export const AUDIT_CATEGORIES: readonly AuditCategory[] = [
   "terminology", "broken-link", "broken-xref", "broken-include", "heading-skip",
-  "frontmatter-missing", "structure", "punctuation",
+  "frontmatter-missing", "structure", "punctuation", "duplicate-anchor",
 ];
 
 export const SEVERITY_ORDER: Record<AuditSeverity, number> = { error: 0, warning: 1, info: 2 };
@@ -128,7 +130,7 @@ export interface AuditIssue {
 export interface AuditNoteInput {
   path: string;
   content: string;
-  meta: Pick<NoteMetadata, "headings" | "links" | "frontmatter">;
+  meta: Pick<NoteMetadata, "headings" | "links" | "frontmatter" | "anchors">;
 }
 
 export interface AuditEnv {
@@ -217,6 +219,11 @@ export const AUDIT_RULE_DOCS: ReadonlyArray<{
     category: "punctuation", title: "中文标点混用",
     criteria: "中文语境使用全角标点；中文后紧跟半角逗号/分号、中文之间的半角句点视为混用。",
     criteriaEn: "Chinese prose uses fullwidth punctuation; a halfwidth comma/semicolon after a CJK character, or a halfwidth full stop between CJK characters, counts as mixed punctuation.",
+  },
+  {
+    category: "duplicate-anchor", title: "重复锚点",
+    criteria: "同一文件内的锚点 ID（[[id]] / 块 ID / anchor:id[]）不得重复；重复时 xref 只会指向第一处，其余位置在审计中标记为警告。条件块内未确认生效的锚点不计入。",
+    criteriaEn: "Anchor ids within one file ([[id]] / block id / anchor:id[]) must be unique; a duplicate makes xref resolve to the first occurrence only, so every later occurrence is flagged as a warning. Anchors inside an unconfirmed conditional block are not counted.",
   },
 ];
 
@@ -389,6 +396,18 @@ export function auditNote(note: AuditNoteInput, env: AuditEnv): AuditIssue[] {
       for (const m of masked.matchAll(rule.re)) {
         const at = (m.index ?? 0) + m[0].length - 1;
         out.push(issue(path, content, at, "punctuation", rule.severity, rule.message));
+      }
+    }
+  }
+
+  // 9. duplicate anchors (#482) ---------------------------------------------
+  // A repeated id inside one file makes `xref:file#id[]` resolve to the first
+  // occurrence silently; flag every occurrence after the first.
+  if (ruleOn("duplicate-anchor")) {
+    for (const dup of findDuplicateAnchorsInNote(path, meta.anchors)) {
+      for (const occurrence of dup.occurrences.slice(1)) {
+        out.push(issue(path, content, occurrence.from, "duplicate-anchor", "warning",
+          `重复的锚点 ID「${dup.id}」：首次出现在第 ${dup.firstLine} 行，xref 只会指向第一处`));
       }
     }
   }

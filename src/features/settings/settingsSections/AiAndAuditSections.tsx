@@ -7,6 +7,7 @@ import { auditConfigStore, setAuditRuleEnabled, updateAuditConfig } from "@core/
 import { AUDIT_CATEGORIES, type AuditCategory } from "@core/audit/docAudit";
 import { useI18n } from "@core/i18n";
 import { useStore } from "@core/store";
+import { aiApplyRequireDiff, setAiApplyRequireDiff } from "@core/settingsBatch3";
 import { testProvider } from "@core/llm/client";
 import { listSecretNames, secretDelete, secretExists, secretSet } from "@core/llm/secrets";
 import {
@@ -86,6 +87,8 @@ function AiSection() {
   const t = useI18n();
   const providers = useStore(llmProviders);
   const activeId = useStore(activeLlmProviderId);
+  /* Issue #482: require a line-level diff before AI suggestions are applied (default ON) */
+  const applyDiff = useStore(aiApplyRequireDiff);
   const [presetId, setPresetId] = useState<string>(PROVIDER_PRESETS[0]?.id ?? "custom");
   const [selectedId, setSelectedId] = useState<string>(activeId);
   const selected = providers.find((p) => p.id === selectedId) ?? providers[0] ?? null;
@@ -127,6 +130,24 @@ function AiSection() {
               {t("settings.aiAdd")}
             </button>
           </div>
+        </div>
+
+        {/* Issue #482: gate AI suggestion apply behind a line-level diff */}
+        <div className="setting-item">
+          <div className="setting-info">
+            <div className="setting-name">{t("settings.aiApplyRequireDiff")}</div>
+            <div className="setting-desc">{t("settings.aiApplyRequireDiffDesc")}</div>
+          </div>
+          <button
+            className={`settings-toggle${applyDiff ? " is-on" : ""}`}
+            role="switch"
+            aria-checked={applyDiff}
+            aria-label={t("settings.aiApplyRequireDiff")}
+            data-testid="settings-ai-apply-require-diff-toggle"
+            onClick={() => setAiApplyRequireDiff(!applyDiff)}
+          >
+            <span className="settings-toggle-thumb" />
+          </button>
         </div>
       </div>
 

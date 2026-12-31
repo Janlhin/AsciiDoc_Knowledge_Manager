@@ -289,6 +289,7 @@ export const en = {
   "workspaces.delete": "Delete",
   "workspaces.empty": "No saved workspaces yet",
   "workspaces.placeholder": "Workspace name",
+  "workspaces.loadClosesTabs": "Loading this workspace will close your current {n} open tabs.",
   // ---- file recovery (src/features/recovery) ----
   "cmd.fileRecovery": "Browse file recovery snapshots…",
   "recovery.title": "File recovery",
@@ -469,6 +470,38 @@ export const en = {
   "docaudit.cat.frontmatter-missing": "Missing metadata",
   "docaudit.cat.structure": "Structure",
   "docaudit.cat.punctuation": "Punctuation",
+  "docaudit.cat.duplicate-anchor": "Duplicate anchors",
+
+  // ---- issue #482 third-round settings (src/core/settingsBatch3) ----
+  "settings.reviewDueField": "Due field",
+  "settings.reviewDueFieldDesc":
+    "Document attribute / frontmatter key holding the next due date. Use SR-Due to share dates with Obsidian Spaced Repetition.",
+  "settings.reviewMaxPerDay": "Notes per day",
+  "settings.reviewMaxPerDayDesc": "Maximum number of due notes listed in the review queue each day.",
+  "settings.snippetFolder": "Snippet folder location",
+  "settings.snippetFolderDesc":
+    "Folder holding inline snippet files (.txt / .adoc), kept separate from the template folder. Type ;trigger in the editor to expand one.",
+  "settings.searchConfirmBatchSize": "Batch confirmation threshold",
+  "settings.searchConfirmBatchSizeDesc":
+    "Batch actions that touch more than this many files ask for a second confirmation first.",
+  "settings.attachmentDedupe": "Deduplicate attachments by content",
+  "settings.attachmentDedupeDesc":
+    "When a pasted or dropped attachment has the same SHA-256 content as an existing attachment in the attachment folder, reuse that file instead of writing a duplicate copy.",
+  "settings.focusAutoHideSidebars": "Focus mode: auto-hide sidebars",
+  "settings.focusAutoHideSidebarsDesc":
+    "Entering focus writing mode also hides the sidebars, ribbon and status bar. The original layout is restored in full on exit.",
+  "settings.workspaceStartupTemplate": "Startup workspace template",
+  "settings.workspaceStartupTemplateDesc":
+    "Workspace template applied automatically at launch. Leave empty to restore the last layout.",
+  "settings.asciidoctorRespectHeaderAttributes": "Respect document header attributes",
+  "settings.asciidoctorRespectHeaderAttributesDesc":
+    "Preview and export honor document header attributes such as :toc:, :sectnums: and :icons:.",
+  "settings.aiApplyRequireDiff": "Require a line diff before applying AI suggestions",
+  "settings.aiApplyRequireDiffDesc":
+    "Show a line-level diff and require confirmation before AI suggestions are applied.",
+  "settings.compatGapLogLimit": "Gap log capacity",
+  "settings.compatGapLogLimitDesc":
+    "Maximum number of API gap entries the compatibility diagnostics panel keeps (default 200).",
 
   // ---- T-066 bilingual alignment (src/features/bilingualalign) ----
   "cmd.bilingualAlign": "Check bilingual alignment...",
@@ -803,6 +836,7 @@ export const zh: Record<keyof typeof en, string> = {
   "workspaces.delete": "删除",
   "workspaces.empty": "暂无保存的工作区",
   "workspaces.placeholder": "工作区名称",
+  "workspaces.loadClosesTabs": "载入此工作区将关闭你当前 {n} 个标签页。",
   // ---- file recovery (src/features/recovery) ----
   "cmd.fileRecovery": "浏览文件恢复快照…",
   "recovery.title": "文件恢复",
@@ -979,6 +1013,36 @@ export const zh: Record<keyof typeof en, string> = {
   "docaudit.cat.frontmatter-missing": "元数据缺失",
   "docaudit.cat.structure": "章节结构",
   "docaudit.cat.punctuation": "中文标点",
+  "docaudit.cat.duplicate-anchor": "重复锚点",
+
+  // ---- issue #482 第三轮设置项（src/core/settingsBatch3） ----
+  "settings.reviewDueField": "到期字段",
+  "settings.reviewDueFieldDesc":
+    "保存下次复习日期的文档属性 / frontmatter 键名；填 SR-Due 可与 Obsidian Spaced Repetition 互通。",
+  "settings.reviewMaxPerDay": "每日笔记数",
+  "settings.reviewMaxPerDayDesc": "复习队列每天最多列出的到期笔记数。",
+  "settings.snippetFolder": "片段文件夹位置",
+  "settings.snippetFolderDesc":
+    "存放行内片段文件（.txt / .adoc）的文件夹，与模板文件夹分开。在编辑器中输入 ;trigger 即可展开片段。",
+  "settings.searchConfirmBatchSize": "批量操作确认阈值",
+  "settings.searchConfirmBatchSizeDesc": "批量操作涉及的文件数超过该值时，先弹出二次确认。",
+  "settings.attachmentDedupe": "按内容去重附件",
+  "settings.attachmentDedupeDesc":
+    "粘贴或拖入附件时，若附件文件夹中已存在相同 SHA-256 内容的文件，则直接复用已有文件，不再写入重复副本。",
+  "settings.focusAutoHideSidebars": "专注模式：自动隐藏侧栏",
+  "settings.focusAutoHideSidebarsDesc":
+    "进入专注写作模式时同时隐藏侧栏、功能区与状态栏；退出时完整还原原布局。",
+  "settings.workspaceStartupTemplate": "启动工作区模板",
+  "settings.workspaceStartupTemplateDesc":
+    "启动时自动套用的工作区模板名；留空则恢复上次布局。",
+  "settings.asciidoctorRespectHeaderAttributes": "尊重文档头属性",
+  "settings.asciidoctorRespectHeaderAttributesDesc":
+    "预览与导出时尊重 :toc:、:sectnums:、:icons: 等文档头属性。",
+  "settings.aiApplyRequireDiff": "应用 AI 建议前强制行级差异",
+  "settings.aiApplyRequireDiffDesc":
+    "应用 AI 建议前先展示行级差异并要求确认。",
+  "settings.compatGapLogLimit": "缺口日志容量",
+  "settings.compatGapLogLimitDesc": "兼容诊断面板保留的 API 缺口记录条数（默认 200）。",
 
   // ---- T-066 bilingual alignment ----
   "cmd.bilingualAlign": "检查双语对齐...",

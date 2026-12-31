@@ -41,6 +41,12 @@ import {
   setMotionIntensity,
   type MotionIntensity,
 } from "@core/motion";
+import {
+  workspaceStartupTemplate,
+  setWorkspaceStartupTemplate,
+  focusAutoHideSidebars,
+  setFocusAutoHideSidebars,
+} from "@core/settingsBatch3";
 
 export { StartupSection, AppearanceSection };
 
@@ -53,6 +59,8 @@ function StartupSection() {
   const t = useI18n();
   const mode = useStore(startupMode);
   const loadMode = useStore(heavyLoadMode);
+  /* Issue #482: workspace template applied at launch ("" = restore last layout) */
+  const startupTemplate = useStore(workspaceStartupTemplate);
   const options: Array<{ value: StartupMode; label: string; desc: string }> = [
     { value: "restore", label: t("settings.startup.restore"), desc: t("settings.startup.restoreDesc") },
     { value: "fresh", label: t("settings.startup.fresh"), desc: t("settings.startup.freshDesc") },
@@ -121,6 +129,23 @@ function StartupSection() {
           </label>
         ))}
       </div>
+
+      {/* Issue #482: workspace template applied on launch (empty = restore last layout) */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.workspaceStartupTemplate")}</div>
+          <div className="setting-desc">{t("settings.workspaceStartupTemplateDesc")}</div>
+        </div>
+        <input
+          className="settings-text-input"
+          type="text"
+          value={startupTemplate}
+          spellCheck={false}
+          aria-label={t("settings.workspaceStartupTemplate")}
+          data-testid="settings-startup-template"
+          onChange={(e) => setWorkspaceStartupTemplate(e.target.value)}
+        />
+      </div>
     </>
   );
 }
@@ -146,6 +171,8 @@ function AppearanceSection() {
   const t = useI18n();
   const ws = useStore(app.workspace.state);
   const quickZoom = useStore(quickFontZoom);
+  /* Issue #482: focus mode also hides sidebars / ribbon / status bar (default ON) */
+  const focusAutoHide = useStore(focusAutoHideSidebars);
   /* R94: interface — show inline title + show ribbon */
   const inlineTitle = useStore(showInlineTitle);
   const ribbon = useStore(showRibbon);
@@ -325,6 +352,24 @@ function AppearanceSection() {
           aria-label={t("settings.showStatusBar")}
           data-testid="settings-status-bar-toggle"
           onClick={() => setShowStatusBar(!statusBar)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+
+      {/* Issue #482: focus writing mode auto-hides sidebars / ribbon / status bar (default ON) */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.focusAutoHideSidebars")}</div>
+          <div className="setting-desc">{t("settings.focusAutoHideSidebarsDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${focusAutoHide ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={focusAutoHide}
+          aria-label={t("settings.focusAutoHideSidebars")}
+          data-testid="settings-focus-auto-hide-sidebars"
+          onClick={() => setFocusAutoHideSidebars(!focusAutoHide)}
         >
           <span className="settings-toggle-thumb" />
         </button>
