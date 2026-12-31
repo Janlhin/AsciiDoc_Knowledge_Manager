@@ -21,11 +21,14 @@ import {
   foldHeading,
   hideReferenceMarks,
   strictLineBreaksForPath,
+  rememberCursorPerFile,
 } from "@core/appearance";
 import type { DocumentHandle } from "@core/documents";
 import { editorExtensionsRevision, getEditorExtensions } from "@core/editorExtensions";
 import { codeBlockProcessorsRevision } from "@core/markdownPostProcessors";
 import { loadFoldInfo, foldRangesFromInfo } from "@core/foldStore";
+import { loadCursorInfo } from "@core/cursorStore";
+import { applyCursorInfo } from "./cursorPersistence";
 import { getCssClasses } from "@core/metadata";
 import type { PropertyEdit } from "@core/properties";
 import type { TabState, ViewMode } from "@core/types";
@@ -645,6 +648,12 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
       const ranges = foldRangesFromInfo(view.state, foldInfo);
       if (ranges.length) view.dispatch({ effects: ranges.map((r) => foldEffect.of(r)) });
     }
+    // #396: restore the per-file reading breakpoint (line + inline offset +
+    // scrollTop) after folds so the final layout is in place. A preview↔editor
+    // session stash above wins; on a fresh open (tab close / app restart) load
+    // `geode.cursor.<path>` when the setting is enabled.
+    const cursorInfo = !saved && rememberCursorPerFile.get() ? loadCursorInfo(handle.path) : null;
+    if (cursorInfo) applyCursorInfo(view, cursorInfo);
     // report the focused view — the compat Editor shim consumes it
     const onFocusIn = () => app.documents.setActiveView(view, handle.path);
     view.dom.addEventListener("focusin", onFocusIn);
@@ -657,6 +666,9 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
     // one wins, scroll-jumps to an arbitrary column). Only the leaf's active tab
     // grabs focus. (Split never exposed this: each leaf mounts only its active tab.)
     if (autoFocus && !app.workspace.state.get().modal) view.focus();
+    // focus() can scroll the caret into view — reassert the saved scrollTop
+    // (browser-clamped to the current content height) after focus.
+    if (cursorInfo) view.scrollDOM.scrollTop = Math.max(0, cursorInfo.scrollTop);
     if (app.workspace.getActiveTab()?.id === tab.id) {
       app.documents.setActiveView(view, handle.path);
     }

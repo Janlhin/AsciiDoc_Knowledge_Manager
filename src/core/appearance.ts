@@ -259,6 +259,19 @@ export function setFoldHeading(on: boolean): void {
   persistBool(FOLD_HEADING_KEY, on);
 }
 
+/** Issue #396: remember the per-file reading breakpoint (line + inline offset +
+ *  scrollTop) in `geode.cursor.<path>` localStorage. Default ON so reopening a
+ *  long note resumes where you left off (mirrors per-file fold persistence). */
+const REMEMBER_CURSOR_PER_FILE_KEY = "geode.rememberCursorPerFile";
+export const rememberCursorPerFile = new Store<boolean>(
+  readBool(REMEMBER_CURSOR_PER_FILE_KEY, true),
+);
+
+export function setRememberCursorPerFile(on: boolean): void {
+  rememberCursorPerFile.set(on);
+  persistBool(REMEMBER_CURSOR_PER_FILE_KEY, on);
+}
+
 /** The combined mode a NEW tab opens in: reading view ("preview") or editing
  *  view ("live" / "source"). An explicit persisted value always wins. Out of
  *  the box the stored default is "source" so AsciiDoc notes never start in

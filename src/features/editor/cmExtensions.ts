@@ -58,6 +58,7 @@ import { attachmentIngest } from "./attachments";
 import { adocFoldService, markdownFolding, markdownFoldService, rstDjotFoldService } from "./folding";
 import { djotLanguageSupport, rstLanguageSupport } from "./rstDjotLanguage";
 import { foldPersistence } from "./foldPersistence";
+import { cursorPersistence } from "./cursorPersistence";
 import { livePreview, propertiesHostFacet } from "./livePreview";
 import { editorSearchPhrases } from "./searchCommands";
 import { slashCommandSource } from "./slashCommands";
@@ -913,5 +914,8 @@ export function buildEditorExtensions(opts: {
     // R29 — capture fold state to localStorage (base list like markdownFolding:
     // must survive live<->source reconfigures); restore happens in EditorPane
     foldPersistence(getPath),
+    // #396 — capture the per-file reading breakpoint (base list, survives
+    // live<->source reconfigures); restore happens in EditorPane / command
+    cursorPersistence(getPath),
   ];
 }
