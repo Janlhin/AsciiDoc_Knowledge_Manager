@@ -62,6 +62,7 @@ import { FootnotesPanel } from "@features/footnotes";
 import { FilePropertiesPanel } from "@features/editor/FilePropertiesPanel";
 import { TagsPanel } from "@features/tags";
 import { SyntaxGuidePanel } from "@features/syntaxGuide/SyntaxGuidePanel";
+import { RecentFilesPanel } from "@features/recentFiles/RecentFilesPanel";
 import { ReaderTtsPanel } from "@features/readerTts/ReaderTtsPanel";
 import { READER_TTS_PLUGIN_ID } from "@features/readerTts/readerTtsEnabled";
 import { readerTtsSession } from "@core/tts/readerTtsSession";
@@ -1193,6 +1194,18 @@ export function App() {
                   <Icon name="help-circle" size={15} />
                 </button>
               )}
+              {rightPanelAvailable("recent") && (
+                <button
+                  role="tab"
+                  aria-selected={effectiveRight === "recent"}
+                  className={`right-tab${effectiveRight === "recent" ? " is-active" : ""}`}
+                  title={t("app.tabRecentFiles")}
+                  data-testid="right-tab-recent"
+                  onClick={() => app.workspace.setRightPanel("recent")}
+                >
+                  <Icon name="calendar" size={15} />
+                </button>
+              )}
               {/* plugin-contributed sidebar panels (compat registerView): one tab each */}
               {rightPanels.map((p) => (
                 <button
@@ -1231,6 +1244,8 @@ export function App() {
                 <BacklinksPanel />
               ) : effectiveRight === "syntax-guide" ? (
                 <SyntaxGuidePanel />
+              ) : effectiveRight === "recent" ? (
+                <RecentFilesPanel />
               ) : (
                 <div className="right-panel-disabled" data-testid="right-panel-disabled">
                   {t("app.rightPanelDisabled")}

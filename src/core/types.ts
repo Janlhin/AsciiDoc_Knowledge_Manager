@@ -302,6 +302,7 @@ export type RightPanelKind =
   | "tags"
   | "ai"
   | "syntax-guide"
+  | "recent"
   | (string & {});
 export type ModalKind = "palette" | "switcher" | "settings" | "templates" | "workspaces" | "recovery" | "slides" | "vaultswitcher" | null;
 export type ThemeKind = "dark" | "light" | "system";

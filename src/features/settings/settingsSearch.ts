@@ -80,6 +80,7 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   { id: "sidebar-show-right", sectionId: "sidebar", kind: "setting", nameKey: "settings.showRightSidebar", descKey: "settings.showRightSidebarDesc", extraKeys: ["settings.section.sidebar"], targetTestId: "settings-right-sidebar-toggle" },
   { id: "sidebar-default-panel", sectionId: "sidebar", kind: "setting", nameKey: "settings.defaultRightPanel", descKey: "settings.defaultRightPanelDesc", extraKeys: ["settings.section.sidebar"], targetTestId: "settings-default-right-panel" },
   { id: "sidebar-panel-list", sectionId: "sidebar", kind: "setting", nameKey: "settings.rightPanels", descKey: "settings.rightPanelsDesc", extraKeys: ["settings.section.sidebar"], targetTestId: "settings-sidebar-panel-list" },
+  { id: "sidebar-recent-files-window-days", sectionId: "sidebar", kind: "setting", nameKey: "settings.recentFilesWindowDays", descKey: "settings.recentFilesWindowDaysDesc", extraKeys: ["app.tabRecentFiles"], targetTestId: "settings-recent-files-window-days" },
 
   // ---- Appearance ----
   { id: "appearance-base-color", sectionId: "appearance", kind: "setting", nameKey: "settings.baseColor", descKey: "settings.baseColorDesc", extraKeys: ["settings.theme", "settings.themeSystem", "settings.themeLight", "settings.themeDark"], targetTestId: "settings-theme-select" },

@@ -155,6 +155,7 @@ export const DISPLAY_SETTING_TESTIDS = [
 export const SIDEBAR_SETTING_TESTIDS = [
   "settings-right-sidebar-toggle",
   "settings-default-right-panel",
+  "settings-recent-files-window-days",
   "settings-sidebar-panel-list",
 ] as const;
 

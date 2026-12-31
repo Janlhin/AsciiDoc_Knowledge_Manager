@@ -28,6 +28,7 @@ export const en = {
   "app.tabTags": "Tags",
   "app.tabAi": "AI assistant",
   "app.tabSyntaxGuide": "Syntax reference",
+  "app.tabRecentFiles": "Recently modified",
   "app.navigateBack": "Navigate back",
   "app.navigateForward": "Navigate forward",
   "app.closeTab": "Close {title}",
@@ -521,6 +522,15 @@ export const en = {
   "cloudGuard.body": "This knowledge base appears to live in a cloud drive folder with online-only placeholders. Notes may not download until opened, and sync conflicts can damage files.",
   "cloudGuard.advice": "For a local-first vault, move this folder out of the cloud drive (such as OneDrive) into a local directory, then reopen it here.",
   "cloudGuard.close": "Dismiss",
+
+  // ---- recent modifications panel (#382) ----
+  "recentFiles.modeRecent": "Last {days} days",
+  "recentFiles.modeSinceLastOpen": "Since last opened",
+  "recentFiles.empty": "No recently modified notes",
+  "recentFiles.disabled": "The “Last N days” view is off (window = 0)",
+  "recentFiles.noBaseline": "No previous open timestamp for this vault yet",
+  "settings.recentFilesWindowDays": "Recent modifications window (days)",
+  "settings.recentFilesWindowDaysDesc": "Days of mtime history shown in the Recently modified panel; 0 turns off the “Last N days” view.",
 } as const;
 
 export const zh: Record<keyof typeof en, string> = {
@@ -548,6 +558,7 @@ export const zh: Record<keyof typeof en, string> = {
   "app.tabTags": "标签",
   "app.tabAi": "AI 助手",
   "app.tabSyntaxGuide": "语法速查",
+  "app.tabRecentFiles": "最近修改",
   "app.navigateBack": "导航后退",
   "app.navigateForward": "导航前进",
   "app.closeTab": "关闭 {title}",
@@ -1031,4 +1042,13 @@ export const zh: Record<keyof typeof en, string> = {
   "cloudGuard.body": "当前知识库似乎存放在云盘同步目录中，文件可能是仅在线占位符；未打开前不会下载，同步冲突也可能损坏笔记。",
   "cloudGuard.advice": "建议把文件夹移出云盘（如 OneDrive），改放到本地目录后再重新打开。",
   "cloudGuard.close": "关闭",
+
+  // ---- 最近修改面板（#382） ----
+  "recentFiles.modeRecent": "最近 {days} 天",
+  "recentFiles.modeSinceLastOpen": "自上次打开以来",
+  "recentFiles.empty": "暂无最近修改的笔记",
+  "recentFiles.disabled": "「最近 N 天」视图已关闭（窗口天数为 0）",
+  "recentFiles.noBaseline": "该库尚无上次打开时间记录",
+  "settings.recentFilesWindowDays": "最近修改窗口（天）",
+  "settings.recentFilesWindowDaysDesc": "在「最近修改」面板中按天显示最近 N 天内修改过的笔记；0 表示关闭「最近 N 天」视图。",
 };

@@ -5,6 +5,7 @@ import { useI18n, type I18nKey } from "@core/i18n";
 import { confirmAction } from "@core/confirm";
 import { getPluginName, type PluginManager } from "@core/plugins";
 import { pluginWarningsMuted } from "@core/pluginWarnings";
+import { recentFilesWindowDays, setRecentFilesWindowDays } from "@core/recentFiles";
 import { useStore } from "@core/store";
 import { CORE_PLUGIN_ROWS, corePluginRowForBuiltin, type CorePluginRowDef } from "../corePluginRows";
 
@@ -49,6 +50,7 @@ const RIGHT_PANEL_LABEL_KEY: Readonly<Record<string, I18nKey>> = {
   ai: "app.tabAi",
   "syntax-guide": "app.tabSyntaxGuide",
   tts: "app.tabTts",
+  recent: "app.tabRecentFiles",
 };
 
 /** One row per owning plugin in the consolidated panel list. */
@@ -74,6 +76,7 @@ function SidebarSection() {
   useStore(app.plugins.revision);
   const ws = useStore(app.workspace.state);
   const warningsMuted = useStore(pluginWarningsMuted);
+  const windowDays = useStore(recentFilesWindowDays);
   const entryById = new Map(app.plugins.list().map((e) => [e.plugin.id, e]));
   const isEnabled = (id: string) => app.plugins.isEnabled(id);
   const selectable = selectableRightPanels(isEnabled);
@@ -127,6 +130,26 @@ function SidebarSection() {
               </option>
             ))}
           </select>
+        </div>
+
+        <div className="setting-item">
+          <div className="setting-info">
+            <div className="setting-name">{t("settings.recentFilesWindowDays")}</div>
+            <div className="setting-desc">{t("settings.recentFilesWindowDaysDesc")}</div>
+          </div>
+          <input
+            className="settings-text-input"
+            type="number"
+            min={0}
+            step={1}
+            value={windowDays}
+            aria-label={t("settings.recentFilesWindowDays")}
+            data-testid="settings-recent-files-window-days"
+            onChange={(e) => {
+              const n = Number.parseInt(e.target.value, 10);
+              setRecentFilesWindowDays(Number.isFinite(n) ? n : 0);
+            }}
+          />
         </div>
       </div>
 

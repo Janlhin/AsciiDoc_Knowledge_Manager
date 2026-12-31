@@ -114,6 +114,8 @@ describe("settings search index coverage (#275)", () => {
 
     const entries = buildSettingsSearchIndex();
     for (const [query, testid] of [
+      ["最近修改窗口", "settings-recent-files-window-days"],
+      ["recent files window", "settings-recent-files-window-days"],
       ["新笔记默认格式", "settings-newnote-format"],
       ["Default format for new notes", "settings-newnote-format"],
       ["xref 打开", "settings-adoc-xref-open-mode"],
