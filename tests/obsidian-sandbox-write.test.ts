@@ -481,6 +481,13 @@ const RESERVED_PATHS = [
   ".trash/old.md",
   "./.TRASH/old.md",
   "notes/.trash/old.md",
+  // Leading-space segment, percent-encoded leading dot, and leading-dot combos
+  // must normalize to the reserved names too (issue #406 review findings).
+  " .obsidian/community-plugins.json",
+  "%2eobsidian/appearance.json",
+  " .trash/old.md",
+  "%2etrash/old.md",
+  "..obsidian/appearance.json",
 ];
 
 describe("issue #406 reserved dot-directory guard", () => {
