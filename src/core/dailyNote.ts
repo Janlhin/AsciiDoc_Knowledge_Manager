@@ -53,6 +53,34 @@ export function setDailyNoteTemplate(v: string): void {
   persist(TEMPLATE_KEY, v);
 }
 
+/** Issue #405 (settings batch 2): file extension for daily notes (".md" | ".adoc").
+ *  Default ".md" keeps the historical `dailyNotePath` behaviour. Consumers that
+ *  create/recognize `.adoc` daily notes are tracked by the AsciiDoc daily-notes
+ *  feature issue; this store is the setting skeleton. */
+export type DailyNoteExtension = ".adoc" | ".md";
+export const DAILY_NOTE_EXTENSION_DEFAULT: DailyNoteExtension = ".md";
+const EXTENSION_KEY = "geode.dailyNoteExtension";
+
+/** Whitelist coercion for persisted and UI-supplied extension values. */
+export function coerceDailyNoteExtension(value: unknown): DailyNoteExtension {
+  return value === ".adoc" ? ".adoc" : ".md";
+}
+
+function readDailyNoteExtension(): DailyNoteExtension {
+  try {
+    return coerceDailyNoteExtension(localStorage.getItem(EXTENSION_KEY));
+  } catch {
+    return DAILY_NOTE_EXTENSION_DEFAULT;
+  }
+}
+
+export const dailyNoteExtension = new Store<DailyNoteExtension>(readDailyNoteExtension());
+export function setDailyNoteExtension(v: string): void {
+  const next = coerceDailyNoteExtension(v);
+  dailyNoteExtension.set(next);
+  persist(EXTENSION_KEY, next);
+}
+
 /** Effective folder: trimmed + stripped of leading/trailing slashes (a trailing
  *  "/" would otherwise make a "folder//date.md" double-slash path — R17
  *  attachmentFolder precedent), and rejected back to DEFAULT if any segment is

@@ -15,7 +15,9 @@ import { useEffect, useMemo, useState } from "react";
 import { useApp } from "@app/AppContext";
 import { Icon } from "@app/icons";
 import {
+  backupIncremental,
   backupSettings,
+  backupVerifyZip,
   checkBackupDir,
   openRestoreArchive,
   pickBackupDir,
@@ -25,6 +27,8 @@ import {
   runBackup,
   runEncryptedBackup,
   saveBackupSettings,
+  setBackupIncremental,
+  setBackupVerifyZip,
   tauriBackupIO,
   tauriRestoreIO,
   type BackupDirGrant,
@@ -131,6 +135,9 @@ export function BackupSection() {
   const t = useI18n();
   const app = useApp();
   const settings = useStore(gitBackupSettings);
+  /* Issue #405 (settings batch 2): incremental chain + post-write ZIP verification */
+  const incremental = useStore(backupIncremental);
+  const verifyZip = useStore(backupVerifyZip);
 
   const vaultPath = app.vault.getVaultPath();
   const desktop = isTauri() && vaultPath !== null;
@@ -357,6 +364,41 @@ export function BackupSection() {
         <div className="settings-note">{t("backup.localDesc")}</div>
         <LocalZipBlock />
         <ScheduledBackupBlock />
+        {/* Issue #405 (settings batch 2): optional incremental chain + read-back verification */}
+        <div className="settings-card">
+          <div className="setting-item">
+            <div className="setting-info">
+              <div className="setting-name">{t("settings.backupIncremental")}</div>
+              <div className="setting-desc">{t("settings.backupIncrementalDesc")}</div>
+            </div>
+            <button
+              className={`settings-toggle${incremental ? " is-on" : ""}`}
+              role="switch"
+              aria-checked={incremental}
+              aria-label={t("settings.backupIncremental")}
+              data-testid="settings-backup-incremental-toggle"
+              onClick={() => setBackupIncremental(!incremental)}
+            >
+              <span className="settings-toggle-thumb" />
+            </button>
+          </div>
+          <div className="setting-item">
+            <div className="setting-info">
+              <div className="setting-name">{t("settings.backupVerifyZip")}</div>
+              <div className="setting-desc">{t("settings.backupVerifyZipDesc")}</div>
+            </div>
+            <button
+              className={`settings-toggle${verifyZip ? " is-on" : ""}`}
+              role="switch"
+              aria-checked={verifyZip}
+              aria-label={t("settings.backupVerifyZip")}
+              data-testid="settings-backup-verify-zip-toggle"
+              onClick={() => setBackupVerifyZip(!verifyZip)}
+            >
+              <span className="settings-toggle-thumb" />
+            </button>
+          </div>
+        </div>
       </div>
 
       <div className="backup-block" data-testid="backup-remote-block">

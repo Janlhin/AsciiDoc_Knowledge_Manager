@@ -55,3 +55,64 @@ export function shouldRestoreSession(): boolean {
 export function shouldPersistSession(): boolean {
   return startupMode.get() === "restore";
 }
+
+/** Issue #405 (settings batch 2): warn before opening a huge text note, offering
+ *  read-only preview or continue editing (KB threshold, default 1024 = 1 MB).
+ *  <= 0 is clamped to 1; unreadable values fall back to 1024. The warning gate
+ *  itself is tracked by the large-note protection feature issue. */
+const LARGE_NOTE_WARN_KEY = "geode.largeNoteEditorWarnKb";
+export const LARGE_NOTE_EDITOR_WARN_KB_DEFAULT = 1024;
+
+export function normalizeLargeNoteEditorWarnKb(value: unknown): number {
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n)) return LARGE_NOTE_EDITOR_WARN_KB_DEFAULT;
+  return Math.max(1, Math.round(n));
+}
+
+function readLargeNoteEditorWarnKb(): number {
+  try {
+    const raw = localStorage.getItem(LARGE_NOTE_WARN_KEY);
+    return raw === null ? LARGE_NOTE_EDITOR_WARN_KB_DEFAULT : normalizeLargeNoteEditorWarnKb(raw);
+  } catch {
+    return LARGE_NOTE_EDITOR_WARN_KB_DEFAULT;
+  }
+}
+
+export const largeNoteEditorWarnKb = new Store<number>(readLargeNoteEditorWarnKb());
+
+export function setLargeNoteEditorWarnKb(kb: number): void {
+  const next = normalizeLargeNoteEditorWarnKb(kb);
+  largeNoteEditorWarnKb.set(next);
+  try {
+    localStorage.setItem(LARGE_NOTE_WARN_KEY, String(next));
+  } catch {
+    /* storage unavailable — session-only */
+  }
+}
+
+/** Issue #405: show search-index backfill progress and cancel in the status bar.
+ *  Default ON = the intended observability behaviour once the feature issue wires
+ *  it; the store is the setting skeleton. */
+const INDEX_PROGRESS_KEY = "geode.indexProgressInStatusBar";
+
+function readStartupFlag(key: string, fallback: boolean): boolean {
+  try {
+    const v = localStorage.getItem(key);
+    return v === null ? fallback : v === "true";
+  } catch {
+    return fallback;
+  }
+}
+
+export const indexProgressInStatusBar = new Store<boolean>(
+  readStartupFlag(INDEX_PROGRESS_KEY, true),
+);
+
+export function setIndexProgressInStatusBar(on: boolean): void {
+  indexProgressInStatusBar.set(on);
+  try {
+    localStorage.setItem(INDEX_PROGRESS_KEY, String(on));
+  } catch {
+    /* storage unavailable — session-only */
+  }
+}

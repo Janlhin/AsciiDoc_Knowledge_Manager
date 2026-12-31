@@ -41,7 +41,13 @@ import {
   type AttachmentDeleteMode,
   adocXrefOpenMode,
   setAdocXrefOpenMode,
+  pasteHtmlAsSyntax,
+  setPasteHtmlAsSyntax,
+  rememberCursorPerFile,
+  setRememberCursorPerFile,
 } from "@core/appearance";
+import { quickCaptureFolder, setQuickCaptureFolder } from "@core/quickCapture";
+import { exportPreserveInternalLinks, setExportPreserveInternalLinks } from "@core/export";
 import { excludedRaw, setExcludedFiles } from "@core/excludedFiles";
 import {
   attachmentFolder,
@@ -98,6 +104,10 @@ function EditorSection() {
   const newTabMode = useStore(defaultNewTabMode);
   const defaultPreview = newTabMode === "preview";
   const editMode = useStore(defaultEditMode);
+  /* Issue #405 (settings batch 2) — smart paste / reading breakpoint / quick capture */
+  const pasteHtmlSyntax = useStore(pasteHtmlAsSyntax);
+  const rememberCursor = useStore(rememberCursorPerFile);
+  const captureFolder = useStore(quickCaptureFolder);
   /* R92: editor indentation — indent using tabs + tab indent size */
   const useTabs = useStore(indentUsingTabs);
   const indentSize = useStore(tabIndentSize);
@@ -304,6 +314,60 @@ function EditorSection() {
         </button>
       </div>
 
+      {/* Issue #405 (settings batch 2): HTML smart paste (default OFF) */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.pasteHtmlAsSyntax")}</div>
+          <div className="setting-desc">{t("settings.pasteHtmlAsSyntaxDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${pasteHtmlSyntax ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={pasteHtmlSyntax}
+          aria-label={t("settings.pasteHtmlAsSyntax")}
+          data-testid="settings-paste-html-as-syntax-toggle"
+          onClick={() => setPasteHtmlAsSyntax(!pasteHtmlSyntax)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+
+      {/* Issue #405 (settings batch 2): remember cursor / scroll per note (default ON) */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.rememberCursorPerFile")}</div>
+          <div className="setting-desc">{t("settings.rememberCursorPerFileDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${rememberCursor ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={rememberCursor}
+          aria-label={t("settings.rememberCursorPerFile")}
+          data-testid="settings-remember-cursor-per-file-toggle"
+          onClick={() => setRememberCursorPerFile(!rememberCursor)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+
+      {/* Issue #405 (settings batch 2): quick capture destination folder */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.quickCaptureFolder")}</div>
+          <div className="setting-desc">{t("settings.quickCaptureFolderDesc")}</div>
+        </div>
+        <input
+          className="settings-text-input"
+          type="text"
+          value={captureFolder}
+          placeholder="00 Inbox"
+          spellCheck={false}
+          aria-label={t("settings.quickCaptureFolder")}
+          data-testid="settings-quick-capture-folder"
+          onChange={(e) => setQuickCaptureFolder(e.target.value)}
+        />
+      </div>
+
       <h3 className="settings-subheader" data-testid="settings-subheader-behavior">{t("settings.subheaderBehavior")}</h3>
 
       {/* R50: editor spellcheck (browser squiggles on the CM contentDOM, default OFF) */}
@@ -474,6 +538,8 @@ function FilesAndLinksSection() {
   /* R275: enable obsidian:// URI in-app routing (Files & Links → Advanced). */
   const uriLinks = useStore(uriLinksEnabled);
   const restrictAdoc = useStore(restrictAdocPassthrough);
+  /* Issue #405 (settings batch 2): batch HTML export rewrites internal links */
+  const exportPreserveLinks = useStore(exportPreserveInternalLinks);
 
   return (
     <section>
@@ -749,6 +815,24 @@ function FilesAndLinksSection() {
           aria-label={t("settings.restrictAdocPassthrough")}
           data-testid="settings-restrict-adoc-toggle"
           onClick={() => setRestrictAdocPassthrough(!restrictAdoc)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+
+      {/* Issue #405 (settings batch 2): preserve internal links in batch HTML exports. Default OFF. */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.exportPreserveInternalLinks")}</div>
+          <div className="setting-desc">{t("settings.exportPreserveInternalLinksDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${exportPreserveLinks ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={exportPreserveLinks}
+          aria-label={t("settings.exportPreserveInternalLinks")}
+          data-testid="settings-export-preserve-internal-links-toggle"
+          onClick={() => setExportPreserveInternalLinks(!exportPreserveLinks)}
         >
           <span className="settings-toggle-thumb" />
         </button>

@@ -1,9 +1,19 @@
 import { useApp } from "@app/AppContext";
 import { setStartupMode, startupMode, type StartupMode } from "@core/startup";
+import {
+  indexProgressInStatusBar,
+  largeNoteEditorWarnKb,
+  setIndexProgressInStatusBar,
+  setLargeNoteEditorWarnKb,
+} from "@core/startup";
 import { heavyLoadMode, setHeavyLoadMode, type HeavyLoadMode } from "@core/heavyLoad";
 import {
+  EDITOR_LINE_HEIGHT_MAX,
+  EDITOR_LINE_HEIGHT_MIN,
   READABLE_LINE_WIDTH_MAX,
   READABLE_LINE_WIDTH_MIN,
+  editorLineHeight,
+  setEditorLineHeight,
   readableLineLength,
   readableLineWidth,
   setReadableLineLength,
@@ -53,6 +63,8 @@ function StartupSection() {
   const t = useI18n();
   const mode = useStore(startupMode);
   const loadMode = useStore(heavyLoadMode);
+  const warnKb = useStore(largeNoteEditorWarnKb);
+  const indexProgress = useStore(indexProgressInStatusBar);
   const options: Array<{ value: StartupMode; label: string; desc: string }> = [
     { value: "restore", label: t("settings.startup.restore"), desc: t("settings.startup.restoreDesc") },
     { value: "fresh", label: t("settings.startup.fresh"), desc: t("settings.startup.freshDesc") },
@@ -121,6 +133,47 @@ function StartupSection() {
           </label>
         ))}
       </div>
+      {/* Issue #405 (settings batch 2): large-note warning threshold + index progress */}
+      <h3 className="settings-subheader" data-testid="settings-subheader-large-notes">
+        {t("settings.subheaderLargeNotes")}
+      </h3>
+      <div className="settings-card">
+        <div className="setting-item">
+          <div className="setting-info">
+            <div className="setting-name">{t("settings.largeNoteEditorWarnKb")}</div>
+            <div className="setting-desc">{t("settings.largeNoteEditorWarnKbDesc")}</div>
+          </div>
+          <input
+            type="number"
+            min={1}
+            step={1}
+            className="settings-text-input"
+            value={warnKb}
+            aria-label={t("settings.largeNoteEditorWarnKb")}
+            data-testid="settings-large-note-editor-warn-kb"
+            onChange={(e) => {
+              const kb = Number(e.target.value);
+              if (Number.isFinite(kb)) setLargeNoteEditorWarnKb(kb);
+            }}
+          />
+        </div>
+        <div className="setting-item">
+          <div className="setting-info">
+            <div className="setting-name">{t("settings.indexProgressInStatusBar")}</div>
+            <div className="setting-desc">{t("settings.indexProgressInStatusBarDesc")}</div>
+          </div>
+          <button
+            className={`settings-toggle${indexProgress ? " is-on" : ""}`}
+            role="switch"
+            aria-checked={indexProgress}
+            aria-label={t("settings.indexProgressInStatusBar")}
+            data-testid="settings-index-progress-status-bar-toggle"
+            onClick={() => setIndexProgressInStatusBar(!indexProgress)}
+          >
+            <span className="settings-toggle-thumb" />
+          </button>
+        </div>
+      </div>
     </>
   );
 }
@@ -166,6 +219,7 @@ function AppearanceSection() {
   /* Issue #261: display controls consolidated here from Editor / Files & links */
   const readable = useStore(readableLineLength);
   const lineWidth = useStore(readableLineWidth);
+  const lineHeight = useStore(editorLineHeight);
   const lineNo = useStore(showLineNumbers);
   const detectExt = useStore(detectAllExtensions);
   const activeThemeListed =
@@ -391,6 +445,32 @@ function AppearanceSection() {
             data-testid="settings-readable-width-value"
           >
             {lineWidth}em
+          </span>
+        </div>
+      </div>
+
+      {/* Issue #405 (settings batch 2): body line height (default matches the old 1.65) */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.editorLineHeight")}</div>
+          <div className="setting-desc">{t("settings.editorLineHeightDesc")}</div>
+        </div>
+        <div className="settings-slider">
+          <input
+            type="range"
+            min={EDITOR_LINE_HEIGHT_MIN}
+            max={EDITOR_LINE_HEIGHT_MAX}
+            step={0.05}
+            value={lineHeight}
+            aria-label={t("settings.editorLineHeight")}
+            data-testid="settings-editor-line-height"
+            onChange={(e) => setEditorLineHeight(Number(e.target.value))}
+          />
+          <span
+            className="settings-slider-value"
+            data-testid="settings-editor-line-height-value"
+          >
+            {lineHeight.toFixed(2)}
           </span>
         </div>
       </div>

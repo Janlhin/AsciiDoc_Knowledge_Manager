@@ -20,6 +20,7 @@ import { pluginWarningsMuted, setPluginWarningsMuted } from "@core/pluginWarning
 
 import { useStore } from "@core/store";
 import { pluginSafeMode, setPluginSafeMode } from "@core/pluginSafeMode";
+import { pluginDenialLogMax, setPluginDenialLogMax } from "@core/pluginDenialLog";
 import {
   PLUGIN_BUNDLES,
   readProfileStore,
@@ -96,6 +97,7 @@ function PluginsSection({
   const obsidianReport = useStore(app.obsidianLoadReport);
   const warningsMuted = useStore(pluginWarningsMuted);
   const safeMode = useStore(pluginSafeMode);
+  const denialLogMax = useStore(pluginDenialLogMax);
   const [coreQuery, setCoreQuery] = useState("");
   const [profileVersion, setProfileVersion] = useState(0);
   void profileVersion; // forces a re-render after profile writes
@@ -395,6 +397,27 @@ function PluginsSection({
         >
           <span className="settings-toggle-thumb" />
         </button>
+      </div>
+
+      {/* Issue #405 (settings batch 2): capability denial audit-log cap */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.pluginDenialLogMax")}</div>
+          <div className="setting-desc">{t("settings.pluginDenialLogMaxDesc")}</div>
+        </div>
+        <input
+          type="number"
+          min={0}
+          step={1}
+          className="settings-text-input"
+          value={denialLogMax}
+          aria-label={t("settings.pluginDenialLogMax")}
+          data-testid="settings-plugin-denial-log-max"
+          onChange={(e) => {
+            const max = Number(e.target.value);
+            if (Number.isFinite(max)) setPluginDenialLogMax(max);
+          }}
+        />
       </div>
 
       <div className="plugin-group-header">

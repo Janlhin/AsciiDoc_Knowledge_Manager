@@ -8,7 +8,14 @@ import { AUDIT_CATEGORIES, type AuditCategory } from "@core/audit/docAudit";
 import { useI18n } from "@core/i18n";
 import { useStore } from "@core/store";
 import { testProvider } from "@core/llm/client";
-import { listSecretNames, secretDelete, secretExists, secretSet } from "@core/llm/secrets";
+import {
+  listSecretNames,
+  secretDelete,
+  secretExists,
+  secretIdleTimeoutMinutes,
+  secretSet,
+  setSecretIdleTimeoutMinutes,
+} from "@core/llm/secrets";
 import {
   addProvider,
   activeLlmProviderId,
@@ -33,6 +40,7 @@ export { KeychainSection, AiSection, DocAuditSection, ProviderEditor };
 function KeychainSection() {
   const t = useI18n();
   const [names, setNames] = useState<string[]>(() => listSecretNames());
+  const idleTimeout = useStore(secretIdleTimeoutMinutes);
 
   const remove = async (name: string) => {
     const ok = await confirmAction(
@@ -47,6 +55,27 @@ function KeychainSection() {
   return (
     <section>
       <h2 className="settings-heading">{t("settings.section.keychain")}</h2>
+      {/* Issue #405 (settings batch 2): idle auto-relock minutes (1–120) */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.secretIdleTimeout")}</div>
+          <div className="setting-desc">{t("settings.secretIdleTimeoutDesc")}</div>
+        </div>
+        <input
+          type="number"
+          min={1}
+          max={120}
+          step={1}
+          className="settings-text-input"
+          value={idleTimeout}
+          aria-label={t("settings.secretIdleTimeout")}
+          data-testid="settings-secret-idle-timeout"
+          onChange={(e) => {
+            const minutes = Number(e.target.value);
+            if (Number.isFinite(minutes)) setSecretIdleTimeoutMinutes(minutes);
+          }}
+        />
+      </div>
       {names.length === 0 ? (
         <div className="setting-item" data-testid="settings-keychain-empty">
           <div className="setting-info">

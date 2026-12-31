@@ -75,6 +75,9 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   { id: "startup-fresh", sectionId: "startup", kind: "setting", nameKey: "settings.startup.fresh", descKey: "settings.startup.freshDesc", targetTestId: "settings-startup-fresh" },
   { id: "heavy-load-auto", sectionId: "startup", kind: "setting", nameKey: "settings.heavyLoad.auto", descKey: "settings.heavyLoad.autoDesc", targetTestId: "settings-heavy-load-auto" },
   { id: "heavy-load-on-demand", sectionId: "startup", kind: "setting", nameKey: "settings.heavyLoad.onDemand", descKey: "settings.heavyLoad.onDemandDesc", targetTestId: "settings-heavy-load-onDemand" },
+  // Issue #405 (settings batch 2)
+  { id: "startup-large-note-warn", sectionId: "startup", kind: "setting", nameKey: "settings.largeNoteEditorWarnKb", descKey: "settings.largeNoteEditorWarnKbDesc", targetTestId: "settings-large-note-editor-warn-kb" },
+  { id: "startup-index-progress", sectionId: "startup", kind: "setting", nameKey: "settings.indexProgressInStatusBar", descKey: "settings.indexProgressInStatusBarDesc", targetTestId: "settings-index-progress-status-bar-toggle" },
 
   // ---- Sidebar ----
   { id: "sidebar-show-right", sectionId: "sidebar", kind: "setting", nameKey: "settings.showRightSidebar", descKey: "settings.showRightSidebarDesc", extraKeys: ["settings.section.sidebar"], targetTestId: "settings-right-sidebar-toggle" },
@@ -106,6 +109,8 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   { id: "editor-view-mode-toggle", sectionId: "editor", kind: "setting", nameKey: "settings.showViewModeToggle", descKey: "settings.showViewModeToggleDesc", targetTestId: "settings-view-mode-toggle" },
   { id: "editor-readable-line-length", sectionId: "appearance", kind: "setting", nameKey: "settings.readableLineLength", descKey: "settings.readableLineWidthDesc", targetTestId: "settings-readable-toggle" },
   { id: "editor-readable-line-width", sectionId: "appearance", kind: "setting", nameKey: "settings.readableLineWidth", descKey: "settings.readableLineWidthDesc", targetTestId: "settings-readable-width" },
+  // Issue #405 (settings batch 2) — kept after inline title so the "line" ranking is unchanged
+  { id: "appearance-editor-line-height", sectionId: "appearance", kind: "setting", nameKey: "settings.editorLineHeight", descKey: "settings.editorLineHeightDesc", targetTestId: "settings-editor-line-height" },
   { id: "editor-strict-line-breaks", sectionId: "editor", kind: "setting", nameKey: "settings.strictLineBreaks", descKey: "settings.strictLineBreaksDesc", targetTestId: "settings-strict-linebreaks-toggle" },
   { id: "editor-properties-display", sectionId: "editor", kind: "setting", nameKey: "settings.propertiesDisplay", descKey: "settings.propertiesDisplayDesc", extraKeys: ["settings.propertiesVisible", "settings.propertiesHidden", "settings.propertiesSource"], targetTestId: "settings-properties-display" },
   { id: "editor-fold-heading", sectionId: "editor", kind: "setting", nameKey: "settings.foldHeading", descKey: "settings.foldHeadingDesc", targetTestId: "settings-fold-heading-toggle" },
@@ -120,6 +125,10 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   { id: "editor-indent-using-tabs", sectionId: "editor", kind: "setting", nameKey: "settings.indentUsingTabs", descKey: "settings.indentUsingTabsDesc", targetTestId: "settings-indent-tabs-toggle" },
   { id: "editor-tab-indent-size", sectionId: "editor", kind: "setting", nameKey: "settings.tabIndentSize", descKey: "settings.tabIndentSizeDesc", targetTestId: "settings-tab-indent-size" },
   { id: "editor-vim-mode", sectionId: "editor", kind: "setting", nameKey: "settings.vimMode", descKey: "settings.vimModeDesc", targetTestId: "settings-vim-mode-toggle" },
+  // Issue #405 (settings batch 2)
+  { id: "editor-paste-html-as-syntax", sectionId: "editor", kind: "setting", nameKey: "settings.pasteHtmlAsSyntax", descKey: "settings.pasteHtmlAsSyntaxDesc", targetTestId: "settings-paste-html-as-syntax-toggle" },
+  { id: "editor-remember-cursor", sectionId: "editor", kind: "setting", nameKey: "settings.rememberCursorPerFile", descKey: "settings.rememberCursorPerFileDesc", targetTestId: "settings-remember-cursor-per-file-toggle" },
+  { id: "editor-quick-capture-folder", sectionId: "editor", kind: "setting", nameKey: "settings.quickCaptureFolder", descKey: "settings.quickCaptureFolderDesc", targetTestId: "settings-quick-capture-folder" },
 
   // ---- Files & links ----
   { id: "files-new-note-location", sectionId: "files-and-links", kind: "setting", nameKey: "settings.newNoteLocation", descKey: "settings.newNoteLocationDesc", extraKeys: ["settings.newNoteLocationRoot", "settings.newNoteLocationCurrent", "settings.newNoteLocationFolder"], targetTestId: "settings-newnote-location" },
@@ -138,6 +147,8 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   { id: "files-uri-links", sectionId: "files-and-links", kind: "setting", nameKey: "settings.uriLinksEnabled", descKey: "settings.uriLinksEnabledDesc", targetTestId: "settings-uri-links-enabled" },
   { id: "files-restrict-adoc", sectionId: "files-and-links", kind: "setting", nameKey: "settings.restrictAdocPassthrough", descKey: "settings.restrictAdocPassthroughDesc", targetTestId: "settings-restrict-adoc-toggle" },
   { id: "files-rebuild-cache", sectionId: "files-and-links", kind: "setting", nameKey: "settings.rebuildCache", descKey: "settings.rebuildCacheDesc", extraKeys: ["settings.rebuildCacheButton"], targetTestId: "settings-rebuild-cache" },
+  // Issue #405 (settings batch 2)
+  { id: "files-export-preserve-links", sectionId: "files-and-links", kind: "setting", nameKey: "settings.exportPreserveInternalLinks", descKey: "settings.exportPreserveInternalLinksDesc", targetTestId: "settings-export-preserve-internal-links-toggle" },
 
   // ---- Templates / Daily notes / Unique notes ----
   { id: "templates-folder", sectionId: "templates", kind: "setting", nameKey: "settings.templateFolder", targetTestId: "settings-template-folder" },
@@ -146,6 +157,8 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   { id: "daily-folder", sectionId: "daily-notes", kind: "setting", nameKey: "settings.dailyNoteFolder", targetTestId: "settings-daily-folder" },
   { id: "daily-format", sectionId: "daily-notes", kind: "setting", nameKey: "settings.dailyNoteFormat", targetTestId: "settings-daily-format" },
   { id: "daily-template", sectionId: "daily-notes", kind: "setting", nameKey: "settings.dailyNoteTemplate", targetTestId: "settings-daily-template" },
+  // Issue #405 (settings batch 2)
+  { id: "daily-extension", sectionId: "daily-notes", kind: "setting", nameKey: "settings.dailyNoteExtension", descKey: "settings.dailyNoteExtensionDesc", targetTestId: "settings-daily-extension" },
   { id: "unique-folder", sectionId: "unique-notes", kind: "setting", nameKey: "settings.uniqueNoteFolder", targetTestId: "settings-unique-folder" },
   { id: "unique-format", sectionId: "unique-notes", kind: "setting", nameKey: "settings.uniqueNoteFormat", targetTestId: "settings-unique-format" },
   { id: "unique-template", sectionId: "unique-notes", kind: "setting", nameKey: "settings.uniqueNoteTemplate", targetTestId: "settings-unique-template" },
@@ -162,6 +175,8 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
 
   // ---- Keychain / AI / Hotkeys / Command palette ----
   { id: "keychain-overview", sectionId: "keychain", kind: "setting", nameKey: "settings.section.keychain", descKey: "settings.keychainEmpty", extraKeys: ["settings.keychainHint"], targetTestId: "settings-keychain-empty" },
+  // Issue #405 (settings batch 2)
+  { id: "keychain-secret-idle-timeout", sectionId: "keychain", kind: "setting", nameKey: "settings.secretIdleTimeout", descKey: "settings.secretIdleTimeoutDesc", targetTestId: "settings-secret-idle-timeout" },
   { id: "ai-preset", sectionId: "ai", kind: "setting", nameKey: "settings.aiPreset", descKey: "settings.aiDesc", extraKeys: ["settings.aiAdd"], targetTestId: "settings-ai-preset" },
   { id: "hotkeys-assigned-only", sectionId: "hotkeys", kind: "setting", nameKey: "settings.hotkeysAssignedOnly", extraKeys: ["settings.hotkeysFilter"], targetTestId: "settings-hotkeys-assigned-toggle" },
   { id: "hotkeys-filter", sectionId: "hotkeys", kind: "setting", nameKey: "settings.hotkeysSearchTitle", descKey: "settings.hotkeysFilter", targetTestId: "settings-hotkeys-filter" },
@@ -178,6 +193,9 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   { id: "backup-restore-pw", sectionId: "backup", kind: "setting", nameKey: "backup.restorePasswordPlaceholder", extraKeys: ["backup.restoreCredentialLabel", "backup.restoreAction", "backup.restoreCodePlaceholder"], targetTestId: "settings-backup-restore-pw" },
   { id: "backup-restore-code", sectionId: "backup", kind: "setting", nameKey: "backup.restoreCodePlaceholder", extraKeys: ["backup.restoreCredentialLabel", "backup.restoreAction", "backup.recoveryCodeTitle"], targetTestId: "settings-backup-restore-code" },
   { id: "backup-restore-btn", sectionId: "backup", kind: "setting", nameKey: "backup.restoreAction", extraKeys: ["backup.restoreCredentialLabel", "backup.recoveryCodeTitle"], targetTestId: "settings-backup-restore-btn" },
+  // Issue #405 (settings batch 2)
+  { id: "backup-incremental", sectionId: "backup", kind: "setting", nameKey: "settings.backupIncremental", descKey: "settings.backupIncrementalDesc", targetTestId: "settings-backup-incremental-toggle" },
+  { id: "backup-verify-zip", sectionId: "backup", kind: "setting", nameKey: "settings.backupVerifyZip", descKey: "settings.backupVerifyZipDesc", targetTestId: "settings-backup-verify-zip-toggle" },
 
   // ---- Core plugins / Community plugins / Doc audit ----
   { id: "core-plugins-warnings-muted", sectionId: "core-plugins", kind: "setting", nameKey: "settings.pluginWarnMuted", descKey: "settings.pluginWarnMutedDesc", targetTestId: "settings-plugin-warnings-muted" },
@@ -187,6 +205,8 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   { id: "plugins-bundle-vault-profile", sectionId: "plugins", kind: "setting", nameKey: "settings.bundleVaultProfile", extraKeys: ["settings.bundleTemplates", "settings.bundleUseGlobal", "settings.bundleClearVault"], targetTestId: "settings-vault-profile" },
   { id: "plugins-bundle-vault-clear", sectionId: "plugins", kind: "setting", nameKey: "settings.bundleClearVault", extraKeys: ["settings.bundleVaultProfile"], targetTestId: "settings-vault-clear-profile" },
   { id: "plugins-safe-mode", sectionId: "plugins", kind: "setting", nameKey: "settings.pluginSafeMode", descKey: "settings.pluginSafeModeDesc", targetTestId: "settings-plugin-safe-mode" },
+  // Issue #405 (settings batch 2)
+  { id: "plugins-denial-log-max", sectionId: "plugins", kind: "setting", nameKey: "settings.pluginDenialLogMax", descKey: "settings.pluginDenialLogMaxDesc", targetTestId: "settings-plugin-denial-log-max" },
   { id: "plugins-reload", sectionId: "plugins", kind: "setting", nameKey: "settings.reloadPlugins", descKey: "settings.reloadPluginsTitle", targetTestId: "settings-reload-plugins" },
   { id: "doc-audit-max-jump", sectionId: "doc-audit", kind: "setting", nameKey: "settings.auditMaxJump", descKey: "settings.auditRulesDesc", targetTestId: "settings-audit-max-jump" },
   { id: "doc-audit-single-h1", sectionId: "doc-audit", kind: "setting", nameKey: "settings.auditSingleH1", descKey: "settings.auditRulesDesc", targetTestId: "settings-audit-single-h1" },

@@ -7,6 +7,7 @@
  * Mirrors core/net.ts's dual-end pattern: Tauri modules are loaded via dynamic
  * import so the browser build never pulls them in.
  */
+import { Store } from "./store";
 import { isTauri } from "./vault";
 
 export interface SaveTextFileOptions {
@@ -58,4 +59,32 @@ export async function saveTextFile(
     URL.revokeObjectURL(url);
   }, DOWNLOAD_ANCHOR_TTL_MS);
   return "saved";
+}
+
+/** Issue #405 (settings batch 2): in batch HTML exports, rewrite internal links
+ *  to relative `.html` paths inside the exported package. Default OFF = the
+ *  prior behaviour (links are left as-is). The rewrite itself is tracked by the
+ *  batch-export feature issue; this store is the setting skeleton. */
+const EXPORT_PRESERVE_INTERNAL_LINKS_KEY = "geode.exportPreserveInternalLinks";
+
+function readExportBool(key: string, fallback: boolean): boolean {
+  try {
+    const v = localStorage.getItem(key);
+    return v === null ? fallback : v === "true";
+  } catch {
+    return fallback;
+  }
+}
+
+export const exportPreserveInternalLinks = new Store<boolean>(
+  readExportBool(EXPORT_PRESERVE_INTERNAL_LINKS_KEY, false),
+);
+
+export function setExportPreserveInternalLinks(on: boolean): void {
+  exportPreserveInternalLinks.set(on);
+  try {
+    localStorage.setItem(EXPORT_PRESERVE_INTERNAL_LINKS_KEY, String(on));
+  } catch {
+    /* storage unavailable — session-only */
+  }
 }
