@@ -47,6 +47,70 @@ function resolveTarget(app: GeodeApp, target: string, fromPath: string): string 
   return app.metadata.resolveMarkdownLink(target, fromPath) ?? app.metadata.resolveLink(target, fromPath);
 }
 
+interface ResolutionBucket {
+  revision: number | undefined;
+  entries: Map<string, string | null>;
+}
+
+const RESOLUTION_CACHE_LIMIT = 512;
+/** Metadata resolution depends only on (metadata instance, revision, fromPath,
+ *  target); decorations are rebuilt on every edit but must not re-resolve the
+ *  same targets against an unchanged index. */
+const resolutionCache = new WeakMap<object, ResolutionBucket>();
+
+function cachedResolveTarget(app: GeodeApp, target: string, fromPath: string): string | null {
+  const meta = app.metadata;
+  const revision = meta.revision?.get();
+  let bucket = resolutionCache.get(meta);
+  if (!bucket || bucket.revision !== revision) {
+    bucket = { revision, entries: new Map() };
+    resolutionCache.set(meta, bucket);
+  }
+  const key = `${fromPath}\0${target}`;
+  if (bucket.entries.has(key)) return bucket.entries.get(key) ?? null;
+  const resolved = resolveTarget(app, target, fromPath);
+  if (bucket.entries.size >= RESOLUTION_CACHE_LIMIT) {
+    const oldest = bucket.entries.keys().next().value;
+    if (oldest !== undefined) bucket.entries.delete(oldest);
+  }
+  bucket.entries.set(key, resolved);
+  return resolved;
+}
+
+const DECO_CACHE_LIMIT = 512;
+const decoCache = new Map<string, Decoration>();
+
+/** Reuse mark decorations across edits instead of allocating new ones per xref. */
+function xrefDecoration(
+  resolved: boolean,
+  target: string,
+  subpath: string,
+  external: boolean,
+): Decoration {
+  const key = `${external ? "1" : "0"}\0${resolved ? "1" : "0"}\0${target}\0${subpath}`;
+  const cached = decoCache.get(key);
+  if (cached) return cached;
+  const deco = external
+    ? Decoration.mark({
+        class: "cm-wikilink",
+        attributes: { "data-adoc-xref": "1", "data-external": "1" },
+      })
+    : Decoration.mark({
+        class: resolved ? "cm-wikilink" : "cm-wikilink cm-wikilink-unresolved",
+        attributes: {
+          "data-adoc-xref": "1",
+          "data-link-target": target,
+          ...(subpath ? { "data-link-subpath": subpath } : {}),
+        },
+      });
+  if (decoCache.size >= DECO_CACHE_LIMIT) {
+    const oldest = decoCache.keys().next().value;
+    if (oldest !== undefined) decoCache.delete(oldest);
+  }
+  decoCache.set(key, deco);
+  return deco;
+}
+
 /**
  * A short target with no path syntax (`<<intro>>`, `xref:intro[]`) is a
  * candidate same-document anchor. Explicit file targets (`intro.adoc`,
@@ -68,7 +132,7 @@ function isXrefResolved(app: GeodeApp, ref: AdocXrefRef, fromPath: string, sourc
   if (!ref.target) return true; // `<<#anchor>>` stays in this file
   const anchor = localAnchorTarget(ref);
   if (anchor && findAnchorOffset(source, anchor) !== null) return true;
-  return resolveTarget(app, ref.target, fromPath) !== null;
+  return cachedResolveTarget(app, ref.target, fromPath) !== null;
 }
 
 function showUnresolvedNotice(target: string): void {
@@ -156,7 +220,7 @@ export async function openAdocXref(
     return "opened";
   }
 
-  const resolved = resolveTarget(app, ref.target, fromPath);
+  const resolved = cachedResolveTarget(app, ref.target, fromPath);
   if (!resolved) {
     showUnresolvedNotice(ref.target);
     return "unresolved";
@@ -187,24 +251,14 @@ function buildDecorations(view: EditorView, app: GeodeApp, getPath: () => string
     const ref = findXrefAt(m[0], 0, Math.floor(m[0].length / 2));
     if (!ref) continue;
     if (ref.external) {
-      marks.push(
-        Decoration.mark({
-          class: "cm-wikilink",
-          attributes: { "data-adoc-xref": "1", "data-external": "1" },
-        }).range(from, from + m[0].length),
-      );
+      marks.push(xrefDecoration(true, "", "", true).range(from, from + m[0].length));
       continue;
     }
+    // Anchor existence stays live (an unsaved edit can rename an anchor on
+    // another line), while cross-file metadata resolution is cached per revision.
     const resolved = isXrefResolved(app, ref, path, source);
     marks.push(
-      Decoration.mark({
-        class: resolved ? "cm-wikilink" : "cm-wikilink cm-wikilink-unresolved",
-        attributes: {
-          "data-adoc-xref": "1",
-          "data-link-target": ref.target,
-          ...(ref.subpath ? { "data-link-subpath": ref.subpath } : {}),
-        },
-      }).range(from, from + m[0].length),
+      xrefDecoration(resolved, ref.target, ref.subpath, false).range(from, from + m[0].length),
     );
   }
   return Decoration.set(marks, true);

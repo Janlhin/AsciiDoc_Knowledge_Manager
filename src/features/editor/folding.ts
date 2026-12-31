@@ -371,11 +371,15 @@ export function collectRstDjotHeadings(source: string, fmt: "rst" | "djot"): Rst
     }
     return level;
   };
-  const lineStart = (idx: number): number => {
-    let at = 0;
-    for (let i = 0; i < idx; i += 1) at += lines[i].length + 1;
-    return at;
-  };
+  // Single pass over line offsets: the old per-call accumulation made
+  // collectRstDjotHeadings O(N²) on large documents.
+  const starts = new Array<number>(lines.length);
+  let at = 0;
+  for (let i = 0; i < lines.length; i += 1) {
+    starts[i] = at;
+    at += lines[i].length + 1;
+  }
+  const lineStart = (idx: number): number => starts[idx] ?? 0;
   const lineEnd = (idx: number): number => lineStart(idx) + lines[idx].length;
 
   if (fmt === "djot") {

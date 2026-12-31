@@ -17,6 +17,22 @@ import { liveBlockWidgets } from "./liveBlockWidget";
 import { HydratedBlockWidget } from "./liveHydratedWidget";
 
 const FENCE_RE = /^(`{3,}|~{3,})/;
+const MATH_CONFIRM_CACHE_LIMIT = 256;
+/** `renderMarkdownToHtml(slice, () => null)` is pure; memoize the renderer
+ *  confirmation across edits so unchanged `$$` blocks are not re-rendered. */
+const mathConfirmCache = new Map<string, boolean>();
+
+function confirmsMathBlock(source: string): boolean {
+  const cached = mathConfirmCache.get(source);
+  if (cached !== undefined) return cached;
+  const confirmed = renderMarkdownToHtml(source, () => null).includes("geode-math-block");
+  if (mathConfirmCache.size >= MATH_CONFIRM_CACHE_LIMIT) {
+    const oldest = mathConfirmCache.keys().next().value;
+    if (oldest !== undefined) mathConfirmCache.delete(oldest);
+  }
+  mathConfirmCache.set(source, confirmed);
+  return confirmed;
+}
 
 /** Display-math (`$$…$$`) block ranges in `state` (pure — also drives the desktop probe).
  *  The line-scan proposes candidates (mirroring core/markdown's opener/closer/inner-close
@@ -56,7 +72,7 @@ export function findMathBlockRanges(state: EditorState): Array<{ from: number; t
     const from = line.from;
     const to = doc.line(endLine).to;
     // confirm with the renderer (authority) — skips any exotic scan/render divergence
-    if (renderMarkdownToHtml(doc.sliceString(from, to), () => null).includes("geode-math-block")) {
+    if (confirmsMathBlock(doc.sliceString(from, to))) {
       out.push({ from, to });
       i = endLine + 1;
     } else {
