@@ -1,16 +1,17 @@
-/* Shared motion tokens, compositor-only utilities and global accessibility guards.
- * Values mirror `motionCssVariables()` in `src/core/motion.ts` (checked by tests).
+/* Shared motion tokens, compositor-only utilities and restricted-tier guards.
+ * Values mirror `motionCssVariables()` / `MOTION_CSS_VARS` in `src/core/motion.ts`
+ * (checked by tests). `--ui-motion-*` in app.scss aliases these variables.
  * Animated properties are limited to `transform` and `opacity`. */
 
 :root {
   --motion-duration-instant: 0ms;
   --motion-duration-fast: 120ms;
-  --motion-duration-normal: 220ms;
-  --motion-duration-expressive: 360ms;
+  --motion-duration-normal: 160ms;
+  --motion-duration-expressive: 240ms;
   --motion-ease-linear: linear;
-  --motion-ease-standard: cubic-bezier(0.2, 0, 0, 1);
-  --motion-ease-decelerate: cubic-bezier(0.16, 1, 0.3, 1);
-  --motion-ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --motion-ease-standard: cubic-bezier(0.25, 0.1, 0.25, 1);
+  --motion-ease-decelerate: cubic-bezier(0, 0, 0.2, 1);
+  --motion-ease-spring: cubic-bezier(0.34, 1.3, 0.64, 1);
 }
 
 html[data-motion-intensity="restricted"] {
@@ -80,33 +81,26 @@ html[data-motion-reduced="true"] {
   animation: motion-scale-in var(--motion-duration-expressive) var(--motion-ease-spring) both;
 }
 
-/* Reduced-motion guard: land on the final state immediately, no keyframes or transitions. */
+/* Reduced-motion guard for the utilities declared in this file only; the
+ * single global catch-all (OS reduce + off) lives in app.scss. */
 
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
+  .motion-transition,
+  .motion-fade-in,
+  .motion-rise-in,
+  .motion-scale-in {
     animation: none !important;
     transition: none !important;
     scroll-behavior: auto !important;
   }
 }
 
-html[data-motion-intensity="off"] *,
-html[data-motion-intensity="off"] *::before,
-html[data-motion-intensity="off"] *::after,
-html[data-motion-reduced="true"] *,
-html[data-motion-reduced="true"] *::before,
-html[data-motion-reduced="true"] *::after {
-  animation: none !important;
-  transition: none !important;
-  scroll-behavior: auto !important;
-}
+/* Restrained tier keeps short interactive fades (above) and only stops
+ * decorative infinite keyframes; it must never kill all animations. */
 
-/* The restrained tier keeps short interactive fades but suppresses decorative keyframes. */
-
-html[data-motion-intensity="restricted"] *,
-html[data-motion-intensity="restricted"] *::before,
-html[data-motion-intensity="restricted"] *::after {
-  animation: none !important;
+html[data-motion-intensity="restricted"] .editor-skeleton-line,
+html[data-motion-intensity="restricted"] .hotkey-chip.is-capturing,
+html[data-motion-intensity="restricted"] .update-progress-fill.is-indeterminate {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
 }

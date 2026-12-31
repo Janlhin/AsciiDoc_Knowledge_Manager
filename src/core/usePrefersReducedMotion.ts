@@ -1,25 +1,16 @@
-import { useEffect, useState } from "react";
-import { prefersReducedMotion } from "./motion";
-
-const QUERY = "(prefers-reduced-motion: reduce)";
+import { useEffect } from "react";
+import { reducedMotion, watchReducedMotion } from "./motion";
+import { useStore } from "./store";
 
 /**
- * Subscribe to the OS reduced-motion preference. The initial value comes from
- * the shared pure reader; the hook flips live when the OS setting changes
- * (mirrors the graph views' existing behaviour). Falls back to `false` where
- * `matchMedia` is unavailable.
+ * Subscribe to the shared reduced-motion store in `core/motion.ts`, which owns
+ * the single platform query and its OS change listener. Falls back to `false`
+ * where the platform query is unavailable.
  */
 export function usePrefersReducedMotion(): boolean {
-  const [reduced, setReduced] = useState<boolean>(() => prefersReducedMotion());
+  const reduced = useStore(reducedMotion);
 
-  useEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    const mql = window.matchMedia(QUERY);
-    const onChange = () => setReduced(mql.matches);
-    onChange();
-    mql.addEventListener("change", onChange);
-    return () => mql.removeEventListener("change", onChange);
-  }, []);
+  useEffect(() => watchReducedMotion(), []);
 
   return reduced;
 }
