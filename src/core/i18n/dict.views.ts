@@ -278,6 +278,8 @@ export const en = {
   "settings.attachmentLocationCurrent": "Same folder as current file",
   "settings.attachmentLocationSubfolder": "In subfolder under current folder",
   "settings.attachmentFolderPath": "Attachment folder",
+  "settings.attachmentDedupe": "Deduplicate attachments by content",
+  "settings.attachmentDedupeDesc": "When a pasted or dropped attachment has the same SHA-256 content as an existing attachment in the attachment folder, reuse that file instead of writing a duplicate copy.",
   "settings.excludedFiles": "Excluded files",
   "settings.excludedFilesDesc":
     'Files whose path matches a pattern (one per line) are hidden from search + the graph and dimmed in the file explorer. Use "*" as a wildcard, or prefix "{regex}" for a regular expression. They stay openable.',
@@ -499,6 +501,7 @@ export const en = {
   "editor.adocRendering": "Rendering AsciiDoc…",
   "editor.adocRenderFailed": "AsciiDoc rendering failed: {error}",
   "editor.xrefUnresolved": "Cannot find xref target: {target}",
+  "editor.attachmentReused": "Reused {path}",
   // ---- A3: save-conflict resolution dialog ----
   "conflict.title": "File modified on disk",
   "conflict.pathLabel": "Path: {path}",
@@ -1069,6 +1072,8 @@ export const zh: Record<keyof typeof en, string> = {
   "settings.attachmentLocationCurrent": "与当前文件相同的文件夹",
   "settings.attachmentLocationSubfolder": "当前文件所在文件夹下的子文件夹中",
   "settings.attachmentFolderPath": "附件文件夹",
+  "settings.attachmentDedupe": "按内容去重附件",
+  "settings.attachmentDedupeDesc": "粘贴或拖入附件时，若附件文件夹中已存在相同 SHA-256 内容的文件，则直接复用已有文件，不再写入重复副本。",
   "settings.excludedFiles": "排除的文件",
   "settings.excludedFilesDesc":
     "路径匹配任一模式（每行一条）的文件会从搜索和图谱中隐藏、并在文件树中变暗。用「*」作通配符，或以「{regex}」前缀启用正则。文件仍可正常打开。",
@@ -1274,6 +1279,7 @@ export const zh: Record<keyof typeof en, string> = {
   "editor.adocRendering": "正在渲染 AsciiDoc…",
   "editor.adocRenderFailed": "AsciiDoc 渲染失败：{error}",
   "editor.xrefUnresolved": "找不到 xref 目标：{target}",
+  "editor.attachmentReused": "已复用 {path}",
   // ---- A3: 保存冲突三选一对话框 ----
   "conflict.title": "文件已在磁盘上被修改",
   "conflict.pathLabel": "路径：{path}",

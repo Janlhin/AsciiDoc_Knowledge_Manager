@@ -46,6 +46,8 @@ import { excludedRaw, setExcludedFiles } from "@core/excludedFiles";
 import {
   attachmentFolder,
   setAttachmentFolder,
+  attachmentDedupeByHash,
+  setAttachmentDedupeByHash,
   decodeAttachmentMode,
   encodeAttachmentMode,
   coerceAttachmentMode,
@@ -451,6 +453,7 @@ function FilesAndLinksSection() {
   const autoUpdate = useStore(autoUpdateLinks);
   const askDelete = useStore(deleteConfirm);
   const attachMode = useStore(attachmentDeleteMode);
+  const dedupeByHash = useStore(attachmentDedupeByHash);
   const useMdLinks = useStore(linkUseMarkdown);
   const linkPath = useStore(linkPathFormat);
   const xrefMode = useStore(adocXrefOpenMode);
@@ -579,6 +582,25 @@ function FilesAndLinksSection() {
           />
         </div>
       )}
+
+      {/* Issue #479: reuse an existing attachment whose SHA-256 content matches
+          (default ON) instead of writing a duplicate file. */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.attachmentDedupe")}</div>
+          <div className="setting-desc">{t("settings.attachmentDedupeDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${dedupeByHash ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={dedupeByHash}
+          aria-label={t("settings.attachmentDedupe")}
+          data-testid="settings-attachment-dedupe-toggle"
+          onClick={() => setAttachmentDedupeByHash(!dedupeByHash)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
 
       <h3 className="settings-subheader" data-testid="settings-subheader-links">{t("settings.subheaderLinks")}</h3>
 

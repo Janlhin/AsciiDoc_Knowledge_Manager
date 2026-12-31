@@ -17,9 +17,10 @@ export function fnv1a32(input: string): number {
 }
 
 /**
- * Synchronous SHA-256 (FIPS 180-4) over UTF-8 text, returned as 64 lowercase
- * hex chars. Used for plugin trust/consent content pins; `fnv1a32` stays for
- * the vault watcher's self-write fingerprints only.
+ * Synchronous SHA-256 (FIPS 180-4) over UTF-8 text or raw bytes, returned as
+ * 64 lowercase hex chars. Used for plugin trust/consent content pins and
+ * attachment content dedupe (#479); `fnv1a32` stays for the vault watcher's
+ * self-write fingerprints only.
  */
 const SHA256_K = new Uint32Array([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,
@@ -38,9 +39,9 @@ const SHA256_K = new Uint32Array([
 const sha256Rotr = (x: number, n: number): number =>
   ((x >>> n) | (x << (32 - n))) >>> 0;
 
-/** SHA-256 hex digest of UTF-8 text; synchronous so trust IDs stay sync. */
-export function sha256Hex(input: string): string {
-  const bytes = new TextEncoder().encode(input);
+/** SHA-256 hex digest of UTF-8 text or raw bytes; synchronous so trust IDs stay sync. */
+export function sha256Hex(input: string | Uint8Array): string {
+  const bytes = typeof input === "string" ? new TextEncoder().encode(input) : input;
   const bitLen = bytes.length * 8;
   const paddedLen = Math.ceil((bytes.length + 9) / 64) * 64;
   const msg = new Uint8Array(paddedLen);
@@ -103,4 +104,21 @@ export function sha256Hex(input: string): string {
   return [h0, h1, h2, h3, h4, h5, h6, h7]
     .map((x) => x.toString(16).padStart(8, "0"))
     .join("");
+}
+
+/**
+ * Issue #479: SHA-256 hex digest over raw binary bytes. Prefers WebCrypto
+ * (`crypto.subtle.digest`, native and fast for multi-MB attachments) and falls
+ * back to the synchronous pure-JS digest when `crypto.subtle` is unavailable
+ * (non-secure test / browser contexts). Both paths produce identical digests.
+ */
+export async function sha256HexAsync(data: Uint8Array): Promise<string> {
+  const subtle = globalThis.crypto?.subtle;
+  if (typeof subtle?.digest === "function") {
+    // Copy into a fresh Uint8Array<ArrayBuffer> so the BufferSource type holds
+    // regardless of the caller's underlying buffer kind.
+    const digest = await subtle.digest("SHA-256", new Uint8Array(data));
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  return sha256Hex(data);
 }

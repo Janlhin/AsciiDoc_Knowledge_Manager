@@ -1774,7 +1774,8 @@ textarea:focus {
   }
 
   .link-update-notice,
-  .command-notice {
+  .command-notice,
+  .attachment-reuse-notice {
     animation: ui-motion-notice-in var(--ui-motion-duration-fast) var(--ui-motion-ease-decelerate);
   }
 }
