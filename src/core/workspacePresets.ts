@@ -16,6 +16,7 @@
  */
 import type { I18nKey } from "./i18n";
 import type { TabState, WorkspaceState } from "./types";
+import { sanitizeState } from "./workspace/persistence";
 
 export const WORKSPACE_PRESET_IDS = ["writing", "compare", "review"] as const;
 export type WorkspacePresetId = (typeof WORKSPACE_PRESET_IDS)[number];
@@ -143,4 +144,22 @@ function presetLayouts(): Record<WorkspacePresetId, () => WorkspacePresetLayout>
  *  layout — see the module doc). */
 export function buildWorkspacePreset(id: WorkspacePresetId): WorkspacePresetLayout {
   return presetLayouts()[id]();
+}
+
+/** Issue #474: does `raw` (an opaque layout from workspaces.json / a startup
+ *  template) IS the compare preset's layout? Both sides run through the same
+ *  `sanitizeState`, so the comparison is a structural fingerprint — and the
+ *  global appearance fields (theme/fontSize) are stripped, because they are not
+ *  part of a workspace layout (R45). Used to arm the compare preset's sync-scroll
+ *  runtime (see features/editor/scrollSync.ts). */
+export function isComparePresetLayout(raw: unknown): boolean {
+  const key = (next: WorkspaceState): string => {
+    const { theme: _theme, fontSize: _fontSize, ...rest } = next;
+    return JSON.stringify(rest);
+  };
+  try {
+    return key(sanitizeState(raw)) === key(sanitizeState(buildWorkspacePreset("compare")));
+  } catch {
+    return false;
+  }
 }

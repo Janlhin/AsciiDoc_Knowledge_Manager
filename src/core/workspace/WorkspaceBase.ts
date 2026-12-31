@@ -13,7 +13,7 @@ import { Store } from "../store";
 import { isTauri } from "../vault";
 import { LEGACY_WORKSPACE_KEY, workspaceStateKey } from "../workspaceKeys";
 import { shouldPersistSession, shouldRestoreSession } from "../startup";
-import { buildWorkspacePreset } from "../workspacePresets";
+import { buildWorkspacePreset, isComparePresetLayout } from "../workspacePresets";
 import { startupTemplate, startupTemplateMode } from "../workspaceStartup";
 import {
   allTabs,
@@ -128,6 +128,12 @@ export class WorkspaceBase {
    *  (which lives in App.tsx with the bookmarks API + notice) can read it. Session-only;
    *  empty when no search has been typed. */
   readonly currentSearchQuery = new Store<string>("");
+  /** Issue #474: 对照预设 sync-scroll gate — true while the applied layout IS the
+   *  compare preset ("左右双栏 + 同步滚动"). Session-only (not persisted, not part of
+   *  the opaque layout); re-evaluated on every `applyLayout` (workspace load /
+   *  startup template) via `isComparePresetLayout`. EditorPane registers its scroll
+   *  container with features/editor/scrollSync.ts while this is armed. */
+  readonly syncScrollActive = new Store<boolean>(false);
   /** R240: one-shot "switch the graph to local mode" request — the graph:open-local command
    *  sets it (after openGraph); GraphView flips its prefs.mode to "local" then clears.
    *  Session-only. */
@@ -343,6 +349,9 @@ export class WorkspaceBase {
     // derived panels (backlinks/outline) for the new active tab (R45 review).
     this.pruneTabHistory();
     this.emitActiveFile();
+    // #474: arm/disarm the compare preset's sync-scroll runtime for this session —
+    // a layout swap is the authoritative "which workspace am I in" signal.
+    this.syncScrollActive.set(isComparePresetLayout(raw));
     if (options.persist !== false) this.persist();
   }
 
