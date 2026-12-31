@@ -684,6 +684,8 @@ function LocalZipBlock() {
         return;
       }
       setNote({ tone: "ok", text: t("backup.done", { name: result.name, n: result.documents }) });
+    } catch (err) {
+      setNote({ tone: "err", text: t("backup.failed", { reason: err instanceof Error ? err.message : String(err) }) });
     } finally {
       setBusy(false);
     }
@@ -800,15 +802,15 @@ function ScheduledBackupBlock() {
 
   const onEncrypt = async () => {
     if (encryptPw === "" || encrypting) return;
-    const grant = await resolveDir();
-    if (!grant) {
-      setNotice(t("backup.noDir"));
-      return;
-    }
-    setEncrypting(true);
-    setNotice(null);
-    const code = generateRecoveryCode();
     try {
+      const grant = await resolveDir();
+      if (!grant) {
+        setNotice(t("backup.noDir"));
+        return;
+      }
+      setEncrypting(true);
+      setNotice(null);
+      const code = generateRecoveryCode();
       saveBackupSettings({ ...backupSettings.get(), dir: grant.dir, dirToken: grant.token });
       const result = await runEncryptedBackup(app.vault, tauriBackupIO(), {
         dir: grant.dir,
@@ -823,6 +825,8 @@ function ScheduledBackupBlock() {
       setShownCode(code);
       setEncryptPw("");
       setNotice(t("backup.encryptDone", { name: result.name }));
+    } catch (err) {
+      setNotice(t("backup.encryptFailed", { reason: err instanceof Error ? err.message : String(err) }));
     } finally {
       setEncrypting(false);
     }
