@@ -135,6 +135,8 @@ export interface GraphPrefs {
   clusters: GraphClusterPrefs;
   /** #324 P3: statistics insights panel. */
   insights: GraphInsightsPrefs;
+  /** #388: draw `include::` composition edges. Default OFF (zero regression). */
+  includeEdges: boolean;
 }
 
 
@@ -201,6 +203,7 @@ export const DEFAULT_PREFS: GraphPrefs = Object.freeze({
   time: Object.freeze({ mode: "off", recentDays: 30 }),
   clusters: Object.freeze({ enabled: false }),
   insights: Object.freeze({ collapsed: false, topN: 10 }),
+  includeEdges: false,
 }) as GraphPrefs;
 
 /** #323 visual-density preset: a one-shot bundle of force + display tuning.
@@ -344,6 +347,7 @@ export function parseGraphPrefs(raw: string | null): GraphPrefs {
       // #324 P2: legacy groups also seed the new rule list when `groupRules` is absent.
       groups: legacyGroups,
       groupRules: parseGroupRules(p.groupRules, legacyGroups, p.groupRules !== undefined),
+      includeEdges: p.includeEdges === true,
     };
   } catch {
     return DEFAULT_PREFS; // corrupt → defaults

@@ -75,11 +75,14 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   { id: "startup-fresh", sectionId: "startup", kind: "setting", nameKey: "settings.startup.fresh", descKey: "settings.startup.freshDesc", targetTestId: "settings-startup-fresh" },
   { id: "heavy-load-auto", sectionId: "startup", kind: "setting", nameKey: "settings.heavyLoad.auto", descKey: "settings.heavyLoad.autoDesc", targetTestId: "settings-heavy-load-auto" },
   { id: "heavy-load-on-demand", sectionId: "startup", kind: "setting", nameKey: "settings.heavyLoad.onDemand", descKey: "settings.heavyLoad.onDemandDesc", targetTestId: "settings-heavy-load-onDemand" },
+  { id: "startup-vault-health-digest", sectionId: "startup", kind: "setting", nameKey: "settings.vaultHealthDigestOnStartup", descKey: "settings.vaultHealthDigestOnStartupDesc", targetTestId: "settings-vault-health-digest-on-startup" },
 
   // ---- Sidebar ----
   { id: "sidebar-show-right", sectionId: "sidebar", kind: "setting", nameKey: "settings.showRightSidebar", descKey: "settings.showRightSidebarDesc", extraKeys: ["settings.section.sidebar"], targetTestId: "settings-right-sidebar-toggle" },
   { id: "sidebar-default-panel", sectionId: "sidebar", kind: "setting", nameKey: "settings.defaultRightPanel", descKey: "settings.defaultRightPanelDesc", extraKeys: ["settings.section.sidebar"], targetTestId: "settings-default-right-panel" },
   { id: "sidebar-panel-list", sectionId: "sidebar", kind: "setting", nameKey: "settings.rightPanels", descKey: "settings.rightPanelsDesc", extraKeys: ["settings.section.sidebar"], targetTestId: "settings-sidebar-panel-list" },
+  { id: "sidebar-recent-files-window-days", sectionId: "sidebar", kind: "setting", nameKey: "settings.recentFilesWindowDays", descKey: "settings.recentFilesWindowDaysDesc", extraKeys: ["settings.section.sidebar"], targetTestId: "settings-recent-files-window-days" },
+  { id: "sidebar-right-panel-auto-follow", sectionId: "sidebar", kind: "setting", nameKey: "settings.rightPanelAutoFollowActiveFile", descKey: "settings.rightPanelAutoFollowActiveFileDesc", extraKeys: ["settings.section.sidebar"], targetTestId: "settings-right-panel-auto-follow" },
 
   // ---- Appearance ----
   { id: "appearance-base-color", sectionId: "appearance", kind: "setting", nameKey: "settings.baseColor", descKey: "settings.baseColorDesc", extraKeys: ["settings.theme", "settings.themeSystem", "settings.themeLight", "settings.themeDark"], targetTestId: "settings-theme-select" },
@@ -120,6 +123,9 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   { id: "editor-indent-using-tabs", sectionId: "editor", kind: "setting", nameKey: "settings.indentUsingTabs", descKey: "settings.indentUsingTabsDesc", targetTestId: "settings-indent-tabs-toggle" },
   { id: "editor-tab-indent-size", sectionId: "editor", kind: "setting", nameKey: "settings.tabIndentSize", descKey: "settings.tabIndentSizeDesc", targetTestId: "settings-tab-indent-size" },
   { id: "editor-vim-mode", sectionId: "editor", kind: "setting", nameKey: "settings.vimMode", descKey: "settings.vimModeDesc", targetTestId: "settings-vim-mode-toggle" },
+  { id: "editor-adoc-completion-enabled", sectionId: "editor", kind: "setting", nameKey: "settings.adocCompletionEnabled", descKey: "settings.adocCompletionEnabledDesc", targetTestId: "settings-adoc-completion-enabled" },
+  { id: "editor-adoc-completion-max-items", sectionId: "editor", kind: "setting", nameKey: "settings.adocCompletionMaxItems", descKey: "settings.adocCompletionMaxItemsDesc", targetTestId: "settings-adoc-completion-max-items" },
+  { id: "editor-adoc-completion-rank-recent", sectionId: "editor", kind: "setting", nameKey: "settings.adocCompletionRankByRecent", descKey: "settings.adocCompletionRankByRecentDesc", targetTestId: "settings-adoc-completion-rank-recent" },
 
   // ---- Files & links ----
   { id: "files-new-note-location", sectionId: "files-and-links", kind: "setting", nameKey: "settings.newNoteLocation", descKey: "settings.newNoteLocationDesc", extraKeys: ["settings.newNoteLocationRoot", "settings.newNoteLocationCurrent", "settings.newNoteLocationFolder"], targetTestId: "settings-newnote-location" },
@@ -138,6 +144,9 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   { id: "files-uri-links", sectionId: "files-and-links", kind: "setting", nameKey: "settings.uriLinksEnabled", descKey: "settings.uriLinksEnabledDesc", targetTestId: "settings-uri-links-enabled" },
   { id: "files-restrict-adoc", sectionId: "files-and-links", kind: "setting", nameKey: "settings.restrictAdocPassthrough", descKey: "settings.restrictAdocPassthroughDesc", targetTestId: "settings-restrict-adoc-toggle" },
   { id: "files-rebuild-cache", sectionId: "files-and-links", kind: "setting", nameKey: "settings.rebuildCache", descKey: "settings.rebuildCacheDesc", extraKeys: ["settings.rebuildCacheButton"], targetTestId: "settings-rebuild-cache" },
+  { id: "files-adoc-insert-link-syntax", sectionId: "files-and-links", kind: "setting", nameKey: "settings.adocInsertLinkSyntax", descKey: "settings.adocInsertLinkSyntaxDesc", extraKeys: ["settings.adocInsertLinkSyntaxXref", "settings.adocInsertLinkSyntaxXrefShort", "settings.adocInsertLinkSyntaxLinkMacro"], targetTestId: "settings-adoc-insert-link-syntax" },
+  { id: "files-adoc-attribute-header-as-properties", sectionId: "files-and-links", kind: "setting", nameKey: "settings.adocAttributeHeaderAsProperties", descKey: "settings.adocAttributeHeaderAsPropertiesDesc", targetTestId: "settings-adoc-attribute-header-as-properties" },
+  { id: "files-audit-respect-excluded-files", sectionId: "files-and-links", kind: "setting", nameKey: "settings.auditRespectExcludedFiles", descKey: "settings.auditRespectExcludedFilesDesc", targetTestId: "settings-audit-respect-excluded-files" },
 
   // ---- Templates / Daily notes / Unique notes ----
   { id: "templates-folder", sectionId: "templates", kind: "setting", nameKey: "settings.templateFolder", targetTestId: "settings-template-folder" },
@@ -154,6 +163,8 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   { id: "switcher-existing-only", sectionId: "quick-switcher", kind: "setting", nameKey: "settings.switcherExistingOnly", descKey: "settings.switcherExistingOnlyDesc", targetTestId: "settings-switcher-existing-only" },
   { id: "switcher-attachments", sectionId: "quick-switcher", kind: "setting", nameKey: "settings.switcherShowAttachments", descKey: "settings.switcherShowAttachmentsDesc", targetTestId: "settings-switcher-attachments" },
   { id: "switcher-all-types", sectionId: "quick-switcher", kind: "setting", nameKey: "settings.switcherShowAllTypes", descKey: "settings.switcherShowAllTypesDesc", targetTestId: "settings-switcher-all-types" },
+  { id: "switcher-anchor-mode", sectionId: "quick-switcher", kind: "setting", nameKey: "settings.switcherAnchorModeEnabled", descKey: "settings.switcherAnchorModeEnabledDesc", targetTestId: "settings-switcher-anchor-mode" },
+  { id: "switcher-max-results", sectionId: "quick-switcher", kind: "setting", nameKey: "settings.switcherMaxResults", descKey: "settings.switcherMaxResultsDesc", targetTestId: "settings-switcher-max-results" },
   { id: "composer-extract-replacement", sectionId: "note-composer", kind: "setting", nameKey: "settings.extractReplacement", descKey: "settings.extractReplacementDesc", extraKeys: ["settings.extractReplaceLink", "settings.extractReplaceEmbed", "settings.extractReplaceNone"], targetTestId: "settings-extract-replacement" },
   { id: "composer-merge-confirm", sectionId: "note-composer", kind: "setting", nameKey: "settings.mergeConfirm", descKey: "settings.mergeConfirmDesc", targetTestId: "settings-merge-confirm-toggle" },
   { id: "composer-extract-template", sectionId: "note-composer", kind: "setting", nameKey: "settings.extractTemplate", descKey: "settings.extractTemplateDesc", targetTestId: "settings-extract-template" },
@@ -192,11 +203,15 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   { id: "doc-audit-single-h1", sectionId: "doc-audit", kind: "setting", nameKey: "settings.auditSingleH1", descKey: "settings.auditRulesDesc", targetTestId: "settings-audit-single-h1" },
   { id: "doc-audit-punctuation", sectionId: "doc-audit", kind: "setting", nameKey: "settings.auditPunctuation", descKey: "settings.auditRulesDesc", targetTestId: "settings-audit-punctuation" },
   { id: "doc-audit-required-fields", sectionId: "doc-audit", kind: "setting", nameKey: "settings.auditRequiredFields", descKey: "settings.auditRulesDesc", targetTestId: "settings-audit-required-fields" },
+  { id: "doc-audit-required-attributes-for-adoc", sectionId: "doc-audit", kind: "setting", nameKey: "settings.auditRequiredAttributesForAdoc", descKey: "settings.auditRequiredAttributesForAdocDesc", targetTestId: "settings-audit-required-attributes-for-adoc" },
 
   // ---- About ----
   { id: "about-vault", sectionId: "about", kind: "setting", nameKey: "settings.vaultHeading", targetTestId: "settings-vault-row" },
   { id: "about-language", sectionId: "about", kind: "setting", nameKey: "settings.language", descKey: "settings.languageDesc", extraKeys: ["settings.languageSystem"], targetTestId: "settings-language" },
   { id: "about-updates", sectionId: "about", kind: "setting", nameKey: "settings.update.title", extraKeys: ["settings.update.check"], targetTestId: "settings-update-section" },
+
+  // ---- Graph prefs (#388: control lives in the graph settings panel) ----
+  { id: "graph-include-edges", sectionId: "graphPrefs", kind: "setting", nameKey: "settings.graphIncludeEdges", descKey: "settings.graphIncludeEdgesDesc", targetTestId: "graph-include-edges" },
 ];
 
 export function normalizeSearchText(text: string): string {

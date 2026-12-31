@@ -42,6 +42,21 @@ import {
   adocXrefOpenMode,
   setAdocXrefOpenMode,
 } from "@core/appearance";
+import {
+  ADOC_COMPLETION_MAX_ITEMS_RANGE,
+  adocCompletionEnabled,
+  setAdocCompletionEnabled,
+  adocCompletionMaxItems,
+  setAdocCompletionMaxItems,
+  adocCompletionRankByRecent,
+  setAdocCompletionRankByRecent,
+  adocInsertLinkSyntax,
+  setAdocInsertLinkSyntax,
+  adocAttributeHeaderAsProperties,
+  setAdocAttributeHeaderAsProperties,
+  auditRespectExcludedFiles,
+  setAuditRespectExcludedFiles,
+} from "@core/issue388Settings";
 import { excludedRaw, setExcludedFiles } from "@core/excludedFiles";
 import {
   attachmentFolder,
@@ -103,6 +118,10 @@ function EditorSection() {
   const indentSize = useStore(tabIndentSize);
   /* R22: in-document properties display (visible | hidden | source) */
   const propsDisplay = useStore(app.workspace.propertiesInDocument);
+  /* #388: AsciiDoc completion skeleton */
+  const completionEnabled = useStore(adocCompletionEnabled);
+  const completionMax = useStore(adocCompletionMaxItems);
+  const completionRankRecent = useStore(adocCompletionRankByRecent);
 
   return (
     <section>
@@ -439,6 +458,61 @@ function EditorSection() {
           <span className="settings-toggle-thumb" />
         </button>
       </div>
+
+      {/* #388: AsciiDoc xref / attribute / anchor completion */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.adocCompletionEnabled")}</div>
+          <div className="setting-desc">{t("settings.adocCompletionEnabledDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${completionEnabled ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={completionEnabled}
+          aria-label={t("settings.adocCompletionEnabled")}
+          data-testid="settings-adoc-completion-enabled"
+          onClick={() => setAdocCompletionEnabled(!completionEnabled)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.adocCompletionMaxItems")}</div>
+          <div className="setting-desc">{t("settings.adocCompletionMaxItemsDesc")}</div>
+        </div>
+        <input
+          className="settings-text-input"
+          type="number"
+          min={ADOC_COMPLETION_MAX_ITEMS_RANGE.min}
+          max={ADOC_COMPLETION_MAX_ITEMS_RANGE.max}
+          value={completionMax}
+          aria-label={t("settings.adocCompletionMaxItems")}
+          data-testid="settings-adoc-completion-max-items"
+          onChange={(e) => {
+            const n = Number.parseInt(e.target.value, 10);
+            if (Number.isFinite(n)) setAdocCompletionMaxItems(n);
+          }}
+        />
+      </div>
+
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.adocCompletionRankByRecent")}</div>
+          <div className="setting-desc">{t("settings.adocCompletionRankByRecentDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${completionRankRecent ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={completionRankRecent}
+          aria-label={t("settings.adocCompletionRankByRecent")}
+          data-testid="settings-adoc-completion-rank-recent"
+          onClick={() => setAdocCompletionRankByRecent(!completionRankRecent)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
     </section>
   );
 }
@@ -474,6 +548,10 @@ function FilesAndLinksSection() {
   /* R275: enable obsidian:// URI in-app routing (Files & Links → Advanced). */
   const uriLinks = useStore(uriLinksEnabled);
   const restrictAdoc = useStore(restrictAdocPassthrough);
+  /* #388: link insertion / header attributes / excluded-files audit scope */
+  const insertLinkSyntax = useStore(adocInsertLinkSyntax);
+  const headerAsProperties = useStore(adocAttributeHeaderAsProperties);
+  const respectExcluded = useStore(auditRespectExcludedFiles);
 
   return (
     <section>
@@ -766,6 +844,59 @@ function FilesAndLinksSection() {
           onClick={() => void app.commands.execute("app:rebuild-cache")}
         >
           {t("settings.rebuildCacheButton")}
+        </button>
+      </div>
+
+      {/* #388: AsciiDoc link insertion syntax */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.adocInsertLinkSyntax")}</div>
+          <div className="setting-desc">{t("settings.adocInsertLinkSyntaxDesc")}</div>
+        </div>
+        <select
+          className="settings-select"
+          value={insertLinkSyntax}
+          aria-label={t("settings.adocInsertLinkSyntax")}
+          data-testid="settings-adoc-insert-link-syntax"
+          onChange={(e) => setAdocInsertLinkSyntax(e.target.value)}
+        >
+          <option value="xref">{t("settings.adocInsertLinkSyntaxXref")}</option>
+          <option value="xref-short">{t("settings.adocInsertLinkSyntaxXrefShort")}</option>
+          <option value="link-macro">{t("settings.adocInsertLinkSyntaxLinkMacro")}</option>
+        </select>
+      </div>
+
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.adocAttributeHeaderAsProperties")}</div>
+          <div className="setting-desc">{t("settings.adocAttributeHeaderAsPropertiesDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${headerAsProperties ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={headerAsProperties}
+          aria-label={t("settings.adocAttributeHeaderAsProperties")}
+          data-testid="settings-adoc-attribute-header-as-properties"
+          onClick={() => setAdocAttributeHeaderAsProperties(!headerAsProperties)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.auditRespectExcludedFiles")}</div>
+          <div className="setting-desc">{t("settings.auditRespectExcludedFilesDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${respectExcluded ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={respectExcluded}
+          aria-label={t("settings.auditRespectExcludedFiles")}
+          data-testid="settings-audit-respect-excluded-files"
+          onClick={() => setAuditRespectExcludedFiles(!respectExcluded)}
+        >
+          <span className="settings-toggle-thumb" />
         </button>
       </div>
     </section>

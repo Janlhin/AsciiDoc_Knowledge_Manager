@@ -7,6 +7,7 @@ import { auditConfigStore, setAuditRuleEnabled, updateAuditConfig } from "@core/
 import { AUDIT_CATEGORIES, type AuditCategory } from "@core/audit/docAudit";
 import { useI18n } from "@core/i18n";
 import { useStore } from "@core/store";
+import { auditRequiredAttributesForAdoc, setAuditRequiredAttributesForAdoc } from "@core/issue388Settings";
 import { testProvider } from "@core/llm/client";
 import { listSecretNames, secretDelete, secretExists, secretSet } from "@core/llm/secrets";
 import {
@@ -162,6 +163,7 @@ function AiSection() {
 function DocAuditSection() {
   const t = useI18n();
   const cfg = useStore(auditConfigStore);
+  const requiredAttrsForAdoc = useStore(auditRequiredAttributesForAdoc);
 
   const toggleRow = (category: AuditCategory, enabled: boolean) => (
     <div className="setting-item" key={category}>
@@ -259,6 +261,24 @@ function DocAuditSection() {
             requiredFrontmatter: e.target.value.split(",").map((s) => s.trim()).filter(Boolean),
           })}
         />
+      </div>
+
+      {/* #388: required fields check reads AsciiDoc header attributes */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.auditRequiredAttributesForAdoc")}</div>
+          <div className="setting-desc">{t("settings.auditRequiredAttributesForAdocDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${requiredAttrsForAdoc ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={requiredAttrsForAdoc}
+          aria-label={t("settings.auditRequiredAttributesForAdoc")}
+          data-testid="settings-audit-required-attributes-for-adoc"
+          onClick={() => setAuditRequiredAttributesForAdoc(!requiredAttrsForAdoc)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
       </div>
     </section>
   );

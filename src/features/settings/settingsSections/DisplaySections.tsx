@@ -32,6 +32,7 @@ import {
   setMonospaceFont,
 } from "@core/appearance";
 import { useI18n } from "@core/i18n";
+import { vaultHealthDigestOnStartup, setVaultHealthDigestOnStartup } from "@core/issue388Settings";
 import type { ThemeKind } from "@core/types";
 import { useStore } from "@core/store";
 import {
@@ -53,6 +54,7 @@ function StartupSection() {
   const t = useI18n();
   const mode = useStore(startupMode);
   const loadMode = useStore(heavyLoadMode);
+  const healthDigest = useStore(vaultHealthDigestOnStartup);
   const options: Array<{ value: StartupMode; label: string; desc: string }> = [
     { value: "restore", label: t("settings.startup.restore"), desc: t("settings.startup.restoreDesc") },
     { value: "fresh", label: t("settings.startup.fresh"), desc: t("settings.startup.freshDesc") },
@@ -120,6 +122,24 @@ function StartupSection() {
             </div>
           </label>
         ))}
+      </div>
+      <div className="settings-card">
+        <div className="setting-item">
+          <div className="setting-info">
+            <div className="setting-name">{t("settings.vaultHealthDigestOnStartup")}</div>
+            <div className="setting-desc">{t("settings.vaultHealthDigestOnStartupDesc")}</div>
+          </div>
+          <button
+            className={`settings-toggle${healthDigest ? " is-on" : ""}`}
+            role="switch"
+            aria-checked={healthDigest}
+            aria-label={t("settings.vaultHealthDigestOnStartup")}
+            data-testid="settings-vault-health-digest-on-startup"
+            onClick={() => setVaultHealthDigestOnStartup(!healthDigest)}
+          >
+            <span className="settings-toggle-thumb" />
+          </button>
+        </div>
       </div>
     </>
   );

@@ -4001,6 +4001,16 @@ export function GraphView() {
             />
             <span>{t("graph.showAttachments")}</span>
           </label>
+          {/* #388: include:: composition edges (default OFF) */}
+          <label className="graph-toggle">
+            <input
+              type="checkbox"
+              data-testid="graph-include-edges"
+              checked={prefs.includeEdges}
+              onChange={(e) => setPrefs((p) => ({ ...p, includeEdges: e.target.checked }))}
+            />
+            <span>{t("settings.graphIncludeEdges")}</span>
+          </label>
           {prefs.mode === "local" && (
             <>
               <div className="graph-settings-group">{t("graph.localLinks")}</div>
