@@ -10,6 +10,7 @@ import momentImpl from "moment/min/moment-with-locales";
 import { hydrateEmbeds } from "@core/embeds";
 import { locale } from "@core/i18n";
 import { renderMarkdownToHtml } from "@core/markdown";
+import { findFrontmatterClose } from "@core/frontmatter";
 import { strictLineBreaks } from "@core/appearance";
 import type { MetadataIndex } from "@core/metadata";
 import { base64ToBytes, bytesToBase64, httpRequest } from "@core/net";
@@ -97,12 +98,11 @@ export function getFrontMatterInfo(content: string): FrontMatterInfo {
   if (!content.startsWith("---")) return none;
   const firstNl = content.indexOf("\n");
   if (firstNl === -1 || content.slice(0, firstNl).trim() !== "---") return none;
-  const close = content.indexOf("\n---", firstNl);
-  if (close === -1) return none;
+  const close = findFrontmatterClose(content, firstNl + 1);
+  if (close === null) return none;
   const from = firstNl + 1;
-  const to = close; // end of the YAML contents, EXCLUDING the `\n` that begins the closing fence
-  const closeLineEnd = content.indexOf("\n", close + 1);
-  const contentStart = closeLineEnd === -1 ? content.length : closeLineEnd + 1;
+  const to = close.bodyTo - 1; // end of the YAML contents, EXCLUDING the `\n` that begins the closing fence
+  const contentStart = close.to;
   return { exists: true, frontmatter: content.slice(from, to), from, to, contentStart };
 }
 
