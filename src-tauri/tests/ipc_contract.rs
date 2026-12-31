@@ -304,6 +304,21 @@ fn matching_close(code: &str, open: usize, opening: u8, closing: u8) -> usize {
     code.len()
 }
 
+/// Blank `out[start..end]` with spaces at character boundaries so multi-byte
+/// UTF-8 characters are never split mid-sequence. Each character's bytes are
+/// replaced by the same number of spaces, preserving offsets and byte layout.
+fn blank_range(code: &str, out: &mut [u8], start: usize, end: usize) {
+    let mut i = start;
+    while i < end {
+        let len = code[i..].chars().next().map_or(0, |ch| ch.len_utf8());
+        if len == 0 {
+            break;
+        }
+        out[i..i + len].fill(b' ');
+        i += len;
+    }
+}
+
 /// Replace comments with spaces, preserving byte layout and string literals.
 fn blank_comments(src: &str) -> String {
     let bytes = src.as_bytes();
@@ -315,7 +330,7 @@ fn blank_comments(src: &str) -> String {
             while end < bytes.len() && bytes[end] != b'\n' {
                 end += 1;
             }
-            out[i..end].fill(b' ');
+            blank_range(src, &mut out, i, end);
             i = end;
             continue;
         }
@@ -333,7 +348,7 @@ fn blank_comments(src: &str) -> String {
                     end += 1;
                 }
             }
-            out[i..end].fill(b' ');
+            blank_range(src, &mut out, i, end);
             i = end;
             continue;
         }
@@ -379,7 +394,7 @@ fn blank_cfg_test(code: &str) -> String {
             } else {
                 attr_end
             };
-            out[attr_start..end].fill(b' ');
+            blank_range(code, &mut out, attr_start, end);
             from = end;
         } else {
             from = attr_end;
@@ -414,7 +429,7 @@ fn blank_logging_macros(code: &str) -> String {
             || LOG_MACROS.contains(&name)
         {
             let end = matching_close(code, bang + 1, b'(', b')');
-            out[start..end].fill(b' ');
+            blank_range(code, &mut out, start, end);
             from = end;
         } else {
             from = bang + 1;
@@ -527,6 +542,22 @@ fn error_literals_ignore_comments_logs_and_tests() {
         );
     }
     assert!(literals.contains("some other failure"));
+}
+
+#[test]
+fn blank_helpers_keep_non_ascii_text_valid_utf8() {
+    let line_comment = "// 中文注释：no vault is open\nfn f() -> Result<(), String> { Ok(()) }\n";
+    let blanked = blank_comments(line_comment);
+    assert!(String::from_utf8(blanked.into_bytes()).is_ok());
+    assert!(!blanked.contains("中文注释"));
+
+    let cfg_test = "#[cfg(test)]\nmod tests {\n    // 中文用例\n    fn t() {}\n}\n";
+    let blanked = blank_cfg_test(cfg_test);
+    assert!(String::from_utf8(blanked.into_bytes()).is_ok());
+
+    let logs = "fn h() { eprintln!(\"日志：{e}\"); }\n";
+    let blanked = blank_logging_macros(logs);
+    assert!(String::from_utf8(blanked.into_bytes()).is_ok());
 }
 
 #[test]
