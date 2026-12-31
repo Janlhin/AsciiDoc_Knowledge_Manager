@@ -32,16 +32,28 @@ export interface QueryBlockContext {
   metadata: MetadataIndex;
 }
 
+/** ```query blocks hydrate automatically from note content, so both the block
+ *  source and the full-vault scan are bounded. */
+export const MAX_QUERY_BLOCK_SOURCE = 512;
+const QUERY_BLOCK_TIME_BUDGET_MS = 3_000;
+
 /** Execute a ```query block body against the whole vault. Async (reads files),
  *  pure data — no DOM. Drives the desktop probe. */
 export async function runQueryBlock(raw: string, ctx: QueryBlockContext): Promise<QueryBlockResult> {
+  if (raw.length > MAX_QUERY_BLOCK_SOURCE) {
+    return { error: `query is too long (max ${MAX_QUERY_BLOCK_SOURCE} characters)`, total: 0, files: [] };
+  }
   const parsed = parseSearchQuery(raw);
   if (parsed.error) return { error: parsed.error.detail ?? parsed.error.code, total: 0, files: [] };
   if (!parsed.expr) return { total: 0, files: [] }; // empty query → empty result
   const expr = parsed.expr;
 
   const hits: QueryFileHit[] = [];
+  const deadline = Date.now() + QUERY_BLOCK_TIME_BUDGET_MS;
   for (const f of ctx.vault.getIndexableFiles()) {
+    if (Date.now() > deadline) {
+      return { error: "query timed out", total: 0, files: [] };
+    }
     let content: string;
     try {
       content = await ctx.vault.read(f.path);

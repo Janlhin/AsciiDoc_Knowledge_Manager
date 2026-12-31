@@ -179,7 +179,8 @@ function balanceObjectLiteral(text: string, openBrace: number): ObjectRange {
  * Does the object literal range declare a real `callback` property (key or
  * shorthand)? Occurrences inside strings, template literals and comments are
  * ignored, so a `callback:` that only shows up in a message or comment does
- * not count.
+ * not count. Shorthand `callback` may be followed by `,`, `}` or whitespace
+ * (including a newline) rather than `:`.
  */
 function objectDeclaresCallback(text: string, range: ObjectRange): boolean {
   let found = false;
@@ -187,7 +188,7 @@ function objectDeclaresCallback(text: string, range: ObjectRange): boolean {
     if (found || word !== "callback") return;
     let j = at + word.length;
     while (j < text.length && /\s/.test(text[j])) j++;
-    if (text[j] === ":" || text[j] === ",") found = true;
+    if (text[j] === ":" || text[j] === "," || text[j] === "}") found = true;
   });
   return found;
 }
@@ -399,7 +400,7 @@ function registrationHasCallback(text: string, lines: string[], at: number): boo
   const from = Math.max(0, at - 15);
   const to = Math.min(lines.length - 1, at + 15);
   for (let i = from; i <= to; i += 1) {
-    if (/\bcallback\s*[:,]/.test(lines[i])) return true;
+    if (/\bcallback\s*[:,}\n]/.test(lines[i])) return true;
   }
   return false;
 }
@@ -526,7 +527,7 @@ for (const file of sources) {
     if (literalId == null) continue;
     const hasCallback = range.closed
       ? objectDeclaresCallback(text, range)
-      : /\bcallback\s*[:,]/.test(chunk);
+      : /\bcallback\s*[:,}\n]/.test(chunk);
     if (!hasCallback) noCallback.push(literalId);
   }
 }

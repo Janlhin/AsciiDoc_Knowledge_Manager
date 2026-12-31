@@ -18,6 +18,7 @@
  */
 import { Store } from "./store";
 import type { Vault } from "./vault";
+import { findFrontmatterClose } from "./frontmatter";
 
 export type PropertyType =
   | "text"
@@ -88,11 +89,9 @@ function findBlock(content: string): BlockBounds | null {
   const firstLineEnd = head.indexOf("\n");
   if (firstLineEnd === -1 || head.slice(0, firstLineEnd).trim() !== "---") return null;
   // close fence must be found INSIDE the parsed prefix; otherwise: no block
-  const close = head.indexOf("\n---", firstLineEnd);
-  if (close === -1) return null;
-  const closeLineEnd = content.indexOf("\n", close + 1);
-  const to = closeLineEnd === -1 ? content.length : closeLineEnd + 1;
-  return { bodyFrom: firstLineEnd + 1, bodyTo: close + 1, to };
+  const close = findFrontmatterClose(head, firstLineEnd + 1, head.length);
+  if (close === null) return null;
+  return { bodyFrom: firstLineEnd + 1, bodyTo: close.bodyTo, to: close.to };
 }
 
 /* ---------------- value parsing (frozen subset) ---------------- */
@@ -501,7 +500,7 @@ export function canCreatePropertiesBlock(content: string): boolean {
   const firstLineEnd = content.indexOf("\n");
   if (firstLineEnd === -1) return true; // single "---" line, no newline: metadata sees no block either
   if (content.slice(0, firstLineEnd).trim() !== "---") return true;
-  return content.indexOf("\n---", firstLineEnd) === -1; // mirror metadata's close detection
+  return findFrontmatterClose(content, firstLineEnd + 1) === null; // mirror metadata's close detection
 }
 
 /** First entry whose key matches case-insensitively (anonymous rows never

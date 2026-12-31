@@ -26,6 +26,9 @@ export function ebookKindFromPath(path: string): EbookKind | null {
 /** Extensions WebView2 can actually decode as an `<img>` source. */
 const COMIC_IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|avif|svg)$/i;
 
+/** Raster image MIME types allowed in FB2 `<binary content-type>` data URLs. */
+const FB2_IMAGE_MIME = new Set(["image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp"]);
+
 export function isComicImage(path: string): boolean {
   return COMIC_IMAGE_EXT.test(path) && !path.endsWith("/");
 }
@@ -92,9 +95,11 @@ export function parseFb2(xml: string): Fb2Document {
   for (const binary of Array.from(doc.getElementsByTagName("binary"))) {
     const id = binary.getAttribute("id");
     if (!id) continue;
-    const mime = binary.getAttribute("content-type") || "image/jpeg";
+    const mime = (binary.getAttribute("content-type") || "image/jpeg").trim().toLowerCase();
     const payload = (binary.textContent ?? "").replace(/\s/g, "");
-    if (!payload) continue;
+    if (!FB2_IMAGE_MIME.has(mime) || !/^[A-Za-z0-9+/]+={0,2}$/.test(payload) || payload.length % 4 === 1) {
+      continue;
+    }
     const url = `data:${mime};base64,${payload}`;
     binaries.set(id, url);
     binaries.set(`#${id}`, url);

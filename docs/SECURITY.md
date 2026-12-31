@@ -149,3 +149,15 @@ This CSP is defense-in-depth, not a substitute for sanitization. Automated
 checks verify the policy text and the build; they do not exercise WebView2
 resource loading, so a real-window smoke test (image preview, PDF/EPUB, theme,
 AsciiDoc preview, plugin load) is still required before release.
+
+## E2E probes are build-gated (#407)
+
+The `window.__geode*` hooks and `window.geode` installed by `src/main.tsx` are
+test scaffolding for WebView2 E2E (which has no CDP), not a production API:
+several write hooks call vault/rename/merge/backup paths directly, bypassing UI
+confirmations. Their installer is guarded by
+`import.meta.env.DEV === true || import.meta.env.VITE_ENABLE_PROBES === "1"`
+(see `src/app/probeGate.ts`), so the default production build contains neither
+the hooks nor their exclusive imports. Dev-server E2E gets them automatically;
+a CDP-driven release E2E / perf harness must explicitly build with
+`VITE_ENABLE_PROBES=1` and is never shipped as a normal release.

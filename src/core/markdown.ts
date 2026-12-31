@@ -15,6 +15,7 @@
  */
 import MarkdownIt, { type Env } from "markdown-it";
 import { sanitizeHtml } from "./htmlSanitize";
+import { isFrontmatterFence } from "./frontmatter";
 
 /** Extract the link target from the inside of a [[...]] span (drops alias + heading). */
 export function wikilinkTarget(inner: string): string {
@@ -275,14 +276,15 @@ function escapeHtml(s: string): string {
  * R18: number of leading frontmatter lines (opening `---` through the closing
  * `---` line, inclusive), or 0 when absent/unclosed. Mirrors the
  * core/metadata.ts parseFrontmatter span (first line must be exactly `---`;
- * any later line starting with `---` closes it; unclosed ⇒ not frontmatter),
- * which is also the R17 foldService basis.
+ * a later line whose trailing whitespace is stripped must equal exactly `---`
+ * or `...` to close it; unclosed ⇒ not frontmatter), which is also the R17
+ * foldService basis.
  */
 function frontmatterLineCount(lines: string[]): number {
   const first = lines[0];
-  if (first === undefined || !first.startsWith("---") || first.trim() !== "---") return 0;
+  if (first === undefined || first.trim() !== "---") return 0;
   for (let i = 1; i < lines.length; i++) {
-    if (lines[i].startsWith("---")) return i + 1;
+    if (isFrontmatterFence(lines[i])) return i + 1;
   }
   return 0;
 }

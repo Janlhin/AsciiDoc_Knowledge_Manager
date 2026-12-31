@@ -186,6 +186,34 @@ describe("opening mode by format", () => {
     expect(ws.getActiveTab()?.mode).toBe("source");
   });
 
+  it("does not inherit Markdown Live Preview when openFile replaces a tab with .adoc", () => {
+    const ws = new Workspace(new EventBus());
+    ws.openFile("Notes.md", { newTab: true, focus: true });
+    expect(ws.getActiveTab()?.mode).toBe("live");
+
+    // In-place replacement (xref from a .md live tab) must never leave "live" on .adoc.
+    ws.openFile("Target.adoc");
+    expect(ws.getActiveTab()?.filePath).toBe("Target.adoc");
+    expect(ws.getActiveTab()?.mode).toBe("source");
+    expect(ws.getActivePane()?.tabs).toHaveLength(1);
+
+    // Even with an explicit "live" default preference, .adoc stays out of live preview.
+    setDefaultNewTabMode("live");
+    ws.openFile("Back.md", { newTab: true, focus: true });
+    expect(ws.getActiveTab()?.mode).toBe("live");
+    ws.openFile("Again.adoc");
+    expect(ws.getActiveTab()?.mode).toBe("source");
+
+    // Reading ("preview") mode is preserved for .adoc and across .md→.md navigation.
+    const tab = ws.getActiveTab();
+    expect(tab).toBeDefined();
+    ws.setTabMode(tab!.id, "preview");
+    ws.openFile("Reader.adoc");
+    expect(ws.getActiveTab()?.mode).toBe("preview");
+    ws.openFile("Reader.md");
+    expect(ws.getActiveTab()?.mode).toBe("preview");
+  });
+
   it("never installs markdown live preview decorations for .adoc", () => {
     const app = {} as unknown as GeodeApp;
     const adocState = EditorState.create({

@@ -40,6 +40,8 @@ import {
   flagInt,
   flagNumList,
   compareBaseline,
+  layoutBenchExitCode,
+  roundsWorkersMatch,
   sleep,
 } from "./bench-stats.mjs";
 import {
@@ -647,7 +649,7 @@ async function main() {
           medianMs: medianOf(tickMeds),
         },
         observed: rounds[0]?.observed ?? null,
-        workersMatch: rounds.every((r) => r.workersMatch !== false),
+        workersMatch: roundsWorkersMatch(rounds),
       };
     });
 
@@ -684,7 +686,7 @@ async function main() {
     writeFileSync(summaryFile, JSON.stringify(summary, null, 2), "utf8");
     log(`summary: ${summaryFile}`);
     log(`done. cells=${entries.length}, errors=${errors.length}`);
-    return errors.length === 0 ? 0 : 1;
+    return layoutBenchExitCode({ errors, entries });
   } finally {
     if (edge) killEdgeTree(profileDir);
     if (profileDir) await removeProfile(profileDir);

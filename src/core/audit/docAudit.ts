@@ -293,13 +293,14 @@ export function auditNote(note: AuditNoteInput, env: AuditEnv): AuditIssue[] {
   }
 
   // 2. broken links ---------------------------------------------------------
-  // wikilink / markdown link / link-macro only: AsciiDoc xref and include have
+  // wikilink / markdown link only: AsciiDoc xref, link-macro and include have
   // their own resolution rules (T-045) and must not be judged by this one.
   if (ruleOn("broken-link")) {
     for (const link of meta.links) {
       const raw = link.target.trim();
       if (!raw || isExternalOrAnchor(raw)) continue;
-      if (link.syntax === "include" || link.syntax === "xref" || link.syntax === "xref-short") continue;
+      if (link.syntax === "include" || link.syntax === "xref" || link.syntax === "xref-short"
+        || link.syntax === "link-macro") continue;
       const target = raw.split("#")[0].trim();
       if (!target) continue;
       if (env.resolveLink(target, path) === null) {
@@ -315,7 +316,7 @@ export function auditNote(note: AuditNoteInput, env: AuditEnv): AuditIssue[] {
     const index: DocIndex = env.docIndex ?? buildDocIndex(env.files ?? []);
     for (const link of meta.links) {
       const syntax = link.syntax;
-      if (syntax !== "xref" && syntax !== "xref-short" && syntax !== "include") continue;
+      if (syntax !== "xref" && syntax !== "xref-short" && syntax !== "link-macro" && syntax !== "include") continue;
       const raw = link.target.trim();
       if (raw === "") continue;
       const isInclude = syntax === "include";
@@ -353,7 +354,7 @@ export function auditNote(note: AuditNoteInput, env: AuditEnv): AuditIssue[] {
   if (ruleOn("frontmatter-missing")) {
     const fields = meta.frontmatter?.fields;
     for (const field of cfg.requiredFrontmatter) {
-      if (!fields || !(field in fields)) {
+      if (!fields || !Object.hasOwn(fields, field)) {
         out.push(issue(path, content, 0, "frontmatter-missing", "warning",
           `缺少必填元数据字段「${field}」`));
       }

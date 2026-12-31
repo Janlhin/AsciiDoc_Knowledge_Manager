@@ -269,7 +269,7 @@ export function parseAsciiDoc(path: string, content: string): NoteMetadata {
     if (condAttr) {
       const kind = condAttr[1] as ConditionState["kind"];
       const expression = condAttr[2].trim();
-      const state = resolveConditionState(kind, expression, attrs);
+      const state = resolveConditionState(kind, expression, declared);
       conditions.push({ kind, expression, state, from: lineStart, line: sourceLine });
       conditionStack.push({ kind, state });
       lineFlags.push({ skip: true, atx: false, attr: false });
@@ -307,7 +307,7 @@ export function parseAsciiDoc(path: string, content: string): NoteMetadata {
         searchFrom += raw.length + 1;
       }
     } else if (attr) {
-      // 正文属性行（除 tags 外）：记入声明属性表，不参与文档头替换。
+      // 正文属性行（除 tags 外）：按行序更新生效属性表，供后续行的替换、条件求值与属性引用使用。
       declared[attr[1].toLowerCase()] = attr[2].trim();
     }
 
@@ -322,7 +322,7 @@ export function parseAsciiDoc(path: string, content: string): NoteMetadata {
     // ---------- xref:target[text] ----------
     for (const m of line.matchAll(XREF)) {
       const from = lineStart + m.index!;
-      const target = substitute(m[1], attrs);
+      const target = substitute(m[1], declared);
       links.push({
         target,
         alias: m[2] || undefined,
@@ -339,7 +339,7 @@ export function parseAsciiDoc(path: string, content: string): NoteMetadata {
     for (const m of line.matchAll(LINK_MACRO)) {
       if (/^https?:/i.test(m[1])) continue;
       const from = lineStart + m.index!;
-      const target = substitute(m[1], attrs);
+      const target = substitute(m[1], declared);
       links.push({
         target,
         alias: m[2] || undefined,
@@ -358,11 +358,11 @@ export function parseAsciiDoc(path: string, content: string): NoteMetadata {
       const comma = inner.indexOf(",");
       const targetPart = (comma >= 0 ? inner.slice(0, comma) : inner).trim();
       const reftext = comma >= 0 ? inner.slice(comma + 1).trim() : "";
+      const target = substitute(targetPart, declared);
       // 纯锚点（无路径分隔符、无已知扩展名）是文档内引用，不建跨文档边
-      const isCrossDoc = /[\/\\]/.test(targetPart) || /\.(adoc|md|html?)$/i.test(targetPart.split("#")[0]);
+      const isCrossDoc = /[\/\\]/.test(target) || /\.(adoc|md|html?)$/i.test(target.split("#")[0]);
       if (!isCrossDoc) continue;
       const from = lineStart + m.index!;
-      const target = substitute(targetPart, attrs);
       links.push({
         target,
         alias: reftext || undefined,
@@ -378,7 +378,7 @@ export function parseAsciiDoc(path: string, content: string): NoteMetadata {
     // ---------- include::path[attrs] ----------
     const inc = parseIncludeMacro(line);
     if (inc) {
-      const target = substitute(inc.path, attrs);
+      const target = substitute(inc.path, declared);
       links.push({
         target,
         from: lineStart,
@@ -428,7 +428,7 @@ export function parseAsciiDoc(path: string, content: string): NoteMetadata {
     // ---------- 花括号属性引用留痕 ----------
     for (const m of line.matchAll(ATTR_REF)) {
       const name = m[1];
-      const value = attrs[name.toLowerCase()];
+      const value = declared[name.toLowerCase()];
       attributeUses.push({
         name,
         ...(value === undefined ? {} : { value }),

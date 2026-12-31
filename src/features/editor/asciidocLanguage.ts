@@ -109,12 +109,44 @@ function scanInline(line: string, tokens: AdocToken[]): void {
   const inc = INCLUDE_RE.exec(line);
   if (inc) matches.push({ from: 0, to: inc[0].length, type: "include" });
 
-  matches.sort((a, b) => a.from - b.from);
+  matches.sort((a, b) => a.from - b.from || b.to - a.to);
+  const accepted: AdocToken[] = [];
+  // Reserve attribute refs first: `{attr}` can be nested inside a macro span
+  // (e.g. `xref:foo[{bar}]`), and both need to keep their highlight.
   for (const mt of matches) {
-    if (mt.to <= mt.from) continue;
-    if (overlaps(tokens, mt.from, mt.to)) continue;
-    tokens.push({ type: mt.type, from: mt.from, to: mt.to });
+    if (mt.type !== "attrRef") continue;
+    if (mt.to <= mt.from || overlaps(tokens, mt.from, mt.to) || overlaps(accepted, mt.from, mt.to)) {
+      continue;
+    }
+    accepted.push({ type: mt.type, from: mt.from, to: mt.to });
   }
+  for (const mt of matches) {
+    if (mt.type === "attrRef") continue;
+    if (mt.to <= mt.from || overlaps(tokens, mt.from, mt.to)) continue;
+    const nested = accepted.filter((a) => a.from >= mt.from && a.to <= mt.to);
+    // Only fully nested (attribute-ref) tokens may be carved around; a partial
+    // overlap with an already accepted token still rejects this match.
+    if (accepted.some((a) => a.from < mt.to && a.to > mt.from && !nested.includes(a))) continue;
+    if (nested.length === 0) {
+      accepted.push({ type: mt.type, from: mt.from, to: mt.to });
+      continue;
+    }
+    // Carve the macro around nested attribute refs so no tokens overlap.
+    let from = mt.from;
+    for (const inner of nested) {
+      if (inner.from > from) {
+        const seg = { type: mt.type, from, to: inner.from };
+        if (!overlaps(tokens, seg.from, seg.to)) accepted.push(seg);
+      }
+      from = inner.to;
+    }
+    if (from < mt.to) {
+      const seg = { type: mt.type, from, to: mt.to };
+      if (!overlaps(tokens, seg.from, seg.to)) accepted.push(seg);
+    }
+  }
+  accepted.sort((a, b) => a.from - b.from || b.to - a.to);
+  tokens.push(...accepted);
 }
 
 /**

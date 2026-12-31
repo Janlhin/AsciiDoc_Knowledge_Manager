@@ -35,18 +35,42 @@ const ALLOWED_ATTRS = new Set([
 /** Raster-only inline image: the one `data:` form DOCX previews legitimately need. */
 const SAFE_RASTER_DATA_IMAGE = /^data:image\/(png|jpe?g|gif|bmp|webp);base64,[a-z0-9+/=]+$/;
 
+/** Fixed origin used only to normalize candidate relative URLs. */
+const SAME_ORIGIN = "https://adkm.invalid";
+const NORMALIZE_BASE = `${SAME_ORIGIN}/`;
+
+/** True when a scheme-less URL stays on the current origin after WHATWG normalization.
+ *  In special schemes `\` is equivalent to `/`, so `//evil.test`, `\\evil.test`,
+ *  `/\evil.test` and `\/evil.test` all declare an external authority despite having
+ *  no scheme; plain `/`, `./`, `../`, `#` and in-document relative paths do not. */
+function isSameOriginRelative(v: string): boolean {
+  if (v.startsWith("\\")) return false;
+  const slashed = v.replace(/\\/g, "/");
+  if (slashed.startsWith("//")) return false; // protocol-relative authority
+  try {
+    return new URL(slashed, NORMALIZE_BASE).origin === SAME_ORIGIN;
+  } catch {
+    return false;
+  }
+}
+
 /** True when a URL attribute may survive. Control chars and whitespace are stripped
- *  first — browsers ignore them inside a scheme (`java\tscript:` still executes). */
-function isSafeUrl(value: string, allowInlineImage: boolean): boolean {
+ *  first — browsers ignore them inside a scheme (`java\tscript:` still executes) and
+ *  between the two slashes of an authority (`/ \ /evil.test`). `href` allows the safe
+ *  scheme allowlist plus same-origin relative paths; `src` allows only same-origin
+ *  relative paths or whitelisted raster `data:` images (offline boundary). */
+function isSafeUrl(value: string, isSrc: boolean): boolean {
   const v = value.replace(/[\x00-\x20\u00a0]+/g, "");
   if (v === "") return true;
-  if (v.startsWith("#")) return true;
   const lower = v.toLowerCase();
-  if (allowInlineImage && SAFE_RASTER_DATA_IMAGE.test(lower)) return true;
+  if (isSrc && SAFE_RASTER_DATA_IMAGE.test(lower)) return true;
   const m = /^([a-z][a-z0-9+.-]*):/.exec(lower);
-  if (!m) return true; // no scheme → relative path
-  const scheme = m[1];
-  return scheme === "http" || scheme === "https" || scheme === "mailto" || scheme === "tel";
+  if (m) {
+    if (isSrc) return false;
+    const scheme = m[1];
+    return scheme === "http" || scheme === "https" || scheme === "mailto" || scheme === "tel";
+  }
+  return isSameOriginRelative(v);
 }
 
 /** Sanitize mammoth's HTML into a string that is safe to assign via innerHTML. */

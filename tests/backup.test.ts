@@ -12,11 +12,14 @@ import { describe, expect, it, vi } from "vitest";
 import {
   backupFileName,
   checkBackupDir,
+  generateRecoveryCode,
   isBackedUpPath,
   isBackupFileName,
+  manifestSidecarName,
   planBackup,
   planPrune,
   runBackup,
+  runEncryptedBackup,
   type BackupIO,
 } from "@core/backup";
 import type { Vault } from "@core/vault";
@@ -83,8 +86,14 @@ describe("name contract", () => {
     expect(isBackupFileName(name)).toBe(true);
   });
 
-  it("only accepts the app's own archive names", () => {
-    for (const bad of ["notes.md", "adkm-backup.zip", "backup-20260101.zip", "adkm-backup-x.7z"]) {
+  it("only accepts the app's own archive names (.zip and .adkmenc)", () => {
+    const enc = "adkm-backup-20261116-121930-uuid.adkmenc";
+    expect(isBackupFileName(enc)).toBe(true);
+    expect(manifestSidecarName(enc)).toBe("adkm-backup-20261116-121930-uuid.manifest.json");
+    for (const bad of [
+      "notes.md", "adkm-backup.zip", "backup-20260101.zip", "adkm-backup-x.7z",
+      "adkm-backup-20261116-121930-uuid.manifest.json",
+    ]) {
       expect(isBackupFileName(bad), bad).toBe(false);
     }
   });
@@ -132,6 +141,30 @@ describe("planPrune", () => {
 
   it("never deletes when at or under the limit", () => {
     expect(planPrune(["adkm-backup-20261116-000000.zip"], 1)).toEqual([]);
+  });
+
+  it("prunes encrypted envelopes too, counting only archives toward `keep`", () => {
+    const names = [
+      "adkm-backup-20261114-000000.zip",
+      "adkm-backup-20261115-000000.adkmenc",
+      "adkm-backup-20261116-000000.adkmenc",
+      "adkm-backup-20261114-000000.manifest.json",
+      "adkm-backup-20261115-000000.manifest.json",
+      "adkm-backup-20261116-000000.manifest.json",
+    ];
+    expect(planPrune(names, 2)).toEqual([
+      "adkm-backup-20261114-000000.manifest.json",
+      "adkm-backup-20261114-000000.zip",
+    ]);
+  });
+
+  it("also removes orphaned sidecars left by earlier runs", () => {
+    const names = [
+      "adkm-backup-20261115-000000.adkmenc",
+      "adkm-backup-20261115-000000.manifest.json",
+      "adkm-backup-20261114-000000.manifest.json",
+    ];
+    expect(planPrune(names, 10)).toEqual(["adkm-backup-20261114-000000.manifest.json"]);
   });
 });
 
@@ -257,6 +290,61 @@ describe("runBackup", () => {
     expect(result.ok).toBe(true);
     expect(deleted).toEqual(["adkm-backup-20261114-000000.zip"]);
   });
+
+  it("deletes the manifest sidecar of each pruned archive", async () => {
+    const vault = makeVault(docs);
+    const { io, deleted } = makeIO([
+      "adkm-backup-20261114-000000.zip",
+      "adkm-backup-20261114-000000.manifest.json",
+      "adkm-backup-20261115-000000.zip",
+      "adkm-backup-20261115-000000.manifest.json",
+    ]);
+    const result = await runBackup(vault, io, {
+      dir: "D:\\bk",
+      dirToken: "bk-token",
+      keep: 2,
+      now: new Date(2026, 10, 16, 12, 19, 30).getTime(),
+    });
+    expect(result.ok).toBe(true);
+    expect(deleted).toEqual([
+      "adkm-backup-20261114-000000.manifest.json",
+      "adkm-backup-20261114-000000.zip",
+    ]);
+    expect(result.ok && result.pruned).toEqual(["adkm-backup-20261114-000000.zip"]);
+  });
+});
+
+describe("runEncryptedBackup", () => {
+  const docs = { "notes/a.adoc": "= A\n" };
+  const credential = { password: "correct horse battery", recoveryCode: generateRecoveryCode() };
+  const opts = { dir: "D:\\bk", dirToken: "bk-token", keep: 2, now: new Date(2026, 10, 16, 12, 19, 30).getTime() };
+
+  it("prunes old encrypted envelopes and their sidecars down to `keep`", async () => {
+    const { io, written, deleted } = makeIO([
+      "adkm-backup-20261114-000000.adkmenc",
+      "adkm-backup-20261114-000000.manifest.json",
+      "adkm-backup-20261115-000000.adkmenc",
+      "adkm-backup-20261115-000000.manifest.json",
+    ]);
+    const result = await runEncryptedBackup(makeVault(docs), io, opts, credential);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.name).toMatch(/^adkm-backup-20261116-121930-[0-9a-f-]+\.adkmenc$/);
+    expect(result.pruned).toEqual(["adkm-backup-20261114-000000.adkmenc"]);
+    expect(deleted).toEqual([
+      "adkm-backup-20261114-000000.adkmenc",
+      "adkm-backup-20261114-000000.manifest.json",
+    ]);
+    expect([...written.keys()].filter((n) => n.endsWith(".adkmenc"))).toEqual([result.name]);
+    expect(written.has(manifestSidecarName(result.name))).toBe(true);
+  });
+
+  it("refuses a target inside the vault without touching the disk", async () => {
+    const { io, written } = makeIO();
+    expect(await runEncryptedBackup(makeVault(docs), io, { ...opts, dir: `${VAULT}\\bk` }, credential))
+      .toEqual({ ok: false, reason: "inside-vault" });
+    expect(written.size).toBe(0);
+  });
 });
 
 
@@ -273,12 +361,27 @@ describe("backup concurrency and failures", () => {
     const pending = runBackup(first, a.io, opts);
     expect(read).toHaveBeenCalledOnce();
     try {
-      expect(await runBackup(second, b.io, opts)).toMatchObject({ ok: false, reason: "io" });
+      expect(await runBackup(second, b.io, opts)).toMatchObject({ ok: false, reason: "busy" });
       expect(secondRead).not.toHaveBeenCalled();
       expect(b.io.writeBinary).not.toHaveBeenCalled();
     } finally { release(); await pending; }
     const retried = await runBackup(second, b.io, opts);
     expect(retried.ok).toBe(true);
+  });
+
+  it("reports busy (not io) when an encrypted run overlaps an in-flight backup", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const first = makeVault({ "a.md": "first" });
+    vi.spyOn(first, "readBinary").mockImplementation(async () => { await gate; return new TextEncoder().encode("first"); });
+    const a = makeIO(); const b = makeIO();
+    const pending = runBackup(first, a.io, opts);
+    try {
+      expect(await runEncryptedBackup(makeVault({ "b.md": "second" }), b.io, opts, {
+        password: "pw", recoveryCode: "code",
+      })).toMatchObject({ ok: false, reason: "busy" });
+      expect(b.io.writeBinary).not.toHaveBeenCalled();
+    } finally { release(); await pending; }
   });
 
   it("never lists or prunes after a failed write and permits retry", async () => {

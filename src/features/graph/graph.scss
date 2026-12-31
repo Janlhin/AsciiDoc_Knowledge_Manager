@@ -28,14 +28,27 @@
   position: absolute;
   top: 10px;
   left: 12px;
+  /* #378: bound to the view with horizontal scroll so narrow panes never
+     squeeze button labels into vertical character stacks. */
+  max-width: calc(100% - 24px);
   display: flex;
   align-items: center;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
   gap: 6px;
   user-select: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
 }
 
 .graph-mode-toggle {
   display: flex;
+  flex-shrink: 0;
+  white-space: nowrap;
   overflow: hidden;
   background: var(--bg-panel);
   border: 1px solid var(--border);
@@ -45,6 +58,8 @@
 .graph-mode-toggle button {
   padding: 3px 10px;
   font-size: 11.5px;
+  white-space: nowrap;
+  flex-shrink: 0;
   color: var(--text-muted);
   background: transparent;
   border: none;
@@ -64,6 +79,8 @@
 .graph-depth-select {
   padding: 2px 4px;
   font-size: 11.5px;
+  white-space: nowrap;
+  flex-shrink: 0;
   color: var(--text-muted);
   background: var(--bg-panel);
   border: 1px solid var(--border);
@@ -74,6 +91,8 @@
 .graph-fit-btn {
   padding: 3px 10px;
   font-size: 11.5px;
+  white-space: nowrap;
+  flex-shrink: 0;
   color: var(--text-muted);
   background: var(--bg-panel);
   border: 1px solid var(--border);
@@ -467,6 +486,11 @@
   color: var(--text-muted);
   margin-bottom: 4px;
 }
+.graph-settings-note {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
 .graph-snapshot-actions {
   display: flex;
   align-items: center;
@@ -513,6 +537,8 @@
   width: 150px;
   padding: 3px 7px;
   font-size: 11.5px;
+  white-space: nowrap;
+  flex-shrink: 0;
   color: var(--text-normal);
   background: var(--bg-panel);
   border: 1px solid var(--border);
@@ -599,6 +625,20 @@
   border-top: 1.5px dotted var(--link-unresolved, #8b7cf680);
 }
 
+.graph-legend-internal {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-muted);
+}
+
+.graph-legend-internal-ring {
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid var(--text-muted);
+  border-radius: 50%;
+}
+
 .graph-edge-tip {
   position: absolute;
   z-index: 6;
@@ -675,6 +715,333 @@
 
 .graph-context-menu button:hover {
   background: var(--bg-hover);
+}
+
+.graph-context-menu button:disabled {
+  color: var(--text-faint);
+  cursor: default;
+}
+
+.graph-context-menu button:disabled:hover {
+  background: transparent;
+}
+
+/* ---- #324 P1: node search (global/local) ---- */
+
+.graph-node-search {
+  position: relative;
+}
+
+.graph-node-search-results {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 7;
+  width: 220px;
+  max-height: 220px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 4px;
+  padding: 4px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: var(--shadow-modal);
+}
+
+.graph-node-search-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.graph-node-search-row button {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  font-size: 11.5px;
+  color: var(--text-normal);
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.graph-node-search-row button:hover {
+  background: var(--bg-hover);
+}
+
+.graph-node-search-open {
+  flex: 0 0 auto !important;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+}
+
+.graph-node-search-open:hover {
+  background: var(--bg-hover);
+}
+
+.graph-node-search-empty {
+  padding: 6px 8px;
+  font-size: 11.5px;
+  color: var(--text-faint);
+}
+
+/* ---- #324 P1: shortest-path panel ---- */
+
+.graph-path-panel {
+  position: absolute;
+  top: 42px;
+  left: 12px;
+  z-index: 5;
+  width: 264px;
+  max-width: calc(100% - 24px);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--shadow-modal);
+  font-size: 11.5px;
+}
+
+.graph-path-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.graph-path-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+}
+
+.graph-path-field select {
+  max-width: 120px;
+  padding: 2px 4px;
+  font-size: 11.5px;
+  color: var(--text-normal);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.graph-path-status {
+  color: var(--text-muted);
+}
+
+.graph-path-hops {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding-left: 16px;
+  color: var(--text-normal);
+}
+
+.graph-path-hops li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.graph-path-hops button {
+  padding: 1px 4px;
+  font-size: 11.5px;
+  color: var(--accent);
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.graph-path-hops button:hover {
+  background: var(--bg-hover);
+}
+
+.graph-path-arrow {
+  color: var(--text-faint);
+}
+
+.graph-path-hop-status {
+  font-size: 10.5px;
+  color: var(--text-faint);
+}
+
+.graph-path-hop-broken {
+  color: var(--danger, #e06c75);
+}
+
+.graph-path-hop-unresolved {
+  color: var(--link-unresolved, #8b7cf680);
+}
+
+/* ---- #324 P1: settings select fields ---- */
+
+.graph-select-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.graph-select-field select {
+  padding: 3px 6px;
+  font-size: 11.5px;
+  color: var(--text-normal);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+/* ---- #324 P3: statistics insights panel ---- */
+
+.graph-insights {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  z-index: 5;
+  width: 264px;
+  max-width: calc(100% - 24px);
+  max-height: 46%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--shadow-modal);
+  font-size: 11.5px;
+}
+
+.graph-insights-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  color: var(--text-normal);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.graph-insights-summary {
+  margin-left: auto;
+  color: var(--text-faint);
+  font-weight: 400;
+}
+
+.graph-insights-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 300px;
+  overflow-y: auto;
+  padding: 0 10px 8px;
+}
+
+.graph-insights-section {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.graph-insights-section-title {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.graph-insight-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.graph-insight-locate {
+  flex: 1;
+  min-width: 0;
+  padding: 1px 4px;
+  font-size: 11.5px;
+  color: var(--accent);
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.graph-insight-locate:hover {
+  background: var(--bg-hover);
+}
+
+.graph-insight-meta {
+  min-width: 26px;
+  color: var(--text-faint);
+  font-size: 10.5px;
+  text-align: right;
+}
+
+.graph-insight-open {
+  padding: 1px 4px;
+  color: var(--text-muted);
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.graph-insight-open:hover {
+  background: var(--bg-hover);
+  color: var(--text-normal);
+}
+
+.graph-insights-empty {
+  padding: 2px 4px;
+  color: var(--text-faint);
+}
+
+/* #324 P3: community / recency legend swatches */
+
+.graph-legend-clusters,
+.graph-legend-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.graph-legend-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .graph-path-panel,
+  .graph-node-search-results,
+  .graph-insights {
+    transition: none;
+  }
 }
 
 /* Aggregated edge drill-down detail (#323 follow-up). A side panel that keeps
@@ -799,4 +1166,136 @@
 .graph-edge-detail-ref-status {
   color: var(--text-muted);
   font-size: 10.5px;
+}
+
+/* #371: node search dropdown — absolute overlay inside the relative wrapper,
+   so result rows never stretch the flex toolbar or stack over the canvas. */
+.graph-node-search {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.graph-node-search-results {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 20;
+  min-width: 180px;
+  max-height: 260px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: var(--shadow-modal);
+}
+
+.graph-node-search-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.graph-node-search-row > button:first-child {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 5px 7px;
+  font-size: 11.5px;
+  text-align: left;
+  color: var(--text-normal);
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.graph-node-search-row > button:first-child:hover {
+  background: var(--bg-hover);
+}
+
+.graph-node-search-open {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  color: var(--text-muted);
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.graph-node-search-open:hover {
+  background: var(--bg-hover);
+  color: var(--text-normal);
+}
+
+.graph-node-search-empty {
+  padding: 8px 10px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+/* #371: GPU entry button — same visual tokens as .graph-fit-btn */
+.graph-gpu-btn {
+  padding: 3px 10px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.graph-gpu-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-normal);
+}
+
+/* #371: community/time legend swatches and labels */
+.graph-legend-swatch {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+}
+
+.graph-legend-clusters,
+.graph-legend-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* #371: themed filter/time select field labels */
+.graph-select-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.graph-select-field select {
+  padding: 3px 6px;
+  font-size: 11.5px;
+  color: var(--text-normal);
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.graph-select-field select:focus {
+  outline: 1px solid var(--accent);
 }

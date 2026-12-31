@@ -10,6 +10,8 @@
   height: 100%;
   min-height: 0;
   overflow: hidden;
+  /* #378: HUD detail tiers react to pane width, not the whole window width. */
+  container-type: inline-size;
   background: var(--bg-app);
 
   &[data-gpu-visual-tier="S"] {
@@ -79,13 +81,22 @@
   z-index: 2;
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  /* #378: scroll horizontally instead of wrapping labels into vertical stacks. */
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
   gap: 6px;
   user-select: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
 }
 
 .gpu-mode-toggle {
   display: flex;
+  flex-shrink: 0;
   overflow: hidden;
   background: var(--bg-panel);
   border: 1px solid var(--border);
@@ -95,6 +106,8 @@
 .gpu-mode-toggle button {
   padding: 3px 10px;
   font-size: 11.5px;
+  white-space: nowrap;
+  flex-shrink: 0;
   color: var(--text-muted);
   background: transparent;
   border: none;
@@ -119,6 +132,8 @@
   color: var(--text-normal);
   padding: 3px 8px;
   font-size: 11.5px;
+  white-space: nowrap;
+  flex-shrink: 0;
   min-width: 120px;
 }
 
@@ -127,6 +142,8 @@
   align-items: center;
   gap: 4px;
   font-size: 11.5px;
+  white-space: nowrap;
+  flex-shrink: 0;
   color: var(--text-muted);
   cursor: pointer;
 }
@@ -136,6 +153,8 @@
   align-items: center;
   gap: 6px;
   font-size: 11.5px;
+  white-space: nowrap;
+  flex-shrink: 0;
   color: var(--text-muted);
   cursor: pointer;
 
@@ -148,6 +167,8 @@
 .gpu-fit-btn {
   padding: 3px 10px;
   font-size: 11.5px;
+  white-space: nowrap;
+  flex-shrink: 0;
   background: var(--bg-panel);
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -164,12 +185,46 @@
   background: var(--bg-hover);
 }
 
+/* #378: never let flex items collapse to one character and stack vertically.
+   Detailed diagnostics are hidden by container width tiers below, so the first
+   three spans (nodes / edges / FPS) stay visible and single-line. */
 .gpu-hud {
   margin-left: auto;
   display: flex;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  min-width: 0;
+  overflow: hidden;
   gap: 10px;
+  white-space: nowrap;
   font-size: 11px;
+  line-height: 1.2;
   color: var(--text-muted);
+}
+
+.gpu-hud > span {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+@container (max-width: 620px) {
+  .gpu-hud-detail-frametime {
+    display: none;
+  }
+}
+
+@container (max-width: 460px) {
+  .gpu-hud-detail-layout {
+    display: none;
+  }
+}
+
+@container (max-width: 300px) {
+  .gpu-search,
+  .gpu-fit-btn,
+  .gpu-settings-btn {
+    display: none;
+  }
 }
 
 /* ---- settings gear + panel ---- */
@@ -177,6 +232,8 @@
 .gpu-settings-btn {
   padding: 3px 9px;
   font-size: 13px;
+  white-space: nowrap;
+  flex-shrink: 0;
   background: var(--bg-panel);
   border: 1px solid var(--border);
   border-radius: 6px;

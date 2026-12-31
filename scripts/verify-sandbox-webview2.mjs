@@ -133,17 +133,18 @@ const GUEST_SOURCE = `
     }
   });
   var calls = [
-    ["ready", undefined],
-    ["vault.read", { path: "nested.md" }],
-    ["vault.write", { path: "nested.md", content: "x" }],
-    ["requestUrl", { url: "https://example.com" }],
-    ["unknown.method", {}],
-    ["vault.read", { path: function () {} }]
+    ["ready", undefined, "ready"],
+    ["vault.read", { path: "nested.md" }, "vault.read.plain"],
+    ["vault.write", { path: "nested.md", content: "x" }, "vault.write"],
+    ["requestUrl", { url: "https://example.com" }, "requestUrl"],
+    ["unknown.method", {}, "unknown.method"],
+    ["vault.read", { path: function () {} }, "vault.read.non-cloneable"]
   ];
   Promise.allSettled(calls.map(function (c) { return globalThis.geode.call(c[0], c[1]); }))
     .then(function (results) {
       report.bridge = results.map(function (r, i) {
         return {
+          tag: calls[i][2],
           method: calls[i][0],
           status: r.status,
           value: r.status === "fulfilled" ? r.value : { name: r.reason && r.reason.name, message: r.reason && r.reason.message }
@@ -407,7 +408,7 @@ try {
   };
 
   const g = result.guest;
-  const bridge = (method) => g?.bridge?.find((b) => b.method === method);
+  const bridge = (tag) => g?.bridge?.find((b) => b.tag === tag);
   const FACADE_WHITELISTS = {
     phase1: ["call"],
     phase2: ["call", "registerCommand", "unregisterCommand", "onEvent", "offEvent"],
@@ -437,11 +438,12 @@ try {
     "meta-csp-blocks-dynamic-script": g?.csp.violations?.some((v) => v.effectiveDirective === "script-src" || v.effectiveDirective === "script-src-elem"),
     "meta-csp-blocks-nested-frame": g?.csp.violations?.some((v) => v.effectiveDirective === "frame-src"),
     "ready-roundtrip": bridge("ready")?.status === "fulfilled",
-    "declared-capability-roundtrip": bridge("vault.read")?.status === "fulfilled",
+    "declared-capability-roundtrip": bridge("vault.read.plain")?.status === "fulfilled",
     "undeclared-capability-denied": bridge("vault.write")?.status === "rejected" && result.host.denied.length >= 1,
     "undeclared-network-denied": bridge("requestUrl")?.status === "rejected",
     "unknown-method-rejected": bridge("unknown.method")?.status === "rejected",
-    "non-cloneable-guest-params-rejected": g?.bridge?.some((b) => b.method === "vault.read" && b.status === "rejected"),
+    "non-cloneable-guest-params-rejected": bridge("vault.read.non-cloneable")?.status === "rejected"
+      && bridge("vault.read.plain")?.status === "fulfilled",
     "host-guest-structured-clone-roundtrip": result.bridge.roundTrip?.status === "fulfilled"
       && result.bridge.roundTrip.value?.echo?.text === "hello"
       && result.bridge.roundTrip.value?.echo?.isDate === true

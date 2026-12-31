@@ -128,6 +128,13 @@ describe("T-046 — required frontmatter", () => {
     n.env.config = { requiredFrontmatter: ["status"] };
     expect(auditNote(n.input, n.env).some((i) => i.category === "frontmatter-missing" && i.message.includes("status"))).toBe(true);
   });
+
+  it("does not treat Object.prototype properties as present", () => {
+    const content = "---\ntitle: T\n---\n\n# T\n\nBody.\n";
+    const n = note(content);
+    n.env.config = { requiredFrontmatter: ["toString"] };
+    expect(auditNote(n.input, n.env).some((i) => i.category === "frontmatter-missing" && i.message.includes("toString"))).toBe(true);
+  });
 });
 
 describe("T-046 — structure", () => {
@@ -242,6 +249,42 @@ describe("T-045 xref / include — two more categories", () => {
     expect(cycles).toHaveLength(1);
     expect(cycles[0].message).toContain("a.adoc → b.adoc → a.adoc");
     expect(cycles[0].severity).toBe("error");
+  });
+});
+
+describe("issue #435 — link-macro follows xref resolution", () => {
+  const FILES = [
+    "docs/guide.adoc",
+    "docs/sub/a.adoc",
+    "a.adoc",
+    "10 Standard/b.adoc",
+  ];
+
+  function adoc(path: string, body: string) {
+    return { path, content: body, meta: parseDocument(path, body) };
+  }
+
+  it("resolves relative, parent, root-relative and percent-encoded link-macro targets", () => {
+    const note = adoc("docs/guide.adoc", [
+      "= Guide", "",
+      "link:./sub/a.adoc[sub]",
+      "link:../a.adoc[parent]",
+      "link:/a.adoc[root]",
+      "link:10%20Standard/b.adoc[encoded]",
+    ].join("\n"));
+    const issues = auditNote(note, { resolveLink: () => null, files: FILES });
+    expect(issues.filter((i) => i.category === "broken-link")).toEqual([]);
+    expect(issues.filter((i) => i.category === "broken-xref")).toEqual([]);
+  });
+
+  it("reports a missing link-macro target as broken-xref, never broken-link", () => {
+    const note = adoc("docs/guide.adoc", "= Guide\n\nlink:./sub/gone.adoc[gone]\n");
+    const issues = auditNote(note, { resolveLink: () => null, files: FILES });
+    expect(issues.filter((i) => i.category === "broken-link")).toEqual([]);
+    const xref = issues.filter((i) => i.category === "broken-xref");
+    expect(xref).toHaveLength(1);
+    expect(xref[0]).toMatchObject({ severity: "error", line: 3 });
+    expect(xref[0].message).toContain("./sub/gone.adoc");
   });
 });
 

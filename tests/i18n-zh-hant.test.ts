@@ -179,6 +179,7 @@ describe("three-way i18n dictionary parity (#269)", () => {
       ["backup.remote.tokenSave", "儲存令牌"],
       ["backup.remote.tokenHint", "只存系統憑證庫；不寫入庫目錄、不寫入設定、不寫入日誌。"],
       ["settings.corePlugin.docAuditDesc", "按文件規範掃描整個倉庫並報告問題。"],
+      ["settings.corePlugin.backlinksDesc", "顯示指向當前筆記的連結。"],
       ["settings.keychainEmpty", "尚未新增金鑰。金鑰用於儲存外掛使用的 API 金鑰和密碼等資訊。"],
       ["workspaces.save", "儲存"],
       ["workspaces.saveAs", "將當前佈局儲存為…"],

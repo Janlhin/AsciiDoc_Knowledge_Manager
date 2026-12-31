@@ -28,8 +28,8 @@ export function isDocAuditWorkerActive(): boolean {
 
 /**
  * Snapshot `MetadataIndex.resolveLink` for the links the audit can inspect.
- * `auditNote` only calls `env.resolveLink(target, fromPath)` for non-xref,
- * non-include links with the `#anchor` stripped, so the snapshot is exact while
+ * `auditNote` only calls `env.resolveLink(target, fromPath)` for wikilink /
+ * markdown links with the `#anchor` stripped, so the snapshot is exact while
  * staying plain JSON data (no functions, no Vault / MetadataIndex instances).
  */
 export function buildLinkSnapshot(
@@ -39,7 +39,8 @@ export function buildLinkSnapshot(
   const resolved: Record<string, string | null> = {};
   for (const note of notes) {
     for (const link of note.meta.links) {
-      if (link.syntax === "include" || link.syntax === "xref" || link.syntax === "xref-short") continue;
+      if (link.syntax === "include" || link.syntax === "xref" || link.syntax === "xref-short"
+        || link.syntax === "link-macro") continue;
       const raw = link.target.trim();
       if (!raw || /^(?:https?:|mailto:|tel:|ftp:|data:)/i.test(raw) || raw.startsWith("#")) continue;
       const target = raw.split("#")[0].trim();

@@ -312,6 +312,7 @@ export function renderGraphToCanvas(
   const height = opts.height ?? 1000;
   const bg = opts.bg ?? PALETTE.bg;
   const radius = opts.radius ?? 6;
+  const labels = opts.labels !== false;
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext("2d");
@@ -376,8 +377,10 @@ export function renderGraphToCanvas(
       ctx.lineWidth = 1.5;
       ctx.stroke();
     }
-    ctx.fillStyle = PALETTE.text;
-    ctx.fillText(n.label, px(n.x) + radius + 3, py(n.y) + 3);
+    if (labels) {
+      ctx.fillStyle = PALETTE.text;
+      ctx.fillText(n.label, px(n.x) + radius + 3, py(n.y) + 3);
+    }
   }
 }
 

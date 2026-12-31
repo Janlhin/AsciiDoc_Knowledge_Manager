@@ -135,4 +135,68 @@ describe("parseSnapshots backward compatibility", () => {
     expect(parsed[0].prefs.forces.repel).toBe(DEFAULT_PREFS.forces.repel);
     expect(parsed[0].prefs.filters.orphans).toBe(true);
   });
+
+  it("#443: normalizes tampered field types via parseGraphPrefs so restore cannot poison forces/prefs", () => {
+    const raw = JSON.stringify({
+      version: 1,
+      snapshots: [
+        {
+          id: "tampered",
+          name: "Tampered",
+          createdAt: 1,
+          prefs: {
+            ...DEFAULT_PREFS,
+            depth: "three",
+            folderDepth: null,
+            outgoing: "no",
+            forces: { ...DEFAULT_PREFS.forces, repel: "x", center: "bad", linkDistance: null },
+            display: { ...DEFAULT_PREFS.display, nodeSize: "huge", arrows: "yes" },
+            filters: { ...DEFAULT_PREFS.filters, statusFilter: "bogus", orphans: "false" },
+            groups: [{ query: "a", color: "not-a-color" }],
+            groupRules: [{ id: "r", kind: "unknown", query: 1, color: 2 }],
+          },
+        },
+      ],
+    });
+    const parsed = parseSnapshots(raw);
+    expect(parsed).toHaveLength(1);
+    const p = parsed[0].prefs;
+    expect(p.depth).toBe(1);
+    expect(p.folderDepth).toBe(1);
+    expect(p.outgoing).toBe(true);
+    expect(p.forces).toEqual(DEFAULT_PREFS.forces);
+    expect(p.display).toEqual(DEFAULT_PREFS.display);
+    expect(p.filters).toEqual(DEFAULT_PREFS.filters);
+    expect(p.groups).toEqual([]);
+    // parseGraphPrefs' coerceRule normalizes the malformed rule to safe types
+    expect(p.groupRules).toHaveLength(1);
+    expect(p.groupRules[0]).toMatchObject({ id: "r", enabled: true, kind: "text", query: "" });
+    expect(p.groupRules[0].color).toMatch(/^#[0-9a-fA-F]{6}/);
+  });
+
+  it("#443: keeps valid values and clamps out-of-range numbers", () => {
+    const raw = JSON.stringify({
+      version: 1,
+      snapshots: [
+        {
+          id: "clamped",
+          name: "Clamped",
+          createdAt: 1,
+          prefs: {
+            mode: "local",
+            depth: 99,
+            forces: { ...DEFAULT_PREFS.forces, repel: 9999 },
+            display: { ...DEFAULT_PREFS.display, arrows: true },
+            filters: { ...DEFAULT_PREFS.filters, statusFilter: "broken" },
+          },
+        },
+      ],
+    });
+    const p = parseSnapshots(raw)[0].prefs;
+    expect(p.mode).toBe("local");
+    expect(p.depth).toBe(5);
+    expect(p.forces.repel).toBe(600);
+    expect(p.display.arrows).toBe(true);
+    expect(p.filters.statusFilter).toBe("broken");
+  });
 });

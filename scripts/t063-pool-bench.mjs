@@ -22,7 +22,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import http from "node:http";
 import { spawn, spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -82,19 +82,38 @@ async function waitForCdp4(port, timeoutMs = 30000) {
   throw new Error(`CDP port ${port} did not open within ${timeoutMs} ms`);
 }
 
-/** Kill whatever listens on our CDP port (orphaned Edge from a prior run). */
-function killPort(port) {
+/** Owning PIDs listening on `port`; read-only probe, never kills anything. */
+export function getPortOwners(port, run = spawnSync) {
   try {
-    const ps = spawnSync(
+    const ps = run(
       "powershell",
       ["-NoProfile", "-Command", `(Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue).OwningProcess`],
       { encoding: "utf8" },
     );
-    const pids = String(ps.stdout || "")
+    return String(ps.stdout || "")
       .split(/\s+/)
       .map((s) => s.trim())
       .filter((s) => /^\d+$/.test(s));
-    for (const pid of pids) spawnSync("taskkill", ["/pid", pid, "/T", "/F"]);
+  } catch {
+    return [];
+  }
+}
+
+/** Fail fast on a port conflict instead of killing a process owned by another agent. */
+export function assertPortFree(port, run = spawnSync) {
+  const owners = getPortOwners(port, run);
+  if (owners.length > 0) {
+    throw new Error(
+      `CDP port ${port} is already in use by PID ${owners.join(", ")}; refusing to kill processes owned by other agents`,
+    );
+  }
+}
+
+/** Kill only a child process this script spawned (and its own descendant tree). */
+export function killTree(child, run = spawnSync) {
+  if (!child || child.pid == null) return;
+  try {
+    run("taskkill", ["/pid", String(child.pid), "/T", "/F"]);
   } catch {
     // best-effort only
   }
@@ -227,7 +246,7 @@ async function ensureDevServer(notes) {
     if (await devAlive()) return { child, reused: false };
     await sleep(500);
   }
-  spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"]);
+  killTree(child);
   throw new Error("dev server did not come up within 90s");
 }
 
@@ -354,11 +373,12 @@ async function main() {
   mkdirSync(TOOLS_DIR, { recursive: true });
   const notes = [];
   let devHandle = null;
-  killPort(CDP_PORT);
+  let edgeHandle = null;
   try {
+    await assertPortFree(CDP_PORT);
     devHandle = await ensureDevServer(notes);
 
-    spawn(EDGE_PATH, [
+    edgeHandle = spawn(EDGE_PATH, [
       `--remote-debugging-port=${CDP_PORT}`,
       `--user-data-dir=${PROFILE_DIR}`,
       "--no-first-run",
@@ -432,7 +452,6 @@ async function main() {
     }
     log(`written: ${OUT_JSON}`);
     c.close();
-    killPort(CDP_PORT);
     return 0;
   } catch (err) {
     const fatal = err instanceof Error ? err.message : String(err);
@@ -444,10 +463,13 @@ async function main() {
     );
     return 1;
   } finally {
+    killTree(edgeHandle);
     if (devHandle && !devHandle.reused) {
-      spawnSync("taskkill", ["/pid", String(devHandle.child.pid), "/T", "/F"]);
+      killTree(devHandle.child);
     }
   }
 }
 
-main().then((code) => process.exit(code));
+if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
+  main().then((code) => process.exit(code));
+}

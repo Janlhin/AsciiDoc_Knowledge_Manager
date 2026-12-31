@@ -93,10 +93,44 @@ export function SlidesOverlay(): JSX.Element | null {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Tab") {
         // trap focus inside the overlay — never let Tab walk back to the still-
-        // mounted editor underneath (data-safety: keep keystrokes off the note)
-        e.preventDefault();
-        overlayRef.current?.focus();
-      } else if (e.key === "ArrowRight" || e.key === " " || e.key === "PageDown") {
+        // mounted editor underneath (data-safety: keep keystrokes off the note),
+        // but let keyboard users cycle through its interactive controls.
+        const root = overlayRef.current;
+        if (!root) return;
+        const focusable = Array.from(
+          root.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        );
+        if (focusable.length === 0) {
+          e.preventDefault();
+          root.focus();
+          return;
+        }
+        const first = focusable[0]!;
+        const last = focusable[focusable.length - 1]!;
+        const active = document.activeElement;
+        if (e.shiftKey) {
+          if (active === first || active === root || !root.contains(active)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (active === last || active === root || !root.contains(active)) {
+          e.preventDefault();
+          first.focus();
+        }
+        return;
+      }
+      // Space activates a focused button/link; don't hijack it for paging.
+      const active = document.activeElement;
+      if (
+        e.key === " " &&
+        active instanceof HTMLElement &&
+        active.closest('button, a[href], input, select, textarea, [role="button"]') !== null
+      ) {
+        return;
+      }
+      if (e.key === "ArrowRight" || e.key === " " || e.key === "PageDown") {
         e.preventDefault();
         setPage((p) => Math.min(p + 1, slides.length - 1));
       } else if (e.key === "ArrowLeft" || e.key === "PageUp") {

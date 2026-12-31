@@ -183,6 +183,7 @@ interface EdgeTip {
   source: string;
   target: string;
   count: number;
+  internal: boolean;
   statusCounts: FolderStatusCounts;
   refs: RepresentativeRef[];
 }
@@ -244,7 +245,7 @@ function pickEdge(s: GraphState, gx: number, gy: number): SimLink | null {
   let best: SimLink | null = null;
   let bestDist = slop;
   for (const l of s.links) {
-    if (l.linkKind === "member" || l.linkKind === "internal") continue;
+    if (l.linkKind === "member") continue;
     const a = l.source;
     const b = l.target;
     if (typeof a !== "object" || typeof b !== "object") continue;
@@ -252,6 +253,22 @@ function pickEdge(s: GraphState, gx: number, gy: number): SimLink | null {
     const ay = a.y ?? 0;
     const bx = b.x ?? 0;
     const by = b.y ?? 0;
+    // #366: internal self-loops are hoverable on their ring and count label.
+    if (l.linkKind === "internal") {
+      const loop = internalLoopGeometry(a, s.prefs.display.nodeSize, s.transform.k);
+      const ringDist = Math.abs(Math.hypot(gx - loop.cx, gy - loop.cy) - loop.r);
+      const labelW = (String(l.count ?? 1).length * 6 + 2) / s.transform.k;
+      const inLabel =
+        gx >= loop.labelX &&
+        gx <= loop.labelX + labelW &&
+        Math.abs(gy - loop.labelY) <= 6 / s.transform.k;
+      const d = inLabel ? 0 : ringDist;
+      if (d <= bestDist) {
+        bestDist = d;
+        best = l;
+      }
+      continue;
+    }
     const aggregated = l.linkKind === "folder" || l.linkKind === "doc-folder";
     const bow = aggregated ? edgeBow(a, b) : null;
     let d: number;
@@ -476,6 +493,21 @@ function toggleBadge(n: SimNode, scale: number, k: number): { x: number; y: numb
   return { x: (n.x ?? 0) + off, y: (n.y ?? 0) - off, r: 6 / k };
 }
 
+/** #366: closed self-loop ring for a folder's same-folder references.
+ *  Sits entirely above the folder circle (never cutting into it) and clear of
+ *  the upper-right +/- badge, with room for the count beside the ring. */
+function internalLoopGeometry(
+  n: SimNode,
+  scale: number,
+  k: number,
+): { cx: number; cy: number; r: number; labelX: number; labelY: number } {
+  const r = folderRadius(n, scale);
+  const loopR = Math.max(3.5 / k, Math.min(r * 0.36, 8 / k));
+  const gap = 3 / k;
+  const cy = (n.y ?? 0) - r - gap - loopR;
+  return { cx: n.x ?? 0, cy, r: loopR, labelX: (n.x ?? 0) + loopR + 2.5 / k, labelY: cy };
+}
+
 /** The pseudo bucket and the synthetic root carry no expand/collapse control. */
 function hasToggle(n: SimNode): boolean {
   return n.nodeKind === "folder" && !n.pseudo && !!n.folderId;
@@ -655,6 +687,7 @@ export function GraphView() {
     effectiveEdges: 0,
     brokenEdges: 0,
     unresolvedEdges: 0,
+    internalEdges: 0,
     folderMaxDepth: 1,
     breadcrumb: [{ id: ROOT_FOLDER_ID, label: "Root" }] as { id: string; label: string }[],
     searchMatches: 0,
@@ -824,9 +857,10 @@ export function GraphView() {
       const style = edgeStyleForStatus(status);
       const count = link.count ?? 1;
 
-      // same-folder reference folded onto one folder node → a small loop beside it
+      // #366: same-folder references folded onto one folder node → a closed,
+      // non-overlapping small ring above it, labelled with the reference count.
       if (link.linkKind === "internal") {
-        const r = folderRadius(a, disp.nodeSize);
+        const loop = internalLoopGeometry(a, disp.nodeSize, t.k);
         ctx.strokeStyle = lit
           ? p.accent
           : style.tone === "broken"
@@ -834,15 +868,21 @@ export function GraphView() {
             : style.tone === "unresolved"
               ? p.unresolved
               : p.textMuted;
-        ctx.globalAlpha = lit ? 0.8 : 0.35;
-        ctx.lineWidth = (0.9 * (1 + Math.min(2, Math.log10(count + 1)))) / t.k;
+        ctx.globalAlpha = lit ? 0.95 : 0.65;
+        ctx.lineWidth = (1.1 * (1 + Math.min(1.2, Math.log10(count + 1)))) / t.k;
         ctx.setLineDash(
           style.dash === "dashed" ? [4 / t.k, 4 / t.k] : style.dash === "dotted" ? [2 / t.k, 3 / t.k] : [],
         );
         ctx.beginPath();
-        ctx.arc(ax, ay - r, r * 0.55, Math.PI * 0.15, Math.PI * 1.85);
+        ctx.arc(loop.cx, loop.cy, loop.r, 0, Math.PI * 2);
         ctx.stroke();
         ctx.setLineDash([]);
+        ctx.font = `${9 / t.k}px "Segoe UI", system-ui, sans-serif`;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = ctx.strokeStyle;
+        ctx.globalAlpha = lit ? 1 : 0.85;
+        ctx.fillText(String(count), loop.labelX, loop.labelY);
         continue;
       }
 
@@ -1893,6 +1933,7 @@ export function GraphView() {
       // creates new node objects for the same folders.
       if (s.selectedFolder) s.selectedFolder = folderNode.get(s.selectedFolder.folderId ?? "") ?? null;
 
+      const maxDegree = nodes.reduce((m, n) => Math.max(m, n.degree ?? 0), 0);
       const startSim = (alpha: number) => {
         s.sim?.stop();
         if (nodes.length === 0) {
@@ -1911,11 +1952,15 @@ export function GraphView() {
           .force("charge", forceManyBody<SimNode>().strength(-f.repel).distanceMax(420))
           .force("center", forceCenter(0, 0).strength(f.center))
           .force(
+            "circle",
+            forceRadial<SimNode>((d) => circleTargetRadius(d, nodes.length, maxDegree)).strength(f.circle),
+          )
+          .force(
             "collide",
             forceCollide<SimNode>((d) =>
               d.nodeKind === "folder"
                 ? folderRadius(d, s.prefs.display.nodeSize) + 4
-                : nodeRadius(d, s.prefs.display.nodeSize) + 5,
+                : drawRadius(d, s.prefs.mode, s.prefs.display.nodeSize) + 5,
             ),
           )
           // #271: directory cohesion — docs and child folder hubs pull gently
@@ -1960,7 +2005,12 @@ export function GraphView() {
 
       // #322 ref-level three-state summary for the legend (same counts as statusCounts).
       const stateTotals = { effective: 0, broken: 0, unresolved: 0 };
+      let internalEdges = 0;
       for (const l of links) {
+        if (l.linkKind === "internal") {
+          internalEdges += l.count ?? 1;
+          continue;
+        }
         if (l.linkKind === "member" || !l.detail) continue;
         const t = threeStateCounts(l.detail.statusCounts);
         stateTotals.effective += t.effective;
@@ -1981,6 +2031,7 @@ export function GraphView() {
         effectiveEdges: stateTotals.effective,
         brokenEdges: stateTotals.broken,
         unresolvedEdges: stateTotals.unresolved,
+        internalEdges,
         folderMaxDepth: Math.min(FOLDER_DEPTH_MAX, Math.max(1, maxFolderDepth(folderGraph, s.focusRoot))),
         breadcrumb: folderPathSegments(folderGraph, s.focusRoot),
         searchMatches: s.matchedFolders.size,
@@ -1997,7 +2048,7 @@ export function GraphView() {
       return;
     }
 
-    // pick the rendered node set: local BFS subgraph, then degree sampling
+    // pick the rendered node set: local BFS subgraph, then time filter, then degree sampling
     let picked: GraphNode[] = data.nodes;
     let anchorId: string | null = null;
     let localEmpty = false;
@@ -2017,16 +2068,20 @@ export function GraphView() {
         picked = data.nodes.filter((n) => visited.has(n.id));
       }
     }
+    // #324 P3: time filter (filter mode) drops older-than-window nodes; unknown
+    // mtime nodes are kept. Color/off modes leave the set untouched. Runs before
+    // RENDER_CAP sampling (#442) so recent nodes outside the top-degree cap are
+    // still eligible; pass all edges so surviving edges are not lost to sampling.
+    const timeFiltered = filterByTime(picked, data.edges, prefs.time, Date.now());
+    picked = timeFiltered.nodes;
+    // #442: totalNodes is the time-filtered pool before degree sampling, so the
+    // legend "shown / total" and the show-all threshold match the active filter.
     const totalNodes = picked.length;
     let capped = false;
     if (picked.length > RENDER_CAP && !prefs.showAll) {
       picked = sampleByDegree(picked, RENDER_CAP, anchorId);
       capped = true;
     }
-    // #324 P3: time filter (filter mode) drops older-than-window nodes; unknown
-    // mtime nodes are kept. Color/off modes leave the set untouched.
-    const timeFiltered = filterByTime(picked, data.edges, prefs.time, Date.now());
-    picked = timeFiltered.nodes;
     const keptIds = new Set(picked.map((n) => n.id));
     // R110 (㊵ 续): neighbor-links OFF (local mode) drops edges between two non-anchor nodes.
     const renderedEdges = localEdges(timeFiltered.edges, keptIds, anchorId, prefs.neighborLinks);
@@ -2196,6 +2251,7 @@ export function GraphView() {
       effectiveEdges,
       brokenEdges,
       unresolvedEdges,
+      internalEdges: 0,
       folderMaxDepth: 1,
       breadcrumb: [{ id: ROOT_FOLDER_ID, label: "Root" }],
       searchMatches: s.nodeMatches.size,
@@ -2595,11 +2651,11 @@ export function GraphView() {
     g.__geodeGraphCpuFilter = (key, value) =>
       setPrefs((p) => ({ ...p, filters: { ...p.filters, [key]: value } }));
     g.__geodeGraphCluster = (enabled) => setClusters(enabled);
-    g.__geodeGraphTime = (mode, recentDays) =>
-      setPrefs((p) => ({
-        ...p,
-        time: { mode, recentDays: recentDays ?? p.time.recentDays },
-      }));
+    g.__geodeGraphTime = (mode, recentDays) => {
+      if (prefs.mode === "folder") return;
+      setTimeMode(mode);
+      if (recentDays !== undefined) setRecentDays(recentDays);
+    };
     return () => {
       delete g.__geodeGraphCpuMenu;
       delete g.__geodeGraphCpuState;
@@ -2979,6 +3035,7 @@ export function GraphView() {
               source: a.label,
               target: b.label,
               count: d.count,
+              internal: hit.linkKind === "internal",
               statusCounts: d.statusCounts,
               refs: d.refs,
             },
@@ -3358,12 +3415,20 @@ export function GraphView() {
   ) => {
     setPrefs((p) => ({ ...p, filters: { ...p.filters, [key]: v } }));
   };
-  const setTimeMode = (mode: GraphTimeMode) =>
+  // #449: community/time settings only apply to the CPU global/local model —
+  // ignore writes in folder mode so prefs never drift from what is rendered.
+  const setTimeMode = (mode: GraphTimeMode) => {
+    if (prefs.mode === "folder") return;
     setPrefs((p) => ({ ...p, time: { ...p.time, mode } }));
-  const setRecentDays = (recentDays: number) =>
+  };
+  const setRecentDays = (recentDays: number) => {
+    if (prefs.mode === "folder") return;
     setPrefs((p) => ({ ...p, time: { ...p.time, recentDays } }));
-  const setClusters = (enabled: boolean) =>
+  };
+  const setClusters = (enabled: boolean) => {
+    if (prefs.mode === "folder") return;
     setPrefs((p) => ({ ...p, clusters: { enabled } }));
+  };
   const toggleInsightsPanel = () =>
     setPrefs((p) => ({ ...p, insights: { ...p.insights, collapsed: !p.insights.collapsed } }));
   const insightRow = (
@@ -3461,7 +3526,9 @@ export function GraphView() {
     const s = stateRef.current;
     s.prefs = next;
     requestDraw();
-    window.setTimeout(() => fitToView(), 80);
+    // #440: prefs changes rebuild via the 250ms debounce; fitting now would
+    // compute the bbox of the old layout and burn interactedRef/autoFitRef,
+    // suppressing the new layout's settle auto-fit. Let settle fit it once.
   };
   const renameSnapshotById = (id: string) => {
     setSnapshots(renameSnapshot(snapshots, id, renameText));
@@ -4309,45 +4376,56 @@ export function GraphView() {
             </button>
           </div>
 
-          {/* #324 P3: community detection (deterministic colour bands) */}
-          <div className="graph-settings-group">{t("graph.clusters")}</div>
-          <label className="graph-toggle">
-            <input
-              type="checkbox"
-              data-testid="graph-clusters"
-              checked={prefs.clusters.enabled}
-              onChange={(e) => setClusters(e.target.checked)}
-            />
-            <span>{t("graph.clustersEnabled")}</span>
-          </label>
+          {/* #449: community/time settings compute on the CPU global/local model
+              only; folder mode hides them with an explanation instead of accepting
+              prefs that never affect the canvas. */}
+          {prefs.mode === "folder" ? (
+            <div className="graph-settings-note" data-testid="graph-cpu-only-note">
+              {t("graph.folderCpuOnlyHint")}
+            </div>
+          ) : (
+            <>
+              {/* #324 P3: community detection (deterministic colour bands) */}
+              <div className="graph-settings-group">{t("graph.clusters")}</div>
+              <label className="graph-toggle">
+                <input
+                  type="checkbox"
+                  data-testid="graph-clusters"
+                  checked={prefs.clusters.enabled}
+                  onChange={(e) => setClusters(e.target.checked)}
+                />
+                <span>{t("graph.clustersEnabled")}</span>
+              </label>
 
-          {/* #324 P3: time dimension — color by recency or filter to the recent window */}
-          <div className="graph-settings-group">{t("graph.time")}</div>
-          <label className="graph-select-field">
-            <span>{t("graph.timeMode")}</span>
-            <select
-              data-testid="graph-time-mode"
-              value={prefs.time.mode}
-              onChange={(e) => setTimeMode(e.target.value as GraphTimeMode)}
-            >
-              <option value="off">{t("graph.timeOff")}</option>
-              <option value="color">{t("graph.timeColor")}</option>
-              <option value="filter">{t("graph.timeFilter")}</option>
-            </select>
-          </label>
-          <label className="graph-select-field">
-            <span>{t("graph.timeRecentDays")}</span>
-            <select
-              data-testid="graph-time-days"
-              disabled={prefs.time.mode === "off"}
-              value={prefs.time.recentDays}
-              onChange={(e) => setRecentDays(Number(e.target.value))}
-            >
-              {TIME_DAY_OPTIONS.map((d) => (
-                <option key={d} value={d}>{d}</option>
-              ))}
-            </select>
-          </label>
+              {/* #324 P3: time dimension — color by recency or filter to the recent window */}
+              <div className="graph-settings-group">{t("graph.time")}</div>
+              <label className="graph-select-field">
+                <span>{t("graph.timeMode")}</span>
+                <select
+                  data-testid="graph-time-mode"
+                  value={prefs.time.mode}
+                  onChange={(e) => setTimeMode(e.target.value as GraphTimeMode)}
+                >
+                  <option value="off">{t("graph.timeOff")}</option>
+                  <option value="color">{t("graph.timeColor")}</option>
+                  <option value="filter">{t("graph.timeFilter")}</option>
+                </select>
+              </label>
+              <label className="graph-select-field">
+                <span>{t("graph.timeRecentDays")}</span>
+                <select
+                  data-testid="graph-time-days"
+                  disabled={prefs.time.mode === "off"}
+                  value={prefs.time.recentDays}
+                  onChange={(e) => setRecentDays(Number(e.target.value))}
+                >
+                  {TIME_DAY_OPTIONS.map((d) => (
+                    <option key={d} value={d}>{d}</option>
+                  ))}
+                </select>
+              </label>
+            </>
+          )}
 
           <button type="button" className="graph-settings-reset" data-testid="graph-settings-reset" onClick={resetSettings}>
             {t("graph.resetSettings")}
@@ -4387,13 +4465,22 @@ export function GraphView() {
               <span className="graph-legend-unresolved-line" />
               {t("graph.legendUnresolved")} {fmt(info.unresolvedEdges)}
             </span>
+            {prefs.mode === "folder" && info.internalEdges > 0 && (
+              <>
+                <span className="graph-legend-sep">·</span>
+                <span className="graph-legend-internal" data-testid="graph-legend-internal">
+                  <span className="graph-legend-internal-ring" />
+                  {t("graph.legendInternal", { count: fmt(info.internalEdges) })}
+                </span>
+              </>
+            )}
           </span>
           {info.searchMatches > 0 && (
             <span className="graph-legend-sep" data-testid="graph-search-matches">
               {t("graph.folderSearchMatches", { count: fmt(info.searchMatches) })}
             </span>
           )}
-          {prefs.clusters.enabled && clusterCount > 0 && (
+          {prefs.mode !== "folder" && prefs.clusters.enabled && clusterCount > 0 && (
             <>
               <span className="graph-legend-sep">·</span>
               <span className="graph-legend-clusters" data-testid="graph-legend-clusters">
@@ -4405,7 +4492,7 @@ export function GraphView() {
               </span>
             </>
           )}
-          {prefs.time.mode !== "off" && (
+          {prefs.mode !== "folder" && prefs.time.mode !== "off" && (
             <>
               <span className="graph-legend-sep">·</span>
               <span className="graph-legend-time" data-testid="graph-legend-time">
@@ -4486,10 +4573,14 @@ export function GraphView() {
           }}
         >
           <div className="graph-edge-tip-title">
-            {edgeTip.source} → {edgeTip.target}
+            {edgeTip.internal
+              ? t("graph.internalLoopTitle", { folder: edgeTip.source })
+              : `${edgeTip.source} → ${edgeTip.target}`}
           </div>
           <div className="graph-edge-tip-count">
-            {t("graph.edgeFolded", { count: fmt(edgeTip.count) })}
+            {edgeTip.internal
+              ? t("graph.legendInternal", { count: fmt(edgeTip.count) })
+              : t("graph.edgeFolded", { count: fmt(edgeTip.count) })}
           </div>
           <div className="graph-edge-tip-states">
             {(() => {

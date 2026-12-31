@@ -218,6 +218,13 @@ pub(crate) fn restore_probe(
     })
 }
 
+/// Native confirmation text for restoring entries into a target directory.
+fn restore_confirm_message(total: usize, dir: &str) -> String {
+    format!(
+        "ADKM is about to restore {total} file(s) into:\n{dir}\n\nExisting files will NOT be overwritten. Allow?"
+    )
+}
+
 /// Mandatory native confirmation gate: shows the target directory and the
 /// entry count, and only then marks the session confirmed.
 #[tauri::command(async)]
@@ -227,25 +234,39 @@ pub(crate) fn restore_confirm(
     session: String,
     total: usize,
 ) -> CmdResult<bool> {
-    let mut guard = state.lock()?;
+    run_restore_confirm(&state, &session, total, |message| {
+        native_confirm(&app, "Confirm restore", message)
+    })
+}
+
+/// Injectable confirmation gate so the lock discipline and session
+/// revalidation can be tested without an OS dialog.
+fn run_restore_confirm<C>(
+    state: &RestoreSessions,
+    session: &str,
+    total: usize,
+    confirm: C,
+) -> CmdResult<bool>
+where
+    C: FnOnce(&str) -> bool,
+{
+    // Read the target and release the lock before the OS dialog: dialogs can
+    // stay open for seconds, and no lock may cross a user decision.
     let root = {
-        let entry = RestoreSessions::lookup(&mut guard, &session)?;
-        entry.root.clone()
+        let mut guard = state.lock()?;
+        RestoreSessions::lookup(&mut guard, session)?.root.clone()
     };
     let dir = root.to_string_lossy();
-    let ok = native_confirm(
-        &app,
-        "Confirm restore",
-        &format!(
-            "ADKM is about to restore {total} file(s) into://n{dir}//n//nExisting files will NOT be overwritten. Allow?"
-        ),
-    );
+    let ok = confirm(&restore_confirm_message(total, &dir));
+    let mut guard = state.lock()?;
     if ok {
-        RestoreSessions::lookup(&mut guard, &session)?.confirmed = true;
+        // Revalidate on the way back: the session may have expired or been
+        // removed while the dialog was open.
+        RestoreSessions::lookup(&mut guard, session)?.confirmed = true;
     } else {
         // The user declined the native dialog: release the session right away
         // instead of letting it linger until TTL eviction.
-        guard.remove(&session);
+        guard.remove(session);
     }
     Ok(ok)
 }
@@ -453,6 +474,53 @@ mod restore_tests {
         assert!(!s.path("a.md").exists());
     }
 
+    #[test]
+    fn restore_confirm_message_uses_real_newlines() {
+        assert_eq!(
+            restore_confirm_message(3, "C:/Vaults/Restore"),
+            "ADKM is about to restore 3 file(s) into:\nC:/Vaults/Restore\n\nExisting files will NOT be overwritten. Allow?"
+        );
+    }
+
+    #[test]
+    fn confirm_dialog_does_not_hold_session_lock() {
+        let s = Scratch::new("restore-lock-free");
+        let state = RestoreSessions::default();
+        let token = state.create(s.0.clone()).unwrap();
+        let ok = run_restore_confirm(&state, &token, 4, |message| {
+            assert!(state.0.try_lock().is_ok(), "lock must not be held across the OS dialog");
+            assert_eq!(
+                message,
+                format!(
+                    "ADKM is about to restore 4 file(s) into:\n{}\n\nExisting files will NOT be overwritten. Allow?",
+                    s.0.display()
+                )
+            );
+            true
+        })
+        .unwrap();
+        assert!(ok);
+        state.confirm_for_test(&token, true).unwrap();
+    }
+
+    #[test]
+    fn confirm_revalidates_session_removed_during_dialog() {
+        let s = Scratch::new("restore-race");
+        let state = RestoreSessions::default();
+        let token = state.create(s.0.clone()).unwrap();
+        let result = run_restore_confirm(&state, &token, 2, |_| {
+            // Simulate the session expiring or being replaced while the dialog is up.
+            if let Ok(mut guard) = state.0.try_lock() {
+                guard.remove(&token);
+            }
+            true
+        });
+        assert!(
+            result.is_err(),
+            "accepted confirmation for a vanished session must fail"
+        );
+    }
+
     // ---- test-only thin wrappers over the locked session map ----
 
     impl RestoreSessions {
@@ -480,15 +548,7 @@ mod restore_tests {
         }
 
         fn confirm_for_test(&self, session: &str, ok: bool) -> CmdResult<()> {
-            let mut guard = self.lock()?;
-            if !ok {
-                // Mirrors restore_confirm: a declined confirmation recycles the
-                // session instead of leaving it in the map.
-                guard.remove(session);
-                return Ok(());
-            }
-            Self::lookup(&mut guard, session)?.confirmed = true;
-            Ok(())
+            run_restore_confirm(self, session, 0, |_| ok).map(|_| ())
         }
 
         /// Move a session's creation time back by `age`, so the expiry path
