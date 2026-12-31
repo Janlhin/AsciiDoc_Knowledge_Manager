@@ -28,7 +28,7 @@ const FENCE_RE = /^(`{3,}|~{3,})/;
 
 /** End offset of the YAML frontmatter block (after the closing `---`/`...` line), or 0 when
  *  there is none. Used so delete-paragraph never deletes inside the block. */
-function frontmatterEnd(doc: Text): number {
+export function frontmatterEnd(doc: Text): number {
   if (doc.lines < 1 || doc.line(1).text !== "---") return 0;
   for (let i = 2; i <= doc.lines; i++) {
     const lt = doc.line(i).text;
@@ -41,7 +41,7 @@ function frontmatterEnd(doc: Text): number {
  *  rule (the reading-view authority). NOT liveMath's findMathBlockRanges, which requires
  *  indent === 0 for the live widget: an indent-1..3 `$$` block still renders as math in the
  *  reading view, so delete-paragraph must treat it as one block too (R192 overlay lesson). */
-function blockMathRanges(doc: Text): Array<{ from: number; to: number }> {
+export function blockMathRanges(doc: Text): Array<{ from: number; to: number }> {
   const out: Array<{ from: number; to: number }> = [];
   let i = 1;
   while (i <= doc.lines) {
