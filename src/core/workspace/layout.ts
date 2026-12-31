@@ -32,8 +32,8 @@ export const MIN_PANE_FRACTION = 0.12;
  * R211 root cause was missing the re-derivation), the duplicate guard, and split.
  * Adding a new such view = add it here (+ openX / render / title / icon / command).
  */
-export function isFilelessSingletonView(vt: unknown): vt is "graph" | "graphgpu" | "backlinks" | "outgoinglinks" | "outline" | "docaudit" | "bilingualalign" | "refcheck" {
-  return vt === "graph" || vt === "graphgpu" || vt === "backlinks" || vt === "outgoinglinks" || vt === "outline" || vt === "docaudit" || vt === "bilingualalign" || vt === "refcheck";
+export function isFilelessSingletonView(vt: unknown): vt is "graph" | "graphgpu" | "backlinks" | "outgoinglinks" | "outline" | "docaudit" | "bilingualalign" | "refcheck" | "vaulthealth" {
+  return vt === "graph" || vt === "graphgpu" || vt === "backlinks" || vt === "outgoinglinks" || vt === "outline" || vt === "docaudit" || vt === "bilingualalign" || vt === "refcheck" || vt === "vaulthealth";
 }
 
 export function makeLeaf(tabs: TabState[] = [], activeTabId: string | null = null): PaneLeaf {

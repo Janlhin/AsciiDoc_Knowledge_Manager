@@ -75,6 +75,7 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   { id: "startup-fresh", sectionId: "startup", kind: "setting", nameKey: "settings.startup.fresh", descKey: "settings.startup.freshDesc", targetTestId: "settings-startup-fresh" },
   { id: "heavy-load-auto", sectionId: "startup", kind: "setting", nameKey: "settings.heavyLoad.auto", descKey: "settings.heavyLoad.autoDesc", targetTestId: "settings-heavy-load-auto" },
   { id: "heavy-load-on-demand", sectionId: "startup", kind: "setting", nameKey: "settings.heavyLoad.onDemand", descKey: "settings.heavyLoad.onDemandDesc", targetTestId: "settings-heavy-load-onDemand" },
+  { id: "vault-health-digest-on-startup", sectionId: "startup", kind: "setting", nameKey: "settings.vaultHealthDigestOnStartup", descKey: "settings.vaultHealthDigestOnStartupDesc", targetTestId: "settings-vault-health-digest-toggle" },
 
   // ---- Sidebar ----
   { id: "sidebar-show-right", sectionId: "sidebar", kind: "setting", nameKey: "settings.showRightSidebar", descKey: "settings.showRightSidebarDesc", extraKeys: ["settings.section.sidebar"], targetTestId: "settings-right-sidebar-toggle" },

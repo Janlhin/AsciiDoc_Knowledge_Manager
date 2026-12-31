@@ -1,6 +1,7 @@
 import { useApp } from "@app/AppContext";
 import { setStartupMode, startupMode, type StartupMode } from "@core/startup";
 import { heavyLoadMode, setHeavyLoadMode, type HeavyLoadMode } from "@core/heavyLoad";
+import { setVaultHealthDigestOnStartup, vaultHealthDigestOnStartup } from "@core/vaultHealth";
 import {
   READABLE_LINE_WIDTH_MAX,
   READABLE_LINE_WIDTH_MIN,
@@ -53,6 +54,7 @@ function StartupSection() {
   const t = useI18n();
   const mode = useStore(startupMode);
   const loadMode = useStore(heavyLoadMode);
+  const digestHint = useStore(vaultHealthDigestOnStartup);
   const options: Array<{ value: StartupMode; label: string; desc: string }> = [
     { value: "restore", label: t("settings.startup.restore"), desc: t("settings.startup.restoreDesc") },
     { value: "fresh", label: t("settings.startup.fresh"), desc: t("settings.startup.freshDesc") },
@@ -120,6 +122,22 @@ function StartupSection() {
             </div>
           </label>
         ))}
+      </div>
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.vaultHealthDigestOnStartup")}</div>
+          <div className="setting-desc">{t("settings.vaultHealthDigestOnStartupDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${digestHint ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={digestHint}
+          aria-label={t("settings.vaultHealthDigestOnStartup")}
+          data-testid="settings-vault-health-digest-toggle"
+          onClick={() => setVaultHealthDigestOnStartup(!digestHint)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
       </div>
     </>
   );

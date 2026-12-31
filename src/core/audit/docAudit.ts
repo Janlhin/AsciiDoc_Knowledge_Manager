@@ -45,6 +45,11 @@ export const AUDIT_CATEGORIES: readonly AuditCategory[] = [
 
 export const SEVERITY_ORDER: Record<AuditSeverity, number> = { error: 0, warning: 1, info: 2 };
 
+/** Prefix of the issue message emitted for an include cycle. Shared with the
+ *  vault health digest so cycle-only counting does not depend on a second copy
+ *  of the wording. */
+export const INCLUDE_CYCLE_MESSAGE_PREFIX = "include 循环引用：";
+
 /** A glossary entry: seeing any `variants` spelling should suggest `canonical`. */
 export interface TermRule {
   canonical: string;
@@ -416,7 +421,7 @@ export function auditVault(notes: readonly AuditNoteInput[], env: AuditEnv): Aud
       const note = byPath.get(cycle[0]);
       if (edge === undefined || note === undefined) continue;
       issues.push(issue(note.path, note.content, edge.at, "broken-include", "error",
-        `include 循环引用：${[...cycle, cycle[0]].join(" → ")}`));
+        `${INCLUDE_CYCLE_MESSAGE_PREFIX}${[...cycle, cycle[0]].join(" → ")}`));
     }
   }
 

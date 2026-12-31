@@ -54,6 +54,8 @@ import { BacklinksPanel } from "@features/backlinks/BacklinksPanel";
 import { DocAuditView } from "@features/docaudit/DocAuditView";
 import { BilingualAlignView } from "@features/bilingualalign/BilingualAlignView";
 import { RefCheckView } from "@features/refcheck/RefCheckView";
+import { VaultHealthView } from "@features/vaulthealth/VaultHealthView";
+import { registerVaultHealthCommands } from "@features/vaulthealth/vaultHealthCommands";
 import { BookmarksPanel } from "@features/bookmarks/BookmarksPanel";
 import { OutlinePanel } from "@features/outline/OutlinePanel";
 import { AiPanel } from "@features/ai/AiPanel";
@@ -92,6 +94,7 @@ import {
 } from "@core/backup";
 import { gitBackupSettings, REMOTE_KINDS } from "@core/backup/gitBackup";
 import { requestBackupRunAll, requestSettingsSection } from "@core/settingsNav";
+import { maybeShowStartupDigestHint, vaultHealthStartupHint } from "@core/vaultHealth";
 import { decideReapproveNotice, evaluateSchedule, type ReapproveNotice } from "@core/backup/backupSchedule";
 import { useI18n, locale } from "@core/i18n";
 import { PRODUCT } from "@core/product";
@@ -166,6 +169,8 @@ export function App() {
   const ribbonVisible = useStore(showRibbon);
   /* R100: Obsidian "Show status bar" — hide the bottom status bar */
   const statusBarVisible = useStore(showStatusBar);
+  /* #384: optional gentle status-bar hint (no modal) */
+  const vaultHealthHint = useStore(vaultHealthStartupHint);
 
   useStore(app.plugins.revision); // re-render when a builtin plugin is enabled/disabled
   /* plugin-contributed sidebar panels (compat registerView custom views) */
@@ -250,6 +255,11 @@ export function App() {
   /* first frame mounted: tell the backend it may reveal the hidden window */
   useEffect(() => {
     void reportWindowReady();
+  }, []);
+
+  /* #384: optional startup status-bar hint when > N days since last digest */
+  useEffect(() => {
+    maybeShowStartupDigestHint();
   }, []);
 
   /* ---- keep the derived search index in step with the vault (T-039) ---- */
@@ -814,6 +824,7 @@ export function App() {
         name: () => t("cmd.switchVault"),
         callback: () => workspace.openModal("vaultswitcher"),
       }),
+      ...registerVaultHealthCommands(app),
     );
     if (isTauri()) {
       disposers.push(
@@ -1271,6 +1282,17 @@ export function App() {
         >
           {app.vault.vaultName}
         </button>
+        {vaultHealthHint !== null && (
+          <button
+            type="button"
+            className="status-item status-vault"
+            data-testid="status-vault-health-hint"
+            title={t("cmd.vaultHealthDigest")}
+            onClick={() => app.commands.execute("tools:vault-health-digest")}
+          >
+            {vaultHealthHint}
+          </button>
+        )}
         <span className="status-spacer" />
         {[...statusItems.entries()].map(([id, text]) => (
           <span key={id} className="status-item">
@@ -1667,6 +1689,8 @@ function PaneLeafView({ leaf }: { leaf: PaneLeaf }) {
           testId="ref-check-disabled-placeholder"
         />
       )
+    ) : tab.viewType === "vaulthealth" ? (
+      <VaultHealthView />
     ) : tab.viewType === "attachment" ? (
       attachmentAvailable ? (
         <AttachmentView key={tab.id} tab={tab} />
@@ -1909,6 +1933,7 @@ export function TabBar({ leaf }: { leaf: PaneLeaf }) {
           : tab.viewType === "docaudit" ? t("app.docAuditTab")
           : tab.viewType === "bilingualalign" ? t("app.bilingualAlignTab")
           : tab.viewType === "refcheck" ? t("app.refcheckTab")
+          : tab.viewType === "vaulthealth" ? t("app.vaultHealthTab")
           : tab.title;
         return (
         <div
@@ -1946,6 +1971,7 @@ export function TabBar({ leaf }: { leaf: PaneLeaf }) {
           {tab.viewType === "docaudit" && <Icon name="file-text" size={14} />}
           {tab.viewType === "bilingualalign" && <Icon name="list-tree" size={14} />}
           {tab.viewType === "refcheck" && <Icon name="list" size={14} />}
+          {tab.viewType === "vaulthealth" && <Icon name="list" size={14} />}
           {tab.viewType === "attachment" && <Icon name="file-text" size={14} />}
           {tab.pinned && (
             <span className="tab-pin" aria-label={t("app.pinnedTab")} title={t("app.pinnedTab")}>

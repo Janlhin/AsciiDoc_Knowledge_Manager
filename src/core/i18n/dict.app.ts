@@ -516,6 +516,25 @@ export const en = {
   "refcheck.reason.anchor-missing": "Anchor does not exist in the target",
   "refcheck.reason.incomplete-target": "Target model incomplete; anchor presence cannot be judged",
 
+  // ---- #384 vault health digest ----
+  "cmd.vaultHealthDigest": "Vault health digest",
+  "app.vaultHealthTab": "Vault health",
+  "vaultHealth.title": "Vault health digest",
+  "vaultHealth.subtitle": "{n} notes scanned",
+  "vaultHealth.rerun": "Re-run",
+  "vaultHealth.metric.broken": "Broken links",
+  "vaultHealth.metric.unresolved": "Unresolved",
+  "vaultHealth.metric.orphans": "Orphan notes",
+  "vaultHealth.metric.auditWarnings": "Audit warnings",
+  "vaultHealth.metric.includeCycles": "Include cycles",
+  "vaultHealth.export.csv": "CSV",
+  "vaultHealth.export.json": "JSON",
+  "vaultHealth.export.markdown": "Markdown",
+  "vaultHealth.openView": "Open the corresponding view",
+  "vaultHealth.startupHint": "Vault health digest is due (every {days} days) — run \"Vault health digest\" from the command palette",
+  "settings.vaultHealthDigestOnStartup": "Vault health digest hint on startup",
+  "settings.vaultHealthDigestOnStartupDesc": "Show a gentle status-bar hint when more than 7 days have passed since the last digest; never a modal.",
+
   // ---- cloud-drive placeholder warning ----
   "cloudGuard.title": "Cloud-synced folder detected",
   "cloudGuard.body": "This knowledge base appears to live in a cloud drive folder with online-only placeholders. Notes may not download until opened, and sync conflicts can damage files.",
@@ -1025,6 +1044,25 @@ export const zh: Record<keyof typeof en, string> = {
   "refcheck.reason.dynamic": "动态或非路径目标",
   "refcheck.reason.anchor-missing": "锚点在目标文档中不存在",
   "refcheck.reason.incomplete-target": "目标解析不完整，暂不能判定锚点",
+
+  // ---- #384 库健康摘要 ----
+  "cmd.vaultHealthDigest": "库健康摘要",
+  "app.vaultHealthTab": "库健康摘要",
+  "vaultHealth.title": "库健康摘要",
+  "vaultHealth.subtitle": "已扫描 {n} 篇笔记",
+  "vaultHealth.rerun": "重新检查",
+  "vaultHealth.metric.broken": "断链",
+  "vaultHealth.metric.unresolved": "未解析",
+  "vaultHealth.metric.orphans": "孤立节点",
+  "vaultHealth.metric.auditWarnings": "体检告警",
+  "vaultHealth.metric.includeCycles": "include 环",
+  "vaultHealth.export.csv": "CSV",
+  "vaultHealth.export.json": "JSON",
+  "vaultHealth.export.markdown": "Markdown",
+  "vaultHealth.openView": "打开对应视图",
+  "vaultHealth.startupHint": "库健康摘要已超过 {days} 天未更新——可在命令面板运行「库健康摘要」",
+  "settings.vaultHealthDigestOnStartup": "启动时提示库健康摘要",
+  "settings.vaultHealthDigestOnStartupDesc": "距上次摘要超过 7 天时在状态栏轻提示（不弹窗）。",
 
   // ---- 云盘占位提醒 ----
   "cloudGuard.title": "检测到云盘同步目录",

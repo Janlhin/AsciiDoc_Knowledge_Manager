@@ -208,6 +208,10 @@ export class Workspace extends WorkspaceBase {
   openReferenceCheck() {
     this.openSingletonView("refcheck", "Reference check");
   }
+  /** #384: read-only vault health summary card as a main-area singleton tab. */
+  openVaultHealth() {
+    this.openSingletonView("vaulthealth", "Vault health digest");
+  }
 
   closeTab(id: string) {
     // capture BEFORE the mutation so Mod+Shift+T can reopen it (LIFO). Only an

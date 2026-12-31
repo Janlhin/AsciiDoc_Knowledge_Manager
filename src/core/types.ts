@@ -280,7 +280,7 @@ export interface TabState {
    *  "attachment" shows a non-md file READ-ONLY (image/binary, never autosaved);
    *  R211/R212 "backlinks"/"outgoinglinks"/"outline" show that panel in the main
    *  area (fileless singletons, like graph — see workspace.isFilelessSingletonView). */
-  viewType: "markdown" | "graph" | "graphgpu" | "attachment" | "backlinks" | "outgoinglinks" | "outline" | "docaudit" | "bilingualalign" | "refcheck";
+  viewType: "markdown" | "graph" | "graphgpu" | "attachment" | "backlinks" | "outgoinglinks" | "outline" | "docaudit" | "bilingualalign" | "refcheck" | "vaulthealth";
   filePath: string | null;
   mode: ViewMode;
   title: string;
