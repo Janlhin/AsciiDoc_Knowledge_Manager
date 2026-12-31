@@ -113,6 +113,26 @@ describe("tab context menu viewport clamping (#454)", () => {
     expect(host!.querySelector("[data-testid='viewopt-close-others']")).not.toBeNull();
   });
 
+  it("re-clamps the open menu top when the window resizes", async () => {
+    await renderTabBar();
+    measuredHeight = 560;
+    const more = host!.querySelector<HTMLButtonElement>("[data-testid='view-header-more-leaf-1']");
+    expect(more).not.toBeNull();
+    await act(async () => more!.click());
+
+    const menu = host!.querySelector("[data-testid='view-options-menu']");
+    expect(menuTop(menu)).toBe(900 - measuredHeight - 8);
+
+    // Shrink the viewport while the menu stays open; the resize listener must
+    // re-measure and re-clamp instead of keeping the stale top.
+    setViewport(400);
+    await act(async () => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(menuTop(menu)).toBe(Math.max(0, 400 - measuredHeight - 8));
+    expect(menuTop(menu) + measuredHeight).toBeLessThanOrEqual(window.innerHeight);
+  });
+
   it("clamps tab right-click menu top using measured height", async () => {
     await renderTabBar();
     measuredHeight = 260;
