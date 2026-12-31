@@ -44,6 +44,7 @@
 |模仿品核查 |Obsidian 模仿品核查报告 |link:obsidian-clone-report.adoc[obsidian-clone-report.adoc]
 |主线程成本审计 |主线程成本审计与搬迁方案 |link:main-thread-audit.adoc[main-thread-audit.adoc]
 |导入方向边界门禁 |issue #210 / D-058：`core` / `features` / `compat` 分层导入方向与 `compat/obsidian` 允许名单校验脚本 |link:../scripts/verify-import-boundaries.ts[../scripts/verify-import-boundaries.ts]
+|孤立模块门禁 |issue #372 / D-064：校验 `src/` 下每个模块都能从生产入口 `src/main.tsx` 可达（或列入带理由的允许名单），拦截无人引用的拆分残留 |link:../scripts/verify-orphan-modules.ts[../scripts/verify-orphan-modules.ts]
 |覆盖率阈值棘轮 |issue #208 / D-057：覆盖率门槛「只升不降」历史地板校验脚本 |link:../scripts/verify-coverage-ratchet.ts[../scripts/verify-coverage-ratchet.ts]
 |===
 
