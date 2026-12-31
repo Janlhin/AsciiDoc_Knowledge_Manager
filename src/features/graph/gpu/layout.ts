@@ -149,7 +149,7 @@ class LayoutImpl implements LayoutState {
 
   reheat(alpha?: number): void {
     this.alphaVal = alpha ?? 1;
-    this.settledFlag = false;
+    this.settledFlag = this.alphaVal <= ALPHA_MIN;
   }
 
   /** Narrowed local tick used by the main-thread fallback's wake path. */
@@ -157,8 +157,10 @@ class LayoutImpl implements LayoutState {
     this.step(active);
   }
 
+  /** Restore alpha exactly after a bounded local wake window (#376). */
   setAlpha(alpha: number): void {
     this.alphaVal = alpha;
+    this.settledFlag = alpha <= ALPHA_MIN;
   }
 
   stepUntil(ticks: number): void {
