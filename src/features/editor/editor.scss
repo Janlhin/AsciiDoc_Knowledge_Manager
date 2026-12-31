@@ -698,8 +698,20 @@ iframe.geode-embed-pdf.cm-live-embed {
 
 .preview-content th,
 .preview-content td {
-  border: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
   padding: 4px 10px;
+}
+
+/* Outer frame: the first row supplies the top edge and the first column the
+   left edge; adjacent cells share one edge instead of drawing double borders. */
+.preview-content thead tr:first-child th,
+.preview-content tbody tr:first-child td {
+  border-top: 1px solid var(--border);
+}
+.preview-content th:first-child,
+.preview-content td:first-child {
+  border-left: 1px solid var(--border);
 }
 
 .preview-content th {
@@ -738,8 +750,18 @@ iframe.geode-embed-pdf.cm-live-embed {
 }
 .cm-live-table th,
 .cm-live-table td {
-  border: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
   padding: 4px 10px;
+}
+/* Outer frame: first row top edge, first column left edge. */
+.cm-live-table thead tr:first-child th,
+.cm-live-table tbody tr:first-child td {
+  border-top: 1px solid var(--border);
+}
+.cm-live-table th:first-child,
+.cm-live-table td:first-child {
+  border-left: 1px solid var(--border);
 }
 .cm-live-table th {
   background: var(--bg-panel-alt);
