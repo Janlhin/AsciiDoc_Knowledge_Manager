@@ -44,6 +44,7 @@ import {
   PagePreviewSection,
 } from "./settingsSections/NoteSections";
 import { KeychainSection, AiSection, DocAuditSection } from "./settingsSections/AiAndAuditSections";
+import { ReviewSection } from "./settingsSections/ReviewSection";
 import {
   PluginIssueBanner,
   PluginsSection,
@@ -310,6 +311,7 @@ export function SettingsModal() {
           {section === "daily-notes" && <DailyNotesSection />}
           {section === "unique-notes" && <UniqueNotesSection />}
           {section === "page-preview" && <PagePreviewSection />}
+          {section === "review" && <ReviewSection />}
           {/* R163: per-plugin settings tab (Obsidian "one plugin, one tab") */}
           {pluginTab && (
             <section>

@@ -62,6 +62,7 @@ import { FootnotesPanel } from "@features/footnotes";
 import { FilePropertiesPanel } from "@features/editor/FilePropertiesPanel";
 import { TagsPanel } from "@features/tags";
 import { SyntaxGuidePanel } from "@features/syntaxGuide/SyntaxGuidePanel";
+import { ReviewPanel } from "@features/review/ReviewPanel";
 import { ReaderTtsPanel } from "@features/readerTts/ReaderTtsPanel";
 import { READER_TTS_PLUGIN_ID } from "@features/readerTts/readerTtsEnabled";
 import { readerTtsSession } from "@core/tts/readerTtsSession";
@@ -182,9 +183,11 @@ export function App() {
   const explorerEnabled = app.plugins.isEnabled("file-explorer");
   const searchEnabled = app.plugins.isEnabled("search");
   const bookmarksEnabled = app.plugins.isEnabled("bookmarks");
+  const reviewEnabled = app.plugins.isEnabled("review");
   // #221: a disabled bookmarks plugin must not mount the Bookmarks panel;
-  // degrade its persisted id before the shared left-panel resolver runs.
-  const persistedLeft = ws.leftPanel === "bookmarks" && !bookmarksEnabled ? "search" : ws.leftPanel;
+  // #470: likewise for the review queue panel — degrade the persisted id
+  // before the shared left-panel resolver runs.
+  const persistedLeft = ws.leftPanel === "bookmarks" && !bookmarksEnabled ? "search" : ws.leftPanel === "review" && !reviewEnabled ? "search" : ws.leftPanel;
   const resolvedLeft = resolveLeftPanel(
     persistedLeft,
     activeLeftPanel?.id ?? null,
@@ -991,6 +994,19 @@ export function App() {
             title={t("app.ribbonPalette")}
             onClick={() => app.workspace.openModal("palette")}
           />
+          {reviewEnabled && (
+            <RibbonButton
+              icon="calendar"
+              title={t("app.ribbonReview")}
+              testid="ribbon-review"
+              active={ws.leftSidebarOpen && effectiveLeft === "review"}
+              onClick={() =>
+                effectiveLeft === "review" && ws.leftSidebarOpen
+                  ? app.workspace.toggleLeftSidebar()
+                  : app.workspace.setLeftPanel("review")
+              }
+            />
+          )}
           {rightPanelAvailable("syntax-guide") && (
             <RibbonButton
               icon="help-circle"
@@ -1044,6 +1060,8 @@ export function App() {
               <SidebarPanelHost key={activeLeftPanel.id} panel={activeLeftPanel} />
             ) : resolvedLeft === "bookmarks" ? (
               <BookmarksPanel />
+            ) : resolvedLeft === "review" ? (
+              <ReviewPanel />
             ) : resolvedLeft === "explorer" ? (
               <Explorer />
             ) : resolvedLeft === "search" ? (

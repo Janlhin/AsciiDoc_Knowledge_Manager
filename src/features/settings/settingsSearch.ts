@@ -160,6 +160,10 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   { id: "page-preview-enable", sectionId: "page-preview", kind: "setting", nameKey: "settings.pagePreview", descKey: "settings.pagePreviewDesc", targetTestId: "settings-page-preview" },
   { id: "page-preview-modifier", sectionId: "page-preview", kind: "setting", nameKey: "settings.pagePreviewModifier", descKey: "settings.pagePreviewModifierDesc", targetTestId: "settings-page-preview-modifier" },
 
+  // ---- Review (#470) ----
+  { id: "review-due-field", sectionId: "review", kind: "setting", nameKey: "settings.reviewDueField", descKey: "settings.reviewDueFieldDesc", targetTestId: "settings-review-due-field" },
+  { id: "review-max-per-day", sectionId: "review", kind: "setting", nameKey: "settings.reviewMaxPerDay", descKey: "settings.reviewMaxPerDayDesc", targetTestId: "settings-review-max-per-day" },
+
   // ---- Keychain / AI / Hotkeys / Command palette ----
   { id: "keychain-overview", sectionId: "keychain", kind: "setting", nameKey: "settings.section.keychain", descKey: "settings.keychainEmpty", extraKeys: ["settings.keychainHint"], targetTestId: "settings-keychain-empty" },
   { id: "ai-preset", sectionId: "ai", kind: "setting", nameKey: "settings.aiPreset", descKey: "settings.aiDesc", extraKeys: ["settings.aiAdd"], targetTestId: "settings-ai-preset" },

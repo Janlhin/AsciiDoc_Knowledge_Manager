@@ -291,7 +291,7 @@ export interface TabState {
 
 /** Built-in panel ids plus dynamic sidebar-panel ids (plugin contributions, R5).
  *  `(string & {})` keeps the literal autocomplete while accepting any string. */
-export type LeftPanelKind = "explorer" | "search" | "bookmarks" | (string & {});
+export type LeftPanelKind = "explorer" | "search" | "bookmarks" | "review" | (string & {});
 export type RightPanelKind =
   | "backlinks"
   | "outline"
