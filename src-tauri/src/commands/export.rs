@@ -50,7 +50,7 @@ pub(crate) fn export_save_text(
     // Sibling temp file + rename: a mid-write failure (disk full, kill) must
     // never leave a user-chosen existing file truncated.
     write_atomic(&abs, content.as_bytes()).map_err(|e| io_error_message("export_save_text", &e))?;
-    Ok(Some(strip_verbatim(&abs.to_string_lossy()).into_owned()))
+    Ok(Some(strip_verbatim(&abs.to_string_lossy()).to_string()))
 }
 
 /// T-057: name contract for off-disk backup archives. Pruning/deleting outside
