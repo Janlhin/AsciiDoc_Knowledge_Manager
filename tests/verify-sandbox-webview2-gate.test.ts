@@ -1,5 +1,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import {
+  evaluateSandboxChecks,
+  type SandboxWebView2Result,
+} from "../scripts/sandbox-webview2-checks.ts";
 
 const script = readFileSync(
   new URL("../scripts/verify-sandbox-webview2.mjs", import.meta.url),
@@ -14,17 +18,43 @@ interface BridgeEntry {
 
 /** Evaluate the real gate's `checks` object against a controlled guest report. */
 function evaluateChecks(bridge: BridgeEntry[]): Record<string, boolean> {
-  const start = script.indexOf("  const bridge = (tag) =>");
-  const end = script.indexOf("  result.checks = checks;", start);
-  expect(start).toBeGreaterThan(-1);
-  expect(end).toBeGreaterThan(start);
-  const segment = script.slice(start, end);
-  const result = {
+  const result: SandboxWebView2Result = {
     cspProbeHits: 0,
     host: {
+      crossOriginIsolated: true,
+      coop: "same-origin",
+      coep: "require-corp",
       observed: { isConnected: true, origin: "null", sourceMatches: true },
       denied: [{ name: "SandboxProtocolError", message: "denied" }],
       rejected: ["source", "origin", "channel"],
+    },
+    guest: {
+      origin: "null",
+      crossOriginIsolated: false,
+      isolation: {
+        parentDocument: "ERR:SecurityError",
+        topDocument: "ERR:SecurityError",
+        localStorage: "ERR:SecurityError",
+        sessionStorage: "ERR:SecurityError",
+        cookie: "",
+        geodeFrozen: true,
+        geodeKeys: ["call", "registerCommand", "unregisterCommand", "onEvent", "offEvent"],
+        hiddenBridgeKeys: ["vault", "network", "clipboard", "ui"],
+        hiddenBridgeFrozen: true,
+        hiddenBridgeCallable: true,
+        fetchGlobal: "undefined",
+        xhrGlobal: "undefined",
+        workerGlobal: "undefined",
+      },
+      csp: {
+        eval: "ERR:EvalError",
+        violations: [
+          { effectiveDirective: "connect-src" },
+          { effectiveDirective: "script-src" },
+          { effectiveDirective: "frame-src" },
+        ],
+      },
+      bridge,
     },
     bridge: {
       roundTrip: {
@@ -43,38 +73,7 @@ function evaluateChecks(bridge: BridgeEntry[]): Record<string, boolean> {
     },
     dispose: { disconnected: true, pending: { status: "rejected", message: "sandbox disposed" } },
   };
-  const g = {
-    origin: "null",
-    isolation: {
-      parentDocument: "ERR:SecurityError",
-      topDocument: "ERR:SecurityError",
-      localStorage: "ERR:SecurityError",
-      sessionStorage: "ERR:SecurityError",
-      cookie: "",
-      geodeFrozen: true,
-      geodeKeys: ["call", "registerCommand", "unregisterCommand", "onEvent", "offEvent"],
-      hiddenBridgeKeys: ["vault", "network", "clipboard", "ui"],
-      hiddenBridgeFrozen: true,
-      hiddenBridgeCallable: true,
-      fetchGlobal: "undefined",
-      xhrGlobal: "undefined",
-      workerGlobal: "undefined",
-    },
-    csp: {
-      eval: "ERR:EvalError",
-      violations: [
-        { effectiveDirective: "connect-src" },
-        { effectiveDirective: "script-src" },
-        { effectiveDirective: "frame-src" },
-      ],
-    },
-    bridge,
-  };
-  const run = new Function("result", "g", `${segment}\nreturn checks;`) as (
-    r: unknown,
-    guest: unknown,
-  ) => Record<string, boolean>;
-  return run(result, g);
+  return evaluateSandboxChecks(result).checks;
 }
 
 function bridgeWith(plainStatus: "fulfilled" | "rejected", fnStatus: "fulfilled" | "rejected"): BridgeEntry[] {
