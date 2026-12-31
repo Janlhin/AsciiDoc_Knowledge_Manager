@@ -424,10 +424,7 @@ fn blank_logging_macros(code: &str) -> String {
         }
         let path = &code[start..bang];
         let name = path.rsplit("::").next().unwrap_or_default();
-        if path.contains("log::")
-            || path.contains("tracing::")
-            || LOG_MACROS.contains(&name)
-        {
+        if path.contains("log::") || path.contains("tracing::") || LOG_MACROS.contains(&name) {
             let end = matching_close(code, bang + 1, b'(', b')');
             blank_range(code, &mut out, start, end);
             from = end;
@@ -476,9 +473,7 @@ fn error_literals(src: &str) -> Vec<String> {
         };
         let body = start + body_rel;
         let header = &code[start..body];
-        if header.contains("->")
-            && (header.contains("&'static str") || header.contains("&str"))
-        {
+        if header.contains("->") && (header.contains("&'static str") || header.contains("&str")) {
             let end = matching_close(&code, body, b'{', b'}');
             regions.push((body, end));
         }
@@ -548,16 +543,16 @@ fn error_literals_ignore_comments_logs_and_tests() {
 fn blank_helpers_keep_non_ascii_text_valid_utf8() {
     let line_comment = "// 中文注释：no vault is open\nfn f() -> Result<(), String> { Ok(()) }\n";
     let blanked = blank_comments(line_comment);
-    assert!(String::from_utf8(blanked.into_bytes()).is_ok());
+    assert!(std::str::from_utf8(blanked.as_bytes()).is_ok());
     assert!(!blanked.contains("中文注释"));
 
     let cfg_test = "#[cfg(test)]\nmod tests {\n    // 中文用例\n    fn t() {}\n}\n";
     let blanked = blank_cfg_test(cfg_test);
-    assert!(String::from_utf8(blanked.into_bytes()).is_ok());
+    assert!(std::str::from_utf8(blanked.as_bytes()).is_ok());
 
     let logs = "fn h() { eprintln!(\"日志：{e}\"); }\n";
     let blanked = blank_logging_macros(logs);
-    assert!(String::from_utf8(blanked.into_bytes()).is_ok());
+    assert!(std::str::from_utf8(blanked.as_bytes()).is_ok());
 }
 
 #[test]
