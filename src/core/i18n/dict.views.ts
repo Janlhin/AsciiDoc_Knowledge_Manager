@@ -281,6 +281,9 @@ export const en = {
   "settings.excludedFiles": "Excluded files",
   "settings.excludedFilesDesc":
     'Files whose path matches a pattern (one per line) are hidden from search + the graph and dimmed in the file explorer. Use "*" as a wildcard, or prefix "{regex}" for a regular expression. They stay openable.',
+  "settings.searchConfirmBatchSize": "Batch confirmation threshold",
+  "settings.searchConfirmBatchSizeDesc":
+    "Search-result bulk actions ask for a second confirmation when more than this many files are selected (default 10).",
   "settings.uriLinksEnabled": "Enable URI links",
   "settings.uriLinksEnabledDesc":
     "Allow adkm:// and obsidian:// URIs to be handled in-app when clicked in the reading view.",
@@ -1072,6 +1075,9 @@ export const zh: Record<keyof typeof en, string> = {
   "settings.excludedFiles": "排除的文件",
   "settings.excludedFilesDesc":
     "路径匹配任一模式（每行一条）的文件会从搜索和图谱中隐藏、并在文件树中变暗。用「*」作通配符，或以「{regex}」前缀启用正则。文件仍可正常打开。",
+  "settings.searchConfirmBatchSize": "批量操作确认阈值",
+  "settings.searchConfirmBatchSizeDesc":
+    "搜索结果批量操作选中的文件超过该数量时，会要求二次确认（默认 10）。",
   "settings.uriLinksEnabled": "启用 URI 链接",
   "settings.uriLinksEnabledDesc":
     "允许在阅读视图中点击 adkm:// 与 obsidian:// URI 时在应用内处理。",

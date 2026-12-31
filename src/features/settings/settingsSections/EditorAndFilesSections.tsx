@@ -74,6 +74,10 @@ import {
 } from "@core/linkFormat";
 import { useStore } from "@core/store";
 import { coerceNewNoteFormat } from "@core/newNote";
+import {
+  searchConfirmBatchSize,
+  setSearchConfirmBatchSize,
+} from "@core/searchBulkSettings";
 
 export { EditorSection, FilesAndLinksSection };
 
@@ -471,6 +475,8 @@ function FilesAndLinksSection() {
   };
   /* R96: excluded files (search/graph/explorer filter) */
   const excluded = useStore(excludedRaw);
+  /* #472: search-result bulk actions → second-confirm threshold */
+  const batchConfirmSize = useStore(searchConfirmBatchSize);
   /* R275: enable obsidian:// URI in-app routing (Files & Links → Advanced). */
   const uriLinks = useStore(uriLinksEnabled);
   const restrictAdoc = useStore(restrictAdocPassthrough);
@@ -715,6 +721,26 @@ function FilesAndLinksSection() {
           aria-label={t("settings.excludedFiles")}
           data-testid="settings-excluded-files"
           onChange={(e) => setExcludedFiles(e.target.value)}
+        />
+      </div>
+
+      {/* #472: `adkm.search.confirmBatchSize` — second confirmation above this many selected files */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.searchConfirmBatchSize")}</div>
+          <div className="setting-desc">{t("settings.searchConfirmBatchSizeDesc")}</div>
+        </div>
+        <input
+          type="number"
+          className="settings-text-input"
+          min={0}
+          step={1}
+          value={batchConfirmSize}
+          aria-label={t("settings.searchConfirmBatchSize")}
+          data-testid="settings-search-confirm-batch-size"
+          onChange={(e) => {
+            if (e.target.value !== "") setSearchConfirmBatchSize(Number(e.target.value));
+          }}
         />
       </div>
 

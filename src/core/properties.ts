@@ -454,7 +454,7 @@ function serializeEntry(key: string, value: PropertyValue): string | null {
  *  R22 review fix (critical): keys starting with "-" are rejected — a "---"
  *  prefix would serialize into a CLOSING FENCE line (truncating the block)
  *  and "- x" re-parses as a stray list item (anonymous opaque row). */
-function isInsertableKey(key: string): boolean {
+export function isInsertableKey(key: string): boolean {
   return (
     key === key.trim() &&
     key !== "" &&
