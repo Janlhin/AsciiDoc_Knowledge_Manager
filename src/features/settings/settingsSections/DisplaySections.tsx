@@ -22,6 +22,8 @@ import {
   setShowTabTitleBar,
   showStatusBar,
   setShowStatusBar,
+  indexProgressInStatusBar,
+  setIndexProgressInStatusBar,
   accentColor,
   setAccentColor,
   interfaceFont,
@@ -152,6 +154,8 @@ function AppearanceSection() {
   /* R100: interface — show tab title bar + show status bar */
   const tabTitleBar = useStore(showTabTitleBar);
   const statusBar = useStore(showStatusBar);
+  /* Issue #404: show search-index backfill progress in the status bar */
+  const indexProgressOn = useStore(indexProgressInStatusBar);
   const accent = useStore(accentColor);
   // the <input type=color> needs a literal hex; with no override, reflect the
   // theme's actual --accent (read live) rather than hardcoding a color value.
@@ -325,6 +329,24 @@ function AppearanceSection() {
           aria-label={t("settings.showStatusBar")}
           data-testid="settings-status-bar-toggle"
           onClick={() => setShowStatusBar(!statusBar)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+
+      {/* Issue #404: search-index backfill progress in the status bar (default ON) */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.indexProgressInStatusBar")}</div>
+          <div className="setting-desc">{t("settings.indexProgressInStatusBarDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${indexProgressOn ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={indexProgressOn}
+          aria-label={t("settings.indexProgressInStatusBar")}
+          data-testid="settings-index-progress-toggle"
+          onClick={() => setIndexProgressInStatusBar(!indexProgressOn)}
         >
           <span className="settings-toggle-thumb" />
         </button>

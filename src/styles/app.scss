@@ -816,6 +816,35 @@ textarea:focus {
   white-space: nowrap;
 }
 
+/* Issue #404: search-index backfill progress ("索引 420/647" + cancel) */
+.status-index-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-muted);
+}
+
+.status-index-progress-cancel {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.status-index-progress-cancel:hover {
+  background: var(--bg-hover);
+  color: var(--text-normal);
+}
+
 /* R237: the vault name is a button (opens the vault switcher) — strip the native
    chrome so it reads like the other status items, with a hover affordance. */
 .status-vault {

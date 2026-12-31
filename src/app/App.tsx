@@ -32,6 +32,8 @@ import { Explorer } from "@features/explorer/Explorer";
 import { resolveLeftPanel } from "@features/explorer/explorerPanel";
 import { SearchPanel } from "@features/search/SearchPanel";
 import { EditorPane } from "@features/editor/EditorPane";
+import { LargeNoteGuard } from "@features/editor/LargeNoteGuard";
+import { IndexProgressStatus } from "./components/IndexProgressStatus";
 import { EditorDisabledPlaceholder } from "@features/editor/EditorDisabledPlaceholder";
 import { isEditorEnabled } from "@features/editor/editorEnabled";
 import { GraphView } from "@features/graph/GraphView";
@@ -1271,6 +1273,8 @@ export function App() {
         >
           {app.vault.vaultName}
         </button>
+        {/* Issue #404: throttled search-index backfill progress + cancel */}
+        <IndexProgressStatus />
         <span className="status-spacer" />
         {[...statusItems.entries()].map(([id, text]) => (
           <span key={id} className="status-item">
@@ -1681,7 +1685,11 @@ function PaneLeafView({ leaf }: { leaf: PaneLeaf }) {
         <AttachmentDisabledPlaceholder />
       )
     ) : editorAvailable ? (
-      <EditorPane key={tab.id} tab={tab} autoFocus={autoFocus} />
+      // Issue #404: oversized text notes ask (read-only preview / edit anyway)
+      // before the full editor mounts; attachments never reach this branch.
+      <LargeNoteGuard key={tab.id} tab={tab}>
+        <EditorPane key={tab.id} tab={tab} autoFocus={autoFocus} />
+      </LargeNoteGuard>
     ) : (
       <EditorDisabledPlaceholder />
     );

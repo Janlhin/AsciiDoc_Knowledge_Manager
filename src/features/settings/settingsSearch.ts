@@ -90,6 +90,7 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   { id: "appearance-tab-title-bar", sectionId: "appearance", kind: "setting", nameKey: "settings.showTabTitleBar", descKey: "settings.showTabTitleBarDesc", targetTestId: "settings-tab-title-bar-toggle" },
   { id: "appearance-ribbon", sectionId: "appearance", kind: "setting", nameKey: "settings.showRibbon", descKey: "settings.showRibbonDesc", targetTestId: "settings-ribbon-toggle" },
   { id: "appearance-status-bar", sectionId: "appearance", kind: "setting", nameKey: "settings.showStatusBar", descKey: "settings.showStatusBarDesc", targetTestId: "settings-status-bar-toggle" },
+  { id: "appearance-index-progress", sectionId: "appearance", kind: "setting", nameKey: "settings.indexProgressInStatusBar", descKey: "settings.indexProgressInStatusBarDesc", targetTestId: "settings-index-progress-toggle" },
   { id: "appearance-interface-font", sectionId: "appearance", kind: "setting", nameKey: "settings.interfaceFont", descKey: "settings.interfaceFontDesc", targetTestId: "settings-font-interface" },
   { id: "appearance-text-font", sectionId: "appearance", kind: "setting", nameKey: "settings.textFont", descKey: "settings.textFontDesc", targetTestId: "settings-font-text" },
   { id: "appearance-monospace-font", sectionId: "appearance", kind: "setting", nameKey: "settings.monospaceFont", descKey: "settings.monospaceFontDesc", targetTestId: "settings-font-monospace" },
@@ -120,6 +121,7 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   { id: "editor-indent-using-tabs", sectionId: "editor", kind: "setting", nameKey: "settings.indentUsingTabs", descKey: "settings.indentUsingTabsDesc", targetTestId: "settings-indent-tabs-toggle" },
   { id: "editor-tab-indent-size", sectionId: "editor", kind: "setting", nameKey: "settings.tabIndentSize", descKey: "settings.tabIndentSizeDesc", targetTestId: "settings-tab-indent-size" },
   { id: "editor-vim-mode", sectionId: "editor", kind: "setting", nameKey: "settings.vimMode", descKey: "settings.vimModeDesc", targetTestId: "settings-vim-mode-toggle" },
+  { id: "editor-large-note-warn-kb", sectionId: "editor", kind: "setting", nameKey: "settings.largeNoteWarnKb", descKey: "settings.largeNoteWarnKbDesc", extraKeys: ["editor.largeNotePreview", "editor.largeNoteEdit"], targetTestId: "settings-large-note-warn-kb" },
 
   // ---- Files & links ----
   { id: "files-new-note-location", sectionId: "files-and-links", kind: "setting", nameKey: "settings.newNoteLocation", descKey: "settings.newNoteLocationDesc", extraKeys: ["settings.newNoteLocationRoot", "settings.newNoteLocationCurrent", "settings.newNoteLocationFolder"], targetTestId: "settings-newnote-location" },

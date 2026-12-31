@@ -44,6 +44,12 @@ import {
 } from "@core/appearance";
 import { excludedRaw, setExcludedFiles } from "@core/excludedFiles";
 import {
+  LARGE_NOTE_WARN_KB_MAX,
+  LARGE_NOTE_WARN_KB_MIN,
+  largeNoteEditorWarnKb,
+  setLargeNoteEditorWarnKb,
+} from "@core/largeNote";
+import {
   attachmentFolder,
   setAttachmentFolder,
   decodeAttachmentMode,
@@ -101,6 +107,8 @@ function EditorSection() {
   /* R92: editor indentation — indent using tabs + tab indent size */
   const useTabs = useStore(indentUsingTabs);
   const indentSize = useStore(tabIndentSize);
+  /* Issue #404: large-note editing guard threshold (KB) */
+  const warnKb = useStore(largeNoteEditorWarnKb);
   /* R22: in-document properties display (visible | hidden | source) */
   const propsDisplay = useStore(app.workspace.propertiesInDocument);
 
@@ -416,6 +424,34 @@ function EditorSection() {
           />
           <span className="settings-slider-value" data-testid="settings-tab-indent-size-value">
             {indentSize}
+          </span>
+        </div>
+      </div>
+
+      {/* Issue #404: oversized text notes ask (read-only preview / edit anyway)
+          above this threshold; attachments are unaffected. */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.largeNoteWarnKb")}</div>
+          <div className="setting-desc">{t("settings.largeNoteWarnKbDesc")}</div>
+        </div>
+        <div className="settings-slider">
+          <input
+            className="settings-text-input"
+            type="number"
+            min={LARGE_NOTE_WARN_KB_MIN}
+            max={LARGE_NOTE_WARN_KB_MAX}
+            step={64}
+            value={warnKb}
+            aria-label={t("settings.largeNoteWarnKb")}
+            data-testid="settings-large-note-warn-kb"
+            onChange={(e) => {
+              const n = Number.parseInt(e.target.value, 10);
+              if (Number.isFinite(n)) setLargeNoteEditorWarnKb(n);
+            }}
+          />
+          <span className="settings-slider-value" data-testid="settings-large-note-warn-kb-value">
+            KB
           </span>
         </div>
       </div>

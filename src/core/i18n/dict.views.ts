@@ -171,6 +171,8 @@ export const en = {
   "settings.smartListsDesc": "Automatically set indentation and place list items correctly.",
   "settings.vimMode": "Vim key bindings",
   "settings.vimModeDesc": "Use Vim keybindings in the editor.",
+  "settings.largeNoteWarnKb": "Large note warning threshold (KB)",
+  "settings.largeNoteWarnKbDesc": "Opening a text note larger than this asks whether to preview it read-only or edit it anyway. Attachment previews are not affected.",
   "settings.backlinksInDocument": "Backlink in document",
   "settings.backlinksInDocumentDesc": "Show linked mentions at the bottom of the note in reading view.",
   "settings.detectAllExtensions": "Detect all file extensions",
@@ -196,6 +198,10 @@ export const en = {
   "settings.showTabTitleBarDesc": "Show each pane's tab strip. When off, switch tabs with Ctrl+Tab or the command palette.",
   "settings.showStatusBar": "Show status bar",
   "settings.showStatusBarDesc": "Show the bottom status bar.",
+  "settings.indexProgressInStatusBar": "Show indexing progress in status bar",
+  "settings.indexProgressInStatusBarDesc": "Show “Indexing 420/647” with a cancel button while the search index backfills.",
+  "status.indexProgress": "Indexing {done}/{total}",
+  "status.cancelIndexing": "Cancel indexing",
 
   // ---- settings: Obsidian CSS (R20) ----
   "settings.obsidianCss": "Obsidian CSS",
@@ -755,6 +761,10 @@ export const en = {
   "editor.propertiesOne": "Properties · {count} field",
   "editor.propertiesMany": "Properties · {count} fields",
   "editor.editProperties": "Edit properties",
+  "editor.largeNoteTitle": "{name} is a large note",
+  "editor.largeNoteDesc": "About {size} — above the {limit} large-note threshold. Opening it in the full editor may freeze the window. Choose how to open it.",
+  "editor.largeNotePreview": "Read-only preview",
+  "editor.largeNoteEdit": "Edit anyway",
 
   // ---- editor: properties panel (R22) ----
   "editor.addProperty": "Add property",
@@ -969,6 +979,8 @@ export const zh: Record<keyof typeof en, string> = {
   "settings.smartListsDesc": "根据换行和缩进情况自动调整列表符号。",
   "settings.vimMode": "Vim 模式",
   "settings.vimModeDesc": "允许在编辑器中使用 Vim 模式。",
+  "settings.largeNoteWarnKb": "大笔记编辑保护阈值（KB）",
+  "settings.largeNoteWarnKbDesc": "打开超过此大小的文本笔记时，先询问「只读预览」还是「仍要编辑」；不影响附件预览。",
   "settings.backlinksInDocument": "笔记内嵌反链",
   "settings.backlinksInDocumentDesc": "在阅读视图笔记底部显示链接提及（反链）。",
   "settings.detectAllExtensions": "显示所有文件扩展名",
@@ -994,6 +1006,10 @@ export const zh: Record<keyof typeof en, string> = {
   "settings.showTabTitleBarDesc": "显示每个窗格的标签栏。关闭后可用 Ctrl+Tab 或命令面板切换标签。",
   "settings.showStatusBar": "显示状态栏",
   "settings.showStatusBarDesc": "显示底部状态栏。",
+  "settings.indexProgressInStatusBar": "在状态栏显示索引进度",
+  "settings.indexProgressInStatusBarDesc": "搜索索引回填时在状态栏显示「索引 420/647」与取消按钮。",
+  "status.indexProgress": "索引 {done}/{total}",
+  "status.cancelIndexing": "取消索引",
 
   // ---- settings: Obsidian CSS (R20) ----
   "settings.obsidianCss": "Obsidian CSS 兼容",
@@ -1530,6 +1546,10 @@ export const zh: Record<keyof typeof en, string> = {
   "editor.propertiesOne": "属性 · {count} 个字段",
   "editor.propertiesMany": "属性 · {count} 个字段",
   "editor.editProperties": "编辑属性",
+  "editor.largeNoteTitle": "“{name}” 是大笔记",
+  "editor.largeNoteDesc": "约 {size}，超过 {limit} 的大笔记阈值。直接进入完整编辑器可能导致卡顿，请选择打开方式。",
+  "editor.largeNotePreview": "只读预览",
+  "editor.largeNoteEdit": "仍要编辑",
 
   // ---- editor: properties panel (R22) ----
   "editor.addProperty": "添加属性",

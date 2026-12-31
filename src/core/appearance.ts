@@ -582,6 +582,17 @@ export function setShowStatusBar(on: boolean): void {
   persistBool(STATUS_BAR_KEY, on);
 }
 
+/** Issue #404: show search-index backfill progress ("索引 420/647" + cancel)
+ *  in the status bar. Default ON; OFF keeps indexing silent. Consumed
+ *  reactively by IndexProgressStatus. */
+const INDEX_PROGRESS_KEY = "geode.indexProgressInStatusBar";
+export const indexProgressInStatusBar = new Store<boolean>(readBool(INDEX_PROGRESS_KEY, true));
+
+export function setIndexProgressInStatusBar(on: boolean): void {
+  indexProgressInStatusBar.set(on);
+  persistBool(INDEX_PROGRESS_KEY, on);
+}
+
 /** R87 (㊶): strict line breaks in the READING view. OFF (default) = a single
  *  newline renders as `<br>` (Obsidian's default reading behaviour); ON = strict
  *  CommonMark (single newline joins; needs two trailing spaces / a blank line).
