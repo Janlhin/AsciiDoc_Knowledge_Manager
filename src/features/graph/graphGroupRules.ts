@@ -77,6 +77,21 @@ export function colorInputValue(color: string): string {
   return HEX_RE.test(color) ? color.slice(0, 7) : "#000000";
 }
 
+/**
+ * #447: persist the colour picker's new value back onto a rule. The picker
+ * only emits `#rrggbb`; if the original rule colour carried an alpha digit
+ * pair (`#rrggbbaa`, e.g. the semi-transparent `unresolved` preset), keep
+ * those two alpha digits so the preset's semi-transparent semantics survive
+ * a colour change instead of being reset to opaque.
+ */
+export function colorFromPicker(original: string, picked: string): string {
+  const alpha = /^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})$/.exec(original)?.[1];
+  if (alpha && /^#[0-9a-fA-F]{6}$/.test(picked)) {
+    return `${picked}${alpha}`;
+  }
+  return picked;
+}
+
 /** Default fill colour per preset kind (status presets pick their bucket colour). */
 const PRESET_COLORS: Record<GroupRuleKind, string> = {
   path: "#e5534b",
