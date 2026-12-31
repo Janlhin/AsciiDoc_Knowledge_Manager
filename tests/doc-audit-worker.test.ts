@@ -10,7 +10,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EventBus } from "@core/events";
 import { isIndexable } from "@core/parsers/indexable";
-import { MetadataIndex, type NoteMetadata } from "@core/metadata";
+import { MetadataIndex, parseDocument, type NoteMetadata } from "@core/metadata";
 import { Store } from "@core/store";
 import type { Vault } from "@core/vault";
 import type { Workspace } from "@core/workspace";
@@ -255,6 +255,48 @@ describe("issue #277 P1 — doc-audit worker", () => {
     expect(snapshot.resolved["links.md\u0000Target"]).toBe("Target.md");
     // xref / include / external are intentionally not part of the snapshot.
     expect(Object.keys(snapshot.resolved).some((k) => k.includes("guide.adoc"))).toBe(false);
+  });
+
+  it("excludes link-macro from the link snapshot and matches the in-page audit", () => {
+    const content = [
+      "= Guide", "",
+      "link:./sub/a.adoc[sub]",
+      "link:/a.adoc[root]",
+      "link:./sub/gone.adoc[gone]",
+    ].join("\n");
+    const noteFiles: Record<string, string> = {
+      "docs/guide.adoc": content,
+      "docs/sub/a.adoc": "= Sub\n",
+      "a.adoc": "= Root\n",
+    };
+    const notes: AuditNoteInput[] = Object.entries(noteFiles).map(([path, body]) => ({
+      path,
+      content: body,
+      meta: parseDocument(path, body),
+    }));
+    const snapshot = buildLinkSnapshot(notes, () => null);
+    expect(snapshot.resolved).toEqual({});
+
+    const allPaths = ["docs/guide.adoc", "docs/sub/a.adoc", "a.adoc"];
+    const input: DocAuditWorkerInput = {
+      notes,
+      linkSnapshot: snapshot,
+      antoraDescriptors: [],
+      allPaths,
+      active: null,
+      config: getAuditConfig(),
+    };
+    const workerReport = computeDocAuditReport(input);
+    const inPage = auditVault(notes, {
+      resolveLink: () => null,
+      antora: buildAntoraIndex([], allPaths),
+      config: getAuditConfig(),
+    });
+    expect(normalize(workerReport)).toEqual(normalize({ ...inPage, antoraVersions: [] }));
+    expect(workerReport.issues.filter((i) => i.category === "broken-link")).toEqual([]);
+    const xref = workerReport.issues.filter((i) => i.category === "broken-xref");
+    expect(xref).toHaveLength(1);
+    expect(xref[0].message).toContain("./sub/gone.adoc");
   });
 
   it("runDocAuditWithFallback supports forceInPage and visible degradation", async () => {
