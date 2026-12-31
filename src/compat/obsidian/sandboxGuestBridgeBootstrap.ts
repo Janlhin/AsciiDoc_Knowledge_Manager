@@ -119,6 +119,12 @@ export function buildPhase3GuestBridgeBootstrap(options: Phase3GuestBridgeBootst
   function bridgeWriteFailure(code, message) {
     return { ok: false, code: code, message: message };
   }
+  function normalizeReservedSegment(segment) {
+    var decoded;
+    try { decoded = decodeURIComponent(segment); } catch (e) { decoded = segment; }
+    return decoded.trim().toLowerCase().replace(/^\.+|\.+$/g, "");
+  }
+  var reservedDirs = BRIDGE.reservedDirs.map(normalizeReservedSegment);
   function bridgeWriteRequest(method, params) {
     if (bridgeDisposed) return Promise.resolve(bridgeWriteFailure(BRIDGE.writeCodes.IO_ERROR, "sandbox write api disposed"));
     if (!bridgeCloneable(params)) return Promise.resolve(bridgeWriteFailure(BRIDGE.writeCodes.INVALID_PAYLOAD, "payload is not structured-cloneable"));
@@ -154,8 +160,7 @@ export function buildPhase3GuestBridgeBootstrap(options: Phase3GuestBridgeBootst
     }
     var segments = path.split(/[\\/]/);
     for (var i = 0; i < segments.length; i++) {
-      var normalized = segments[i].replace(/[.\s]+$/g, "").toLowerCase();
-      if (BRIDGE.reservedDirs.indexOf(normalized) >= 0) return false;
+      if (reservedDirs.indexOf(normalizeReservedSegment(segments[i])) >= 0) return false;
     }
     return true;
   }
