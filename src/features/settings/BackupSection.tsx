@@ -678,7 +678,9 @@ function LocalZipBlock() {
         now: Date.now(),
       });
       if (!result.ok) {
-        setNote({ tone: "err", text: t("backup.failed", { reason: result.reason }) });
+        setNote(result.reason === "busy"
+          ? { tone: "warn", text: t("backup.running") }
+          : { tone: "err", text: t("backup.failed", { reason: result.reason }) });
         return;
       }
       setNote({ tone: "ok", text: t("backup.done", { name: result.name, n: result.documents }) });
@@ -815,7 +817,7 @@ function ScheduledBackupBlock() {
         now: Date.now(),
       }, { password: encryptPw, recoveryCode: code });
       if (!result.ok) {
-        setNotice(t("backup.encryptFailed", { reason: result.reason }));
+        setNotice(result.reason === "busy" ? t("backup.running") : t("backup.encryptFailed", { reason: result.reason }));
         return;
       }
       setShownCode(code);

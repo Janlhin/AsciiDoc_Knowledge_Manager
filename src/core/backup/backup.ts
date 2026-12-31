@@ -297,7 +297,7 @@ async function collectConfig(vault: Vault): Promise<Record<string, string | Uint
 
 export type BackupResult =
   | { ok: true; name: string; documents: number; configFiles: number; pruned: string[]; diff: BackupDiff }
-  | { ok: false; reason: "no-dir" | "empty" | "relative" | "inside-vault" | "io"; message?: string };
+  | { ok: false; reason: "no-dir" | "empty" | "relative" | "inside-vault" | "busy" | "io"; message?: string };
 
 /**
  * Build and write one archive. Never throws: a failure comes back as `{ok:false}`
@@ -310,7 +310,7 @@ export async function runBackup(
   io: BackupIO,
   opts: { dir: string | null; dirToken: string | null; keep: number; now: number },
 ): Promise<BackupResult> {
-  if (backupRunning) return { ok: false, reason: "io", message: "A backup is already running" };
+  if (backupRunning) return { ok: false, reason: "busy", message: "A backup is already running" };
   backupRunning = true;
   try { return await runBackupOnce(vault, io, opts); }
   finally { backupRunning = false; }
@@ -403,7 +403,7 @@ export async function runEncryptedBackup(
   opts: { dir: string | null; dirToken: string | null; keep: number; now: number },
   credential: EncryptCredential,
 ): Promise<BackupResult> {
-  if (backupRunning) return { ok: false, reason: "io", message: "A backup is already running" };
+  if (backupRunning) return { ok: false, reason: "busy", message: "A backup is already running" };
   backupRunning = true;
   try {
     const { dir, dirToken } = opts;
