@@ -135,7 +135,7 @@ export function evaluateSandboxChecks(result: SandboxWebView2Result): {
     "origin-helpers-strict": result.inbound.originGuard.nullExact === true && result.inbound.originGuard.wildcard !== true && result.inbound.originGuard.exactHttp === true,
     "wildcard-expected-origin-rejected": result.inbound.wildcardRejected === true,
     "parse-rejects-non-plain": result.inbound.parseRejectsNonPlain === true,
-    "dispose-cleans-up": result.dispose.disconnected && result.dispose.pending?.status === "rejected" && result.dispose.pending?.message === "sandbox disposed",
+    "dispose-cleans-up": result.dispose.disconnected === true && result.dispose.pending?.status === "rejected" && result.dispose.pending?.message === "sandbox disposed",
   };
   return {
     facade,
