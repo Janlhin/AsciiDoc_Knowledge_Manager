@@ -37,6 +37,10 @@
   --ui-motion-ease-spring: var(--motion-ease-spring);
   --ui-motion-distance-sm: 6px;
   --ui-motion-distance-md: 12px;
+  /* #367: shared preview radii — sm for inline code / images / controls,
+     md for block cards / code blocks / tables. */
+  --preview-radius-sm: 4px;
+  --preview-radius-md: 6px;
 }
 html[data-theme="light"] {
   color-scheme: light;

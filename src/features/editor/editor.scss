@@ -228,7 +228,7 @@
 
 .cm-md-code {
   background: var(--code-bg);
-  border-radius: 3px;
+  border-radius: var(--preview-radius-sm);
   padding: 0.05em 0.25em;
   font-family: var(--font-monospace, ui-monospace, "Cascadia Code", Consolas, "SF Mono", Menlo, monospace);
   font-size: 0.9em;
@@ -297,7 +297,7 @@
 .cm-wikilink {
   color: var(--accent);
   cursor: pointer;
-  border-radius: 3px;
+  border-radius: var(--preview-radius-sm);
 }
 
 .cm-wikilink:hover {
@@ -380,7 +380,7 @@
 .editor-cm-host .cm-editor .cm-foldPlaceholder {
   background: transparent;
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: var(--preview-radius-sm);
   color: var(--text-muted);
   padding: 0 5px;
   margin: 0 3px;
@@ -429,11 +429,11 @@
 }
 
 .cm-line.cm-live-codeline-first {
-  border-radius: 6px 6px 0 0;
+  border-radius: var(--preview-radius-md) var(--preview-radius-md) 0 0;
 }
 
 .cm-line.cm-live-codeline-last {
-  border-radius: 0 0 6px 6px;
+  border-radius: 0 0 var(--preview-radius-md) var(--preview-radius-md);
 }
 
 /* horizontal rule widget replacing "---" */
@@ -453,7 +453,7 @@
   margin: 0 0.45em 0 0;
   vertical-align: -0.12em;
   border: 1.5px solid var(--border-strong);
-  border-radius: 4px;
+  border-radius: var(--preview-radius-sm);
   background: var(--bg-input);
   cursor: pointer;
   display: inline-grid;
@@ -488,7 +488,7 @@
   display: block;
   max-width: 100%;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--preview-radius-md);
 }
 
 /* R26 media/pdf embed widgets replacing ![[a.mp3]]/![[v.mp4]]/![[doc.pdf]].
@@ -524,7 +524,7 @@ iframe.geode-embed-pdf.cm-live-embed {
    removes the class ~1.2s later (timer held in a ref, cleared on unmount). */
 .preview-content .preview-reveal-flash {
   animation: reveal-flash-fade 1.2s ease-out forwards;
-  border-radius: 4px;
+  border-radius: var(--preview-radius-sm);
 }
 
 /* frontmatter "Properties · n fields" pill (block widget) */
@@ -629,7 +629,7 @@ iframe.geode-embed-pdf.cm-live-embed {
 
 .preview-content code {
   background: var(--code-bg);
-  border-radius: 3px;
+  border-radius: var(--preview-radius-sm);
   padding: 0.1em 0.3em;
   font-family: var(--font-monospace, ui-monospace, "Cascadia Code", Consolas, "SF Mono", Menlo, monospace);
   font-size: 0.875em;
@@ -638,7 +638,7 @@ iframe.geode-embed-pdf.cm-live-embed {
 .preview-content pre {
   background: var(--code-bg);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--preview-radius-md);
   padding: 12px 16px;
   overflow-x: auto;
   margin: 0.8em 0;
@@ -657,7 +657,7 @@ iframe.geode-embed-pdf.cm-live-embed {
   color: var(--text-muted);
   background: var(--code-bg);
   border: 1px solid var(--border);
-  border-radius: 5px;
+  border-radius: var(--preview-radius-sm);
   cursor: pointer;
   opacity: 0;
   transition: opacity var(--ui-motion-duration-fast) var(--ui-motion-ease-standard);
@@ -685,20 +685,55 @@ iframe.geode-embed-pdf.cm-live-embed {
   margin: 1.6em 0;
 }
 
+/* #367: separate border model + rounded clipping frame + corner cell radii
+   so wide tables scroll horizontally while keeping the same radius as pre. */
 .preview-content table {
-  border-collapse: collapse;
+  display: block;
+  overflow-x: auto;
+  border-collapse: separate;
+  border-spacing: 0;
+  border-radius: var(--preview-radius-md);
   margin: 0.8em 0;
 }
 
 .preview-content th,
 .preview-content td {
-  border: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
   padding: 4px 10px;
+}
+
+/* Outer frame: the first row supplies the top edge and the first column the
+   left edge; adjacent cells share one edge instead of drawing double borders. */
+.preview-content thead tr:first-child th,
+.preview-content tbody tr:first-child td {
+  border-top: 1px solid var(--border);
+}
+.preview-content th:first-child,
+.preview-content td:first-child {
+  border-left: 1px solid var(--border);
 }
 
 .preview-content th {
   background: var(--bg-panel-alt);
   font-weight: 600;
+}
+
+.preview-content thead tr:first-child th:first-child,
+.preview-content tbody tr:first-child td:first-child {
+  border-top-left-radius: var(--preview-radius-md);
+}
+.preview-content thead tr:first-child th:last-child,
+.preview-content tbody tr:first-child td:last-child {
+  border-top-right-radius: var(--preview-radius-md);
+}
+.preview-content tbody tr:last-child td:first-child,
+.preview-content tfoot tr:last-child td:first-child {
+  border-bottom-left-radius: var(--preview-radius-md);
+}
+.preview-content tbody tr:last-child td:last-child,
+.preview-content tfoot tr:last-child td:last-child {
+  border-bottom-right-radius: var(--preview-radius-md);
 }
 
 /* R55 — live-preview rendered tables (liveTables.ts block widget); click to edit */
@@ -707,16 +742,46 @@ iframe.geode-embed-pdf.cm-live-embed {
   cursor: text;
 }
 .cm-live-table table {
-  border-collapse: collapse;
+  display: block;
+  overflow-x: auto;
+  border-collapse: separate;
+  border-spacing: 0;
+  border-radius: var(--preview-radius-md);
 }
 .cm-live-table th,
 .cm-live-table td {
-  border: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
   padding: 4px 10px;
+}
+/* Outer frame: first row top edge, first column left edge. */
+.cm-live-table thead tr:first-child th,
+.cm-live-table tbody tr:first-child td {
+  border-top: 1px solid var(--border);
+}
+.cm-live-table th:first-child,
+.cm-live-table td:first-child {
+  border-left: 1px solid var(--border);
 }
 .cm-live-table th {
   background: var(--bg-panel-alt);
   font-weight: 600;
+}
+.cm-live-table thead tr:first-child th:first-child,
+.cm-live-table tbody tr:first-child td:first-child {
+  border-top-left-radius: var(--preview-radius-md);
+}
+.cm-live-table thead tr:first-child th:last-child,
+.cm-live-table tbody tr:first-child td:last-child {
+  border-top-right-radius: var(--preview-radius-md);
+}
+.cm-live-table tbody tr:last-child td:first-child,
+.cm-live-table tfoot tr:last-child td:first-child {
+  border-bottom-left-radius: var(--preview-radius-md);
+}
+.cm-live-table tbody tr:last-child td:last-child,
+.cm-live-table tfoot tr:last-child td:last-child {
+  border-bottom-right-radius: var(--preview-radius-md);
 }
 
 /* R56 — live-preview rendered mermaid diagrams (liveMermaid.ts block widget); click
@@ -735,6 +800,7 @@ iframe.geode-embed-pdf.cm-live-embed {
 
 .preview-content img {
   max-width: 100%;
+  border-radius: var(--preview-radius-sm);
 }
 
 /* image embeds from ![[img]] (R11) — hydrated asynchronously by embeds.ts */
@@ -742,7 +808,7 @@ iframe.geode-embed-pdf.cm-live-embed {
   display: block;
   max-width: 100%;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--preview-radius-md);
 }
 
 /* unresolved / unreadable local attachment (#142): the failed branch swaps the
@@ -758,7 +824,7 @@ iframe.geode-embed-pdf.cm-live-embed {
   min-height: 2.4em;
   padding: 0.4em 0.7em;
   border: 1px dashed var(--border-strong);
-  border-radius: 6px;
+  border-radius: var(--preview-radius-md);
   background: var(--bg-panel-alt);
   color: var(--text-muted);
   font-size: 0.85em;
@@ -789,7 +855,7 @@ iframe.geode-embed-pdf {
   width: 100%;
   height: min(600px, 80vh);
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--preview-radius-md);
 }
 
 /* ============ note transclusion ![[note]] (R12, core/embeds.ts) ============ */
@@ -856,7 +922,7 @@ iframe.geode-embed-pdf {
   background: var(--bg-panel-alt);
   border: 1px solid var(--border);
   border-left: 2px solid var(--border-strong);
-  border-radius: 4px;
+  border-radius: var(--preview-radius-sm);
 }
 
 /* live-preview widget container — same look as the reading view */
@@ -916,7 +982,7 @@ iframe.geode-embed-pdf {
   margin: 0 0.45em 0 0;
   vertical-align: -0.12em;
   border: 1.5px solid var(--border-strong);
-  border-radius: 4px;
+  border-radius: var(--preview-radius-sm);
   background: var(--bg-input);
   cursor: pointer;
   display: inline-grid;
@@ -1000,7 +1066,7 @@ iframe.geode-embed-pdf {
   margin: 0.8em 0;
   padding: 10px 12px;
   border-left: 3px solid rgb(var(--callout-color));
-  border-radius: 6px;
+  border-radius: var(--preview-radius-md);
   background: rgba(var(--callout-color), 0.08);
   overflow-wrap: break-word;
 }
@@ -1435,7 +1501,7 @@ mark {
    --text-error name does not exist in app.css; .geode-math-error口径) */
 .editor-preview .geode-mermaid-error {
   border: 1px solid var(--danger);
-  border-radius: 6px;
+  border-radius: var(--preview-radius-md);
   padding: 8px 12px;
 }
 
@@ -1463,7 +1529,7 @@ mark {
    .cm-live-query live-preview widget. */
 .geode-query {
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--preview-radius-md);
   padding: 8px 12px;
   margin: 0.5em 0;
 }
@@ -1979,7 +2045,7 @@ mark {
   margin: 0 0 10px;
   border: 1px solid var(--border);
   border-left: 3px solid var(--danger);
-  border-radius: 6px;
+  border-radius: var(--preview-radius-md);
   background: var(--bg-panel-alt);
   overflow: hidden;
 }
