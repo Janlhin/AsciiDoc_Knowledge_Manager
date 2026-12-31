@@ -1266,6 +1266,7 @@ export const zhHant = {
   "graph.insightsFolders": "目錄分布",
   "graph.insightsTags": "標籤分布",
   "graph.insightsEmpty": "暫無內容",
+  "graph.folderCpuOnlyHint": "社群著色與時間過濾僅在全域/區域模式可用。",
   "graph.clusters": "社群聚類",
   "graph.clustersEnabled": "依社群著色",
   "graph.time": "時間維度",
