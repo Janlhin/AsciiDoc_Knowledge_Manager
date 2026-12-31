@@ -424,10 +424,7 @@ fn blank_logging_macros(code: &str) -> String {
         }
         let path = &code[start..bang];
         let name = path.rsplit("::").next().unwrap_or_default();
-        if path.contains("log::")
-            || path.contains("tracing::")
-            || LOG_MACROS.contains(&name)
-        {
+        if path.contains("log::") || path.contains("tracing::") || LOG_MACROS.contains(&name) {
             let end = matching_close(code, bang + 1, b'(', b')');
             blank_range(code, &mut out, start, end);
             from = end;
@@ -476,9 +473,7 @@ fn error_literals(src: &str) -> Vec<String> {
         };
         let body = start + body_rel;
         let header = &code[start..body];
-        if header.contains("->")
-            && (header.contains("&'static str") || header.contains("&str"))
-        {
+        if header.contains("->") && (header.contains("&'static str") || header.contains("&str")) {
             let end = matching_close(&code, body, b'{', b'}');
             regions.push((body, end));
         }
