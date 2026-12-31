@@ -104,18 +104,15 @@ async function setInput(testid: string, value: string, event = "input") {
 }
 
 describe("settings batch 2 — UI wiring (#405)", () => {
-  it("editor: HTML paste, remembered cursor and quick capture folder", async () => {
+  it("editor: HTML paste and remembered cursor", async () => {
     await renderSection("editor");
     expect(el("settings-paste-html-as-syntax-toggle").getAttribute("aria-checked")).toBe("false");
     expect(el("settings-remember-cursor-per-file-toggle").getAttribute("aria-checked")).toBe("true");
-    expect((el("settings-quick-capture-folder") as HTMLInputElement).value).toBe("00 Inbox");
 
     await click("settings-paste-html-as-syntax-toggle");
     expect(localStorage.getItem("geode.pasteHtmlAsSyntax")).toBe("true");
     await click("settings-remember-cursor-per-file-toggle");
     expect(localStorage.getItem("geode.rememberCursorPerFile")).toBe("false");
-    await setInput("settings-quick-capture-folder", "Quick Notes");
-    expect(localStorage.getItem("geode.quickCaptureFolder")).toBe("Quick Notes");
   });
 
   it("appearance: body line height slider", async () => {
@@ -134,11 +131,16 @@ describe("settings batch 2 — UI wiring (#405)", () => {
     expect(localStorage.getItem("geode.dailyNoteExtension")).toBe(".adoc");
   });
 
-  it("files & links: preserve internal links in exports", async () => {
+  it("files & links: preserve internal links in exports + quick capture folder", async () => {
     await renderSection("files-and-links");
     expect(el("settings-export-preserve-internal-links-toggle").getAttribute("aria-checked")).toBe("false");
     await click("settings-export-preserve-internal-links-toggle");
     expect(localStorage.getItem("geode.exportPreserveInternalLinks")).toBe("true");
+
+    /* Quick Capture folder row lives in files-and-links, unified with PR #592. */
+    expect((el("settings-quick-capture-folder") as HTMLInputElement).value).toBe("00 Inbox");
+    await setInput("settings-quick-capture-folder", "Quick Notes");
+    expect(localStorage.getItem("geode.quickCaptureFolder")).toBe("Quick Notes");
   });
 
   it("plugins: capability denial log cap", async () => {

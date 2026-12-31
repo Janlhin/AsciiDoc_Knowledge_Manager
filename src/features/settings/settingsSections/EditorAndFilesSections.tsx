@@ -46,7 +46,6 @@ import {
   rememberCursorPerFile,
   setRememberCursorPerFile,
 } from "@core/appearance";
-import { quickCaptureFolder, setQuickCaptureFolder } from "@core/quickCapture";
 import { exportPreserveInternalLinks, setExportPreserveInternalLinks } from "@core/export";
 import { excludedRaw, setExcludedFiles } from "@core/excludedFiles";
 import {
@@ -104,10 +103,9 @@ function EditorSection() {
   const newTabMode = useStore(defaultNewTabMode);
   const defaultPreview = newTabMode === "preview";
   const editMode = useStore(defaultEditMode);
-  /* Issue #405 (settings batch 2) — smart paste / reading breakpoint / quick capture */
+  /* Issue #405 (settings batch 2) — smart paste / reading breakpoint */
   const pasteHtmlSyntax = useStore(pasteHtmlAsSyntax);
   const rememberCursor = useStore(rememberCursorPerFile);
-  const captureFolder = useStore(quickCaptureFolder);
   /* R92: editor indentation — indent using tabs + tab indent size */
   const useTabs = useStore(indentUsingTabs);
   const indentSize = useStore(tabIndentSize);
@@ -350,24 +348,6 @@ function EditorSection() {
         </button>
       </div>
 
-      {/* Issue #405 (settings batch 2): quick capture destination folder */}
-      <div className="setting-item">
-        <div className="setting-info">
-          <div className="setting-name">{t("settings.quickCaptureFolder")}</div>
-          <div className="setting-desc">{t("settings.quickCaptureFolderDesc")}</div>
-        </div>
-        <input
-          className="settings-text-input"
-          type="text"
-          value={captureFolder}
-          placeholder="00 Inbox"
-          spellCheck={false}
-          aria-label={t("settings.quickCaptureFolder")}
-          data-testid="settings-quick-capture-folder"
-          onChange={(e) => setQuickCaptureFolder(e.target.value)}
-        />
-      </div>
-
       <h3 className="settings-subheader" data-testid="settings-subheader-behavior">{t("settings.subheaderBehavior")}</h3>
 
       {/* R50: editor spellcheck (browser squiggles on the CM contentDOM, default OFF) */}
@@ -540,6 +520,28 @@ function FilesAndLinksSection() {
   const restrictAdoc = useStore(restrictAdocPassthrough);
   /* Issue #405 (settings batch 2): batch HTML export rewrites internal links */
   const exportPreserveLinks = useStore(exportPreserveInternalLinks);
+  /* Issue #405: Quick Capture destination folder (default "00 Inbox"). The capture
+     flow itself is owned by the authoritative Quick Capture implementation (PR #592,
+     src/core/quickCapture.ts); until those branches merge this settings skeleton
+     wires the SAME literal key directly (no cross-branch import), so the merge
+     resolves to a single quickCapture module with no duplicated store. */
+  const QUICK_CAPTURE_FOLDER_KEY = "geode.quickCaptureFolder";
+  const QUICK_CAPTURE_FOLDER_DEFAULT = "00 Inbox";
+  const [captureFolder, setCaptureFolder] = useState(() => {
+    try {
+      return localStorage.getItem(QUICK_CAPTURE_FOLDER_KEY) ?? QUICK_CAPTURE_FOLDER_DEFAULT;
+    } catch {
+      return QUICK_CAPTURE_FOLDER_DEFAULT;
+    }
+  });
+  const applyCaptureFolder = (folder: string): void => {
+    setCaptureFolder(folder);
+    try {
+      localStorage.setItem(QUICK_CAPTURE_FOLDER_KEY, folder);
+    } catch {
+      /* storage unavailable — session-only */
+    }
+  };
 
   return (
     <section>
@@ -606,6 +608,25 @@ function FilesAndLinksSection() {
           <option value=".djot">{t("settings.newNoteFormatDjot")}</option>
           <option value=".txt">{t("settings.newNoteFormatTxt")}</option>
         </select>
+      </div>
+
+      {/* Issue #405 (settings batch 2): quick capture destination folder —
+          registered in the files-and-links section, unified with PR #592. */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.quickCaptureFolder")}</div>
+          <div className="setting-desc">{t("settings.quickCaptureDesc")}</div>
+        </div>
+        <input
+          className="settings-text-input"
+          type="text"
+          value={captureFolder}
+          placeholder="00 Inbox"
+          spellCheck={false}
+          aria-label={t("settings.quickCaptureFolder")}
+          data-testid="settings-quick-capture-folder"
+          onChange={(e) => applyCaptureFolder(e.target.value)}
+        />
       </div>
 
       {/* R273: Obsidian renders 附件默认存放路径 as a dropdown (reference 02-文件与链接-01);

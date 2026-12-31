@@ -128,7 +128,9 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   // Issue #405 (settings batch 2)
   { id: "editor-paste-html-as-syntax", sectionId: "editor", kind: "setting", nameKey: "settings.pasteHtmlAsSyntax", descKey: "settings.pasteHtmlAsSyntaxDesc", targetTestId: "settings-paste-html-as-syntax-toggle" },
   { id: "editor-remember-cursor", sectionId: "editor", kind: "setting", nameKey: "settings.rememberCursorPerFile", descKey: "settings.rememberCursorPerFileDesc", targetTestId: "settings-remember-cursor-per-file-toggle" },
-  { id: "editor-quick-capture-folder", sectionId: "editor", kind: "setting", nameKey: "settings.quickCaptureFolder", descKey: "settings.quickCaptureFolderDesc", targetTestId: "settings-quick-capture-folder" },
+  /* Quick Capture folder: unified with the authoritative Quick Capture
+     implementation (PR #592) — files-and-links section + settings.quickCaptureDesc. */
+  { id: "files-quick-capture-folder", sectionId: "files-and-links", kind: "setting", nameKey: "settings.quickCaptureFolder", descKey: "settings.quickCaptureDesc", targetTestId: "settings-quick-capture-folder" },
 
   // ---- Files & links ----
   { id: "files-new-note-location", sectionId: "files-and-links", kind: "setting", nameKey: "settings.newNoteLocation", descKey: "settings.newNoteLocationDesc", extraKeys: ["settings.newNoteLocationRoot", "settings.newNoteLocationCurrent", "settings.newNoteLocationFolder"], targetTestId: "settings-newnote-location" },
