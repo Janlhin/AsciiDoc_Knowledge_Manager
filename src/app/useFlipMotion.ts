@@ -98,12 +98,16 @@ export function useFlipMotion<T extends HTMLElement>(ref: RefObject<T | null>): 
       signature += `${id.length}:${id};`;
       if (suppressed) clearFlip(node);
     }
-    if (signature === structure.current) return;
-    structure.current = signature;
     if (suppressed) {
-      rects.current = new Map();
+      // Reduced motion / live dragging: clear any pending FLIP transition but
+      // leave the structural signature and baseline rects untouched. Recording
+      // the signature here and wiping the baseline would make the post-
+      // suppression commit early-return against an empty baseline, so the next
+      // structural change would lack before-rectangles and skip the FLIP.
       return;
     }
+    if (signature === structure.current) return;
+    structure.current = signature;
 
     const next = new Map<string, Rect>();
     for (const node of nodes) {
