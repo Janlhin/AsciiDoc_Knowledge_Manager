@@ -2,6 +2,7 @@ import type { FileNode, FolderNode, VaultNode } from "./types";
 import { EventBus } from "./events";
 import { Store } from "./store";
 import { isIndexable } from "./parsers/indexable";
+import { isSnippetPath } from "./snippets";
 import { fnv1a32 } from "./hash";
 
 /**
@@ -295,9 +296,11 @@ export class Vault {
    * Renamed from `getMarkdownFiles` — the old name asserted a Markdown-only
    * vault, and callers used it as the definition of "which files are notes".
    * Attachments stay out (they resolve through `getFiles` instead).
+   * Issue #471: the configured snippet folder is excluded too — snippets are
+   * expansion sources, not notes (still listed by `getFiles()` and readable).
    */
   getIndexableFiles(): FileNode[] {
-    return this.getFiles().filter((f) => isIndexable(f.path));
+    return this.getFiles().filter((f) => isIndexable(f.path) && !isSnippetPath(f.path));
   }
 
   fileExists(path: string): boolean {

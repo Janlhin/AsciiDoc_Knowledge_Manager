@@ -143,6 +143,7 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   { id: "templates-folder", sectionId: "templates", kind: "setting", nameKey: "settings.templateFolder", targetTestId: "settings-template-folder" },
   { id: "templates-date-format", sectionId: "templates", kind: "setting", nameKey: "settings.templateDateFormat", targetTestId: "settings-template-date-format" },
   { id: "templates-time-format", sectionId: "templates", kind: "setting", nameKey: "settings.templateTimeFormat", targetTestId: "settings-template-time-format" },
+  { id: "templates-snippet-folder", sectionId: "templates", kind: "setting", nameKey: "settings.snippetFolder", descKey: "settings.snippetFolderDesc", targetTestId: "settings-snippet-folder" },
   { id: "daily-folder", sectionId: "daily-notes", kind: "setting", nameKey: "settings.dailyNoteFolder", targetTestId: "settings-daily-folder" },
   { id: "daily-format", sectionId: "daily-notes", kind: "setting", nameKey: "settings.dailyNoteFormat", targetTestId: "settings-daily-format" },
   { id: "daily-template", sectionId: "daily-notes", kind: "setting", nameKey: "settings.dailyNoteTemplate", targetTestId: "settings-daily-template" },

@@ -299,6 +299,9 @@ export const en = {
   "settings.templateFolder": "Template folder location",
   "settings.templateDateFormat": "Date format",
   "settings.templateTimeFormat": "Time format",
+  "settings.snippetFolder": "Snippet folder location",
+  "settings.snippetFolderDesc":
+    "Folder holding inline snippet files (.txt / .adoc). Type ;trigger in the editor to expand one; the optional first line ;trigger description names it, $0 sets the cursor and $SELECTION wraps the selected text. Snippets are excluded from the note index.",
 
   // ---- settings: daily notes (R48) ----
   "settings.dailyNotes": "Daily notes",
@@ -1089,6 +1092,9 @@ export const zh: Record<keyof typeof en, string> = {
   "settings.templateFolder": "模板文件夹位置",
   "settings.templateDateFormat": "日期格式",
   "settings.templateTimeFormat": "时间格式",
+  "settings.snippetFolder": "片段文件夹位置",
+  "settings.snippetFolderDesc":
+    "存放行内片段文件（.txt / .adoc）的文件夹。在编辑器中输入 ;trigger 即可展开；首行可写 ;trigger 加描述，$0 定位光标，$SELECTION 包裹所选文本。片段不参与笔记索引。",
 
   // ---- settings: daily notes (R48) ----
   "settings.dailyNotes": "日记",
