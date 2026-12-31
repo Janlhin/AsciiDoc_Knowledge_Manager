@@ -19,6 +19,14 @@
 import { Store } from "./store";
 import type { Vault } from "./vault";
 import { findFrontmatterClose } from "./frontmatter";
+import {
+  buildClearAdocAttributes,
+  buildRemoveAdocAttribute,
+  buildRenameAdocAttribute,
+  buildSetAdocAttribute,
+  isAdocPropertiesEnabled,
+  parseAdocProperties,
+} from "./adocProperties";
 
 export type PropertyType =
   | "text"
@@ -379,8 +387,11 @@ function parseInternal(content: string): ParsedInternal | null {
 }
 
 /** null = no frontmatter block. Block boundaries frozen identical to
- *  metadata.parseFrontmatter; only the first 20_000 chars are parsed. */
-export function parseProperties(content: string): ParsedProperties | null {
+ *  metadata.parseFrontmatter; only the first 20_000 chars are parsed.
+ *  Issue #379: when `path` is an `.adoc` file and the feature switch is ON,
+ *  parses `:attr:` document header lines instead (YAML path unchanged). */
+export function parseProperties(content: string, path?: string): ParsedProperties | null {
+  if (isAdocPropertiesEnabled(path)) return parseAdocProperties(content, path);
   const parsed = parseInternal(content);
   if (!parsed) return null;
   return { entries: parsed.entries, from: parsed.from, to: parsed.to };
@@ -518,7 +529,9 @@ export function buildSetProperty(
   content: string,
   key: string,
   value: PropertyValue,
+  path?: string,
 ): PropertyEdit | null {
+  if (isAdocPropertiesEnabled(path)) return buildSetAdocAttribute(content, key, value, path);
   const parsed = parseInternal(content);
   if (!parsed) {
     // no frontmatter block → create one at offset 0 — but ONLY when the
@@ -548,7 +561,9 @@ export function buildRenameProperty(
   content: string,
   key: string,
   newKey: string,
+  path?: string,
 ): PropertyEdit | null {
+  if (isAdocPropertiesEnabled(path)) return buildRenameAdocAttribute(content, key, newKey, path);
   // chief ruling (R22 dev): newKey must round-trip as a VISIBLE entry, so it
   // is restricted to the same insertable charset as buildSetProperty — the
   // original contract regex /^[^\s:][^:]*$/ admitted keys (unicode/emoji)
@@ -576,7 +591,8 @@ export function buildRenameProperty(
   return { from: entry.from, to: entry.from + m[1].length, insert: newKey };
 }
 
-export function buildRemoveProperty(content: string, key: string): PropertyEdit | null {
+export function buildRemoveProperty(content: string, key: string, path?: string): PropertyEdit | null {
+  if (isAdocPropertiesEnabled(path)) return buildRemoveAdocAttribute(content, key, path);
   const parsed = parseInternal(content);
   if (!parsed) return null;
   const idx = findEntry(parsed.entries, key);
@@ -597,7 +613,8 @@ export function buildRemoveProperty(content: string, key: string): PropertyEdit 
  * parseable block or it has no entries — nothing to clear. Only `[from, to)` (the block)
  * is removed; the note body is byte-preserved.
  */
-export function buildClearProperties(content: string): PropertyEdit | null {
+export function buildClearProperties(content: string, path?: string): PropertyEdit | null {
+  if (isAdocPropertiesEnabled(path)) return buildClearAdocAttributes(content, path);
   const parsed = parseInternal(content);
   if (!parsed || parsed.entries.length === 0) return null;
   return { from: parsed.from, to: parsed.to, insert: "" };

@@ -24,6 +24,8 @@
 import { buildDocIndex, findIncludeCycles, includeEdges, resolveInclude, resolveXref, type DocIndex } from "@core/docsAsCode";
 import type { AntoraIndex, AntoraVersionInfo } from "@core/antora";
 import { maskCodeRegions, parseFrontmatter } from "@core/metadata";
+import { adocHeaderAttributeNames } from "@core/adocProperties";
+import { isAsciiDoc } from "@core/parsers/asciidoc";
 import type { NoteMetadata } from "@core/types";
 
 export type AuditCategory =
@@ -56,6 +58,8 @@ export interface AuditConfig {
   terms: TermRule[];
   /** Frontmatter fields every audited note must carry. */
   requiredFrontmatter: string[];
+  /** Issue #379: check required fields against `:attr:` header lines in `.adoc` notes. */
+  auditRequiredAttributesForAdoc: boolean;
   /** Maximum allowed increase between adjacent heading levels (1 = no skips). */
   maxHeadingLevelJump: number;
   /** Require exactly one level-1 heading. */
@@ -85,6 +89,7 @@ export const DEFAULT_AUDIT_CONFIG: AuditConfig = {
     { canonical: "backlink", variants: ["back-link", "back link"] },
   ],
   requiredFrontmatter: ["title"],
+  auditRequiredAttributesForAdoc: true,
   maxHeadingLevelJump: 1,
   requireSingleH1: true,
   punctuationEnabled: true,
@@ -205,8 +210,8 @@ export const AUDIT_RULE_DOCS: ReadonlyArray<{
   },
   {
     category: "frontmatter-missing", title: "必填元数据缺失",
-    criteria: "笔记 frontmatter 必须包含配置中列出的必填字段（默认 title）。",
-    criteriaEn: "The note frontmatter must carry every required field from the configuration (default: title).",
+    criteria: "笔记 frontmatter 必须包含配置中列出的必填字段（默认 title）；纯 .adoc 改查文档头 :attr: 属性（如 :title:）。",
+    criteriaEn: "A note's frontmatter must carry every required field from the configuration (default: title); pure .adoc notes are checked against :attr: document header attributes (e.g. :title:).",
   },
   {
     category: "structure", title: "章节结构偏差",
@@ -350,13 +355,23 @@ export function auditNote(note: AuditNoteInput, env: AuditEnv): AuditIssue[] {
     }
   }
 
-  // 4. required frontmatter -------------------------------------------------
+  // 4. required frontmatter / adoc header attributes -----------------------
   if (ruleOn("frontmatter-missing")) {
-    const fields = meta.frontmatter?.fields;
-    for (const field of cfg.requiredFrontmatter) {
-      if (!fields || !Object.hasOwn(fields, field)) {
-        out.push(issue(path, content, 0, "frontmatter-missing", "warning",
-          `缺少必填元数据字段「${field}」`));
+    const adoc = isAsciiDoc(path);
+    if (!adoc || cfg.auditRequiredAttributesForAdoc) {
+      // AsciiDoc attribute names are case-insensitive; YAML keys are exact.
+      const present = adoc
+        ? adocHeaderAttributeNames(content)
+        : null;
+      const fields = meta.frontmatter?.fields;
+      for (const field of cfg.requiredFrontmatter) {
+        const ok = present !== null
+          ? present.has(field.toLowerCase())
+          : Boolean(fields && Object.hasOwn(fields, field));
+        if (!ok) {
+          out.push(issue(path, content, 0, "frontmatter-missing", "warning",
+            `缺少必填元数据字段「${field}」`));
+        }
       }
     }
   }

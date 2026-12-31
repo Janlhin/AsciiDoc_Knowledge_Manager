@@ -260,6 +260,25 @@ function DocAuditSection() {
           })}
         />
       </div>
+
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.auditRequiredAttributesForAdoc")}</div>
+          <div className="setting-desc">{t("settings.auditRequiredAttributesForAdocDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${cfg.auditRequiredAttributesForAdoc ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={cfg.auditRequiredAttributesForAdoc}
+          aria-label={t("settings.auditRequiredAttributesForAdoc")}
+          data-testid="settings-audit-adoc-attributes"
+          onClick={() => updateAuditConfig({
+            auditRequiredAttributesForAdoc: !cfg.auditRequiredAttributesForAdoc,
+          })}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
     </section>
   );
 }

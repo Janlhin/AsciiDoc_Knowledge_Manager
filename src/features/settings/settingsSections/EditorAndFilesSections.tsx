@@ -64,6 +64,10 @@ import {
   restrictAdocPassthrough,
   setRestrictAdocPassthrough,
 } from "@core/security";
+import {
+  adocAttributeHeaderAsProperties,
+  setAdocAttributeHeaderAsProperties,
+} from "@core/adocProperties";
 import { useI18n } from "@core/i18n";
 import { autoUpdateLinks, setAutoUpdateLinks } from "@core/linkRewrite";
 import {
@@ -95,6 +99,7 @@ function EditorSection() {
   const vim = useStore(vimMode);
   const backlinksInDoc = useStore(showBacklinksInDocument);
   const foldH = useStore(foldHeading);
+  const adocHeaderProps = useStore(adocAttributeHeaderAsProperties);
   const newTabMode = useStore(defaultNewTabMode);
   const defaultPreview = newTabMode === "preview";
   const editMode = useStore(defaultEditMode);
@@ -229,6 +234,24 @@ function EditorSection() {
           <option value="hidden">{t("settings.propertiesHidden")}</option>
           <option value="source">{t("settings.propertiesSource")}</option>
         </select>
+      </div>
+
+      {/* Issue #379: `.adoc` `:attr:` document header as edit properties */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.adocAttributeHeaderAsProperties")}</div>
+          <div className="setting-desc">{t("settings.adocAttributeHeaderAsPropertiesDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${adocHeaderProps ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={adocHeaderProps}
+          aria-label={t("settings.adocAttributeHeaderAsProperties")}
+          data-testid="settings-adoc-header-properties-toggle"
+          onClick={() => setAdocAttributeHeaderAsProperties(!adocHeaderProps)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
       </div>
 
       {/* R156: allow folding heading sections (Obsidian "Fold heading", default ON) */}

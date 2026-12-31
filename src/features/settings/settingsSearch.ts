@@ -108,6 +108,7 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   { id: "editor-readable-line-width", sectionId: "appearance", kind: "setting", nameKey: "settings.readableLineWidth", descKey: "settings.readableLineWidthDesc", targetTestId: "settings-readable-width" },
   { id: "editor-strict-line-breaks", sectionId: "editor", kind: "setting", nameKey: "settings.strictLineBreaks", descKey: "settings.strictLineBreaksDesc", targetTestId: "settings-strict-linebreaks-toggle" },
   { id: "editor-properties-display", sectionId: "editor", kind: "setting", nameKey: "settings.propertiesDisplay", descKey: "settings.propertiesDisplayDesc", extraKeys: ["settings.propertiesVisible", "settings.propertiesHidden", "settings.propertiesSource"], targetTestId: "settings-properties-display" },
+  { id: "editor-adoc-header-properties", sectionId: "editor", kind: "setting", nameKey: "settings.adocAttributeHeaderAsProperties", descKey: "settings.adocAttributeHeaderAsPropertiesDesc", targetTestId: "settings-adoc-header-properties-toggle" },
   { id: "editor-fold-heading", sectionId: "editor", kind: "setting", nameKey: "settings.foldHeading", descKey: "settings.foldHeadingDesc", targetTestId: "settings-fold-heading-toggle" },
   { id: "editor-line-numbers", sectionId: "appearance", kind: "setting", nameKey: "settings.showLineNumbers", targetTestId: "settings-line-numbers-toggle" },
   { id: "editor-hide-reference-marks", sectionId: "editor", kind: "setting", nameKey: "settings.hideReferenceMarks", descKey: "settings.hideReferenceMarksDesc", targetTestId: "settings-hide-reference-marks-toggle" },
@@ -192,6 +193,7 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   { id: "doc-audit-single-h1", sectionId: "doc-audit", kind: "setting", nameKey: "settings.auditSingleH1", descKey: "settings.auditRulesDesc", targetTestId: "settings-audit-single-h1" },
   { id: "doc-audit-punctuation", sectionId: "doc-audit", kind: "setting", nameKey: "settings.auditPunctuation", descKey: "settings.auditRulesDesc", targetTestId: "settings-audit-punctuation" },
   { id: "doc-audit-required-fields", sectionId: "doc-audit", kind: "setting", nameKey: "settings.auditRequiredFields", descKey: "settings.auditRulesDesc", targetTestId: "settings-audit-required-fields" },
+  { id: "doc-audit-adoc-attributes", sectionId: "doc-audit", kind: "setting", nameKey: "settings.auditRequiredAttributesForAdoc", descKey: "settings.auditRequiredAttributesForAdocDesc", targetTestId: "settings-audit-adoc-attributes" },
 
   // ---- About ----
   { id: "about-vault", sectionId: "about", kind: "setting", nameKey: "settings.vaultHeading", targetTestId: "settings-vault-row" },

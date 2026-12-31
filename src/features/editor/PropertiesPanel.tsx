@@ -18,6 +18,7 @@ import {
   propertyTypes,
 } from "@core/properties";
 import type { PropertyEdit, PropertyEntry, PropertyType, PropertyValue } from "@core/properties";
+import { adocAttributeHeaderAsProperties } from "@core/adocProperties";
 import { useI18n } from "@core/i18n";
 import type { I18nKey } from "@core/i18n";
 import { useStore } from "@core/store";
@@ -501,6 +502,7 @@ export function PropertiesPanel(props: {
   // re-render on vault-wide type assignments and on metadata index changes
   // (datalist suggestions); props.revision covers document text changes
   useStore(propertyTypes.revision);
+  useStore(adocAttributeHeaderAsProperties);
   const metaRev = useStore(app.metadata.revision);
   // R210: per-note fold state (pure view; never mutates the document)
   const collapsed = useStore(foldedPropertiesPaths).has(props.path);
@@ -575,7 +577,7 @@ export function PropertiesPanel(props: {
   /* ---- commit handlers (always recompute against getDoc()'s current text) ---- */
 
   const commitValue = (key: string, value: PropertyValue): boolean => {
-    const edit = buildSetProperty(latest.current.getDoc(), key, value);
+    const edit = buildSetProperty(latest.current.getDoc(), key, value, latest.current.path);
     if (!edit) {
       console.warn(`[properties] set "${key}" rejected (unserializable value or conflicting frontmatter) in ${latest.current.path}`);
       rerender();
@@ -586,7 +588,7 @@ export function PropertiesPanel(props: {
   };
 
   const renameKey = (key: string, newKey: string): boolean => {
-    const edit = buildRenameProperty(latest.current.getDoc(), key, newKey);
+    const edit = buildRenameProperty(latest.current.getDoc(), key, newKey, latest.current.path);
     if (!edit) {
       console.warn(`[properties] rename "${key}" → "${newKey}" rejected in ${latest.current.path}`);
       rerender();
@@ -597,7 +599,7 @@ export function PropertiesPanel(props: {
   };
 
   const removeKey = (key: string) => {
-    const edit = buildRemoveProperty(latest.current.getDoc(), key);
+    const edit = buildRemoveProperty(latest.current.getDoc(), key, latest.current.path);
     if (!edit) {
       console.warn(`[properties] remove "${key}" rejected in ${latest.current.path}`);
       rerender();
@@ -616,7 +618,7 @@ export function PropertiesPanel(props: {
   const submitAdd = (name: string) => {
     setAdding(false);
     const doc = latest.current.getDoc();
-    const current = parseProperties(doc);
+    const current = parseProperties(doc, latest.current.path);
     const existing = current?.entries.find(
       (en) => !en.opaque && en.key.toLowerCase() === name.toLowerCase(),
     );
@@ -626,7 +628,7 @@ export function PropertiesPanel(props: {
       rerender();
       return;
     }
-    const edit = buildSetProperty(doc, name, null);
+    const edit = buildSetProperty(doc, name, null, latest.current.path);
     if (!edit) {
       console.warn(`[properties] add "${name}" rejected in ${latest.current.path}`);
       rerender();
@@ -659,7 +661,7 @@ export function PropertiesPanel(props: {
       if (latest.current.path !== req.filePath) return;
       app.workspace.addPropertyRequest.set(null); // consume
       const doc = latest.current.getDoc();
-      if (parseProperties(doc) === null) {
+      if (parseProperties(doc, latest.current.path) === null) {
         // no frontmatter block yet — create an empty one at offset 0, but
         // only when the 20k-capped view and metadata agree there is no block
         // (R22 review fix SEC-01: a block closing beyond the parse limit
@@ -725,7 +727,7 @@ export function PropertiesPanel(props: {
 
   /* ---- render ---- */
 
-  const parsed = parseProperties(props.getDoc());
+  const parsed = parseProperties(props.getDoc(), props.path);
   if (!parsed) return null;
 
   return (

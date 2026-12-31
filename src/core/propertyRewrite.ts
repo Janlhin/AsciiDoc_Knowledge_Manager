@@ -73,8 +73,8 @@ export function renamePropertyAcrossVault(
 }
 
 /** find a visible (non-opaque, keyed) entry for `key`, case-insensitively */
-function hasVisibleKey(content: string, key: string): boolean {
-  const parsed = parseProperties(content);
+function hasVisibleKey(content: string, key: string, path?: string): boolean {
+  const parsed = parseProperties(content, path);
   if (!parsed) return false;
   const lower = key.toLowerCase();
   return parsed.entries.some((e) => !e.opaque && e.key !== "" && e.key.toLowerCase() === lower);
@@ -102,7 +102,7 @@ async function doRename(
   const lowerFrom = from.toLowerCase();
   const affected: string[] = [];
   for (const meta of metadata.getAll()) {
-    const fields = meta.frontmatter?.fields;
+    const fields = metadata.getPropertyFields(meta.path);
     if (!fields) continue;
     if (Object.keys(fields).some((k) => k.toLowerCase() === lowerFrom)) affected.push(meta.path);
   }
@@ -115,7 +115,7 @@ async function doRename(
       const handle = documents.get(path);
       const content = handle !== null ? handle.getText() : await vault.readFresh(path);
 
-      const edit = buildRenameProperty(content, from, to);
+      const edit = buildRenameProperty(content, from, to, path);
       // null = key absent here / opaque / case-insensitive collision with an
       // existing key in this file — not an error, silently skip (uncounted)
       if (edit === null) continue;
@@ -129,10 +129,10 @@ async function doRename(
       // lowercased key, which IS the renamed entry. buildRenameProperty's
       // collision guard already guarantees no duplicate, so the `to`-visible
       // check alone proves success for case-only renames.
-      if (!hasVisibleKey(rewritten, to)) {
+      if (!hasVisibleKey(rewritten, to, path)) {
         throw new Error(`post-rewrite: new key "${to}" not a visible entry`);
       }
-      if (from.toLowerCase() !== to.toLowerCase() && hasVisibleKey(rewritten, from)) {
+      if (from.toLowerCase() !== to.toLowerCase() && hasVisibleKey(rewritten, from, path)) {
         throw new Error(`post-rewrite: old key "${from}" still present`);
       }
 

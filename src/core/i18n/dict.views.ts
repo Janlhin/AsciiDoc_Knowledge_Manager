@@ -214,6 +214,9 @@ export const en = {
   "settings.propertiesDisplay": "Properties in document",
   "settings.propertiesDisplayDesc":
     "How frontmatter properties are shown at the top of a note.",
+  "settings.adocAttributeHeaderAsProperties": "Edit .adoc header attributes as properties",
+  "settings.adocAttributeHeaderAsPropertiesDesc":
+    "Show :attr: document header lines in the properties panels and allow single-line edits.",
   "settings.propertiesVisible": "Visible",
   "settings.propertiesHidden": "Hidden",
   "settings.propertiesSource": "Source",
@@ -293,6 +296,8 @@ export const en = {
   "settings.auditSingleH1": "Require a single level-1 heading",
   "settings.auditPunctuation": "Check mixed Chinese punctuation",
   "settings.auditRequiredFields": "Required frontmatter fields (comma-separated)",
+  "settings.auditRequiredAttributesForAdoc": "Check required attributes in .adoc headers",
+  "settings.auditRequiredAttributesForAdocDesc": "When on, frontmatter-missing checks :attr: header lines (e.g. :title:) in pure .adoc notes.",
 
   // ---- settings: templates (R23) ----
   "settings.templates": "Templates",
@@ -1011,6 +1016,8 @@ export const zh: Record<keyof typeof en, string> = {
   "settings.editorHeading": "编辑器",
   "settings.propertiesDisplay": "文档内属性",
   "settings.propertiesDisplayDesc": "笔记顶部 frontmatter 属性的显示方式。",
+  "settings.adocAttributeHeaderAsProperties": "将 .adoc 文档头属性作为属性编辑",
+  "settings.adocAttributeHeaderAsPropertiesDesc": "在属性面板显示文档头 :attr: 行并支持单行增删改。",
   "settings.propertiesVisible": "可见",
   "settings.propertiesHidden": "隐藏",
   "settings.propertiesSource": "源码",
@@ -1083,6 +1090,8 @@ export const zh: Record<keyof typeof en, string> = {
   "settings.auditSingleH1": "要求仅有一个一级标题",
   "settings.auditPunctuation": "检查中文标点混用",
   "settings.auditRequiredFields": "必填元数据字段（逗号分隔）",
+  "settings.auditRequiredAttributesForAdoc": "检查 .adoc 文档头必填属性",
+  "settings.auditRequiredAttributesForAdocDesc": "开启后，纯 .adoc 笔记的「必填元数据缺失」改查文档头 :attr: 属性（如 :title:）。",
 
   // ---- settings: templates (R23) ----
   "settings.templates": "模板",

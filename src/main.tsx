@@ -636,7 +636,7 @@ async function bootstrap() {
     const handle = await app.documents.acquire(path);
     try {
       const before = handle.getText();
-      const edit = buildRemoveProperty(before, key);
+      const edit = buildRemoveProperty(before, key, path);
       if (edit) handle.applyExternalEdits([edit]);
       return { before, after: handle.getText() };
     } finally {
