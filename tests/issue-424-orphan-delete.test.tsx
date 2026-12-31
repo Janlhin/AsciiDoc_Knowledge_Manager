@@ -87,6 +87,7 @@ function makeApp({ notePath, attachmentPath = "pic.png", survivingNote }: StubOp
         state: new Store(defaultState()),
         revealInExplorer: new Store<string | null>(null),
         explorerFileAction: new Store<null>(null),
+        exportSiteRequest: new Store<null>(null),
         getActiveFile: () => notePath,
         openFile: vi.fn(),
         flushAll: vi.fn(async () => {}),
