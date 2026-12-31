@@ -204,12 +204,29 @@ function failure(code: SandboxWriteErrorCode, message: string): SandboxWriteFail
  */
 export const SANDBOX_RESERVED_DOT_DIRS = Object.freeze([".obsidian", ".trash"]);
 
-/** Normalize path segments (case, `./` prefixes, trailing dots/spaces) before comparison. */
+/**
+ * Normalize one path segment before reserved-name comparison: percent-decode
+ * (fall back to the raw segment on malformed encoding), trim surrounding
+ * whitespace, lowercase, and strip leading/trailing dots. The reserved list is
+ * normalized the same way so both sides are compared on the same basis.
+ */
+function normalizeReservedSegment(segment: string): string {
+  let decoded = segment;
+  try {
+    decoded = decodeURIComponent(segment);
+  } catch {
+    decoded = segment;
+  }
+  return decoded.trim().toLowerCase().replace(/^\.+|\.+$/g, "");
+}
+
+/** Reserved dot-directories normalized to the same basis as path segments. */
+const RESERVED_DOT_DIRS_NORMALIZED = SANDBOX_RESERVED_DOT_DIRS.map(normalizeReservedSegment);
+
+/** Reject segments that normalize to a reserved host configuration directory. */
 function isReservedDotDirPath(path: string): boolean {
   return path.split(/[\\/]/).some((segment) =>
-    (SANDBOX_RESERVED_DOT_DIRS as readonly string[]).includes(
-      segment.replace(/[.\s]+$/g, "").toLowerCase(),
-    ),
+    RESERVED_DOT_DIRS_NORMALIZED.includes(normalizeReservedSegment(segment)),
   );
 }
 
