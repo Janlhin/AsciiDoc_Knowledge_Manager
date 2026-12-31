@@ -249,6 +249,8 @@ interface FakeOptions {
   gitFound?: boolean;
   large?: Array<{ path: string; size: number }>;
   hasChanges?: boolean;
+  diffCode?: number;
+  diffStderr?: string;
   hasHead?: boolean;
   files?: string[];
   localHead?: string;
@@ -291,7 +293,11 @@ class FakeGit implements GitRunner {
       case "add":
         return { code: 0, stdout: "", stderr: "" };
       case "diff":
-        return { code: o.hasChanges === false ? 0 : 1, stdout: "", stderr: "" };
+        return {
+          code: o.diffCode ?? (o.hasChanges === false ? 0 : 1),
+          stdout: "",
+          stderr: o.diffStderr ?? "",
+        };
       case "rev-parse":
         if (second === "--verify") {
           return { code: o.hasHead === false ? 1 : 0, stdout: "", stderr: "" };
@@ -460,6 +466,25 @@ describe("runRemoteBackup", () => {
       workTree: "C:/v",
     });
     expect(result).toMatchObject({ ok: false, reason: "git-missing" });
+  });
+
+  it("fails immediately on an abnormal diff --cached --quiet exit code", async () => {
+    const stderr = `fatal: bad index file sha1 signature with ${TOKEN}`;
+    const git = new FakeGit({ diffCode: 128, diffStderr: stderr });
+    const result = await runRemoteBackup(input(), {
+      git,
+      api: api(200, { private: true }),
+      workTree: "C:/v",
+    });
+
+    expect(result).toMatchObject({ ok: false, status: "failed", reason: "git-failed" });
+    expect(result.message).toContain("bad index file sha1 signature");
+    expect(result.message ?? "").not.toContain(TOKEN);
+    const commands = git.events.map((e) => e.args[0]);
+    expect(commands).not.toContain("commit");
+    expect(commands).not.toContain("rev-parse");
+    expect(commands).not.toContain("ls-remote");
+    expect(commands).not.toContain("push");
   });
 
   it("scrubs the token out of a git error message", async () => {
