@@ -4,6 +4,7 @@ import { useApp } from "./AppContext";
 import { useStore } from "@core/store";
 import {
   showRibbon, showStatusBar, showTabTitleBar, setShowRibbon,
+  focusMode, focusAutoHideSidebars, toggleFocusMode, exitFocusMode,
   defaultNewTabMode, setDefaultNewTabMode,
   showBacklinksInDocument, setShowBacklinksInDocument,
   quickFontZoom,
@@ -161,11 +162,17 @@ export function App() {
      entries when a plugin is toggled. */
   useStore(app.plugins.revision);
   const graphAvailable = isGraphEnabled(app.plugins);
+  /* #475: focus writing mode is an in-memory overlay — derive the effective chrome
+     from it instead of mutating showRibbon / showStatusBar / the workspace's sidebar
+     flags, so exiting (or a crash/restart) restores the exact prior layout. */
+  const inFocus = useStore(focusMode);
+  const focusAutoHide = useStore(focusAutoHideSidebars);
+  const sidebarsHidden = inFocus && focusAutoHide;
   /* R94: Obsidian "Show ribbon" — hide the left primary nav (settings stay reachable
-     via Ctrl+, / the command palette) */
-  const ribbonVisible = useStore(showRibbon);
-  /* R100: Obsidian "Show status bar" — hide the bottom status bar */
-  const statusBarVisible = useStore(showStatusBar);
+     via Ctrl+, / the command palette); #475 focus mode overlays it off */
+  const ribbonVisible = useStore(showRibbon) && !inFocus;
+  /* R100: Obsidian "Show status bar" — hide the bottom status bar; #475 focus overlays it off */
+  const statusBarVisible = useStore(showStatusBar) && !inFocus;
 
   useStore(app.plugins.revision); // re-render when a builtin plugin is enabled/disabled
   /* plugin-contributed sidebar panels (compat registerView custom views) */
@@ -401,6 +408,15 @@ export function App() {
         id: "app:toggle-ribbon",
         name: () => t("cmd.toggleRibbon"),
         callback: () => setShowRibbon(!showRibbon.get()),
+      }),
+      commands.register({
+        // #475: focus writing mode — in-memory overlay hiding ribbon / both
+        // sidebars / tab bars / status bar and enforcing the readable column.
+        // Never writes the persisted show* settings, so exit restores fully.
+        id: "app:toggle-focus-mode",
+        name: () => t("cmd.toggleFocusMode"),
+        hotkey: "Mod+Shift+F",
+        callback: () => toggleFocusMode(),
       }),
       commands.register({
         // R219: Obsidian backlink:toggle-backlinks-in-document — flips R154's
@@ -905,6 +921,11 @@ export function App() {
         app.workspace.closeModal();
         return;
       }
+      // #475: Esc leaves focus writing mode (after any open modal took its own Esc)
+      if (e.key === "Escape" && !e.isComposing && !e.defaultPrevented && focusMode.get()) {
+        exitFocusMode();
+        return;
+      }
       app.commands.handleKeydown(e);
     };
     window.addEventListener("keydown", onKeydown);
@@ -1033,8 +1054,8 @@ export function App() {
         </nav>
         )}
 
-        {/* left sidebar */}
-        {ws.leftSidebarOpen && (
+        {/* left sidebar (#475: overlaid hidden in focus mode without touching ws state) */}
+        {ws.leftSidebarOpen && !sidebarsHidden && (
           <aside
             className="sidebar sidebar-left workspace-split mod-horizontal mod-left-split"
             style={{ width: ws.leftWidth }}
@@ -1064,8 +1085,8 @@ export function App() {
           </TabDragContext.Provider>
         </main>
 
-        {/* right sidebar */}
-        {ws.rightSidebarOpen && (
+        {/* right sidebar (#475: overlaid hidden in focus mode without touching ws state) */}
+        {ws.rightSidebarOpen && !sidebarsHidden && (
           <aside
             className="sidebar sidebar-right workspace-split mod-horizontal mod-right-split"
             style={{ width: ws.rightWidth }}
@@ -1241,21 +1262,27 @@ export function App() {
         )}
 
         {/* C5: visible sidebar collapse/expand toggles (commands stay unbound,
-            matching Obsidian's default — users bind keys in Hotkeys settings) */}
-        <SidebarToggle
-          side="left"
-          open={ws.leftSidebarOpen}
-          offset={(ribbonVisible ? 44 : 0) + (ws.leftSidebarOpen ? ws.leftWidth : 0)}
-          label={t("cmd.toggleLeftSidebar")}
-          onToggle={() => app.workspace.toggleLeftSidebar()}
-        />
-        <SidebarToggle
-          side="right"
-          open={ws.rightSidebarOpen}
-          offset={ws.rightSidebarOpen ? ws.rightWidth : 0}
-          label={t("cmd.toggleRightSidebar")}
-          onToggle={() => app.workspace.toggleRightSidebar()}
-        />
+            matching Obsidian's default — users bind keys in Hotkeys settings).
+            #475: hidden while focus mode overlays the sidebars away — clicking one
+            would otherwise mutate the persisted workspace state mid-focus. */}
+        {!sidebarsHidden && (
+          <>
+            <SidebarToggle
+              side="left"
+              open={ws.leftSidebarOpen}
+              offset={(ribbonVisible ? 44 : 0) + (ws.leftSidebarOpen ? ws.leftWidth : 0)}
+              label={t("cmd.toggleLeftSidebar")}
+              onToggle={() => app.workspace.toggleLeftSidebar()}
+            />
+            <SidebarToggle
+              side="right"
+              open={ws.rightSidebarOpen}
+              offset={ws.rightSidebarOpen ? ws.rightWidth : 0}
+              label={t("cmd.toggleRightSidebar")}
+              onToggle={() => app.workspace.toggleRightSidebar()}
+            />
+          </>
+        )}
       </div>
 
       {/* status bar (R100: hidden when showStatusBar is off) */}
@@ -1780,6 +1807,7 @@ export function TabBar({ leaf }: { leaf: PaneLeaf }) {
   const app = useApp();
   const t = useI18n();
   const tabBarVisible = useStore(showTabTitleBar); // R100: hide each pane's tab strip when off
+  const inFocus = useStore(focusMode); // #475: focus writing mode overlays the tab strip off
   const { setDraggingTabId } = useContext(TabDragContext);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
   // R81: tab right-click context menu (TagsPanel inline pattern). R256: `kind`
@@ -1849,7 +1877,8 @@ export function TabBar({ leaf }: { leaf: PaneLeaf }) {
   };
 
   // R100: tabs stay reachable via Ctrl+Tab / the command palette when hidden
-  if (!tabBarVisible) return null;
+  // #475: focus writing mode overlays every tab strip off (preference untouched)
+  if (!tabBarVisible || inFocus) return null;
 
   return (
     <div

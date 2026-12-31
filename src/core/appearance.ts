@@ -6,6 +6,7 @@
  * readable line ON with a 70em cap, spellcheck OFF.
  */
 import { Store } from "./store";
+import { focusMode } from "./focusMode";
 import {
   READABLE_LINE_WIDTH_DEFAULT,
   clampReadableLineWidth,
@@ -66,9 +67,11 @@ export const readableLineWidth = new Store<number>(
 
 function applyReadableLineLength(on: boolean): void {
   try {
+    // #475: focus writing mode enforces the readable column even when the
+    // user's own toggle is OFF; exiting re-applies `on` and restores it.
     document.documentElement.style.setProperty(
       "--readable-line-width",
-      on ? `${readableLineWidth.get()}em` : "none",
+      on || focusMode.get() ? `${readableLineWidth.get()}em` : "none",
     );
   } catch {
     /* no DOM (non-browser test context) */
@@ -85,7 +88,9 @@ export function setReadableLineWidth(em: number): void {
   } catch {
     /* storage unavailable — session-only */
   }
-  if (readableLineLength.get()) applyReadableLineLength(true);
+  // #475: while focus mode is on, the enforced column must follow width changes
+  // even if the user's own readable-line toggle is OFF.
+  if (readableLineLength.get() || focusMode.get()) applyReadableLineLength(true);
 }
 
 export function setReadableLineLength(on: boolean): void {
@@ -580,6 +585,36 @@ export const showStatusBar = new Store<boolean>(readBool(STATUS_BAR_KEY, true));
 export function setShowStatusBar(on: boolean): void {
   showStatusBar.set(on);
   persistBool(STATUS_BAR_KEY, on);
+}
+
+/* ---------------- Issue #475: focus writing mode (in-memory overlay) ----------------
+ * The overlay state + the `adkm.focus.autoHideSidebars` preference live in
+ * ./focusMode (DOM-free). These wrappers add the one DOM side effect: focus
+ * mode enforces the readable column (`--readable-line-width`) and exiting
+ * restores whatever the user's own toggle says. The showRibbon / showStatusBar
+ * / showTabTitleBar stores and the workspace's sidebar flags are NEVER touched. */
+
+export {
+  FOCUS_AUTO_HIDE_SIDEBARS_KEY,
+  focusAutoHideSidebars,
+  focusMode,
+  setFocusAutoHideSidebars,
+} from "./focusMode";
+
+/** Enter / leave focus mode. Memory only: nothing is persisted, so the
+ *  underlying chrome preferences stay intact for the exit restore. */
+export function setFocusMode(on: boolean): void {
+  if (focusMode.get() === on) return;
+  focusMode.set(on);
+  applyReadableLineLength(readableLineLength.get());
+}
+
+export function toggleFocusMode(): void {
+  setFocusMode(!focusMode.get());
+}
+
+export function exitFocusMode(): void {
+  setFocusMode(false);
 }
 
 /** R87 (㊶): strict line breaks in the READING view. OFF (default) = a single
