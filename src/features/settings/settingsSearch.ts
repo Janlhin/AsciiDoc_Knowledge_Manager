@@ -197,6 +197,14 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   { id: "about-vault", sectionId: "about", kind: "setting", nameKey: "settings.vaultHeading", targetTestId: "settings-vault-row" },
   { id: "about-language", sectionId: "about", kind: "setting", nameKey: "settings.language", descKey: "settings.languageDesc", extraKeys: ["settings.languageSystem"], targetTestId: "settings-language" },
   { id: "about-updates", sectionId: "about", kind: "setting", nameKey: "settings.update.title", extraKeys: ["settings.update.check"], targetTestId: "settings-update-section" },
+  // ---- Configuration snapshot (#386) ----
+  { id: "about-snapshot-export", sectionId: "about", kind: "setting", nameKey: "settings.snapshotExport", descKey: "settings.snapshotExportDesc", extraKeys: ["settings.snapshotHeading"], targetTestId: "settings-snapshot-export" },
+  { id: "about-snapshot-import", sectionId: "about", kind: "setting", nameKey: "settings.snapshotImport", descKey: "settings.snapshotImportDesc", extraKeys: ["settings.snapshotHeading"], targetTestId: "settings-snapshot-import" },
+  { id: "about-snapshot-import-panel", sectionId: "about", kind: "setting", nameKey: "settings.snapshotSelectSection", descKey: "settings.snapshotImportDesc", targetTestId: "settings-snapshot-import-panel" },
+  { id: "about-snapshot-import-confirm", sectionId: "about", kind: "setting", nameKey: "settings.snapshotConfirmImport", targetTestId: "settings-snapshot-import-confirm" },
+  { id: "about-snapshot-import-cancel", sectionId: "about", kind: "setting", nameKey: "settings.snapshotCancelImport", targetTestId: "settings-snapshot-import-cancel" },
+  { id: "about-snapshot-reset-layout", sectionId: "about", kind: "setting", nameKey: "settings.snapshotResetLayout", descKey: "settings.snapshotResetLayoutDesc", extraKeys: ["settings.snapshotHeading"], targetTestId: "settings-snapshot-reset-layout" },
+  { id: "about-snapshot-rollback", sectionId: "about", kind: "setting", nameKey: "settings.snapshotRollback", descKey: "settings.snapshotRollbackDesc", targetTestId: "settings-snapshot-rollback" },
 ];
 
 export function normalizeSearchText(text: string): string {

@@ -25,6 +25,7 @@ import {
 } from "@core/update";
 import { BackupSection } from "./BackupSection";
 import { SettingsSearchBox } from "./SettingsSearchBox";
+import { SettingsSnapshotSection } from "./SettingsSnapshotSection";
 import {
   buildSettingsSearchIndex,
   matchedSectionIds,
@@ -382,6 +383,8 @@ function AboutSection() {
           <option value="zh-Hant">繁體中文</option>
         </select>
       </div>
+
+      <SettingsSnapshotSection />
     </section>
   );
 }
