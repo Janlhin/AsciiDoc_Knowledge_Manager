@@ -677,6 +677,333 @@
   background: var(--bg-hover);
 }
 
+.graph-context-menu button:disabled {
+  color: var(--text-faint);
+  cursor: default;
+}
+
+.graph-context-menu button:disabled:hover {
+  background: transparent;
+}
+
+/* ---- #324 P1: node search (global/local) ---- */
+
+.graph-node-search {
+  position: relative;
+}
+
+.graph-node-search-results {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 7;
+  width: 220px;
+  max-height: 220px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 4px;
+  padding: 4px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: var(--shadow-modal);
+}
+
+.graph-node-search-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.graph-node-search-row button {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  font-size: 11.5px;
+  color: var(--text-normal);
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.graph-node-search-row button:hover {
+  background: var(--bg-hover);
+}
+
+.graph-node-search-open {
+  flex: 0 0 auto !important;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+}
+
+.graph-node-search-open:hover {
+  background: var(--bg-hover);
+}
+
+.graph-node-search-empty {
+  padding: 6px 8px;
+  font-size: 11.5px;
+  color: var(--text-faint);
+}
+
+/* ---- #324 P1: shortest-path panel ---- */
+
+.graph-path-panel {
+  position: absolute;
+  top: 42px;
+  left: 12px;
+  z-index: 5;
+  width: 264px;
+  max-width: calc(100% - 24px);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--shadow-modal);
+  font-size: 11.5px;
+}
+
+.graph-path-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.graph-path-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+}
+
+.graph-path-field select {
+  max-width: 120px;
+  padding: 2px 4px;
+  font-size: 11.5px;
+  color: var(--text-normal);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.graph-path-status {
+  color: var(--text-muted);
+}
+
+.graph-path-hops {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding-left: 16px;
+  color: var(--text-normal);
+}
+
+.graph-path-hops li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.graph-path-hops button {
+  padding: 1px 4px;
+  font-size: 11.5px;
+  color: var(--accent);
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.graph-path-hops button:hover {
+  background: var(--bg-hover);
+}
+
+.graph-path-arrow {
+  color: var(--text-faint);
+}
+
+.graph-path-hop-status {
+  font-size: 10.5px;
+  color: var(--text-faint);
+}
+
+.graph-path-hop-broken {
+  color: var(--danger, #e06c75);
+}
+
+.graph-path-hop-unresolved {
+  color: var(--link-unresolved, #8b7cf680);
+}
+
+/* ---- #324 P1: settings select fields ---- */
+
+.graph-select-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.graph-select-field select {
+  padding: 3px 6px;
+  font-size: 11.5px;
+  color: var(--text-normal);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+/* ---- #324 P3: statistics insights panel ---- */
+
+.graph-insights {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  z-index: 5;
+  width: 264px;
+  max-width: calc(100% - 24px);
+  max-height: 46%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--shadow-modal);
+  font-size: 11.5px;
+}
+
+.graph-insights-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  color: var(--text-normal);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.graph-insights-summary {
+  margin-left: auto;
+  color: var(--text-faint);
+  font-weight: 400;
+}
+
+.graph-insights-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 300px;
+  overflow-y: auto;
+  padding: 0 10px 8px;
+}
+
+.graph-insights-section {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.graph-insights-section-title {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.graph-insight-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.graph-insight-locate {
+  flex: 1;
+  min-width: 0;
+  padding: 1px 4px;
+  font-size: 11.5px;
+  color: var(--accent);
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.graph-insight-locate:hover {
+  background: var(--bg-hover);
+}
+
+.graph-insight-meta {
+  min-width: 26px;
+  color: var(--text-faint);
+  font-size: 10.5px;
+  text-align: right;
+}
+
+.graph-insight-open {
+  padding: 1px 4px;
+  color: var(--text-muted);
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.graph-insight-open:hover {
+  background: var(--bg-hover);
+  color: var(--text-normal);
+}
+
+.graph-insights-empty {
+  padding: 2px 4px;
+  color: var(--text-faint);
+}
+
+/* #324 P3: community / recency legend swatches */
+
+.graph-legend-clusters,
+.graph-legend-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.graph-legend-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .graph-path-panel,
+  .graph-node-search-results,
+  .graph-insights {
+    transition: none;
+  }
+}
+
 /* Aggregated edge drill-down detail (#323 follow-up). A side panel that keeps
    the full source→target reference list accessible; the hover tooltip stays a
    read-only summary. */
