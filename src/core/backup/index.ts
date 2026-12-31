@@ -6,6 +6,7 @@
  * `@core/backup/<module>` for narrow imports.
  */
 export * from "./backup";
+export * from "./backupChain";
 export * from "./backupCrypto";
 export * from "./backupManifest";
 export * from "./backupSchedule";

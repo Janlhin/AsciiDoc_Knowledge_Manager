@@ -15,19 +15,25 @@ import { useEffect, useMemo, useState } from "react";
 import { useApp } from "@app/AppContext";
 import { Icon } from "@app/icons";
 import {
+  backupIncremental,
   backupSettings,
   checkBackupDir,
   openRestoreArchive,
   pickBackupDir,
+  readArchiveManifest,
+  replayChain,
   resolveBackupDir,
+  resolveChainReplay,
   restoreEntries,
   restorePickDir,
   runBackup,
   runEncryptedBackup,
+  saveBackupIncremental,
   saveBackupSettings,
   tauriBackupIO,
   tauriRestoreIO,
   type BackupDirGrant,
+  type OpenedChainMember,
 } from "@core/backup";
 import { evaluateSchedule, type BackupSchedule } from "@core/backup/backupSchedule";
 import { generateRecoveryCode } from "@core/backup/backupCrypto";
@@ -661,6 +667,7 @@ function LocalZipBlock() {
   const t = useI18n();
   const app = useApp();
   const stored = useStore(backupSettings);
+  const incremental = useStore(backupIncremental);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<Note | null>(null);
 
@@ -703,7 +710,12 @@ function LocalZipBlock() {
           : { tone: "err", text: t("backup.failed", { reason: result.reason }) });
         return;
       }
-      setNote({ tone: "ok", text: t("backup.done", { name: result.name, n: result.documents }) });
+      const done = t("backup.done", { name: result.name, n: result.documents });
+      setNote(
+        result.warning === "chain-broken"
+          ? { tone: "warn", text: `${done} ${t("backup.chainBrokenFull")}` }
+          : { tone: "ok", text: done },
+      );
     } catch (err) {
       setNote({ tone: "err", text: t("backup.failed", { reason: err instanceof Error ? err.message : String(err) }) });
     } finally {
@@ -768,6 +780,22 @@ function LocalZipBlock() {
           }}
           data-testid="backup-zip-keep"
         />
+      </div>
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("backup.incrementalLabel")}</div>
+          <div className="setting-desc">{t("backup.incrementalDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${incremental ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={incremental}
+          aria-label={t("backup.incrementalLabel")}
+          data-testid="settings-backup-incremental"
+          onClick={() => saveBackupIncremental(!incremental)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
       </div>
       {note !== null && (
         <div className={`backup-note backup-note-${note.tone}`} data-testid="backup-zip-note">
@@ -844,7 +872,8 @@ function ScheduledBackupBlock() {
       }
       setShownCode(code);
       setEncryptPw("");
-      setNotice(t("backup.encryptDone", { name: result.name }));
+      const done = t("backup.encryptDone", { name: result.name });
+      setNotice(result.warning === "chain-broken" ? `${done} ${t("backup.chainBrokenFull")}` : done);
     } catch (err) {
       setNotice(t("backup.encryptFailed", { reason: err instanceof Error ? err.message : String(err) }));
     } finally {
@@ -856,15 +885,17 @@ function ScheduledBackupBlock() {
     if (restoring) return;
     const input = document.createElement("input");
     input.type = "file";
-    const file = await new Promise<File | null>((resolve) => {
-      input.addEventListener("change", () => resolve(input.files?.[0] ?? null));
+    // Issue #402: a chain restore picks the latest archive together with its
+    // chain partners (baseline + increments); a single legacy archive still works.
+    input.multiple = true;
+    const picked = await new Promise<File[] | null>((resolve) => {
+      input.addEventListener("change", () => resolve(input.files && input.files.length > 0 ? [...input.files] : null));
       input.addEventListener("cancel", () => resolve(null));
       document.body.appendChild(input);
       input.click();
     });
     input.remove();
-    if (!file) return;
-    const archive = new Uint8Array(await file.arrayBuffer());
+    if (!picked) return;
 
     const grant = await restorePickDir(null);
     if (!grant) return;
@@ -877,14 +908,27 @@ function ScheduledBackupBlock() {
     setNotice(null);
     try {
       const io = tauriRestoreIO();
-      // Two-phase restore: open the archive for entry names only, then after
-      // every confirmation gate decompress and write one entry at a time so
-      // the whole decompressed vault never sits in renderer memory.
-      const opened = await openRestoreArchive(archive, {
+      const credential = {
         password: restorePw || undefined,
         recoveryCode: restoreCode || undefined,
-      });
-      const relPaths = opened.relPaths;
+      };
+      // Two-phase restore: open every selected archive for entry names only,
+      // resolve the chain that ends at the newest one, and hand a single lazy
+      // handle to the existing probe/confirm/write flow. Nothing is decompressed
+      // before the confirmation gates.
+      const members: OpenedChainMember[] = [];
+      for (const file of picked) {
+        const opened = await openRestoreArchive(new Uint8Array(await file.arrayBuffer()), credential);
+        members.push({
+          name: file.name,
+          relPaths: opened.relPaths,
+          readEntry: opened.readEntry,
+          manifest: await readArchiveManifest(opened),
+        });
+      }
+      const plan = resolveChainReplay(members);
+      const archive = await replayChain(members, plan.chain);
+      const relPaths = archive.relPaths;
       // F-05: probe conflicts before anything is written. Existing files are
       // never overwritten; skipped entries are reported in the final tally.
       const probe = await io.probe(grant.token, relPaths);
@@ -906,15 +950,19 @@ function ScheduledBackupBlock() {
         setNotice(t("backup.restoreCancelled"));
         return;
       }
-      const summary = await restoreEntries(grant.token, opened, io);
+      const summary = await restoreEntries(grant.token, archive, io);
+      const chainWarning = plan.broken !== null
+        ? `${t("backup.restoreChainBroken", { reason: t(`backup.chainBroken.${plan.broken}` as I18nKey) })} `
+        : "";
       setNotice(
-        summary.skipped > 0
-          ? t("backup.restoreDoneSkipped", {
-              written: summary.written,
-              skipped: summary.skipped,
-              dir: grant.dir,
-            })
-          : t("backup.restoreDone", { n: summary.written, dir: grant.dir }),
+        chainWarning +
+          (summary.skipped > 0
+            ? t("backup.restoreDoneSkipped", {
+                written: summary.written,
+                skipped: summary.skipped,
+                dir: grant.dir,
+              })
+            : t("backup.restoreDone", { n: summary.written, dir: grant.dir })),
       );
     } catch (err) {
       setNotice(t("backup.restoreFailed", { reason: err instanceof Error ? err.message : String(err) }));

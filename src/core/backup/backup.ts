@@ -24,6 +24,7 @@
 import JSZip from "jszip";
 import { isEditableTextPath } from "../attachments";
 import { Store } from "../store";
+import { decideChainMode, groupBackupChains, MANIFEST_MEMBER } from "./backupChain";
 import { normalizeSchedule } from "./backupSchedule";
 import type { BackupSchedule } from "./backupSchedule";
 import { decryptArchive, encryptArchive, isEncryptedArchive } from "./backupCrypto";
@@ -34,14 +35,31 @@ import {
   type BackupDiff,
   type BackupManifest,
 } from "./backupManifest";
+import {
+  BACKUP_PREFIX,
+  BACKUP_SUFFIX,
+  ENCRYPTED_SUFFIX,
+  backupFileName,
+  isBackupFileName,
+  isBackupSidecarName,
+  manifestSidecarName,
+  SIDECAR_SUFFIX,
+} from "./backupNames";
 import type { Vault } from "../vault";
 
+// The name contract lives in `backupNames.ts` (a leaf module shared with the
+// chain rules); re-exported here so existing `@core/backup` imports keep working.
+export {
+  BACKUP_PREFIX,
+  BACKUP_SUFFIX,
+  ENCRYPTED_SUFFIX,
+  SIDECAR_SUFFIX,
+  backupFileName,
+  isBackupFileName,
+  manifestSidecarName,
+};
+
 const STORAGE_KEY = "adkm.backup";
-export const BACKUP_PREFIX = "adkm-backup-";
-export const BACKUP_SUFFIX = ".zip";
-/** Encrypted envelope suffix; these envelopes are encrypted archives to prune. */
-export const ENCRYPTED_SUFFIX = ".adkmenc";
-export const SIDECAR_SUFFIX = ".manifest.json";
 const DEFAULT_KEEP = 10;
 
 export type BackupFrequency = "daily" | "weekly";
@@ -95,6 +113,29 @@ export function saveBackupSettings(next: BackupSettings): void {
   }
 }
 
+/** Issue #402: localStorage key of the differential-backup-chain switch. */
+export const INCREMENTAL_KEY = "geode.backupIncremental";
+
+function readIncrementalInitial(): boolean {
+  try {
+    return localStorage.getItem(INCREMENTAL_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+/** `geode.backupIncremental` — off by default; every archive is a full snapshot until turned on. */
+export const backupIncremental = new Store<boolean>(readIncrementalInitial());
+
+export function saveBackupIncremental(enabled: boolean): void {
+  backupIncremental.set(enabled);
+  try {
+    localStorage.setItem(INCREMENTAL_KEY, enabled ? "true" : "false");
+  } catch {
+    /* storage full / blocked — the in-memory value still drives this session */
+  }
+}
+
 const BASELINE_KEY = "adkm.backup.baseline";
 
 /** Last successful backup's baseline manifest; null on a fresh or corrupt store. */
@@ -124,34 +165,6 @@ function currentSnapshots(vault: Vault): { path: string; mtime: number; size: nu
 }
 
 /* ------------------------------- pure rules ------------------------------ */
-
-/** `adkm-backup-20261116-121930.zip` — sortable, and the only name we may prune. */
-export function backupFileName(ts: number): string {
-  const d = new Date(ts);
-  const p = (n: number, w = 2) => String(n).padStart(w, "0");
-  return `${BACKUP_PREFIX}${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}` +
-    `-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}${BACKUP_SUFFIX}`;
-}
-
-/** An app-owned archive (plain ZIP or encrypted envelope), never a sidecar. */
-export function isBackupFileName(name: string): boolean {
-  return name.startsWith(BACKUP_PREFIX) &&
-    (name.endsWith(BACKUP_SUFFIX) || name.endsWith(ENCRYPTED_SUFFIX));
-}
-
-function isBackupSidecarName(name: string): boolean {
-  return name.startsWith(BACKUP_PREFIX) && name.endsWith(SIDECAR_SUFFIX);
-}
-
-/**
- * Manifest sidecar sitting next to the archive: strip the archive suffix (`.zip`
- * or `.adkmenc`) and append `.manifest.json`. The archive itself gains no member,
- * so the existing on-disk ZIP format is untouched.
- */
-export function manifestSidecarName(archiveName: string): string {
-  const base = archiveName.replace(/\.(zip|adkmenc)$/, "");
-  return `${base}${SIDECAR_SUFFIX}`;
-}
 
 async function writeManifestSidecar(
   io: BackupIO,
@@ -227,15 +240,29 @@ export function checkBackupDir(dir: string, vaultPath: string | null): { ok: boo
 
 /**
  * Names to delete so that at most `keep` archives (`.zip` and `.adkmenc` alike)
- * remain, oldest first by name. Each pruned archive's `.manifest.json` sidecar
- * is deleted along with it, as are orphaned sidecars left by earlier runs. Only
- * names present in `names` are returned, so a delete never targets a missing file.
+ * remain. Issue #402: an incremental chain is a unit — a full baseline plus the
+ * `-inc` archives that follow it. Prune drops whole chains, oldest first, and
+ * always keeps the newest chain complete, so a baseline is never deleted while
+ * an increment depending on it survives (the newest chain may therefore exceed
+ * `keep`). Without increments every archive is its own chain, which keeps the
+ * historical "oldest first down to keep" behaviour. Each pruned archive's
+ * `.manifest.json` sidecar is deleted along with it, as are orphaned sidecars
+ * left by earlier runs. Only names present in `names` are returned, so a delete
+ * never targets a missing file.
  */
 export function planPrune(names: string[], keep: number): string[] {
   const present = new Set(names);
   const archives = names.filter(isBackupFileName).sort();
-  const excess = archives.length - Math.max(1, keep);
-  const doomed = excess > 0 ? archives.slice(0, excess) : [];
+  const chains = groupBackupChains(archives);
+  const limit = Math.max(1, keep);
+  let firstKept = 0;
+  let remaining = archives.length;
+  while (chains.length - firstKept > 1 && remaining > limit) {
+    remaining -= chains[firstKept]!.length;
+    firstKept += 1;
+  }
+  const kept = new Set(chains.slice(firstKept).flat());
+  const doomed = archives.filter((archive) => !kept.has(archive));
   const deletions = new Set<string>(doomed);
   for (const old of doomed) {
     const sidecar = manifestSidecarName(old);
@@ -322,8 +349,28 @@ async function collectConfig(vault: Vault): Promise<Record<string, string | Uint
 }
 
 export type BackupResult =
-  | { ok: true; name: string; documents: number; configFiles: number; pruned: string[]; diff: BackupDiff }
+  | {
+      ok: true;
+      name: string;
+      documents: number;
+      configFiles: number;
+      pruned: string[];
+      diff: BackupDiff;
+      /** Issue #402: true when the archive holds only a chain's added/modified files. */
+      incremental: boolean;
+      /** Set when incremental was requested but the chain was broken: a full baseline was written instead. */
+      warning?: "chain-broken";
+    }
   | { ok: false; reason: "no-dir" | "empty" | "relative" | "inside-vault" | "busy" | "io"; message?: string };
+
+export interface BackupRunOptions {
+  dir: string | null;
+  dirToken: string | null;
+  keep: number;
+  now: number;
+  /** Overrides the persisted `geode.backupIncremental` switch for this run. */
+  incremental?: boolean;
+}
 
 /**
  * Build and write one archive. Never throws: a failure comes back as `{ok:false}`
@@ -334,7 +381,7 @@ let backupRunning = false;
 export async function runBackup(
   vault: Vault,
   io: BackupIO,
-  opts: { dir: string | null; dirToken: string | null; keep: number; now: number },
+  opts: BackupRunOptions,
 ): Promise<BackupResult> {
   if (backupRunning) return { ok: false, reason: "busy", message: "A backup is already running" };
   backupRunning = true;
@@ -342,12 +389,60 @@ export async function runBackup(
   finally { backupRunning = false; }
 }
 
-async function buildBackup(vault: Vault): Promise<{
+interface PreparedBackup {
+  name: string;
   zip: JSZip;
   plan: BackupPlan;
   config: Record<string, string | Uint8Array>;
-}> {
-  const plan = planBackup(vault.getFiles().map((f) => f.path));
+  manifest: BackupManifest;
+  diff: BackupDiff;
+  incremental: boolean;
+  warning: "chain-broken" | null;
+}
+
+/**
+ * Decide full vs incremental, build the manifest and fill the ZIP (not yet
+ * compressed). Legacy runs (switch off) behave exactly as before. With the
+ * switch on, the first run is a full chain root; later runs pack only the
+ * added/modified documents plus the config tree and embed their manifest.
+ */
+async function prepareBackup(
+  vault: Vault,
+  io: BackupIO,
+  opts: { dirToken: string; now: number; incremental?: boolean },
+  suffix: string,
+): Promise<PreparedBackup> {
+  const requested = opts.incremental ?? backupIncremental.get();
+  const prevManifest = loadBaseline();
+  const prevArchive = backupSettings.get().lastName;
+  const previous = prevManifest !== null && prevArchive !== null
+    ? { archive: prevArchive, manifest: prevManifest }
+    : null;
+  // Only an incremental request needs the folder listing up front, to prove
+  // the chain it would extend is still intact. Legacy runs stay list-free until
+  // after a successful write.
+  const listed = requested && previous !== null ? await io.listBackups(opts.dirToken) : [];
+  const decision = decideChainMode({ enabled: requested, previous, listed });
+  const incremental = decision.kind === "incremental";
+  const name = backupFileName(opts.now).replace(
+    /\.zip$/,
+    `-${crypto.randomUUID()}${incremental ? "-inc" : ""}${suffix}`,
+  );
+
+  const snapshots = currentSnapshots(vault);
+  // Legacy mode keeps linking `previous` to the last archive, as before. Chain
+  // mode links only incremental links; a chain root starts with `previous: null`.
+  const previousLink = requested ? decision.previous : prevArchive;
+  const { manifest: baseManifest, diff } = buildManifest(snapshots, prevManifest, opts.now, previousLink, {
+    kind: decision.kind,
+    baseline: incremental ? decision.baseline : requested ? name : null,
+  });
+  const manifest: BackupManifest = incremental ? { ...baseManifest, deleted: diff.removed } : baseManifest;
+
+  const changed = incremental ? new Set([...diff.added, ...diff.modified]) : null;
+  const plan = planBackup(
+    vault.getFiles().map((f) => f.path).filter((path) => changed === null || changed.has(path)),
+  );
   const zip = new JSZip();
   for (const path of plan.text) {
     // read() changes line endings and rejects non-UTF-8 text, but takes larger files
@@ -360,7 +455,11 @@ async function buildBackup(vault: Vault): Promise<{
   for (const [rel, content] of Object.entries(config)) {
     zip.file(`.obsidian/${rel}`, content);
   }
-  return { zip, plan, config };
+  if (incremental) {
+    // Self-describing link: restore reads this member to validate and replay the chain.
+    zip.file(MANIFEST_MEMBER, serializeManifest(manifest));
+  }
+  return { name, zip, plan, config, manifest, diff, incremental, warning: decision.warning };
 }
 
 /**
@@ -390,7 +489,7 @@ async function pruneBackups(
 async function runBackupOnce(
   vault: Vault,
   io: BackupIO,
-  opts: { dir: string | null; dirToken: string | null; keep: number; now: number },
+  opts: BackupRunOptions,
 ): Promise<BackupResult> {
   const { dir, dirToken } = opts;
   if (dir === null || dirToken === null) return { ok: false, reason: "no-dir" };
@@ -398,29 +497,28 @@ async function runBackupOnce(
   if (!check.ok) return { ok: false, reason: check.reason ?? "io" };
 
   try {
-    const { zip, plan, config } = await buildBackup(vault);
-    const { manifest, diff } = buildManifest(
-      currentSnapshots(vault),
-      loadBaseline(),
-      opts.now,
-      backupSettings.get().lastName,
-    );
-    const bytes = await zip.generateAsync({ type: "uint8array" });
-    const name = backupFileName(opts.now).replace(/\.zip$/, `-${crypto.randomUUID()}.zip`);
-    await io.writeBinary(dirToken, name, bytes);
-    await writeManifestSidecar(io, dirToken, name, manifest);
+    const prepared = await prepareBackup(vault, io, {
+      dirToken,
+      now: opts.now,
+      incremental: opts.incremental,
+    }, ".zip");
+    const bytes = await prepared.zip.generateAsync({ type: "uint8array" });
+    await io.writeBinary(dirToken, prepared.name, bytes);
+    await writeManifestSidecar(io, dirToken, prepared.name, prepared.manifest);
 
-    const pruned = await pruneBackups(io, dirToken, name, opts.keep);
+    const pruned = await pruneBackups(io, dirToken, prepared.name, opts.keep);
 
-    saveBackupSettings({ ...backupSettings.get(), dir, dirToken, keep: opts.keep, lastAt: opts.now, lastName: name });
-    saveBaseline(manifest);
+    saveBackupSettings({ ...backupSettings.get(), dir, dirToken, keep: opts.keep, lastAt: opts.now, lastName: prepared.name });
+    saveBaseline(prepared.manifest);
     return {
       ok: true,
-      name,
-      documents: plan.text.length + plan.binary.length,
-      configFiles: Object.keys(config).length,
+      name: prepared.name,
+      documents: prepared.plan.text.length + prepared.plan.binary.length,
+      configFiles: Object.keys(prepared.config).length,
       pruned,
-      diff,
+      diff: prepared.diff,
+      incremental: prepared.incremental,
+      ...(prepared.warning !== null ? { warning: prepared.warning } : {}),
     };
   } catch (err) {
     return { ok: false, reason: "io", message: err instanceof Error ? err.message : String(err) };
@@ -439,7 +537,7 @@ export interface EncryptCredential {
 export async function runEncryptedBackup(
   vault: Vault,
   io: BackupIO,
-  opts: { dir: string | null; dirToken: string | null; keep: number; now: number },
+  opts: BackupRunOptions,
   credential: EncryptCredential,
 ): Promise<BackupResult> {
   if (backupRunning) return { ok: false, reason: "busy", message: "A backup is already running" };
@@ -450,29 +548,28 @@ export async function runEncryptedBackup(
     const check = checkBackupDir(dir, vault.getVaultPath());
     if (!check.ok) return { ok: false, reason: check.reason ?? "io" };
 
-    const { zip, plan, config } = await buildBackup(vault);
-    const { manifest, diff } = buildManifest(
-      currentSnapshots(vault),
-      loadBaseline(),
-      opts.now,
-      backupSettings.get().lastName,
-    );
-    const plain = await zip.generateAsync({ type: "uint8array" });
+    const prepared = await prepareBackup(vault, io, {
+      dirToken,
+      now: opts.now,
+      incremental: opts.incremental,
+    }, ENCRYPTED_SUFFIX);
+    const plain = await prepared.zip.generateAsync({ type: "uint8array" });
     const envelope = await encryptArchive(plain, credential.password, credential.recoveryCode);
-    const name = backupFileName(opts.now).replace(/\.zip$/, `-${crypto.randomUUID()}${ENCRYPTED_SUFFIX}`);
-    await io.writeBinary(dirToken, name, envelope);
-    await writeManifestSidecar(io, dirToken, name, manifest);
-    const pruned = await pruneBackups(io, dirToken, name, opts.keep);
+    await io.writeBinary(dirToken, prepared.name, envelope);
+    await writeManifestSidecar(io, dirToken, prepared.name, prepared.manifest);
+    const pruned = await pruneBackups(io, dirToken, prepared.name, opts.keep);
 
-    saveBackupSettings({ ...backupSettings.get(), dir, dirToken, keep: opts.keep, lastAt: opts.now, lastName: name });
-    saveBaseline(manifest);
+    saveBackupSettings({ ...backupSettings.get(), dir, dirToken, keep: opts.keep, lastAt: opts.now, lastName: prepared.name });
+    saveBaseline(prepared.manifest);
     return {
       ok: true,
-      name,
-      documents: plan.text.length + plan.binary.length,
-      configFiles: Object.keys(config).length,
+      name: prepared.name,
+      documents: prepared.plan.text.length + prepared.plan.binary.length,
+      configFiles: Object.keys(prepared.config).length,
       pruned,
-      diff,
+      diff: prepared.diff,
+      incremental: prepared.incremental,
+      ...(prepared.warning !== null ? { warning: prepared.warning } : {}),
     };
   } catch (err) {
     return { ok: false, reason: "io", message: err instanceof Error ? err.message : String(err) };
