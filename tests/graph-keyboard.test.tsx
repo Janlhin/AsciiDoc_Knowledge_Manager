@@ -54,18 +54,22 @@ function canvasEl(): HTMLCanvasElement {
   return el;
 }
 
-async function key(key: string, opts: { shift?: boolean } = {}): Promise<void> {
+async function keyEvent(key: string, opts: { shift?: boolean } = {}): Promise<KeyboardEvent> {
+  const ev = new KeyboardEvent("keydown", {
+    key,
+    bubbles: true,
+    cancelable: true,
+    shiftKey: opts.shift ?? false,
+  });
   await act(async () => {
-    canvasEl().dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key,
-        bubbles: true,
-        cancelable: true,
-        shiftKey: opts.shift ?? false,
-      }),
-    );
+    canvasEl().dispatchEvent(ev);
   });
   await flushRaf();
+  return ev;
+}
+
+async function key(key: string, opts: { shift?: boolean } = {}): Promise<void> {
+  await keyEvent(key, opts);
 }
 
 async function flushRaf(): Promise<void> {
@@ -230,6 +234,39 @@ describe("#324 arrow / Tab navigation", () => {
   it("starts from the cluster centroid when nothing is focused", async () => {
     // No prior focus: the first arrow step still lands on a rendered node.
     await key("ArrowUp");
+    expect(interaction().focused).not.toBeNull();
+  });
+
+  it("lets native Tab leave the canvas at either end of the node order (#438)", async () => {
+    const lastId = graphNodes[graphNodes.length - 1].id;
+    const firstId = graphNodes[0].id;
+
+    // Enter the id-ordered ring from an unfocused canvas, then walk to the end.
+    for (let i = 0; i < graphNodes.length; i++) {
+      expect((await keyEvent("Tab")).defaultPrevented).toBe(true);
+    }
+    expect(interaction().focused).toBe(lastId);
+    const exitForward = await keyEvent("Tab");
+    expect(exitForward.defaultPrevented).toBe(false);
+    expect(interaction().focused).toBe(lastId);
+
+    // Shift+Tab walks back to the first node, then lets the browser leave.
+    for (let i = 0; i < graphNodes.length - 1; i++) {
+      expect((await keyEvent("Tab", { shift: true })).defaultPrevented).toBe(true);
+    }
+    expect(interaction().focused).toBe(firstId);
+    const exitBackward = await keyEvent("Tab", { shift: true });
+    expect(exitBackward.defaultPrevented).toBe(false);
+    expect(interaction().focused).toBe(firstId);
+  });
+
+  it("keeps arrow keys walking between nodes inside the canvas (#438)", async () => {
+    const right = await keyEvent("ArrowRight");
+    expect(right.defaultPrevented).toBe(true);
+    const first = interaction().focused;
+    expect(first).not.toBeNull();
+    const down = await keyEvent("ArrowDown");
+    expect(down.defaultPrevented).toBe(true);
     expect(interaction().focused).not.toBeNull();
   });
 });

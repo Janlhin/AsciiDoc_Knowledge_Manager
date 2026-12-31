@@ -30,7 +30,7 @@ import {
   type IncludeEdge,
 } from "./docsAsCode";
 import { includeEscapesVaultRoot } from "./referenceStatus";
-import { rewriteAdocImageSources } from "./adocImages";
+import { rewriteAdocImageSources, stripConsumedImagesdir } from "./adocImages";
 
 /** One non-fatal expansion warning, carried back to the preview caller. */
 export interface IncludeWarning {
@@ -112,23 +112,52 @@ function parseIncludeAttrs(raw: string): Record<string, string> {
   return attrs;
 }
 
-/** `lines=1..10` / `lines=1;3..5`: 1-based inclusive line ranges. */
-function selectByLines(lines: string[], spec: string): string {
-  const keep = new Set<number>();
+/**
+ * `lines=1..10` / `lines=1;3..5`: 1-based inclusive line ranges.
+ *
+ * Ranges are clamped to `lines.length` and prechecked against the remaining
+ * byte budget before the index Set is built, so a hostile `lines=1..100000000`
+ * can never allocate a Set proportional to the declared range. Returns `null`
+ * when the selection cannot fit in `maxSelectedBytes` (joining `k` lines costs
+ * at least `k - 1` separator bytes, so `k > maxSelectedBytes + 1` always overflows).
+ */
+function selectByLines(lines: string[], spec: string, maxSelectedBytes: number): string | null {
+  const lineCount = lines.length;
+  const maxKeep = Math.min(lineCount, Math.max(0, Math.floor(maxSelectedBytes)) + 1);
+  // Clamp every range to the file's actual line count and merge overlaps, so
+  // the distinct index count is known before any Set is constructed.
+  const ranges: Array<[number, number]> = [];
   for (const part of spec.split(";")) {
     const r = part.trim();
     if (!r) continue;
     const range = r.split("..");
     const a = Number(range[0]);
     if (Number.isNaN(a)) continue;
-    if (range.length === 1) {
-      if (a >= 1) keep.add(a - 1);
-    } else {
+    const start = Math.max(1, Math.ceil(a));
+    if (start > lineCount) continue;
+    let end = start;
+    if (range.length > 1) {
       const b = Number(range[1]);
-      if (!Number.isNaN(b)) {
-        for (let i = a; i <= b; i += 1) if (i >= 1) keep.add(i - 1);
-      }
+      if (Number.isNaN(b)) continue;
+      end = Math.min(lineCount, Math.floor(b));
+      if (start > end) continue;
     }
+    ranges.push([start - 1, end - 1]);
+  }
+  ranges.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
+  const merged: Array<[number, number]> = [];
+  for (const [lo, hi] of ranges) {
+    const last = merged[merged.length - 1];
+    if (last && lo <= last[1] + 1) last[1] = Math.max(last[1], hi);
+    else merged.push([lo, hi]);
+  }
+  let count = 0;
+  for (const [lo, hi] of merged) count += hi - lo + 1;
+  if (count > maxKeep) return null;
+
+  const keep = new Set<number>();
+  for (const [lo, hi] of merged) {
+    for (let i = lo; i <= hi; i += 1) keep.add(i);
   }
   return lines.filter((_, i) => keep.has(i)).join("\n");
 }
@@ -147,10 +176,14 @@ function selectByTags(lines: string[], tags: string[]): string {
   return out.join("\n");
 }
 
-/** Apply tag/tags/lines selection to the included content. */
-function applySelection(content: string, attrs: Record<string, string>): string {
+/** Apply tag/tags/lines selection to the included content; `null` means over byte budget. */
+function applySelection(
+  content: string,
+  attrs: Record<string, string>,
+  maxSelectedBytes: number,
+): string | null {
   const lines = splitLines(content).map((l) => l.text);
-  if (attrs.lines) return selectByLines(lines, attrs.lines);
+  if (attrs.lines) return selectByLines(lines, attrs.lines, maxSelectedBytes);
   const tagsSpec = attrs.tags ?? attrs.tag;
   if (tagsSpec) {
     const tags = tagsSpec.split(";").map((s) => s.trim()).filter(Boolean);
@@ -262,9 +295,10 @@ async function expandText(
       continue;
     }
 
-    const selected = applySelection(targetRaw, attrs);
-    const selectedBytes = new TextEncoder().encode(selected).byteLength;
-    if (state.bytesUsed + selectedBytes > (state.opts.maxBytes ?? DEFAULT_MAX_BYTES)) {
+    const maxBytes = state.opts.maxBytes ?? DEFAULT_MAX_BYTES;
+    const selected = applySelection(targetRaw, attrs, maxBytes - state.bytesUsed);
+    const selectedBytes = selected === null ? 0 : new TextEncoder().encode(selected).byteLength;
+    if (selected === null || state.bytesUsed + selectedBytes > maxBytes) {
       state.warnings.push({ line: sourceLine, message: `include 超过字节上限，停止展开: ${target}` });
       out.push(line);
       continue;
@@ -305,7 +339,9 @@ export async function expandIncludes(opts: ExpandOptions): Promise<ExpandedSourc
   };
 
   const rootRaw = opts.source ?? await opts.read(opts.fromPath);
-  const text = await expandText(rootRaw, opts.fromPath, 0, [], state);
+  // Each file's imagesdir was consumed while rewriting its image targets;
+  // removing the declarations prevents a second join after include expansion.
+  const text = stripConsumedImagesdir(await expandText(rootRaw, opts.fromPath, 0, [], state));
 
   // Static cycle report: every cycle reachable from the gathered edges, once.
   for (const cycle of findIncludeCycles(state.edges)) {

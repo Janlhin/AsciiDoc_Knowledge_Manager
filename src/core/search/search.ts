@@ -84,6 +84,73 @@ const OPERATOR_RE =
  *  Obsidian): `[ ]` = todo, anything else (x/X/`/`/`-`/`>`…) = done. */
 const TASK_LINE_RE = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]+\[([^\]])\]/;
 const REGEX_FLAGS = "imsu";
+/** Guard for query-literal regexes: automatic ```query blocks scan the whole
+ *  vault on the main thread, so oversized / exponentially backtracking patterns
+ *  must be rejected at parse time. */
+const MAX_REGEX_SOURCE = 200;
+
+/** Reject nested quantifiers such as `(a+)+` or `(a*){2,}`, the classic cause
+ *  of catastrophic backtracking. Escapes and character classes are ignored so
+ *  `[+]` and `\.` are never mistaken for quantifiers. */
+function hasNestedQuantifier(source: string): boolean {
+  // One boolean per open group: whether that group contains any quantifier.
+  const frames: boolean[] = [false];
+  let inClass = false;
+  let prevQuantifiedGroup = false;
+  for (let i = 0; i < source.length; i++) {
+    const c = source[i];
+    if (c === "\\") {
+      i++; // escaped char is a literal atom
+      prevQuantifiedGroup = false;
+      continue;
+    }
+    if (c === "[") {
+      inClass = true;
+      prevQuantifiedGroup = false;
+      continue;
+    }
+    if (inClass) {
+      if (c === "]") inClass = false;
+      continue;
+    }
+    if (c === "(") {
+      frames.push(false);
+      // Skip regex extensions after "(" — (?:, (?=, (?!, (?<=, (?<!, (?<name>.
+      if (source[i + 1] === "?") {
+        i++;
+        if (source[i + 1] === "<") {
+          i++;
+          while (i + 1 < source.length && source[i + 1] !== ">") i++;
+          i++; // consume ">"
+        }
+      }
+      prevQuantifiedGroup = false;
+      continue;
+    }
+    if (c === ")") {
+      const inner = frames.pop() ?? false;
+      if (inner) frames[frames.length - 1] = true;
+      prevQuantifiedGroup = inner;
+      continue;
+    }
+    if (c === "*" || c === "+" || c === "?") {
+      if (prevQuantifiedGroup) return true;
+      frames[frames.length - 1] = true;
+      continue;
+    }
+    if (c === "{") {
+      const brace = /^\{\d+(?:,\d*)?\}/.exec(source.slice(i));
+      if (brace) {
+        if (prevQuantifiedGroup) return true;
+        frames[frames.length - 1] = true;
+        i += brace[0].length - 1;
+        continue;
+      }
+    }
+    prevQuantifiedGroup = false;
+  }
+  return false;
+}
 
 class ParseFailure extends Error {
   constructor(
@@ -260,6 +327,12 @@ class Parser {
       if (!REGEX_FLAGS.includes(f)) {
         throw new ParseFailure("bad-regex", `unsupported flag "${f}"`);
       }
+    }
+    if (source.length > MAX_REGEX_SOURCE) {
+      throw new ParseFailure("bad-regex", `regex is too long (max ${MAX_REGEX_SOURCE} characters)`);
+    }
+    if (hasNestedQuantifier(source)) {
+      throw new ParseFailure("bad-regex", "regex has nested quantifiers (potential catastrophic backtracking)");
     }
     try {
       new RegExp(source, flags);

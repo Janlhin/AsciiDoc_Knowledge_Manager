@@ -510,6 +510,7 @@ export type RemoteRunReason =
   | "bad-path"
   | "empty"
   | "token-missing"
+  | "token-denied"
   | "public"
   | "internal"
   | "not-found"
@@ -637,6 +638,11 @@ export async function runRemoteBackup(
     void configAdded; // absence of `.obsidian` is not an error
 
     const staged = await deps.git.exec(["diff", "--cached", "--quiet"]);
+    // `git diff --cached --quiet` uses 0 (no staged diff) and 1 (staged diff);
+    // any other code (e.g. 128 on a corrupt index) is a real git failure.
+    if (staged.code !== 0 && staged.code !== 1) {
+      return failure(kind, now, "git-failed", redact(tail(staged.stderr), secrets));
+    }
     const hasChanges = staged.code === 1;
     const headProbe = await deps.git.exec(["rev-parse", "--verify", "--quiet", "HEAD"]);
     const hasHead = headProbe.code === 0;

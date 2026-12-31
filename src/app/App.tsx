@@ -1,4 +1,4 @@
-import { Fragment, createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { useApp } from "./AppContext";
 import { useStore } from "@core/store";
@@ -12,6 +12,7 @@ import {
 } from "@core/appearance";
 import type { NewTabMode } from "@core/appearance";
 import { resolveAttachmentDeletion } from "@core/attachmentDeletion";
+import { isIndexable } from "@core/parsers/indexable";
 import { resolveNewNoteExtension } from "@core/newNote";
 import { isEditableTextPath } from "@core/attachments";
 import { heavyLoadMode } from "@core/heavyLoad";
@@ -23,6 +24,8 @@ import { workerPool } from "@core/workers/workerPool";
 import type { PaneLeaf, PaneNode, PaneSplit, TabState } from "@core/types";
 import type { SidebarPanelContribution } from "@core/plugins";
 import { Icon } from "./icons";
+import { SidebarPanelIcon } from "./components/SidebarPanelIcon";
+export { SidebarPanelIcon };
 import { isUiMotionReduced, useFlipMotion } from "./useFlipMotion";
 import { resolveRightPanel, isPanelAvailable } from "./rightPanelRegistry";
 import { Explorer } from "@features/explorer/Explorer";
@@ -286,7 +289,9 @@ export function App() {
             keep: settings.keep,
             now: Date.now(),
           });
-          if (!result.ok) {
+          // A long-running backup can still be in flight on the next 30s poll:
+          // `busy` means the schedule is already being served, not a failure.
+          if (!result.ok && result.reason !== "busy") {
             showCommandNotice(t("backup.failed", { reason: result.reason }));
             if (result.message) console.error("[backup] scheduled run failed", result.message);
           }
@@ -558,7 +563,7 @@ export function App() {
               // the live index still holds this note's references; the "ask" prompt runs pre-flush.
               const orphans = await resolveAttachmentDeletion(
                 app.metadata,
-                path.endsWith(".md") ? new Set([path]) : new Set(),
+                isIndexable(path) ? new Set([path]) : new Set(),
                 [path],
                 attachmentDeleteMode.get(),
               );
@@ -772,7 +777,7 @@ export function App() {
               now: Date.now(),
             });
             if (!result.ok) {
-              showCommandNotice(t("backup.failed", { reason: result.reason }));
+              showCommandNotice(result.reason === "busy" ? t("backup.running") : t("backup.failed", { reason: result.reason }));
               if (result.message) console.error("[backup] failed", result.message);
               return;
             }
@@ -1393,42 +1398,6 @@ function SidebarPanelHost({ panel }: { panel: SidebarPanelContribution }) {
   );
 }
 
-/**
- * True when the markup parses to exactly one root element and that element is
- * an <svg> (no siblings). Anything else falls back to the letter icon instead
- * of being injected via dangerouslySetInnerHTML.
- */
-function isSingleSvgMarkup(markup: string): boolean {
-  try {
-    const body = new DOMParser().parseFromString(markup, "text/html").body;
-    const nodes = Array.from(body.childNodes).filter(
-      (n) => !(n.nodeType === Node.TEXT_NODE && !(n.textContent ?? "").trim()),
-    );
-    const root = nodes[0];
-    return nodes.length === 1 && root instanceof Element && root.tagName.toLowerCase() === "svg";
-  } catch {
-    return false;
-  }
-}
-
-/** Selector icon for a plugin sidebar panel: raw svg markup, or the title's first letter. */
-function SidebarPanelIcon({ panel }: { panel: SidebarPanelContribution }) {
-  if (panel.iconSvg && isSingleSvgMarkup(panel.iconSvg)) {
-    return (
-      <span
-        className="sidebar-panel-icon"
-        aria-hidden="true"
-        dangerouslySetInnerHTML={{ __html: panel.iconSvg }}
-      />
-    );
-  }
-  return (
-    <span className="sidebar-panel-icon sidebar-panel-icon-fallback" aria-hidden="true">
-      {panel.title.charAt(0).toUpperCase()}
-    </span>
-  );
-}
-
 function RibbonButton(props: {
   icon: string;
   title: string;
@@ -1807,7 +1776,7 @@ function PaneLeafView({ leaf }: { leaf: PaneLeaf }) {
   );
 }
 
-function TabBar({ leaf }: { leaf: PaneLeaf }) {
+export function TabBar({ leaf }: { leaf: PaneLeaf }) {
   const app = useApp();
   const t = useI18n();
   const tabBarVisible = useStore(showTabTitleBar); // R100: hide each pane's tab strip when off
@@ -1818,6 +1787,19 @@ function TabBar({ leaf }: { leaf: PaneLeaf }) {
   // more-options menu ("viewopts"), which share the dismiss/runMenu machinery.
   const [menu, setMenu] = useState<{ x: number; y: number; tabId: string; kind: "tab" | "viewopts" } | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  /* #454: clamp menu top against its measured height (view-options can exceed 550px),
+     not a fixed pixel guess, so bottom items stay reachable in short windows. */
+  const [menuTop, setMenuTop] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    if (!menu) return;
+    const clamp = () => {
+      const height = menuRef.current?.offsetHeight ?? 0;
+      setMenuTop(Math.max(0, Math.min(menu.y, window.innerHeight - height - 8)));
+    };
+    clamp();
+    window.addEventListener("resize", clamp);
+    return () => window.removeEventListener("resize", clamp);
+  }, [menu]);
   useEffect(() => {
     if (!menu) return;
     const onDown = (e: MouseEvent) => {
@@ -2017,7 +1999,7 @@ function TabBar({ leaf }: { leaf: PaneLeaf }) {
           role="menu"
           style={{
             left: Math.max(0, Math.min(menu.x, window.innerWidth - 200)),
-            top: Math.max(0, Math.min(menu.y, window.innerHeight - 280)),
+            top: menuTop ?? Math.max(0, menu.y),
           }}
         >
           <button role="menuitem" data-testid="tabctx-close" onClick={() => runMenu(() => app.workspace.closeTab(menu.tabId))}>
@@ -2067,7 +2049,7 @@ function TabBar({ leaf }: { leaf: PaneLeaf }) {
           role="menu"
           style={{
             left: Math.max(0, Math.min(menu.x, window.innerWidth - 220)),
-            top: Math.max(0, Math.min(menu.y, window.innerHeight - 380)),
+            top: menuTop ?? Math.max(0, menu.y),
           }}
         >
           {/* view mode (markdown only) */}

@@ -3,13 +3,17 @@
  * kernels (single-thread reference + shard pool + motion easing). Pure TS, no
  * DOM / WebGL; a fake worker factory exercises the pool coordinator.
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createLayout } from "../src/features/graph/gpu/layout";
+import { MainLayoutHandle } from "../src/features/graph/gpu/layout/main-handle";
 import { PoolLayoutHandle } from "../src/features/graph/gpu/layout/pool-client";
 import { decideTier, type ProbeInput } from "../src/features/graph/gpu/layout/tier";
 import { collisionPairInto, springPairInto } from "../src/features/graph/gpu/layout/forces";
+import { buildAdjacency, localNeighborhood } from "../src/features/graph/gpu/layout/shard";
 import {
+  ALPHA_MIN,
   WAKE_ALPHA,
+  WAKE_HOPS,
   WAKE_TICKS,
   adaptiveDamping,
   nodeCollisionRadius,
@@ -309,6 +313,67 @@ describe("gpu graph physics — pool determinism and wake", () => {
     expect(handle.targets.localWake).toBe(false);
     handle.destroy();
   }, 5000);
+});
+
+/* --------------------------------------------------- tier C local wake ---- */
+
+describe("gpu graph physics — tier C main-handle local wake (#376)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("integrates the neighbourhood, preserves non-neighbours and restores frozen settled alpha", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const graph = ring(16);
+    const handle = new MainLayoutHandle(graph);
+    handle.layout.stepUntil(300);
+    expect(handle.layout.settled()).toBe(true);
+    expect(handle.layout.alpha()).toBe(ALPHA_MIN);
+    handle.freeze();
+    expect(handle.stats().frozen).toBe(true);
+    expect(handle.settled()).toBe(true);
+
+    const preAlpha = handle.layout.alpha();
+    const beforeX = handle.layout.x.slice();
+    const beforeY = handle.layout.y.slice();
+    const versionBefore = handle.targets.version;
+    const active = new Set(localNeighborhood(buildAdjacency(graph), [0], WAKE_HOPS));
+    expect([...active].sort((a, b) => a - b)).toEqual([0, 1, 2, 14, 15]);
+
+    handle.wake([0]);
+    expect(handle.layout.alpha()).toBe(WAKE_ALPHA);
+    expect(handle.stats().frozen).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(handle.stats().tickCount).toBe(1);
+    expect(handle.targets.localWake).toBe(true);
+
+    await vi.runAllTimersAsync();
+
+    expect(handle.stats().tickCount).toBe(WAKE_TICKS);
+    expect(handle.targets.version - versionBefore).toBe(WAKE_TICKS);
+    expect(handle.targets.localWake).toBe(false);
+    expect(handle.stats().frozen).toBe(true);
+    expect(handle.settled()).toBe(true);
+    expect(handle.layout.settled()).toBe(true);
+    expect(handle.layout.alpha()).toBe(preAlpha);
+
+    let moved = 0;
+    for (let i = 0; i < graph.nodes.length; i++) {
+      const dx = handle.layout.x[i] - beforeX[i];
+      const dy = handle.layout.y[i] - beforeY[i];
+      if (active.has(i)) {
+        if (Math.abs(dx) > 1e-4 || Math.abs(dy) > 1e-4) moved += 1;
+      } else {
+        expect(handle.layout.x[i]).toBe(beforeX[i]);
+        expect(handle.layout.y[i]).toBe(beforeY[i]);
+      }
+      expect(handle.targets.x[i]).toBe(handle.layout.x[i]);
+      expect(handle.targets.y[i]).toBe(handle.layout.y[i]);
+    }
+    expect(moved).toBeGreaterThan(0);
+    handle.destroy();
+  });
 });
 
 /* ---------------------------------------------------------- 100 ms easing -- */

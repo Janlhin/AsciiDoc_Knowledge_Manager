@@ -10,7 +10,7 @@
  *  - file-count / depth / byte ceilings stop expansion with a reason;
  *  - the expansion module is pure apart from the injected `read` callback.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { expandIncludes } from "@core/includeExpand";
 
 function readFrom(files: Record<string, string>): (p: string) => Promise<string> {
@@ -180,5 +180,106 @@ describe("A6 include expansion", () => {
     });
     expect(res.warnings.some((w) => w.message.includes("字节"))).toBe(true);
     expect(res.text).not.toContain("xxxxx");
+  });
+
+  // #409: `lines=1..100000000` must not allocate a Set proportional to the
+  // declared range; indices are clamped to the included file's line count.
+  it("clamps unbounded line ranges to the included file length", async () => {
+    const files = {
+      "root.adoc": "include::part.adoc[lines=1..2000000]\n",
+      "part.adoc": ["one", "two", "three"].join("\n"),
+    };
+    const addSpy = vi.spyOn(Set.prototype, "add");
+    try {
+      const res = await expandIncludes({
+        fromPath: "root.adoc",
+        files: Object.keys(files),
+        read: readFrom(files),
+      });
+      expect(res.warnings).toEqual([]);
+      expect(res.text).toContain("one\ntwo\nthree");
+      expect(addSpy.mock.calls.length).toBeLessThan(50);
+    } finally {
+      addSpy.mockRestore();
+    }
+  });
+
+  it("prechecks maxBytes before constructing the line-selection Set", async () => {
+    const files = {
+      "root.adoc": "include::part.adoc[lines=1..2000000]\n",
+      "part.adoc": ["one", "two", "three"].join("\n"),
+    };
+    const addSpy = vi.spyOn(Set.prototype, "add");
+    try {
+      const res = await expandIncludes({
+        fromPath: "root.adoc",
+        files: Object.keys(files),
+        read: readFrom(files),
+        maxBytes: 5,
+      });
+      expect(res.warnings.some((w) => w.message.includes("字节"))).toBe(true);
+      expect(res.text).toContain("include::part.adoc[lines=1..2000000]");
+      expect(addSpy.mock.calls.length).toBeLessThan(50);
+    } finally {
+      addSpy.mockRestore();
+    }
+  });
+
+  it("handles the exact lines=1..100000000 repro and negative bounds", async () => {
+    for (const spec of ["1..100000000", "-1000000000..100000000", "1..3;1..3"]) {
+      const files = {
+        "root.adoc": `include::part.adoc[lines=${spec}]\n`,
+        "part.adoc": ["one", "two", "three"].join("\n"),
+      };
+      const addSpy = vi.spyOn(Set.prototype, "add");
+      try {
+        const res = await expandIncludes({
+          fromPath: "root.adoc",
+          files: Object.keys(files),
+          read: readFrom(files),
+        });
+        expect(res.warnings, spec).toEqual([]);
+        expect(res.text, spec).toContain("one\ntwo\nthree");
+        expect(addSpy.mock.calls.length, spec).toBeLessThan(50);
+      } finally {
+        addSpy.mockRestore();
+      }
+    }
+  });
+
+  it("prechecks a huge file before Set allocation but still allows narrow selections", async () => {
+    const big = Array.from({ length: 50_000 }, (_, i) => `line ${i}`).join("\n");
+    const files = {
+      "root.adoc": "include::big.adoc[lines=1..100000000]\n",
+      "big.adoc": big,
+    };
+    const addSpy = vi.spyOn(Set.prototype, "add");
+    try {
+      const res = await expandIncludes({
+        fromPath: "root.adoc",
+        files: Object.keys(files),
+        read: readFrom(files),
+        maxBytes: 20,
+      });
+      expect(res.warnings.some((w) => w.message.includes("字节"))).toBe(true);
+      expect(res.text).toContain("include::big.adoc[lines=1..100000000]");
+      expect(addSpy.mock.calls.length).toBeLessThan(50);
+    } finally {
+      addSpy.mockRestore();
+    }
+
+    const narrow = {
+      "root.adoc": "include::big.adoc[lines=1..2]\n",
+      "big.adoc": big,
+    };
+    const res2 = await expandIncludes({
+      fromPath: "root.adoc",
+      files: Object.keys(narrow),
+      read: readFrom(narrow),
+      maxBytes: 20,
+    });
+    expect(res2.warnings).toEqual([]);
+    expect(res2.text).toContain("line 0\nline 1");
+    expect(res2.text).not.toContain("line 2");
   });
 });

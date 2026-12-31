@@ -210,6 +210,19 @@ describe("global settings search UI (issue #275)", () => {
     expect((queryEl("settings-search") as HTMLInputElement).value).toBe("");
   });
 
+  it("jumps to and highlights existing controls missed by the index (#444)", async () => {
+    await renderSettings(makePluginManager());
+    await type("新笔记默认格式");
+    await clickResultContaining("Default format for new notes");
+    expect(has("settings-section-files-and-links")).toBe(true);
+    expect(queryEl("settings-newnote-format").classList.contains("settings-search-highlight")).toBe(true);
+
+    await type("Bundle templates");
+    await clickResultContaining("Bundle templates");
+    expect(has("settings-section-plugins")).toBe(true);
+    expect(queryEl("settings-bundle-panel").classList.contains("settings-search-highlight")).toBe(true);
+  });
+
   it("indexes dynamic plugin:<id> settings tabs and jumps to them", async () => {
     const manager = makePluginManager();
     await manager.register(

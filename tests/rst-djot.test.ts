@@ -200,6 +200,71 @@ describe("Djot metadata and HTML rendering", () => {
   });
 });
 
+describe("issue #431: repeated footnote references", () => {
+  const cases = [
+    {
+      path: "repeat.rst",
+      src: [
+        "First [1]_, second [1]_, third [1]_ and [2]_.",
+        "",
+        ".. [1] Alpha.",
+        ".. [2] Beta.",
+      ].join("\n"),
+    },
+    {
+      path: "repeat.djot",
+      src: [
+        "First [^1], second [^1], third [^1] and [^2].",
+        "",
+        "[^1]: Alpha.",
+        "[^2]: Beta.",
+      ].join("\n"),
+    },
+  ] as const;
+
+  for (const { path, src } of cases) {
+    it(`resolves every reference of a repeated footnote in ${path}`, () => {
+      const dom = htmlDom(renderRstDjotPreview(src, path));
+      const refs = Array.from(dom.querySelectorAll<HTMLAnchorElement>("a.footnote-link"));
+      const items = Array.from(dom.querySelectorAll<HTMLLIElement>("li.footnote-item"));
+      expect(refs.map((a) => a.getAttribute("data-footnote"))).toEqual(["1", "1", "1", "2"]);
+      expect(items).toHaveLength(2);
+
+      // Every inline reference must jump to the existing footer item for its number.
+      const hrefs = refs.map((a) => a.getAttribute("href") ?? "");
+      for (const href of hrefs) {
+        expect(href.startsWith("#")).toBe(true);
+        const target = dom.querySelector(href);
+        expect(target).not.toBeNull();
+        expect(target?.classList.contains("footnote-item")).toBe(true);
+      }
+      expect(new Set(hrefs.slice(0, 3)).size).toBe(1);
+      expect(hrefs[3]).not.toBe(hrefs[0]);
+
+      // Distinct inline anchors and valid backrefs to the first reference.
+      expect(new Set(refs.map((a) => a.id)).size).toBe(refs.length);
+      const backrefs = Array.from(dom.querySelectorAll<HTMLAnchorElement>("a.footnote-backref"));
+      expect(backrefs).toHaveLength(2);
+      for (const backref of backrefs) {
+        const href = backref.getAttribute("href") ?? "";
+        expect(dom.querySelector(href)?.classList.contains("footnote-link")).toBe(true);
+      }
+    });
+
+    it(`keeps footnote DOM ids unique across separate ${path} renders`, () => {
+      const a = htmlDom(renderRstDjotPreview(src, path));
+      const b = htmlDom(renderRstDjotPreview(src, path));
+      for (const selector of ["a.footnote-link", "li.footnote-item"]) {
+        const ids = [
+          ...Array.from(a.querySelectorAll(selector)).map((el) => el.id),
+          ...Array.from(b.querySelectorAll(selector)).map((el) => el.id),
+        ];
+        expect(new Set(ids).size).toBe(ids.length);
+      }
+    });
+  }
+});
+
 describe("HTML sanitization", () => {
   it("rejects malicious tags, event handlers and javascript: URLs in both formats", () => {
     for (const [src, path] of [
@@ -285,6 +350,26 @@ describe("editor scanners and folding", () => {
     expect(types).toContain("link");
   });
 
+  it("tokenizes RST overline-delimited titles with a heading token", () => {
+    const over = scanRstLine("===========");
+    expect(over.tokens.map((tk) => tk.type)).toEqual(["underline"]);
+    expect(over.state.expectTitle).toBe(true);
+    const title = scanRstLine("Main Title", over.state);
+    expect(title.tokens).toEqual([{ type: "heading", from: 0, to: "Main Title".length, level: 1 }]);
+    expect(title.state.expectTitle).toBe(false);
+    const under = scanRstLine("===========", title.state);
+    expect(under.tokens.map((tk) => tk.type)).toEqual(["underline"]);
+    expect(under.state.expectTitle).toBe(false);
+
+    // Underline-only titles and blank lines must not arm a false heading.
+    const plain = scanRstLine("Sub Title");
+    const subUnder = scanRstLine("---------", plain.state);
+    expect(subUnder.state.expectTitle).toBe(false);
+    const blank = scanRstLine("", over.state);
+    expect(blank.state.expectTitle).toBe(false);
+    expect(scanRstLine("Body paragraph", blank.state).tokens.some((tk) => tk.type === "heading")).toBe(false);
+  });
+
   it("tokenizes Djot headings, attributes, links, anchors and footnotes", () => {
     const heading = scanDjotLine("== Section {#sec}");
     expect(heading.tokens.find((tk) => tk.type === "heading")?.level).toBe(2);
@@ -310,5 +395,40 @@ describe("editor scanners and folding", () => {
     const djot = "= Title\n\nBody\n\n== Sub\n\nMore";
     expect(collectRstDjotHeadings(djot, "djot").map((h) => [h.line, h.level])).toEqual([[0, 1], [4, 2]]);
     expect(foldRstDjotSection(djot, 0, "djot")?.to).toBeGreaterThan(0);
+  });
+});
+
+describe("issue #432: RST footnote definition continuation lines", () => {
+  it("does not duplicate continuation lines as body paragraphs", () => {
+    const src = ".. [1] 首行\n   续行";
+    const meta = parseRst("fn.rst", src);
+    expect(meta.footnotes.map((f) => [f.id, f.content])).toEqual([["1", "首行 续行"]]);
+    const dom = htmlDom(renderRstToHtml(src));
+    const bodyText = Array.from(dom.querySelectorAll("p"))
+      .filter((p) => !p.closest(".footnotes-list"))
+      .map((p) => p.textContent)
+      .join("\n");
+    expect(bodyText).not.toContain("续行");
+  });
+
+  it("consumes multiple continuation lines while keeping following paragraphs", () => {
+    const src = [
+      "Text [1]_.",
+      "",
+      ".. [1] First line.",
+      "   Second line.",
+      "    Third line.",
+      "",
+      "Following paragraph.",
+    ].join("\n");
+    const meta = parseRst("fn.rst", src);
+    expect(meta.footnotes).toHaveLength(1);
+    expect(meta.footnotes[0]?.content).toBe("First line. Second line. Third line.");
+    const dom = htmlDom(renderRstToHtml(src));
+    expect(dom.querySelector(".footnotes-list")?.textContent).toContain("First line. Second line. Third line.");
+    const bodyParagraphs = Array.from(dom.querySelectorAll("p"))
+      .filter((p) => !p.closest(".footnotes-list"))
+      .map((p) => p.textContent);
+    expect(bodyParagraphs).toEqual(["Text [1].", "Following paragraph."]);
   });
 });

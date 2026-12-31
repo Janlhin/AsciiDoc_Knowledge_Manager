@@ -8,6 +8,7 @@
  * distorted by scaling, and reduced-motion users get instant relocation.
  */
 import { useLayoutEffect, useRef, type RefObject } from "react";
+import { isMotionReduced } from "@core/motion";
 
 interface Rect {
   x: number;
@@ -17,7 +18,6 @@ interface Rect {
 }
 
 const FLIP_SELECTOR = "[data-flip-id]";
-const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 const GEOMETRY_EPSILON_PX = 1;
 const POSITION_EPSILON_PX = 1;
 const CLEANUP_FALLBACK_MS = 400;
@@ -25,11 +25,7 @@ const CLEANUP_FALLBACK_MS = 400;
 /** True when the OS or the app asks for motion to be suppressed. */
 export function isUiMotionReduced(): boolean {
   if (typeof window === "undefined" || typeof document === "undefined") return true;
-  if (window.matchMedia?.(REDUCED_MOTION_QUERY)?.matches) return true;
-  return (
-    document.documentElement.dataset.motionReduced === "true" ||
-    document.documentElement.dataset.motionIntensity === "off"
-  );
+  return isMotionReduced();
 }
 
 /** Compute the inverse translation for a moved element, or null when no FLIP applies. */
@@ -65,7 +61,7 @@ function playFlip(node: HTMLElement, dx: number, dy: number): void {
     requestAnimationFrame(() => {
       if (!node.isConnected) return;
       node.style.transition =
-        "transform var(--ui-motion-duration-normal) var(--ui-motion-ease-standard)";
+        "transform var(--motion-duration-normal) var(--motion-ease-standard)";
       node.style.transform = "";
       const finish = () => {
         node.removeEventListener("transitionend", finish);
@@ -77,28 +73,45 @@ function playFlip(node: HTMLElement, dx: number, dy: number): void {
   });
 }
 
-/** Attach to a stable container that wraps the elements carrying `data-flip-id`. */
+/** Attach to a stable container that wraps the elements carrying `data-flip-id`.
+ *  FLIP only runs when the structural id order changes (tab/pane reorders, open,
+ *  close); unrelated re-renders such as status-bar events must not force a
+ *  synchronous layout read of every `[data-flip-id]` element on each keystroke. */
 export function useFlipMotion<T extends HTMLElement>(ref: RefObject<T | null>): void {
   const rects = useRef(new Map<string, Rect>());
+  const structure = useRef<string | null>(null);
 
   useLayoutEffect(() => {
     const root = ref.current;
     if (!root) return;
     const nodes = Array.from(root.querySelectorAll<HTMLElement>(FLIP_SELECTOR));
-    const next = new Map<string, Rect>();
     const suppressed =
       isUiMotionReduced() || document.body.dataset.motionDragging === "true";
+    let signature = "";
+    for (const node of nodes) {
+      const id = node.dataset.flipId;
+      if (!id) continue;
+      signature += `${id.length}:${id};`;
+      if (suppressed) clearFlip(node);
+    }
+    if (suppressed) {
+      // Reduced motion / live dragging: clear any pending FLIP transition but
+      // leave the structural signature and baseline rects untouched. Recording
+      // the signature here and wiping the baseline would make the post-
+      // suppression commit early-return against an empty baseline, so the next
+      // structural change would lack before-rectangles and skip the FLIP.
+      return;
+    }
+    if (signature === structure.current) return;
+    structure.current = signature;
 
+    const next = new Map<string, Rect>();
     for (const node of nodes) {
       const id = node.dataset.flipId;
       if (!id) continue;
       const box = node.getBoundingClientRect();
       const rect: Rect = { x: box.left, y: box.top, w: box.width, h: box.height };
       next.set(id, rect);
-      if (suppressed) {
-        clearFlip(node);
-        continue;
-      }
       const before = rects.current.get(id);
       if (!before) continue;
       const delta = flipDelta(before, rect);

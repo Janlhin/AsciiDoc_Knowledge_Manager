@@ -124,6 +124,104 @@ describe("A4 attribute traces", () => {
   });
 });
 
+describe("body attribute substitution and condition evaluation", () => {
+  it("substitutes a body-defined attribute in every macro and records its value", () => {
+    const content = [
+      "= Doc",
+      "",
+      "Intro text.",
+      "",
+      ":target: chapter.adoc",
+      "xref:{target}[Go]",
+      "link:{target}[Open]",
+      "include::{target}[]",
+      "<<{target},Short>>",
+    ].join("\n");
+    const meta = parseAsciiDoc("doc.adoc", content);
+    expect(meta.links.map((l) => l.target)).toEqual([
+      "chapter.adoc",
+      "chapter.adoc",
+      "chapter.adoc",
+      "chapter.adoc",
+    ]);
+    expect(meta.attributeUses!.filter((u) => u.name === "target").map((u) => u.value)).toEqual([
+      "chapter.adoc",
+      "chapter.adoc",
+      "chapter.adoc",
+      "chapter.adoc",
+    ]);
+    expect(meta.adocAttributes).toMatchObject({ target: "chapter.adoc" });
+  });
+
+  it("evaluates ifdef/ifndef against body-defined attributes and unset", () => {
+    const content = [
+      "Intro text.",
+      ":target: chapter.adoc",
+      "ifdef::target[]",
+      "ifdef::other[]",
+      "ifndef::target[]",
+      "endif::[]",
+      "endif::[]",
+      "endif::[]",
+      ":target!:",
+      "ifdef::target[]",
+      "endif::[]",
+    ].join("\n");
+    const meta = parseAsciiDoc("doc.adoc", content);
+    expect(meta.conditions!.map((c) => c.state)).toEqual(["active", "unknown", "inactive", "unknown"]);
+  });
+
+  it("respects line order: undefined before declaration, resolved after, undefined after unset", () => {
+    const content = [
+      "= Doc",
+      "",
+      "xref:{target}[Before]",
+      ":target: chapter.adoc",
+      "xref:{target}[After]",
+      ":target!:",
+      "xref:{target}[Unset]",
+    ].join("\n");
+    const meta = parseAsciiDoc("doc.adoc", content);
+    expect(meta.links.map((l) => l.target)).toEqual(["{target}", "chapter.adoc", "{target}"]);
+    expect(meta.attributeUses!.filter((u) => u.name === "target").map((u) => u.value)).toEqual([
+      undefined,
+      "chapter.adoc",
+      undefined,
+    ]);
+    expect(meta.adocAttributes).not.toHaveProperty("target");
+  });
+
+  it("lets a body attribute override a header attribute from that line onward", () => {
+    const content = [
+      ":target: first.adoc",
+      "",
+      "xref:{target}[First]",
+      ":target: second.adoc",
+      "xref:{target}[Second]",
+      "ifdef::target[]",
+      "endif::[]",
+    ].join("\n");
+    const meta = parseAsciiDoc("doc.adoc", content);
+    expect(meta.links.map((l) => l.target)).toEqual(["first.adoc", "second.adoc"]);
+    expect(meta.conditions![0].state).toBe("active");
+    expect(meta.adocAttributes).toMatchObject({ target: "second.adoc" });
+  });
+
+  it("keeps attributeUses values consistent with adocAttributes", () => {
+    const content = [
+      "Intro text.",
+      ":header: h",
+      ":body: value",
+      "Uses {body} and {header} and {missing}.",
+    ].join("\n");
+    const meta = parseAsciiDoc("doc.adoc", content);
+    for (const use of meta.attributeUses!) {
+      expect(use.value).toBe(meta.adocAttributes[use.name.toLowerCase()]);
+    }
+    expect(meta.attributeUses!.find((u) => u.name === "body")?.value).toBe("value");
+  });
+});
+
 describe("A4 include macro preservation", () => {
   it("keeps tag/tags/lines/leveloffset attributes on the include edge", () => {
     const content =

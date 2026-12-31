@@ -358,6 +358,21 @@ export function clearPreviewCache(): void {
 // includes are still read and expanded on every call before checking HTML.
 let preparedRoot: { source: string; marked: ReturnType<typeof markChecklistSource> } | null = null;
 
+/** Compact digest of the expanded source. The expansion already encodes which
+ *  `files` were resolvable, so the vault path table never needs to be sorted and
+ *  serialized into the cache key on every preview keystroke. Two 32-bit lanes +
+ *  length make accidental key collisions negligible for a bounded HTML cache. */
+function digestExpandedSource(text: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193);
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b);
+  }
+  return `${text.length.toString(36)}:${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}`;
+}
+
 /** Render one AsciiDoc source string into an HTML fragment for the reading view. */
 export async function renderAsciiDocPreview(
   source: string,
@@ -408,14 +423,13 @@ async function renderAsciiDoc(
     options.captionLocale ?? resolveAdocCaptionLocale(locale.get());
   const attributes = buildAdocAttributes(captionLocale);
 
-  // Cache key carries the expansion context: source text, source path and the
-  // vault path set. Without the path two different files could share one
-  // fragment and show each other's partial content. Locale changes must also
-  // invalidate the cached fragment because it affects admonition captions.
+  // Cache key carries a digest of the expanded source (which already reflects
+  // the vault path set), source path, warnings count and caption locale. Without
+  // the path two different files could share one fragment and show each other's
+  // partial content; locale changes affect admonition captions.
   const cacheKey = JSON.stringify({
-    source: expanded,
+    source: digestExpandedSource(expanded),
     path: options.path ?? null,
-    files: (options.files ?? []).slice().sort(),
     warnings: warnings.length,
     restrict: options.restrict === true,
     captionLocale,

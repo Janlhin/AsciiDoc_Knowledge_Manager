@@ -8,9 +8,10 @@
  * frequency before picking again. This index is also the documented fallback
  * when GPU colour-id read-back is unavailable.
  *
- * Node radius follows the ordinary GraphView degree mapping (4–18 px at k = 1):
- * `4 + 2·sqrt(degree)`, clamped to that band and scaled by `nodeSize`.
+ * Node radius comes from the shared {@link nodeRadius} helper (4–14 px at
+ * k = 1), matching the Canvas2D GraphView and the GPU meta buffer exactly.
  */
+import { nodeRadius } from "./geometry";
 import type { GpuGraph, PickIndex } from "./types";
 
 /** Structural position source: anything with `count` + `x` / `y` arrays. */
@@ -18,14 +19,6 @@ export interface PositionSource {
   readonly count: number;
   readonly x: Float32Array;
   readonly y: Float32Array;
-}
-
-const MIN_RADIUS = 4;
-const MAX_RADIUS = 18;
-
-function degreeRadius(degree: number, nodeSize: number): number {
-  const base = Math.min(MAX_RADIUS, Math.max(MIN_RADIUS, 4 + 2 * Math.sqrt(degree)));
-  return base * nodeSize;
 }
 
 class PickIndexImpl implements PickIndex {
@@ -58,7 +51,7 @@ class PickIndexImpl implements PickIndex {
     let minY = Infinity;
     let maxX = -Infinity;
     let maxY = -Infinity;
-    let maxRadius = MIN_RADIUS * nodeSize;
+    let maxRadius = nodeRadius(0, nodeSize);
     for (let i = 0; i < this.count; i++) {
       const xi = positions.x[i];
       const yi = positions.y[i];
@@ -66,7 +59,7 @@ class PickIndexImpl implements PickIndex {
       if (xi > maxX) maxX = xi;
       if (yi < minY) minY = yi;
       if (yi > maxY) maxY = yi;
-      const r = degreeRadius(graph.nodes[i].degree, nodeSize);
+      const r = nodeRadius(graph.nodes[i].degree, nodeSize);
       if (r > maxRadius) maxRadius = r;
     }
     this.minX = minX;
@@ -89,7 +82,7 @@ class PickIndexImpl implements PickIndex {
   }
 
   radiusOf(i: number): number {
-    return degreeRadius(this.graph.nodes[i].degree, this.nodeSize);
+    return nodeRadius(this.graph.nodes[i].degree, this.nodeSize);
   }
 
   pickAt(wx: number, wy: number, radius: number): number {

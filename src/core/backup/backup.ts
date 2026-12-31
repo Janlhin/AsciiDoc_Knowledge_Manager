@@ -17,8 +17,9 @@
  * handed back as opaque tokens; list/delete/export/restore only resolve those
  * tokens inside the approved directory. The target may never be the vault or
  * anything inside it (that would recurse and grow the vault with its own
- * backups); only files matching the app's own `adkm-backup-*.zip` contract are
- * ever listed or deleted, and that guard is enforced in Rust as well.
+ * backups); only files matching the app's own `adkm-backup-*` contract (`.zip`,
+ * `.adkmenc`, `.manifest.json`) are ever listed or deleted, and that guard is
+ * enforced in Rust as well.
  */
 import JSZip from "jszip";
 import { isEditableTextPath } from "../attachments";
@@ -38,6 +39,9 @@ import type { Vault } from "../vault";
 const STORAGE_KEY = "adkm.backup";
 export const BACKUP_PREFIX = "adkm-backup-";
 export const BACKUP_SUFFIX = ".zip";
+/** Encrypted envelope suffix; these envelopes are encrypted archives to prune. */
+export const ENCRYPTED_SUFFIX = ".adkmenc";
+export const SIDECAR_SUFFIX = ".manifest.json";
 const DEFAULT_KEEP = 10;
 
 export type BackupFrequency = "daily" | "weekly";
@@ -129,11 +133,15 @@ export function backupFileName(ts: number): string {
     `-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}${BACKUP_SUFFIX}`;
 }
 
+/** An app-owned archive (plain ZIP or encrypted envelope), never a sidecar. */
 export function isBackupFileName(name: string): boolean {
-  return name.startsWith(BACKUP_PREFIX) && name.endsWith(BACKUP_SUFFIX);
+  return name.startsWith(BACKUP_PREFIX) &&
+    (name.endsWith(BACKUP_SUFFIX) || name.endsWith(ENCRYPTED_SUFFIX));
 }
 
-const SIDECAR_SUFFIX = ".manifest.json";
+function isBackupSidecarName(name: string): boolean {
+  return name.startsWith(BACKUP_PREFIX) && name.endsWith(SIDECAR_SUFFIX);
+}
 
 /**
  * Manifest sidecar sitting next to the archive: strip the archive suffix (`.zip`
@@ -164,26 +172,42 @@ export function isAbsoluteDir(dir: string): boolean {
   return d.startsWith("/");
 }
 
-/** Lower-case, "/"-separated and SEGMENT-normalised: "." is dropped and ".." pops
- *  the previous segment, so `C:/vault/../vault/sub` cannot pass a lexical
- *  containment check against `C:/vault`. */
+/** Lower-case, "/"-separated, SEGMENT-normalised with an explicit namespace
+ *  prefix (`win:c/`, `unc:/`, `posix:/`): "." is dropped and ".." pops the
+ *  previous segment, so `C:/vault/../vault/sub` cannot pass a containment check
+ *  against `C:/vault`, and `C:/..` stays at the C: root instead of leaking into
+ *  the POSIX namespace. */
 function normalizeDir(dir: string): string {
-  const parts = dir.trim().replace(/\\/g, "/").split("/");
+  let rest = dir.trim().replace(/\\/g, "/");
+  let prefix: string;
+  const drive = /^([a-zA-Z]):/.exec(rest);
+  if (drive) {
+    prefix = `win:${drive[1].toLowerCase()}`;
+    rest = rest.slice(2);
+  } else if (rest.startsWith("//")) {
+    prefix = "unc:";
+  } else {
+    prefix = "posix:";
+  }
   const out: string[] = [];
-  for (const part of parts) {
-    if (part === "" || part === ".") {
-      if (out.length === 0 && part === "") out.push(""); // keep a leading root slash
-      continue;
-    }
+  for (const part of rest.split("/")) {
+    if (part === "" || part === ".") continue;
     if (part === "..") {
-      if (out.length > 1) out.pop();
+      if (out.length > 0) out.pop();
       continue;
     }
     out.push(part.toLowerCase());
   }
-  const joined = out.join("/");
-  if (joined === "") return "/";
-  return joined.replace(/\/+$/, "") || "/";
+  return `${prefix}/${out.join("/")}`;
+}
+
+/** Segment-level containment: roots (`posix:/`, `win:c/`, `unc:/`) contain
+ *  every path in their own namespace, and `.../home` never matches `.../home2`. */
+function isWithinDir(child: string, parent: string): boolean {
+  const c = child.split("/").filter(Boolean);
+  const p = parent.split("/").filter(Boolean);
+  if (c[0] !== p[0]) return false;
+  return c.length >= p.length && p.every((seg, i) => c[i] === seg);
 }
 
 /**
@@ -195,19 +219,35 @@ function normalizeDir(dir: string): string {
 export function checkBackupDir(dir: string, vaultPath: string | null): { ok: boolean; reason?: "empty" | "relative" | "inside-vault" } {
   if (dir.trim() === "") return { ok: false, reason: "empty" };
   if (!isAbsoluteDir(dir)) return { ok: false, reason: "relative" };
-  if (vaultPath !== null) {
-    const d = normalizeDir(dir);
-    const v = normalizeDir(vaultPath);
-    if (v !== "" && (d === v || d.startsWith(`${v}/`))) return { ok: false, reason: "inside-vault" };
+  if (vaultPath !== null && isWithinDir(normalizeDir(dir), normalizeDir(vaultPath))) {
+    return { ok: false, reason: "inside-vault" };
   }
   return { ok: true };
 }
 
-/** Names to delete so that at most `keep` archives remain (oldest first, by name). */
+/**
+ * Names to delete so that at most `keep` archives (`.zip` and `.adkmenc` alike)
+ * remain, oldest first by name. Each pruned archive's `.manifest.json` sidecar
+ * is deleted along with it, as are orphaned sidecars left by earlier runs. Only
+ * names present in `names` are returned, so a delete never targets a missing file.
+ */
 export function planPrune(names: string[], keep: number): string[] {
-  const backups = names.filter(isBackupFileName).sort();
-  const excess = backups.length - Math.max(1, keep);
-  return excess > 0 ? backups.slice(0, excess) : [];
+  const present = new Set(names);
+  const archives = names.filter(isBackupFileName).sort();
+  const excess = archives.length - Math.max(1, keep);
+  const doomed = excess > 0 ? archives.slice(0, excess) : [];
+  const deletions = new Set<string>(doomed);
+  for (const old of doomed) {
+    const sidecar = manifestSidecarName(old);
+    if (present.has(sidecar)) deletions.add(sidecar);
+  }
+  for (const name of names) {
+    if (!isBackupSidecarName(name)) continue;
+    const base = name.slice(0, -SIDECAR_SUFFIX.length);
+    const hasArchive = present.has(`${base}${BACKUP_SUFFIX}`) || present.has(`${base}${ENCRYPTED_SUFFIX}`);
+    if (!hasArchive) deletions.add(name);
+  }
+  return [...deletions].sort();
 }
 
 /** Which vault files go into the archive. `.trash/` and dot-directories are out:
@@ -283,7 +323,7 @@ async function collectConfig(vault: Vault): Promise<Record<string, string | Uint
 
 export type BackupResult =
   | { ok: true; name: string; documents: number; configFiles: number; pruned: string[]; diff: BackupDiff }
-  | { ok: false; reason: "no-dir" | "empty" | "relative" | "inside-vault" | "io"; message?: string };
+  | { ok: false; reason: "no-dir" | "empty" | "relative" | "inside-vault" | "busy" | "io"; message?: string };
 
 /**
  * Build and write one archive. Never throws: a failure comes back as `{ok:false}`
@@ -296,7 +336,7 @@ export async function runBackup(
   io: BackupIO,
   opts: { dir: string | null; dirToken: string | null; keep: number; now: number },
 ): Promise<BackupResult> {
-  if (backupRunning) return { ok: false, reason: "io", message: "A backup is already running" };
+  if (backupRunning) return { ok: false, reason: "busy", message: "A backup is already running" };
   backupRunning = true;
   try { return await runBackupOnce(vault, io, opts); }
   finally { backupRunning = false; }
@@ -323,6 +363,30 @@ async function buildBackup(vault: Vault): Promise<{
   return { zip, plan, config };
 }
 
+/**
+ * Shared retention step for plain and encrypted backups. The listing may not
+ * yet include the archive (and its sidecar) we just wrote, so add them when
+ * absent; never list a name twice or `keep` would prune one archive too many.
+ * Returns the pruned archive names (sidecars are deleted but not counted here).
+ */
+async function pruneBackups(
+  io: BackupIO,
+  dirToken: string,
+  writtenName: string,
+  keep: number,
+): Promise<string[]> {
+  const listed = await io.listBackups(dirToken);
+  const names = [...listed];
+  for (const fresh of [writtenName, manifestSidecarName(writtenName)]) {
+    if (!names.includes(fresh)) names.push(fresh);
+  }
+  const deletions = planPrune(names, keep);
+  for (const old of deletions) {
+    await io.deleteBackup(dirToken, old);
+  }
+  return deletions.filter(isBackupFileName);
+}
+
 async function runBackupOnce(
   vault: Vault,
   io: BackupIO,
@@ -346,15 +410,7 @@ async function runBackupOnce(
     await io.writeBinary(dirToken, name, bytes);
     await writeManifestSidecar(io, dirToken, name, manifest);
 
-    // The listing already contains the archive we just wrote; only add the name
-    // when a cached/mocked lister has not caught up, never twice (a duplicate
-    // would make `keep` delete one archive too many).
-    const listed = await io.listBackups(dirToken);
-    const names = listed.includes(name) ? listed : [...listed, name];
-    const pruned = planPrune(names, opts.keep);
-    for (const old of pruned) {
-      await io.deleteBackup(dirToken, old);
-    }
+    const pruned = await pruneBackups(io, dirToken, name, opts.keep);
 
     saveBackupSettings({ ...backupSettings.get(), dir, dirToken, keep: opts.keep, lastAt: opts.now, lastName: name });
     saveBaseline(manifest);
@@ -371,9 +427,6 @@ async function runBackupOnce(
   }
 }
 
-/** Encrypted archive suffix; these envelopes are not matched by the plain `.zip` prune guard. */
-export const ENCRYPTED_SUFFIX = ".adkmenc";
-
 export interface EncryptCredential {
   password: string;
   recoveryCode: string;
@@ -389,7 +442,7 @@ export async function runEncryptedBackup(
   opts: { dir: string | null; dirToken: string | null; keep: number; now: number },
   credential: EncryptCredential,
 ): Promise<BackupResult> {
-  if (backupRunning) return { ok: false, reason: "io", message: "A backup is already running" };
+  if (backupRunning) return { ok: false, reason: "busy", message: "A backup is already running" };
   backupRunning = true;
   try {
     const { dir, dirToken } = opts;
@@ -409,6 +462,7 @@ export async function runEncryptedBackup(
     const name = backupFileName(opts.now).replace(/\.zip$/, `-${crypto.randomUUID()}${ENCRYPTED_SUFFIX}`);
     await io.writeBinary(dirToken, name, envelope);
     await writeManifestSidecar(io, dirToken, name, manifest);
+    const pruned = await pruneBackups(io, dirToken, name, opts.keep);
 
     saveBackupSettings({ ...backupSettings.get(), dir, dirToken, keep: opts.keep, lastAt: opts.now, lastName: name });
     saveBaseline(manifest);
@@ -417,7 +471,7 @@ export async function runEncryptedBackup(
       name,
       documents: plan.text.length + plan.binary.length,
       configFiles: Object.keys(config).length,
-      pruned: [],
+      pruned,
       diff,
     };
   } catch (err) {

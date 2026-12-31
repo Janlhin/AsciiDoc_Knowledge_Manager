@@ -27,6 +27,7 @@ import { parseAsciiDoc } from "./parsers/asciidoc";
 import { parsePlainText } from "./parsers/plaintext";
 import { parseRst } from "./parsers/rst";
 import { parseDjot } from "./parsers/djot";
+import { findFrontmatterClose } from "./frontmatter";
 
 const WIKILINK_RE = /\[\[([^\[\]\|#]+)(?:#([^\[\]\|]*))?(?:\|([^\[\]]*))?\]\]/g;
 /** Standard markdown inline link/image `[text](href)` / `![alt](href "title")`
@@ -100,11 +101,10 @@ export function parseFrontmatter(content: string): FrontmatterData | null {
   if (!content.startsWith("---")) return null;
   const firstLineEnd = content.indexOf("\n");
   if (firstLineEnd === -1 || content.slice(0, firstLineEnd).trim() !== "---") return null;
-  const close = content.indexOf("\n---", firstLineEnd);
-  if (close === -1) return null;
-  const closeLineEnd = content.indexOf("\n", close + 1);
-  const to = closeLineEnd === -1 ? content.length : closeLineEnd + 1;
-  const body = content.slice(firstLineEnd + 1, close + 1);
+  const close = findFrontmatterClose(content, firstLineEnd + 1);
+  if (close === null) return null;
+  const to = close.to;
+  const body = content.slice(firstLineEnd + 1, close.bodyTo);
 
   const fields: Record<string, string | string[]> = {};
   let currentKey: string | null = null;
@@ -882,9 +882,13 @@ export class MetadataIndex {
     // basename keeps resolveLink's shortest-path/basename behavior.
     const stripped = href.trim().split("#")[0].split("?")[0];
     if (stripped.startsWith("/") || stripped.startsWith("./") || stripped.startsWith("../")) {
-      const base = stripDocExtension(p);
+      // An explicit document suffix is authoritative (as in resolveLink):
+      // probe the exact path only, never strip it and try another extension.
+      if (isIndexable(p)) {
+        return this.lowerPathToPath.get(p.toLowerCase()) ?? this.resolveAttachment(p, fromPath);
+      }
       for (const ext of resolveExtensionOrder(fromPath)) {
-        const exact = this.lowerPathToPath.get((base + ext).toLowerCase());
+        const exact = this.lowerPathToPath.get((p + ext).toLowerCase());
         if (exact) return exact;
       }
       return this.resolveAttachment(p, fromPath);

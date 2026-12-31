@@ -16,9 +16,10 @@
  */
 import { LAYOUT_DEFAULTS } from "./types";
 import type { GpuGraph, LayoutOptions, LayoutState, WorldBounds } from "./types";
-import { EPS2, SPRING_K } from "./layout/forces";
+import { springPairInto, type ForceDelta } from "./layout/forces";
 import { RepulsionKernel } from "./layout/repulsion";
-import { COLLISION_K, nodeCollisionRadius } from "./layout/physics";
+import { ALPHA_MIN, DAMPING_BASE, MAX_STEP_FACTOR, nodeCollisionRadius } from "./layout/physics";
+import { CollisionGrid } from "./layout/collision";
 
 /**
  * Wall time of the last tick split by kernel phase, milliseconds. All zeros
@@ -55,18 +56,6 @@ function nextUniform(rng: Rng): number {
   return rng.s / 4294967296;
 }
 
-/** alpha floor; below it the layout is considered settled. */
-const ALPHA_MIN = 1e-3;
-/** velocity retained each tick (the rest dissipates). */
-const DAMPING = 0.9;
-/**
- * Per-tick speed ceiling, as a multiple of the preferred edge length. A force
- * spike — e.g. a high-degree hub pulled by many springs — must not integrate
- * into a multi-thousand-unit velocity that flings the node across the graph
- * and drags a long straight edge behind it (#145).
- */
-const MAX_STEP_FACTOR = 1;
-
 class LayoutImpl implements LayoutState {
   readonly count: number;
   readonly x: Float32Array;
@@ -83,6 +72,8 @@ class LayoutImpl implements LayoutState {
   /** per-node repulsion mass (degree + 1). */
   private readonly mass: Float32Array;
   private readonly forces: RepulsionKernel;
+  private readonly collisions: CollisionGrid;
+  private readonly springDelta: ForceDelta = { fx: 0, fy: 0 };
 
   private alphaVal: number;
   private settledFlag: boolean;
@@ -121,6 +112,7 @@ class LayoutImpl implements LayoutState {
       this.radius[i] = nodeCollisionRadius(Number.isFinite(d) && d >= 0 ? d : 0);
     }
     this.forces = new RepulsionKernel(n, this.options, this.mass);
+    this.collisions = new CollisionGrid(n);
 
     // seeded disk spread: angle uniform, radius sqrt-uniform so the area fills evenly
     const seed = this.options.seed >>> 0;
@@ -155,9 +147,20 @@ class LayoutImpl implements LayoutState {
     this.forces.opts.repelCutoff = this.options.repelCutoff;
   }
 
-  reheat(): void {
-    this.alphaVal = 1;
-    this.settledFlag = false;
+  reheat(alpha?: number): void {
+    this.alphaVal = alpha ?? 1;
+    this.settledFlag = this.alphaVal <= ALPHA_MIN;
+  }
+
+  /** Narrowed local tick used by the main-thread fallback's wake path. */
+  stepLocal(active: Int32Array): void {
+    this.step(active);
+  }
+
+  /** Restore alpha exactly after a bounded local wake window (#376). */
+  setAlpha(alpha: number): void {
+    this.alphaVal = alpha;
+    this.settledFlag = alpha <= ALPHA_MIN;
   }
 
   stepUntil(ticks: number): void {
@@ -212,72 +215,32 @@ class LayoutImpl implements LayoutState {
     const tTotal = nowMs();
     const t0 = nowMs();
     this.forces.build(this.x, this.y);
+    this.collisions.build(this.x, this.y);
     const tGrid = nowMs();
 
     for (let i = 0; i < n; i++) {
       this.forces.computeRepulsion(i, this.x, this.y, this.ax, this.ay, i);
-    }
-    // Node-radius overlap separation (issue #277 P2): uniform grid over near
-    // neighbours so coincident / overlapping discs push apart deterministically.
-    // Bounded to small graphs so the 10k-node kernel keeps its calibrated spread.
-    if (n <= 64) {
-    const cellSize = Math.max(1, 2 * nodeCollisionRadius(0) + 1);
-    const grid = new Map<number, number[]>();
-    const cellKey = (cx: number, cy: number) => cx * 1_000_003 + cy;
-    for (let i = 0; i < n; i++) {
-      const k = cellKey(Math.floor(this.x[i] / cellSize), Math.floor(this.y[i] / cellSize));
-      let bucket = grid.get(k);
-      if (!bucket) { bucket = []; grid.set(k, bucket); }
-      bucket.push(i);
-    }
-    for (let i = 0; i < n; i++) {
-      const cx = Math.floor(this.x[i] / cellSize);
-      const cy = Math.floor(this.y[i] / cellSize);
-      for (let gx = -1; gx <= 1; gx += 1) {
-        for (let gy = -1; gy <= 1; gy += 1) {
-          const bucket = grid.get(cellKey(cx + gx, cy + gy));
-          if (!bucket) continue;
-          for (const j of bucket) {
-            if (j <= i) continue;
-            let dx = this.x[j] - this.x[i];
-            let dy = this.y[j] - this.y[i];
-            let d2 = dx * dx + dy * dy;
-            const rSum = this.radius[i] + this.radius[j];
-            if (d2 >= rSum * rSum) continue;
-            if (d2 < 1e-8) { dx = (j - i) * 1e-3; dy = 1e-3; d2 = dx * dx + dy * dy; }
-            const d = Math.sqrt(d2);
-            const push = Math.min(rSum - d, rSum) * COLLISION_K;
-            const fx = (dx / d) * push;
-            const fy = (dy / d) * push;
-            this.ax[i] -= fx;
-            this.ay[i] -= fy;
-            this.ax[j] += fx;
-            this.ay[j] += fy;
-          }
-        }
-      }
-    }
+      this.collisions.compute(i, this.x, this.y, this.radius, this.ax, this.ay, i);
     }
     const tRep = nowMs();
 
-    // edge springs: identical formula to pool-worker springPair (coincident nudge included)
+    // edge springs: exact same springPairInto formula as the pool workers,
+    // including the capped soft over-length constraint (issue #369).
     for (let e = 0; e < this.es.length; e++) {
       const s = this.es[e];
       const t = this.et[e];
       if (s === t) continue; // self-loop cannot pull its own endpoint anywhere
-      let dx = this.x[t] - this.x[s];
-      let dy = this.y[t] - this.y[s];
-      let d2 = dx * dx + dy * dy;
-      if (d2 < EPS2) {
-        dx = 1e-3;
-        dy = 1e-3;
-        d2 = EPS2;
-      }
-      const d = Math.sqrt(d2);
-      const springK = SPRING_K * (o.springStrength ?? 1);
-      const f = springK * (d - o.linkDistance);
-      const fx = (dx / d) * f;
-      const fy = (dy / d) * f;
+      springPairInto(
+        this.springDelta,
+        o.linkDistance,
+        this.x[s],
+        this.y[s],
+        this.x[t],
+        this.y[t],
+        o.springStrength ?? 1,
+      );
+      const fx = this.springDelta.fx;
+      const fy = this.springDelta.fy;
       this.ax[s] += fx;
       this.ay[s] += fy;
       this.ax[t] -= fx;
@@ -289,7 +252,7 @@ class LayoutImpl implements LayoutState {
     const g = o.gravity;
     const radial = o.radial ?? 0;
     const radialRadius = o.radialRadius ?? o.linkDistance * 1.4;
-    const damp = DAMPING;
+    const damp = DAMPING_BASE;
     const alpha = this.alphaVal;
     const maxStep = o.linkDistance * MAX_STEP_FACTOR;
     const integrateNode = (i: number): void => {

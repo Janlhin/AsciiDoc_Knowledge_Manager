@@ -193,3 +193,28 @@ export function compareBaseline(current, prior, { thresholdPct = 15, budgetP95Ms
     verdict: regressed ? "regression" : overBudget ? "over-budget" : "pass",
   };
 }
+
+/**
+ * Per-key multi-round worker-count agreement (layout-bench.mjs).
+ *
+ * Honesty rule: only an observed `true` in every round counts as a match.
+ * `null` means stats were unavailable and must never be reported as a pass.
+ */
+export function roundsWorkersMatch(rounds) {
+  return rounds.length > 0 && rounds.every((r) => r.workersMatch === true);
+}
+
+/**
+ * Exit code for layout-bench.mjs.
+ *
+ * `runOne()` stores run()/sweep() timeouts and exceptions in
+ * `entry.runError` / `entry.sweepError` instead of throwing, so top-level
+ * `errors` alone misses failed measurements; a missing `render` means the
+ * render sample never landed either.
+ */
+export function layoutBenchExitCode({ errors = [], entries = [] } = {}) {
+  const failedMeasurements = entries.some(
+    (e) => e.runError || e.sweepError || e.render == null,
+  );
+  return errors.length === 0 && !failedMeasurements ? 0 : 1;
+}

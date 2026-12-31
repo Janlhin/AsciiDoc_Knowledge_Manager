@@ -17,6 +17,7 @@ vi.mock("@app/AppContext", () => ({ useApp: () => appRef.current }));
 vi.mock("@core/i18n", () => ({ useI18n: () => (key: string) => key }));
 vi.mock("../src/features/editor/cmExtensions", () => ({
   buildEditorExtensions: () => [],
+  formatReconfigureEffects: () => [],
   clearRevealFlash: () => undefined,
   closeBracketsExtension: () => [],
   markdownWrapExtension: () => [],

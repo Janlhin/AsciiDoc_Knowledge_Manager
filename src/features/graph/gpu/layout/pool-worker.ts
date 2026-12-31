@@ -17,7 +17,8 @@
 import { LAYOUT_DEFAULTS } from "../types";
 import type { LayoutOptions } from "../types";
 import { springPair } from "./forces";
-import { SOFT_EDGE_FACTOR, SOFT_EDGE_MAX_EXCESS, nodeCollisionRadius } from "./physics";
+import { nodeCollisionRadius } from "./physics";
+import { CollisionGrid } from "./collision";
 import { RepulsionKernel } from "./repulsion";
 import type { PoolInMessage, PoolTickMessage } from "./protocol";
 
@@ -44,6 +45,7 @@ interface WorkerState {
   py: Float32Array;
   slotOf: Int32Array;
   kernel: RepulsionKernel;
+  collisions: CollisionGrid;
   fx: Float32Array;
   fy: Float32Array;
   remoteIdx: Uint32Array;
@@ -68,6 +70,7 @@ function runStep(st: WorkerState, wakeSet: Int32Array | undefined): PoolTickMess
   st.py.set(st.liveY);
 
   st.kernel.build(st.px, st.py);
+  st.collisions.build(st.px, st.py);
   const tGrid = nowMs();
 
   const start = st.shardStart[st.workerId];
@@ -79,18 +82,19 @@ function runStep(st: WorkerState, wakeSet: Int32Array | undefined): PoolTickMess
       const slot = st.slotOf[i];
       if (slot < 0) continue;
       st.kernel.computeRepulsion(i, st.px, st.py, st.fx, st.fy, slot);
+      st.collisions.compute(i, st.px, st.py, st.radius, st.fx, st.fy, slot);
     }
   } else {
     for (let k = start; k < end; k++) {
       const i = st.shardNodes[k];
       st.kernel.computeRepulsion(i, st.px, st.py, st.fx, st.fy, k - start);
+      st.collisions.compute(i, st.px, st.py, st.radius, st.fx, st.fy, k - start);
     }
   }
   const tRep = nowMs();
 
+  // springPair carries the capped soft over-length constraint from ./forces.
   const link = st.opts.linkDistance;
-  const _softLimit = link * SOFT_EDGE_FACTOR;
-  const _maxExcess = link * SOFT_EDGE_MAX_EXCESS;
   let remoteLen = 0;
   for (let k = st.edgeStart[st.workerId]; k < st.edgeStart[st.workerId + 1]; k++) {
     const e = st.edgeByShard[k];
@@ -188,6 +192,7 @@ ctx.onmessage = (event: MessageEvent<PoolInMessage>) => {
         py,
         slotOf,
         kernel: new RepulsionKernel(n, opts, msg.mass),
+        collisions: new CollisionGrid(n),
         fx: new Float32Array(ownCount),
         fy: new Float32Array(ownCount),
         remoteIdx: new Uint32Array(edgeCount),

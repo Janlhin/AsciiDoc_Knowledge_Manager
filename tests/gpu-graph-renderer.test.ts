@@ -10,11 +10,13 @@ import { describe, expect, it, vi } from "vitest";
 import {
   decodePickColor,
   encodePickColor,
+  META_STRIDE,
   nodeRadius,
   packNodeInstances,
   boundsOf,
   resolveNodeColor,
 } from "../src/features/graph/gpu/geometry.ts";
+import { createPickIndex } from "../src/features/graph/gpu/picking.ts";
 import { FALLBACK_PALETTE, readPalette } from "../src/features/graph/gpu/palette.ts";
 import { buildBlockLayout } from "../src/features/graph/gpu/culling.ts";
 import { GpuGraphRenderer } from "../src/features/graph/gpu/renderer.ts";
@@ -1081,5 +1083,38 @@ describe("GpuGraphRenderer thick edges and arrows (fake WebGL2)", () => {
     expect(fake.deleteCounts.program).toBe(4);
     expect(fake.deleteCounts.buffer).toBe(12);
     expect(fake.deleteCounts.vao).toBe(4);
+  });
+});
+
+describe("GpuGraphRenderer / PickIndex radius consistency", () => {
+  it("pickIndex.radiusOf(i) equals meta[i * META_STRIDE] for a high-degree hub", () => {
+    const hubGraph: GpuGraph = {
+      nodes: [
+        { id: "a", label: "A", resolved: true, degree: 0 },
+        { id: "hub", label: "Hub", resolved: true, degree: 100 },
+        { id: "edge", label: "Edge", resolved: true, degree: 25 },
+      ],
+      edges: [],
+    };
+    const fake = new FakeGL();
+    const renderer = new GpuGraphRenderer(makeCanvasWith(fake));
+    renderer.setGraph(hubGraph);
+    renderer.resize(300, 200, 1);
+    const uploads = fake.uploads.filter(
+      (u): u is Float32Array =>
+        u instanceof Float32Array && u.length === hubGraph.nodes.length * META_STRIDE,
+    );
+    expect(uploads.length).toBeGreaterThan(0);
+    const meta = uploads[uploads.length - 1];
+    const pick = createPickIndex(
+      { count: hubGraph.nodes.length, x: new Float32Array([0, 10, 20]), y: new Float32Array(3) },
+      hubGraph,
+      1,
+    );
+    for (let i = 0; i < hubGraph.nodes.length; i++) {
+      expect(pick.radiusOf(i)).toBe(meta[i * META_STRIDE]);
+    }
+    expect(pick.radiusOf(1)).toBe(14);
+    renderer.destroy();
   });
 });

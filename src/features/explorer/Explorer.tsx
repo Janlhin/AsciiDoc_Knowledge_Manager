@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { MenuContribution } from "@core/plugins";
 import type { FolderNode, VaultNode } from "@core/types";
 import { parentPath, basename, sortTreeNodes, isTauri, toAbsolutePath, type ExplorerSortKey } from "@core/vault";
@@ -8,6 +8,7 @@ import { EXPLORER_MIME, findFolder, moveTargets, resolveDropTarget, wouldCollide
 import { MoveToModal } from "./MoveToModal";
 import { explorerSort, setExplorerSort, detectAllExtensions, deleteConfirm, attachmentDeleteMode } from "@core/appearance";
 import { resolveAttachmentDeletion } from "@core/attachmentDeletion";
+import { isIndexable } from "@core/parsers/indexable";
 import { setAttachmentFolder } from "@core/attachments";
 import { resolveNewNoteExtension } from "@core/newNote";
 import { excludedRaw, isExcluded } from "@core/excludedFiles";
@@ -223,6 +224,7 @@ export function Explorer() {
   const [selection, setSelection] = useState<Set<string>>(new Set());
   const [renaming, setRenaming] = useState<string | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
+  const [menuPos, setMenuPos] = useState<{ menu: MenuState; left: number; top: number } | null>(null);
   /* R97: path being moved via the "Move to…" folder picker (null = closed) */
   const [movePath, setMovePath] = useState<string | null>(null);
   /* R140: paths being bulk-moved via the "Move to…" picker (null = closed); separate from the
@@ -385,6 +387,33 @@ export function Explorer() {
     };
   }, [menu]);
 
+  /* #364: measure the mounted menu's real size instead of guessing 200x240 —
+     flip left/up when it would overflow, then clamp inside the viewport. */
+  useLayoutEffect(() => {
+    if (!menu) {
+      setMenuPos(null);
+      return;
+    }
+    const place = () => {
+      const el = menuRef.current;
+      if (!el) return;
+      const width = el.offsetWidth;
+      const height = el.offsetHeight;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const x = menu.x + width <= vw ? menu.x : menu.x - width;
+      const y = menu.y + height <= vh ? menu.y : menu.y - height;
+      setMenuPos({
+        menu,
+        left: Math.max(0, Math.min(x, Math.max(0, vw - width))),
+        top: Math.max(0, Math.min(y, Math.max(0, vh - height))),
+      });
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [menu]);
+
   /* ---------------- actions ---------------- */
 
   const toggleFolder = (path: string) => {
@@ -450,14 +479,14 @@ export function Explorer() {
     setRenaming(node.path);
   };
 
-  // R244: expand the paths being deleted to the .md notes they contain — a note path is itself;
-  // a folder yields its .md descendants; a non-md file yields nothing (deleting an attachment
-  // directly does not cascade). Drives orphan-attachment detection for the delete.
+  // R244: expand the paths being deleted to the indexable notes they contain — a note path is
+  // itself; a folder yields its indexable descendants; a non-note file yields nothing (deleting
+  // an attachment directly does not cascade). Drives orphan-attachment detection for the delete.
   const notesUnderDeletion = (rootPaths: string[]): Set<string> => {
     const notes = new Set<string>();
     const mdFiles = app.vault.getIndexableFiles();
     for (const p of rootPaths) {
-      if (p.endsWith(".md")) notes.add(p);
+      if (isIndexable(p)) notes.add(p);
       else for (const f of mdFiles) if (f.path.startsWith(`${p}/`)) notes.add(f.path);
     }
     return notes;
@@ -1100,9 +1129,12 @@ export function Explorer() {
           className="explorer-menu"
           data-testid="explorer-menu"
           style={{
-            // R81 two-axis clamp — keep the menu fully on-screen
-            left: Math.max(0, Math.min(menu.x, window.innerWidth - 200)),
-            top: Math.max(0, Math.min(menu.y, window.innerHeight - 240)),
+            // #364: measured flip + clamp; hidden until placement is computed
+            left: menuPos?.menu === menu ? menuPos.left : menu.x,
+            top: menuPos?.menu === menu ? menuPos.top : menu.y,
+            visibility: menuPos?.menu === menu ? undefined : "hidden",
+            maxHeight: Math.max(0, window.innerHeight - 8),
+            overflowY: "auto",
           }}
         >
           {menu.files ? (

@@ -125,8 +125,10 @@ describe("exportSvg", () => {
 describe("renderGraphToCanvas painter contract", () => {
   function makeCtx() {
     const calls: string[] = [];
+    const texts: string[] = [];
     return {
       calls,
+      texts,
       ctx: {
         fillRect: () => calls.push("fillRect"),
         beginPath: () => calls.push("beginPath"),
@@ -136,7 +138,10 @@ describe("renderGraphToCanvas painter contract", () => {
         moveTo: () => undefined,
         lineTo: () => undefined,
         setLineDash: () => undefined,
-        fillText: () => calls.push("fillText"),
+        fillText: (text: string) => {
+          calls.push("fillText");
+          texts.push(text);
+        },
         measureText: () => ({ width: 10 }),
         set fillStyle(_v: string) {},
         set strokeStyle(_v: string) {},
@@ -159,6 +164,26 @@ describe("renderGraphToCanvas painter contract", () => {
     expect(calls).toContain("arc");
     expect(calls).toContain("fill");
     expect(calls).toContain("fillText");
+  });
+
+  it("omits node labels when labels is false, while still painting nodes", () => {
+    const g = buildExportGraph(NODES, LINKS);
+    const { ctx, calls, texts } = makeCtx();
+    const canvas = { width: 0, height: 0, getContext: () => ctx } as HTMLCanvasElement;
+    renderGraphToCanvas(canvas, g, { labels: false });
+    expect(calls).toContain("arc");
+    expect(calls).toContain("fill");
+    expect(texts).toEqual([]);
+  });
+
+  it("draws node labels by default and when explicitly enabled", () => {
+    const g = buildExportGraph(NODES, LINKS);
+    for (const opts of [{}, { labels: true }]) {
+      const { ctx, texts } = makeCtx();
+      const canvas = { width: 0, height: 0, getContext: () => ctx } as HTMLCanvasElement;
+      renderGraphToCanvas(canvas, g, opts);
+      expect(texts).toContain("Alpha");
+    }
   });
 
   it("draws the empty placeholder without throwing", () => {

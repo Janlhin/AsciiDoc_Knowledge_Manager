@@ -73,6 +73,27 @@ describe("restrictAdocPassthrough — block state machine", () => {
     expect(out).toContain("\\+\\+\\+<i>italic</i>\\+\\+\\+");
   });
 
+  it("escapes all pass: substitution-list variants, not just pass:[]", () => {
+    const source = [
+      "pass:[<b>a</b>]",
+      "pass:q[<b>b</b>]",
+      "pass:a[<b>c</b>]",
+      "pass:c[<b>d</b>]",
+      "pass:q,a[<b>e</b>]",
+      "pass:quotes,foo-bar[<b>f</b>]",
+      "pass\\:q[<b>already escaped</b>]",
+    ].join(" ");
+    const out = restrictAdocPassthrough(source);
+    expect(out).toContain("pass\\:[<b>a</b>]");
+    expect(out).toContain("pass\\:q[<b>b</b>]");
+    expect(out).toContain("pass\\:a[<b>c</b>]");
+    expect(out).toContain("pass\\:c[<b>d</b>]");
+    expect(out).toContain("pass\\:q,a[<b>e</b>]");
+    expect(out).toContain("pass\\:quotes,foo-bar[<b>f</b>]");
+    expect(out).toContain("pass\\:q[<b>already escaped</b>]");
+    expect(out).not.toMatch(/(?<!\\)pass:[a-z]/);
+  });
+
   it("does not mutate the input string", () => {
     const source = "++++\nraw html\n++++\npass:[x]";
     const snapshot = source;
@@ -123,6 +144,21 @@ describe("restricted preview — render pipeline", () => {
     for (const a of Array.from(host.querySelectorAll("a"))) {
       expect(/^(javascript|vbscript|data|file|blob|about):/i.test(a.getAttribute("href") ?? "")).toBe(false);
     }
+  });
+
+  it("neutralizes inline pass:q[...] / pass:a[...] variants in restricted mode", async () => {
+    const source = "= Poc\n\npass:q[<b>RAW</b>] pass:a[<i>ATTR</i>] pass:q,a[<u>MORE</u>]\n";
+    const restricted = await renderAsciiDocPreview(source, {
+      forceInPage: true,
+      skipCache: true,
+      restrict: true,
+    });
+    expect(restricted.html).not.toContain("<b>RAW</b>");
+    expect(restricted.html).not.toContain("<i>ATTR</i>");
+    expect(restricted.html).not.toContain("<u>MORE</u>");
+    expect(restricted.html).toContain("pass\\:q[");
+    expect(restricted.html).toContain("pass\\:a[");
+    expect(restricted.html).toContain("pass\\:q,a[");
   });
 });
 

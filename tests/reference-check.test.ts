@@ -284,6 +284,29 @@ describe("T-070 report engine — three states end to end", () => {
     expect(attr?.reason).toBe("attribute");
   });
 
+  it("resolves an xref whose attribute is defined in the body before the link", async () => {
+    const files: Record<string, string> = {
+      "chapter.adoc": "= Chapter\n",
+      "index.adoc": [
+        "= Index",
+        "",
+        "Intro paragraph.",
+        "",
+        ":target: chapter.adoc",
+        "xref:{target}[Go]",
+      ].join("\n"),
+    };
+    const { metadata } = await makeVault(files);
+    const report = buildReferenceReport(notesOf(files), {
+      resolveByKind: (link, p) => metadata.resolveByKind(link, p),
+      files: Object.keys(files),
+    });
+    const resolved = report.entries.find((e) => e.path === "index.adoc");
+    expect(resolved?.target).toBe("chapter.adoc");
+    expect(resolved?.status).toBe("resolved");
+    expect(report.byReason.attribute).toBe(0);
+  });
+
   it("classifies an include escaping the root as unresolved", async () => {
     const { metadata } = await makeVault(VAULT);
     const report = buildReferenceReport(notesOf(VAULT), {
@@ -439,7 +462,10 @@ describe("anchor-level validation", () => {
     const byTarget = (t: string) => md.find((e) => e.target === t)?.status;
     expect(bySubpath("Welcome")).toBe("resolved");
     expect(bySubpath("Second Section")).toBe("resolved");
-    expect(bySubpath("No Heading")).toBe("anchor-missing");
+    // A5 gate: a heading-only Tier 1 model is approximate (exact:false), so a
+    // missing heading is `unresolved` / `incomplete-target`, not a confirmed
+    // `anchor-missing` verdict (#433 removed the weaker second opinion).
+    expect(bySubpath("No Heading")).toBe("unresolved");
     expect(byTarget("target.md#Welcome")).toBe("resolved");
     // An `#anchor` in the raw markdown href goes through the A5 completeness
     // gate; a heading-only Tier 1 model cannot confirm absence.
@@ -484,6 +510,56 @@ describe("anchor-level validation", () => {
     const edge = graph.edges.find((e) => e.source === "a.md" && e.target === "b.md");
     expect(edge).toBeDefined();
     expect(edge?.kind).toBeUndefined();
+  });
+});
+
+describe("#433 A5 verdict must not be overwritten by a weaker anchor check", () => {
+  const files: Record<string, string> = {
+    "target.adoc": [
+      "= Target",
+      "",
+      "[#intro, role=lead]",
+      "A lede paragraph.",
+      "",
+      "anchor:foo[] inline marker",
+    ].join("\n"),
+    "target.rst": "Title\n=====\n\n.. _rst-id:\n\nBody\n",
+    "target.djot": "{#djot-id}\nBody\n",
+    "src.adoc": [
+      "= Source",
+      "xref:target.adoc#intro[Lede]",
+      "xref:target.adoc#foo[Inline]",
+      "xref:target.rst#rst-id[Rst]",
+      "xref:target.djot#djot-id[Djot]",
+      "xref:target.rst#gone[MissingRst]",
+    ].join("\n"),
+    "src.md": [
+      "[[target.adoc#intro]]",
+      "[[target.adoc#foo]]",
+    ].join("\n"),
+  };
+
+  it("resolves explicit block ids with attributes and anchor: macros without false anchor-missing", async () => {
+    const { metadata } = await makeVault(files);
+    const report = buildReferenceReport(notesOf(files), {
+      resolveByKind: (link, p) => metadata.resolveByKind(link, p),
+      files: Object.keys(files),
+    });
+    const byAnchor = (anchor: string) =>
+      report.entries.find((e) => e.path === "src.adoc" && e.target.endsWith(`#${anchor}`));
+    for (const anchor of ["intro", "foo", "rst-id", "djot-id"]) {
+      expect(byAnchor(anchor)?.status, `anchor ${anchor}`).toBe("resolved");
+      expect(byAnchor(anchor)?.reason, `anchor ${anchor}`).toBe("missing");
+    }
+    // Exact RST anchors still allow the A5 gate to confirm a genuinely absent id.
+    expect(byAnchor("gone")?.status).toBe("anchor-missing");
+    expect(byAnchor("gone")?.reason).toBe("anchor");
+
+    const md = report.entries.filter((e) => e.path === "src.md");
+    expect(md.map((e) => [e.subpath, e.status])).toEqual([
+      ["intro", "resolved"],
+      ["foo", "resolved"],
+    ]);
   });
 });
 

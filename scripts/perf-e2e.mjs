@@ -13,7 +13,7 @@
  *             2 no metric measured (prerequisites missing) | 3 partial run.
  */
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -298,7 +298,7 @@ function listFiles(dir, out = []) {
 }
 
 /** Summarise the real vault on disk: real corpus, no synthetic fixtures. */
-function scanCorpus(vault) {
+export function scanCorpus(vault) {
   const files = listFiles(vault);
   const docs = files.filter((f) => INDEXABLE.has(path.extname(f).slice(1).toLowerCase()));
   const byName = new Map();
@@ -362,13 +362,14 @@ function scanCorpus(vault) {
     if (d > maxIncludeDepth) maxIncludeDepth = d;
   }
 
+  const indexableDocs = docs.length - skippedLargeFiles;
   return {
     vaultPath: vault,
-    indexableDocs: docs.length - skippedLargeFiles,
+    indexableDocs,
     adocDocs,
     mdDocs,
     totalBytes,
-    meanBytes: docs.length > 0 ? Math.round(totalBytes / docs.length) : 0,
+    meanBytes: indexableDocs > 0 ? Math.round(totalBytes / indexableDocs) : 0,
     maxBytes,
     chineseChars,
     includeDocs,
@@ -377,8 +378,8 @@ function scanCorpus(vault) {
   };
 }
 
-/** Sum OS WorkingSetSize across the process tree rooted at rootPid. */
-function osProcessTreeRss(rootPid, shell) {
+/** Sum OS WorkingSetSize across the process tree rooted at rootPid (including rootPid itself). */
+export function osProcessTreeRss(rootPid, shell) {
   if (process.platform !== "win32" || shell === null) {
     return {
       available: false,
@@ -417,6 +418,7 @@ function osProcessTreeRss(rootPid, shell) {
     if (!children.has(key)) children.set(key, []);
     children.get(key).push(row);
   }
+  const byPid = new Map(rows.map((row) => [row.ProcessId, row]));
   const tree = [];
   const queue = [rootPid];
   const seen = new Set();
@@ -424,15 +426,14 @@ function osProcessTreeRss(rootPid, shell) {
     const pid = queue.shift();
     if (seen.has(pid)) continue;
     seen.add(pid);
-    for (const child of children.get(pid) ?? []) {
-      tree.push(child);
-      queue.push(child.ProcessId);
-    }
+    const self = byPid.get(pid);
+    if (self) tree.push(self);
+    for (const child of children.get(pid) ?? []) queue.push(child.ProcessId);
   }
   const rssBytes = tree.reduce((sum, p) => sum + Number(p.WorkingSetSize || 0), 0);
   return {
     available: tree.length > 0,
-    reason: tree.length > 0 ? null : "未找到启动进程的 OS 子进程树",
+    reason: tree.length > 0 ? null : "未找到启动进程的 OS 进程树",
     rssMb: tree.length > 0 ? Math.round((rssBytes / 1024 / 1024) * 100) / 100 : null,
     processCount: tree.length,
     childNames: [...new Set(tree.map((p) => p.Name))],
@@ -535,9 +536,32 @@ async function measureAudit(cdp, expectedDocs) {
   })()`);
 }
 
+/** Strict containment: `candidate` must be a descendant of `root`, never root itself or a sibling. */
+function isWithinVault(root, candidate) {
+  const rel = path.relative(path.resolve(root), path.resolve(candidate));
+  return rel !== "" && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+/**
+ * Resolve a vault-relative write target, rejecting traversal and symlinks whose
+ * real path leaves the vault (including a symlinked vault root or parent dir).
+ */
+function resolveIncrementalTarget(vault, targetRel, realpath = realpathSync, fileExists = existsSync) {
+  const root = path.resolve(vault);
+  const candidate = path.resolve(root, targetRel);
+  if (!isWithinVault(root, candidate) || !fileExists(candidate)) return null;
+  try {
+    const realRoot = realpath(root);
+    const realTarget = realpath(candidate);
+    return isWithinVault(realRoot, realTarget) ? realTarget : null;
+  } catch {
+    return null;
+  }
+}
+
 async function measureIncremental(cdp, vault, targetRel) {
-  const target = path.resolve(vault, targetRel);
-  if (!existsSync(target) || path.dirname(target) !== path.resolve(vault)) {
+  const target = resolveIncrementalTarget(vault, targetRel);
+  if (target === null) {
     return { ok: false, reason: `未执行：增量目标不可用或越界（${targetRel}）` };
   }
   const before = readFileSync(target, "utf8");
@@ -667,7 +691,7 @@ async function measureGraph(cdp) {
 
 function defaultIncrementalTarget(corpus, vault) {
   const candidates = listFiles(vault)
-    .filter((f) => /\.(md|adoc)$/i.test(f))
+    .filter((f) => /\.(md|adoc)$/i.test(f) && resolveIncrementalTarget(vault, path.relative(vault, f)) !== null)
     .sort();
   return candidates.length > 0 ? path.relative(vault, candidates[0]).replace(/\\/g, "/") : "";
 }
@@ -1000,10 +1024,15 @@ function finish(args, machine, corpus, exe, vault, coldVault, measurements, note
   return exitCodeOf(report);
 }
 
-main().then(
-  (code) => process.exit(code),
-  (err) => {
-    console.error(err);
-    process.exit(1);
-  },
-);
+export { defaultIncrementalTarget, measureIncremental, resolveIncrementalTarget };
+
+const invokedDirectly = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (invokedDirectly) {
+  main().then(
+    (code) => process.exit(code),
+    (err) => {
+      console.error(err);
+      process.exit(1);
+    },
+  );
+}

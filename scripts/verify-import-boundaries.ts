@@ -78,6 +78,10 @@ function tokenize(text: string): Token[] {
   let i = 0;
   let line = 1;
   const n = text.length;
+  /** Stack of template literal frames: `null` = template body, object = `${...}` brace depth. */
+  const templateStack: Array<null | { braceDepth: number }> = [];
+  const inTemplateBody = (): boolean =>
+    templateStack.length > 0 && templateStack[templateStack.length - 1] === null;
 
   const isRegexStart = (): boolean => {
     const prev = tokens[tokens.length - 1];
@@ -98,6 +102,28 @@ function tokenize(text: string): Token[] {
 
     if (ch === "\n") {
       line++;
+      i++;
+      continue;
+    }
+    if (inTemplateBody()) {
+      if (ch === "`") {
+        templateStack.pop();
+        tokens.push({ kind: "punct", value: "`", line });
+        i++;
+        continue;
+      }
+      if (ch === "$" && next === "{") {
+        templateStack.pop();
+        templateStack.push({ braceDepth: 1 });
+        tokens.push({ kind: "punct", value: "{", line });
+        i += 2;
+        continue;
+      }
+      if (ch === "\\") {
+        if (next === "\n") line++;
+        i += 2;
+        continue;
+      }
       i++;
       continue;
     }
@@ -162,18 +188,9 @@ function tokenize(text: string): Token[] {
       continue;
     }
     if (ch === "`") {
-      const tokenLine = line;
+      templateStack.push(null);
+      tokens.push({ kind: "punct", value: "`", line });
       i++;
-      while (i < n && text[i] !== "`") {
-        if (text[i] === "\\") {
-          i += 2;
-          continue;
-        }
-        if (text[i] === "\n") line++;
-        i++;
-      }
-      tokens.push({ kind: "string", value: "", line: tokenLine });
-      i = Math.min(n, i + 1);
       continue;
     }
     if (WORD_START.test(ch)) {
@@ -181,6 +198,21 @@ function tokenize(text: string): Token[] {
       while (i < n && WORD_CHAR.test(text[i])) i++;
       tokens.push({ kind: "word", value: text.slice(start, i), line });
       continue;
+    }
+    if (ch === "{" || ch === "}") {
+      const top = templateStack[templateStack.length - 1];
+      if (top !== null && top !== undefined) {
+        if (ch === "{") top.braceDepth++;
+        else if (top.braceDepth > 0) {
+          top.braceDepth--;
+          if (top.braceDepth === 0) {
+            // Restore the enclosing template-body frame so prose after this
+            // substitution stays lexed as template text, not plain code.
+            templateStack.pop();
+            templateStack.push(null);
+          }
+        }
+      }
     }
     tokens.push({ kind: "punct", value: ch, line });
     i++;
