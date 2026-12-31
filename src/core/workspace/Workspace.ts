@@ -2,6 +2,7 @@ import type { SplitDirection, TabState, ViewMode, WorkspaceState } from "../type
 import { basename, stripExtension } from "../vault";
 import { focusNewTab, resolveDefaultNewTabMode } from "../appearance";
 import { isAttachmentPath } from "../attachments";
+import { formatOfPath } from "../parsers/indexable";
 import {
   clampIndex,
   directionalPaneTarget,
@@ -82,10 +83,14 @@ export class Workspace extends WorkspaceBase {
       // replaces in place; attachments always open in a fresh tab (they don't participate
       // in nav history / mode — like graph), so a binary never overwrites an editable tab.
       if (active && active.viewType === "markdown" && vt === "markdown" && !opts.newTab && !active.pinned) {
+        // #452: the replaced tab keeps its view mode, but Markdown Live Preview is
+        // never valid for .adoc — downgrade to source so an xref from a .md live
+        // tab cannot inherit (and persist) the Markdown preview mode.
+        const mode = formatOfPath(path) === "adoc" && active.mode === "live" ? "source" : active.mode;
         root = mapLeaf(root, target.id, (l) => ({
           ...l,
           tabs: l.tabs.map((t) =>
-            t.id === active.id ? { ...t, filePath: path, title: stripExtension(basename(path)) } : t,
+            t.id === active.id ? { ...t, filePath: path, title: stripExtension(basename(path)), mode } : t,
           ),
         }));
         return { ...s, root, activePaneId: target.id, modal: null };
