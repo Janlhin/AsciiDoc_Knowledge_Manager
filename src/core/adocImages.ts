@@ -181,30 +181,73 @@ export function rewriteAdocImageSources(source: string, fromPath: string): strin
 }
 
 /**
+ * Collect every image target on an active (non-verbatim) line: block `image::`,
+ * inline `image:` macros and raw `<img src>` HTML. External URLs, anchors and
+ * attribute placeholders pass through unchanged here.
+ */
+function collectActiveImageTargets(line: string): string[] {
+  const targets: string[] = [];
+  const block = IMAGE_BLOCK_RE.exec(line);
+  if (block && block[1] && block[1].trim() !== "") targets.push(block[1]);
+  for (const match of line.matchAll(IMAGE_INLINE_RE)) targets.push(match[1]!);
+  for (const match of line.matchAll(RAW_IMG_RE)) targets.push(match[3]!);
+  return targets;
+}
+
+/**
  * Neutralize `:imagesdir:` declarations in an expanded source whose image
  * targets were already rewritten per file. Asciidoctor would otherwise apply
  * the root document's imagesdir a second time to an included partial's target
- * (#428). Verbatim blocks stay verbatim; sources that still reference
- * `{imagesdir}` keep their declarations for the converter's substitution.
+ * (#428). Verbatim blocks stay verbatim.
+ *
+ * The decision is made per line, not on the whole source: a declaration is
+ * kept only when an active image target still references the built-in
+ * `{imagesdir}` attribute (or the declaration itself defines it), so the
+ * converter's substitution still has the attribute it needs; every other
+ * declaration has been consumed by the per-file rewrite and is removed.
  */
 export function stripConsumedImagesdir(source: string): string {
-  if (/\{imagesdir\}/i.test(source)) return source;
+  const lines = source.split("\n");
+
+  // First pass: find out whether any active target still needs the imagesdir
+  // attribute for a later substitution.
   let fence: string | null = null;
-  return source
-    .split("\n")
-    .map((line) => {
-      const delimiter = VERBATIM_DELIMITER_RE.exec(line);
-      if (fence !== null) {
-        if (line.trimEnd() === fence) fence = null;
-        return line;
-      }
-      if (delimiter) {
-        fence = line.trimEnd();
-        return line;
-      }
-      return IMAGESDIR_ATTR_RE.test(line) ? "" : line;
-    })
-    .join("\n");
+  let keepsDeclaration = false;
+  for (const line of lines) {
+    const delimiter = VERBATIM_DELIMITER_RE.exec(line);
+    if (fence !== null) {
+      if (line.trimEnd() === fence) fence = null;
+      continue;
+    }
+    if (delimiter) {
+      fence = line.trimEnd();
+      continue;
+    }
+    // Indented literals and comments are source text, not active image macros.
+    if (/^\s+\S/.test(line) || /^\s*\/\//.test(line)) continue;
+    if (collectActiveImageTargets(line).some((t) => /\{imagesdir\}/i.test(t))) {
+      keepsDeclaration = true;
+    }
+  }
+
+  fence = null;
+  const out = lines.map((line) => {
+    const delimiter = VERBATIM_DELIMITER_RE.exec(line);
+    if (fence !== null) {
+      if (line.trimEnd() === fence) fence = null;
+      return line;
+    }
+    if (delimiter) {
+      fence = line.trimEnd();
+      return line;
+    }
+    if (IMAGESDIR_ATTR_RE.test(line)) {
+      const stillReferenced = keepsDeclaration || /\{imagesdir\}/i.test(line);
+      return stillReferenced ? line : "";
+    }
+    return line;
+  });
+  return out.join("\n");
 }
 
 /** Caller-supplied attachment resolution + image URL providers (editor passes the shared cache). */
