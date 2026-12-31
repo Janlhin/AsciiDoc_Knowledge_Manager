@@ -3,7 +3,7 @@
  *
  * Every command id (`bookmarks:bookmark-file`, `bookmarks:bookmark-heading`,
  * `bookmarks:bookmark-block`, `bookmarks:unbookmark`, `bookmarks:bookmark-all-tabs`,
- * `bookmarks:bookmark-search`, `bookmarks:show`) and its `available` condition is
+ * `bookmarks:bookmark-search`, `bookmarks:read-later`, `bookmarks:show`) and its `available` condition is
  * unchanged; only the owner moved from App.tsx's shared core-command effect to
  * this registrar, called by the `bookmarks` builtin plugin's onload. The
  * registrar is shared-shape: a full GeodeApp and the PluginManager AppHandle
@@ -168,6 +168,25 @@ export function registerBookmarksCommands(
         }
         void bookmarks.add({ type: "search", query, ctime: Date.now() });
         showCommandNotice(t("bookmarks.searchBookmarked"));
+      },
+    }),
+    commands.register({
+      // Issue #481: read-later — queue the active note (or the heading under the
+      // cursor when the editor is focused) into the 稍后阅读 group.
+      id: "bookmarks:read-later",
+      name: () => t("cmd.readLater"),
+      available: () => workspace.getActiveFile() !== null,
+      callback: () => {
+        const p = workspace.getActiveFile();
+        if (!p) return;
+        const heading = headingUnderCursor(app);
+        const now = Date.now();
+        void bookmarks.addToReadLater(
+          heading !== null
+            ? { type: "heading", path: heading.path, subpath: heading.subpath, ctime: now }
+            : { type: "file", path: p, ctime: now },
+        );
+        showCommandNotice(t("bookmarks.readLaterAdded"));
       },
     }),
     commands.register({

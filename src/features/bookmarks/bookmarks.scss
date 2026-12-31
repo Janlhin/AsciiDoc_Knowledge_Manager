@@ -80,9 +80,43 @@
 }
 
 .bookmark-name {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Issue #481: read-later "mark as read" action + read state */
+.bookmark-mark-read {
+  flex-shrink: 0;
+  margin-left: 4px;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.bookmark-mark-read:hover {
+  background: var(--bg-hover);
+  color: var(--text-normal);
+}
+
+.bookmark-row.is-read .bookmark-name {
+  color: var(--text-muted);
+}
+
+.bookmark-read-badge {
+  flex-shrink: 0;
+  margin-left: 4px;
+  display: grid;
+  place-items: center;
+  color: var(--text-faint);
 }
 
 /* insertion indicator for leaf reorder */
