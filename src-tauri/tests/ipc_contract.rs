@@ -284,3 +284,27 @@ fn vault_boot_and_current_have_explicit_error_signatures() {
         "vault_boot must not swallow a corrupt trusted-vault file"
     );
 }
+
+/// #417: `Option<()>` serializes both `Some(())` and `None` as JSON `null`,
+/// so a successful desktop save is indistinguishable from a dismissed dialog.
+/// `export_save_text` must return `CmdResult<Option<String>>` (saved path vs
+/// `None` on cancel).
+#[test]
+fn export_save_text_distinguishes_saved_path_from_cancel() {
+    let src = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("src/commands/export.rs"),
+    )
+    .expect("read export.rs");
+    assert!(
+        src.contains("pub(crate) fn export_save_text("),
+        "export_save_text moved; review this contract test"
+    );
+    assert!(
+        src.contains(") -> CmdResult<Option<String>> {"),
+        "export_save_text must return CmdResult<Option<String>> so success is not JSON null"
+    );
+    assert!(
+        !src.contains("CmdResult<Option<()>>"),
+        "Option<()> serializes success and cancel identically as null"
+    );
+}
