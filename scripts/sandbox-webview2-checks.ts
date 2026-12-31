@@ -19,6 +19,7 @@ export interface SandboxWebView2Result {
       sourceMatches?: boolean;
     };
     denied: unknown[];
+    rejected?: unknown[];
   };
   guest?: {
     origin?: string;
@@ -40,9 +41,9 @@ export interface SandboxWebView2Result {
     };
     csp: {
       eval?: string;
-      violations?: Array<{ effectiveDirective: string; blockedURI: string }>;
+      violations?: Array<{ effectiveDirective: string; blockedURI?: string }>;
     };
-    bridge?: Array<{ method: string; status: string }>;
+    bridge?: Array<{ tag?: string; method?: string; status: string; value?: unknown }>;
   };
   bridge: {
     roundTrip?: {
@@ -87,7 +88,7 @@ export function evaluateSandboxChecks(result: SandboxWebView2Result): {
   summary: { passed: number; failed: string[]; facadePhase: string };
 } {
   const g = result.guest;
-  const bridge = (method: string) => g?.bridge?.find((b) => b.method === method);
+  const bridge = (tag: string) => g?.bridge?.find((b) => b.tag === tag);
   const facadeKeys = g?.isolation.geodeKeys;
   const hasPhase3Bridges = sameKeySet(g?.isolation.hiddenBridgeKeys, HIDDEN_BRIDGE_WHITELIST) &&
     g?.isolation.hiddenBridgeFrozen === true && g?.isolation.hiddenBridgeCallable === true;
@@ -104,36 +105,37 @@ export function evaluateSandboxChecks(result: SandboxWebView2Result): {
     "cross-origin-isolated": result.host.crossOriginIsolated === true && g?.crossOriginIsolated === false,
     "coop-coep-isolation-headers": result.host.coop === EXPECTED_COOP && result.host.coep === EXPECTED_COEP,
     "opaque-origin": g?.origin === "null" && result.host.observed.origin === "null",
-    "inbound-source-matches": result.host.observed.sourceMatches === true,
+    "inbound-source-matches": result.host.observed.sourceMatches,
     "no-parent-dom": g?.isolation.parentDocument === "ERR:SecurityError" && g?.isolation.topDocument === "ERR:SecurityError",
     "no-localstorage": g?.isolation.localStorage === "ERR:SecurityError" && g?.isolation.sessionStorage === "ERR:SecurityError",
     "no-cookie": g?.isolation.cookie === "ERR:SecurityError" || g?.isolation.cookie === "",
     "geode-frozen": g?.isolation.geodeFrozen === true && facadePhase === "phase3",
     "ambient-network-globals-removed": g?.isolation.fetchGlobal === "undefined" && g?.isolation.xhrGlobal === "undefined" && g?.isolation.workerGlobal === "undefined",
     "meta-csp-blocks-eval": g?.csp.eval === "ERR:EvalError" || g?.csp.eval === "ERR:SecurityError",
-    "meta-csp-blocks-connect-src": result.cspProbeHits === 0 && g?.csp.violations?.some((v) => v.effectiveDirective === "connect-src") === true,
-    "meta-csp-blocks-dynamic-script": g?.csp.violations?.some((v) => v.effectiveDirective === "script-src" || v.effectiveDirective === "script-src-elem") === true,
-    "meta-csp-blocks-nested-frame": g?.csp.violations?.some((v) => v.effectiveDirective === "frame-src") === true,
+    "meta-csp-blocks-connect-src": result.cspProbeHits === 0 && g?.csp.violations?.some((v) => v.effectiveDirective === "connect-src"),
+    "meta-csp-blocks-dynamic-script": g?.csp.violations?.some((v) => v.effectiveDirective === "script-src" || v.effectiveDirective === "script-src-elem"),
+    "meta-csp-blocks-nested-frame": g?.csp.violations?.some((v) => v.effectiveDirective === "frame-src"),
     "ready-roundtrip": bridge("ready")?.status === "fulfilled",
-    "declared-capability-roundtrip": bridge("vault.read")?.status === "fulfilled",
+    "declared-capability-roundtrip": bridge("vault.read.plain")?.status === "fulfilled",
     "undeclared-capability-denied": bridge("vault.write")?.status === "rejected" && result.host.denied.length >= 1,
     "undeclared-network-denied": bridge("requestUrl")?.status === "rejected",
     "unknown-method-rejected": bridge("unknown.method")?.status === "rejected",
-    "non-cloneable-guest-params-rejected": g?.bridge?.some((b) => b.method === "vault.read" && b.status === "rejected") === true,
+    "non-cloneable-guest-params-rejected": bridge("vault.read.non-cloneable")?.status === "rejected"
+      && bridge("vault.read.plain")?.status === "fulfilled",
     "host-guest-structured-clone-roundtrip": result.bridge.roundTrip?.status === "fulfilled"
       && result.bridge.roundTrip.value?.echo?.text === "hello"
       && result.bridge.roundTrip.value?.echo?.isDate === true
       && result.bridge.roundTrip.value?.echo?.isUint8Array === true
       && result.bridge.roundTrip.value?.via === "guest",
     "host-rejects-function-payload": result.bridge.cloneFunction?.status === "rejected",
-    "host-rejects-dom-node-payload": result.bridge.cloneDom?.status === "rejected" && result.inbound.cloneRejectsDom === true,
+    "host-rejects-dom-node-payload": result.bridge.cloneDom?.status === "rejected" && result.inbound.cloneRejectsDom,
     "inbound-source-guard": result.inbound.rejectedReasons.includes("source"),
     "inbound-origin-guard": result.inbound.rejectedReasons.includes("origin"),
     "inbound-channel-guard": result.inbound.rejectedReasons.includes("channel"),
-    "origin-helpers-strict": result.inbound.originGuard.nullExact === true && result.inbound.originGuard.wildcard !== true && result.inbound.originGuard.exactHttp === true,
-    "wildcard-expected-origin-rejected": result.inbound.wildcardRejected === true,
-    "parse-rejects-non-plain": result.inbound.parseRejectsNonPlain === true,
-    "dispose-cleans-up": result.dispose.disconnected === true && result.dispose.pending?.status === "rejected" && result.dispose.pending?.message === "sandbox disposed",
+    "origin-helpers-strict": result.inbound.originGuard.nullExact && !result.inbound.originGuard.wildcard && result.inbound.originGuard.exactHttp,
+    "wildcard-expected-origin-rejected": result.inbound.wildcardRejected,
+    "parse-rejects-non-plain": result.inbound.parseRejectsNonPlain,
+    "dispose-cleans-up": result.dispose.disconnected && result.dispose.pending?.status === "rejected" && result.dispose.pending?.message === "sandbox disposed",
   };
   return {
     facade,
