@@ -31,6 +31,7 @@ import { builtinDefaultEnabledMap } from "@features/settings/corePluginRows";
 import { SettingsModal } from "@features/settings/SettingsModal";
 import {
   ASCIIDOC_ENTRIES,
+  DIFF_FORMAT_LABEL_KEY,
   DIFFERENCE_ROWS,
   DJOT_ENTRIES,
   RST_ENTRIES,
@@ -251,7 +252,7 @@ describe("syntax guide data and tab dispatch", () => {
       ...RST_ENTRIES.flatMap((e) => [e.titleKey, e.descKey]),
       ...DJOT_ENTRIES.flatMap((e) => [e.titleKey, e.descKey]),
       ...DIFFERENCE_ROWS.flatMap((r) => [
-        r.topicKey, r.leftLabelKey, r.rightLabelKey, r.noteKey,
+        r.topicKey, DIFF_FORMAT_LABEL_KEY[r.leftFormat], DIFF_FORMAT_LABEL_KEY[r.rightFormat], r.noteKey,
       ]),
     ];
     for (const key of keys) {
