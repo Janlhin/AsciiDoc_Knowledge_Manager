@@ -133,10 +133,21 @@
     overflow-x: auto;
     th,
     td {
-      border: 1px solid var(--border);
+      border-right: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
       padding: 0.45em 0.75em;
       text-align: left;
       vertical-align: top;
+    }
+    /* Outer frame: first row supplies the top edge, first column the left edge;
+       adjacent cells share one edge instead of drawing double borders. */
+    thead th,
+    tbody tr:first-child td {
+      border-top: 1px solid var(--border);
+    }
+    th:first-child,
+    td:first-child {
+      border-left: 1px solid var(--border);
     }
     th {
       background: var(--bg-panel-alt);
