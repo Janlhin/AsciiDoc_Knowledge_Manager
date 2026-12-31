@@ -164,26 +164,42 @@ export function isAbsoluteDir(dir: string): boolean {
   return d.startsWith("/");
 }
 
-/** Lower-case, "/"-separated and SEGMENT-normalised: "." is dropped and ".." pops
- *  the previous segment, so `C:/vault/../vault/sub` cannot pass a lexical
- *  containment check against `C:/vault`. */
+/** Lower-case, "/"-separated, SEGMENT-normalised with an explicit namespace
+ *  prefix (`win:c/`, `unc:/`, `posix:/`): "." is dropped and ".." pops the
+ *  previous segment, so `C:/vault/../vault/sub` cannot pass a containment check
+ *  against `C:/vault`, and `C:/..` stays at the C: root instead of leaking into
+ *  the POSIX namespace. */
 function normalizeDir(dir: string): string {
-  const parts = dir.trim().replace(/\\/g, "/").split("/");
+  let rest = dir.trim().replace(/\\/g, "/");
+  let prefix: string;
+  const drive = /^([a-zA-Z]):/.exec(rest);
+  if (drive) {
+    prefix = `win:${drive[1].toLowerCase()}`;
+    rest = rest.slice(2);
+  } else if (rest.startsWith("//")) {
+    prefix = "unc:";
+  } else {
+    prefix = "posix:";
+  }
   const out: string[] = [];
-  for (const part of parts) {
-    if (part === "" || part === ".") {
-      if (out.length === 0 && part === "") out.push(""); // keep a leading root slash
-      continue;
-    }
+  for (const part of rest.split("/")) {
+    if (part === "" || part === ".") continue;
     if (part === "..") {
-      if (out.length > 1) out.pop();
+      if (out.length > 0) out.pop();
       continue;
     }
     out.push(part.toLowerCase());
   }
-  const joined = out.join("/");
-  if (joined === "") return "/";
-  return joined.replace(/\/+$/, "") || "/";
+  return `${prefix}/${out.join("/")}`;
+}
+
+/** Segment-level containment: roots (`posix:/`, `win:c/`, `unc:/`) contain
+ *  every path in their own namespace, and `.../home` never matches `.../home2`. */
+function isWithinDir(child: string, parent: string): boolean {
+  const c = child.split("/").filter(Boolean);
+  const p = parent.split("/").filter(Boolean);
+  if (c[0] !== p[0]) return false;
+  return c.length >= p.length && p.every((seg, i) => c[i] === seg);
 }
 
 /**
@@ -195,10 +211,8 @@ function normalizeDir(dir: string): string {
 export function checkBackupDir(dir: string, vaultPath: string | null): { ok: boolean; reason?: "empty" | "relative" | "inside-vault" } {
   if (dir.trim() === "") return { ok: false, reason: "empty" };
   if (!isAbsoluteDir(dir)) return { ok: false, reason: "relative" };
-  if (vaultPath !== null) {
-    const d = normalizeDir(dir);
-    const v = normalizeDir(vaultPath);
-    if (v !== "" && (d === v || d.startsWith(`${v}/`))) return { ok: false, reason: "inside-vault" };
+  if (vaultPath !== null && isWithinDir(normalizeDir(dir), normalizeDir(vaultPath))) {
+    return { ok: false, reason: "inside-vault" };
   }
   return { ok: true };
 }

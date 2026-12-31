@@ -1036,7 +1036,7 @@ export const zhHant = {
   "settings.corePlugin.outlineDesc": "顯示當前筆記或連結筆記的小標題列表。",
   "settings.corePlugin.publish": "發佈",
   "settings.corePlugin.publishDesc": "通過 Obsidian 發佈服務發佈你的筆記。",
-  "settings.corePlugin.backlinksDesc": "在狀態列中顯示指向當前筆記的連結情況。",
+  "settings.corePlugin.backlinksDesc": "顯示指向當前筆記的連結。",
   "settings.corePlugin.workspaces": "工作區",
   "settings.corePlugin.workspacesDesc": "儲存和載入工作區佈局。",
   "settings.corePlugin.graphDesc": "總覽筆記間的關係。",

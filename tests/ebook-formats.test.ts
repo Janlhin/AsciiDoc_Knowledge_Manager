@@ -81,4 +81,20 @@ describe("parseFb2", () => {
     expect(() => parseFb2("<FictionBook><body>")).toThrow();
     expect(() => parseFb2("<FictionBook></FictionBook>")).toThrow(/body/);
   });
+
+  it("drops binaries with non-image MIME types or invalid base64 payloads", () => {
+    const xml = (mime: string, payload: string) =>
+      `<FictionBook xmlns:l="http://www.w3.org/1999/xlink"><body><image l:href="#cover"/></body>` +
+      `<binary id="cover" content-type="${mime}">${payload}</binary></FictionBook>`;
+    for (const [mime, payload] of [
+      ["text/html", "aGVsbG8="],
+      ["image/svg+xml", "PHN2Zz4="],
+      ["image/png;base64,x", "aGVsbG8="],
+      ["image/png", "aGVsbG8=,alert(1)"],
+      ["image/jpeg", "!"],
+    ] as const) {
+      const image = parseFb2(xml(mime, payload)).blocks.find((b) => b.kind === "image");
+      expect(image?.src, `${mime} / ${payload}`).toBe("");
+    }
+  });
 });

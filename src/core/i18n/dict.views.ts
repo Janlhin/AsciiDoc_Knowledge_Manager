@@ -1168,7 +1168,7 @@ export const zh: Record<keyof typeof en, string> = {
   "settings.corePlugin.outlineDesc": "显示当前笔记或链接笔记的小标题列表。",
   "settings.corePlugin.publish": "发布",
   "settings.corePlugin.publishDesc": "通过 Obsidian 发布服务发布你的笔记。",
-  "settings.corePlugin.backlinksDesc": "在状态栏中显示指向当前笔记的链接情况。",
+  "settings.corePlugin.backlinksDesc": "显示指向当前笔记的链接。",
   "settings.corePlugin.workspaces": "工作区",
   "settings.corePlugin.workspacesDesc": "保存和加载工作区布局。",
   "settings.corePlugin.graphDesc": "总览笔记间的关系。",
