@@ -17,9 +17,13 @@ import { Store } from "./store";
 import type { FileNode, FolderNode, VaultNode } from "./types";
 import { normalizeVaultPath } from "./workspaceKeys";
 
-/** Settings key: number of days in the "recent N days" view; 0 = off. */
+/** Settings key: number of days in the "recent N days" view; 0 = off.
+ *  Shared with the issue-388 settings batch (PR-603), which owns the canonical
+ *  definition of this key: same key, same default (14), same accepted range. */
 export const RECENT_FILES_WINDOW_KEY = "geode.recentFilesWindowDays";
 export const DEFAULT_RECENT_WINDOW_DAYS = 14;
+/** Accepted range `{ min: 0, max: 365 }` — mirrors PR-603 issue388Settings. */
+const RECENT_FILES_WINDOW_DAYS_MAX = 365;
 const MODE_KEY = "geode.recentFilesMode";
 /** Prefix for per-vault "last opened" timestamps: `<prefix><normalised vault path>`. */
 export const RECENT_FILES_LAST_OPENED_PREFIX = "geode.recentFilesLastOpened:";
@@ -75,19 +79,26 @@ function storageSet(key: string, value: string): void {
   }
 }
 
+/** Round then clamp into the PR-603 accepted range [0, 365] (0 = off). */
+function clampRecentWindowDays(raw: number): number {
+  return Math.min(RECENT_FILES_WINDOW_DAYS_MAX, Math.max(0, Math.round(raw)));
+}
+
 function readWindowDays(): number {
   const raw = storageGet(RECENT_FILES_WINDOW_KEY);
-  if (raw === null) return DEFAULT_RECENT_WINDOW_DAYS;
-  const n = Number.parseInt(raw, 10);
-  return Number.isFinite(n) ? Math.max(0, n) : DEFAULT_RECENT_WINDOW_DAYS;
+  if (raw === null || raw.trim() === "") return DEFAULT_RECENT_WINDOW_DAYS;
+  const n = Number(raw);
+  return Number.isFinite(n) ? clampRecentWindowDays(n) : DEFAULT_RECENT_WINDOW_DAYS;
 }
 
 export const recentFilesWindowDays = new Store<number>(readWindowDays());
 
 export function setRecentFilesWindowDays(days: number): void {
-  const n = Number.isFinite(days) ? Math.max(0, Math.trunc(days)) : DEFAULT_RECENT_WINDOW_DAYS;
-  recentFilesWindowDays.set(n);
-  storageSet(RECENT_FILES_WINDOW_KEY, String(n));
+  const clamped = Number.isFinite(days)
+    ? clampRecentWindowDays(days)
+    : DEFAULT_RECENT_WINDOW_DAYS;
+  recentFilesWindowDays.set(clamped);
+  storageSet(RECENT_FILES_WINDOW_KEY, String(clamped));
 }
 
 function readMode(): RecentFilesMode {
