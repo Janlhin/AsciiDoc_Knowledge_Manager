@@ -256,6 +256,15 @@ async function bootstrap() {
   // close-time flushing covers every open document (single source of dirty state)
   workspace.registerFlusher(() => documents.flushAll());
 
+  // #407: real app initialization (must always run).
+  applyAppearanceSettings();
+
+  // #407: probe gate START — E2E probes + window.geode are test-only surfaces.
+  // The `import.meta.env` condition is written inline (same truth table as
+  // `shouldEnableProbes` in @app/probeGate) so Vite statically folds it to
+  // `false` in production and rolldown drops this entire branch, including the
+  // probe implementations and their exclusive imports.
+  if (import.meta.env.DEV === true || import.meta.env.VITE_ENABLE_PROBES === "1") {
   // expose the plugin API for external extension (the "extensibility story")
   (window as unknown as Record<string, unknown>).geode = {
     app,
@@ -1584,7 +1593,6 @@ async function bootstrap() {
   poolHost.__geodePoolStats = () => workerPool.getPoolStats();
 
   // R50: apply DOM appearance settings (readable line length) on boot + probe.
-  applyAppearanceSettings();
   const apprHost = globalThis as typeof globalThis & {
     __geodeAppearance?: {
       setReadable: (on: boolean) => void;
@@ -1630,6 +1638,7 @@ async function bootstrap() {
   // on the active view from browser/desktop E2E (WKWebView has no CDP). Assigned
   // BEFORE loadExternal, same as __geodeFormat/__geodeHotkey/__geodeSlash.
   installSearchProbe(app);
+  } // #407: probe gate END
 
   // load vault: memory adapter is always ready; desktop restores the last vault
   if (adapter.kind === "memory") {
