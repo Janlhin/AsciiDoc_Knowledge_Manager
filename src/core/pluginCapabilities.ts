@@ -25,11 +25,39 @@ import { PLUGIN_PERMISSIONS, type PluginPermission } from "./pluginPermissions";
  * observable and blockable on that surface.
  */
 
-/** A plugin subject the gate can evaluate: identity, source, declared permissions. */
+/** Why a capability call was refused at the seam (#403). */
+export type CapabilityDenialReason = "undeclared" | "revoked";
+
+/**
+ * A plugin subject the gate can evaluate: identity, source, declared
+ * permissions and the user-revoked override layer.
+ */
 export interface CapabilitySubject {
   id: string;
   source: PluginSource;
   permissions?: readonly PluginPermission[];
+  /**
+   * #403 runtime downgrade layer: capabilities the user revoked for this
+   * plugin. A plain snapshot is applied as-is; a function is re-read on every
+   * check so a revocation takes effect without reloading the plugin. Either
+   * way it only narrows the effective set (and legacy tiers ignore it).
+   */
+  revoked?: readonly PluginPermission[] | (() => readonly PluginPermission[] | undefined);
+}
+
+function resolveRevoked(
+  revoked: CapabilitySubject["revoked"],
+): readonly PluginPermission[] {
+  if (typeof revoked === "function") {
+    try {
+      const list = revoked();
+      return Array.isArray(list) ? list : [];
+    } catch {
+      // A broken override source must never widen access.
+      return [];
+    }
+  }
+  return Array.isArray(revoked) ? revoked : [];
 }
 
 /** Legacy sources keep the full AppHandle surface unchanged (ADR-0008 边界). */
@@ -40,15 +68,18 @@ export function isLegacySource(source: PluginSource): boolean {
 /**
  * Derive the effective capability set for a record.
  *
- * - Legacy tier (`builtin`, `obsidian`): all recognized permissions.
- * - External tier: only declared permissions that are recognized. The
- *   parser already drops unknown entries, but the intersection is defensive:
- *   a raw script that smuggles an unrecognized string into `permissions` does
- *   not gain a capability by it.
+ * - Legacy tier (`builtin`, `obsidian`): all recognized permissions; the user
+ *   revocation layer is not offered for these sources and is ignored here.
+ * - External tier: only declared permissions that are recognized, minus the
+ *   user-revoked capabilities (#403 runtime downgrade). Revoking can only
+ *   narrow this set, never add a capability. The parser already drops unknown
+ *   entries, but the intersection is defensive: a raw script that smuggles an
+ *   unrecognized string into `permissions` does not gain a capability by it.
  */
 export function deriveEffectivePermissions(
   source: PluginSource,
   declared: readonly PluginPermission[] | undefined,
+  revoked?: readonly PluginPermission[] | undefined,
 ): ReadonlySet<PluginPermission> {
   if (isLegacySource(source)) return new Set(PLUGIN_PERMISSIONS);
   const known = new Set<string>(PLUGIN_PERMISSIONS);
@@ -56,9 +87,10 @@ export function deriveEffectivePermissions(
   // manager normalizes through the parser before this point, but the gate must
   // never throw a generic TypeError on a malformed value.
   const declaredList = Array.isArray(declared) ? declared : [];
+  const revokedSet = new Set<string>(Array.isArray(revoked) ? revoked : []);
   const allowed = new Set<PluginPermission>();
   for (const permission of declaredList) {
-    if (known.has(permission)) allowed.add(permission);
+    if (known.has(permission) && !revokedSet.has(permission)) allowed.add(permission);
   }
   return allowed;
 }
@@ -68,26 +100,35 @@ export function isCapabilityAllowed(
   source: PluginSource,
   declared: readonly PluginPermission[] | undefined,
   permission: PluginPermission,
+  revoked?: readonly PluginPermission[],
 ): boolean {
-  return deriveEffectivePermissions(source, declared).has(permission);
+  return deriveEffectivePermissions(source, declared, revoked).has(permission);
 }
 
 /**
- * Thrown when a plugin crosses the capability seam without a declared
+ * Thrown when a plugin crosses the capability seam without an effective
  * permission. Carries the plugin id, source and the refused capability so the
- * manager can record an observable issue rather than silently swallowing it.
+ * manager can record an observable issue rather than silently swallowing it;
+ * `reason` distinguishes an undeclared capability from one the user revoked.
  */
 export class CapabilityDeniedError extends Error {
   readonly pluginId: string;
   readonly source: PluginSource;
   readonly permission: PluginPermission;
+  readonly reason: CapabilityDenialReason;
 
-  constructor(pluginId: string, source: PluginSource, permission: PluginPermission) {
+  constructor(
+    pluginId: string,
+    source: PluginSource,
+    permission: PluginPermission,
+    reason: CapabilityDenialReason = "undeclared",
+  ) {
     super(`[plugins] plugin "${pluginId}" (${source}) denied capability "${permission}"`);
     this.name = "CapabilityDeniedError";
     this.pluginId = pluginId;
     this.source = source;
     this.permission = permission;
+    this.reason = reason;
   }
 }
 
@@ -96,27 +137,39 @@ export class CapabilityDeniedError extends Error {
  *  is in the effective set; `onDenied` runs before the throw so the manager
  *  can record the denial as an observable issue. */
 export interface CapabilityGate {
-  /** The effective capability set for the subject. */
+  /** The effective capability set for the subject (re-derived per read). */
   readonly effective: ReadonlySet<PluginPermission>;
   /** Assert the subject may touch `permission`; throws otherwise. */
   check(permission: PluginPermission): void;
 }
 
 /** Build a gate over a subject. The gate is pure apart from the optional
- *  `onDenied` side effect supplied by the manager. */
+ *  `onDenied` side effect supplied by the manager. Effective permissions are
+ *  re-derived on every check so runtime revocations apply immediately. */
 export function createCapabilityGate(
   subject: CapabilitySubject,
   onDenied?: (err: CapabilityDeniedError) => void,
 ): CapabilityGate {
-  const effective = deriveEffectivePermissions(subject.source, subject.permissions ?? []);
+  const derive = (): ReadonlySet<PluginPermission> =>
+    deriveEffectivePermissions(subject.source, subject.permissions ?? [], resolveRevoked(subject.revoked));
   return {
-    effective,
+    get effective() {
+      return derive();
+    },
     check(permission) {
-      if (!effective.has(permission)) {
-        const err = new CapabilityDeniedError(subject.id, subject.source, permission);
-        onDenied?.(err);
-        throw err;
-      }
+      const effective = derive();
+      if (effective.has(permission)) return;
+      // Only a capability that would be granted from the declaration but was
+      // removed by an override counts as a user revocation; anything else was
+      // never declared in the first place.
+      const declaredOnly = deriveEffectivePermissions(subject.source, subject.permissions ?? []);
+      const reason: CapabilityDenialReason =
+        declaredOnly.has(permission) && resolveRevoked(subject.revoked).includes(permission)
+          ? "revoked"
+          : "undeclared";
+      const err = new CapabilityDeniedError(subject.id, subject.source, permission, reason);
+      onDenied?.(err);
+      throw err;
     },
   };
 }

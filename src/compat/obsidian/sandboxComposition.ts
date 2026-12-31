@@ -119,6 +119,8 @@ export interface Phase3CompositionOptions {
   app: SandboxWriteApp & SandboxNetworkApp;
   pluginId: string;
   declaredPermissions: readonly PluginPermission[];
+  /** #403: lazily-read user revocations (runtime downgrade); none when omitted. */
+  getRevokedPermissions?: () => readonly PluginPermission[];
   /** Phase 2 six callbacks (commands, status bar, file list, events). */
   coreServices?: Partial<SandboxCoreServices>;
   /** Unique channel token for UI timer fire/result envelopes. */
@@ -158,6 +160,7 @@ export function composePhase3SandboxBridges(options: Phase3CompositionOptions): 
   const writeDispatcher = createSandboxWriteDispatcher({
     pluginId: options.pluginId,
     declaredPermissions: options.declaredPermissions,
+    getRevokedPermissions: options.getRevokedPermissions,
     services: writeServices,
     onDenied: options.onDenied,
   });
@@ -198,6 +201,7 @@ export function composePhase3SandboxBridges(options: Phase3CompositionOptions): 
     },
   };
 
+  const initialRevoked = new Set(options.getRevokedPermissions?.() ?? []);
   const compose: Phase3SandboxComposition = {
     services,
     methodCapabilities: SANDBOX_PHASE3_METHOD_CAPABILITIES,
@@ -214,7 +218,9 @@ export function composePhase3SandboxBridges(options: Phase3CompositionOptions): 
     ],
     guestBridgeBootstrap: buildPhase3GuestBridgeBootstrap({
       uiChannel,
-      effectivePermissions: options.declaredPermissions,
+      effectivePermissions: options.declaredPermissions.filter(
+        (permission) => !initialRevoked.has(permission),
+      ),
     }),
   };
   return Object.freeze(compose);

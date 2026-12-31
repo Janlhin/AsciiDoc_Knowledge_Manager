@@ -858,6 +858,216 @@
   opacity: 0.85;
 }
 
+/* ---------- #403: plugin permission panel + capability denial log ---------- */
+
+.plugin-permissions-expand {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+  background: var(--bg-input);
+  flex-shrink: 0;
+}
+
+.plugin-permissions-expand:hover {
+  background: var(--bg-hover);
+  color: var(--text-normal);
+}
+
+.plugin-permissions-badge {
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+  color: var(--text-muted);
+  background: var(--bg-panel-alt);
+}
+
+.plugin-permissions-badge.has-revoked {
+  color: var(--danger);
+}
+
+.plugin-permissions-panel {
+  margin: -1px 0 8px;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-panel-alt);
+}
+
+.plugin-permissions-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.plugin-permissions-hint {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.plugin-permissions-denials {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.plugin-permissions-declared {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--text-faint);
+  word-break: break-word;
+}
+
+.plugin-permission-warning {
+  margin-top: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--danger);
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--danger);
+}
+
+.plugin-permissions-list {
+  display: flex;
+  flex-direction: column;
+  margin-top: 8px;
+}
+
+.plugin-permission-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.plugin-permission-row:last-child {
+  border-bottom: none;
+}
+
+.plugin-permission-info {
+  min-width: 0;
+}
+
+.plugin-permission-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-normal);
+}
+
+.plugin-permission-code {
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.plugin-permission-note {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.plugin-permission-note.is-revoked {
+  color: var(--danger);
+}
+
+.plugin-permissions-footer {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+
+.plugin-denial-log {
+  margin-top: 14px;
+  padding: 12px;
+}
+
+.plugin-denial-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.plugin-denial-count {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
+.plugin-denial-max-row {
+  margin-top: 10px;
+}
+
+.plugin-denial-max-input {
+  width: 88px;
+  flex-shrink: 0;
+}
+
+.plugin-denial-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.plugin-denial-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 260px;
+  margin-top: 10px;
+  overflow-y: auto;
+  border-top: 1px solid var(--border);
+}
+
+.plugin-denial-entry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.plugin-denial-entry:last-child {
+  border-bottom: none;
+}
+
+.plugin-denial-time {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-faint);
+}
+
+.plugin-denial-plugin {
+  color: var(--text-normal);
+  word-break: break-word;
+}
+
+.plugin-denial-permission {
+  font-size: 11px;
+  color: var(--accent);
+}
+
+.plugin-denial-reason {
+  color: var(--text-faint);
+}
+
 /* ---------- plugin settings sections (compat PluginSettingTab) ---------- */
 
 .plugin-settings-body {

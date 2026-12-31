@@ -435,6 +435,7 @@ export function installPhase3SandboxBridgeDefaults(
       app,
       pluginId: id,
       declaredPermissions,
+      getRevokedPermissions: () => plugins.getRevokedPermissions(id),
       channel: bridgeChannelToken(),
       onDenied: (err) => recordIssue(id, `capability denied: ${err.message}`),
       onError: (err, handleId) => recordIssue(id, `ui handle ${handleId}: ${err.message}`),

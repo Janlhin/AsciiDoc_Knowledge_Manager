@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { useApp } from "@app/AppContext";
 import { Icon } from "@app/icons";
 import { confirmAction } from "@core/confirm";
@@ -17,6 +17,20 @@ import {
   type PluginSource,
 } from "@core/plugins";
 import { pluginWarningsMuted, setPluginWarningsMuted } from "@core/pluginWarnings";
+import {
+  DEFAULT_PLUGIN_DENIAL_LOG_MAX,
+  PLUGIN_DENIAL_LOG_MAX_CAP,
+  clearPluginDenialLog,
+  formatPluginDenialTime,
+  pluginDenialLog,
+  pluginDenialLogMax,
+  resetPluginDenialLogMax,
+  setPluginDenialLogMax,
+} from "@core/pluginDenialLog";
+import {
+  REVOCABLE_PLUGIN_PERMISSIONS,
+  type RevocablePluginPermission,
+} from "@core/pluginPermissions";
 
 import { useStore } from "@core/store";
 import { pluginSafeMode, setPluginSafeMode } from "@core/pluginSafeMode";
@@ -69,6 +83,224 @@ function PluginIssueBanner({ onReset }: { onReset: () => void }) {
       >
         {t("settings.resetCorePlugins")}
       </button>
+    </div>
+  );
+}
+
+/* ---------------- #403: runtime permission downgrade panel ---------------- */
+
+const REVOCABLE_LABEL_KEY: Record<RevocablePluginPermission, I18nKey> = {
+  network: "settings.pluginPermission.network",
+  clipboard: "settings.pluginPermission.clipboard",
+  "vault.write": "settings.pluginPermission.vaultWrite",
+};
+
+/**
+ * Per-external-plugin permission panel: revoke declared capabilities one by
+ * one (runtime downgrade, the plugin stays enabled), warn that revoked calls
+ * fail, and offer a single-plugin reset. Overrides can only narrow — a
+ * capability the manifest never declared is shown disabled, never grantable.
+ */
+function ExternalPluginPermissions({
+  pluginId,
+  pluginName,
+}: {
+  pluginId: string;
+  pluginName: string;
+}) {
+  const app = useApp();
+  const t = useI18n();
+  const denials = useStore(pluginDenialLog);
+  const state = app.plugins.getPermissionState(pluginId);
+  const declared = new Set(state.declared);
+  const revoked = new Set(state.revoked);
+  const anyRevoked = state.revoked.length > 0;
+  const denialCount = denials.filter((entry) => entry.pluginId === pluginId).length;
+
+  return (
+    <div className="plugin-permissions-panel" data-testid={`plugin-permissions-panel-${pluginId}`}>
+      <div className="plugin-permissions-head">
+        <span className="plugin-permissions-hint">{t("settings.pluginPermissionsHint")}</span>
+        <span
+          className="plugin-permissions-denials"
+          data-testid={`plugin-denial-count-${pluginId}`}
+        >
+          {t("settings.pluginDenialsForPlugin", { n: denialCount })}
+        </span>
+      </div>
+      <div className="plugin-permissions-declared" data-testid={`plugin-permissions-declared-${pluginId}`}>
+        {state.declared.length > 0
+          ? t("settings.pluginPermissionsDeclared", { list: state.declared.join(", ") })
+          : t("settings.pluginNoDeclaredPermissions")}
+      </div>
+      {anyRevoked && (
+        <div
+          className="plugin-permission-warning"
+          role="alert"
+          data-testid={`plugin-permission-warning-${pluginId}`}
+        >
+          {t("settings.pluginPermissionsRevokedWarning", { name: pluginName })}
+        </div>
+      )}
+      <div className="plugin-permissions-list">
+        {REVOCABLE_PLUGIN_PERMISSIONS.map((permission) => {
+          const isDeclared = declared.has(permission);
+          const isRevoked = revoked.has(permission);
+          const granted = isDeclared && !isRevoked;
+          return (
+            <div
+              className="plugin-permission-row"
+              key={permission}
+              data-testid={`plugin-permission-row-${pluginId}-${permission}`}
+            >
+              <div className="plugin-permission-info">
+                <div className="plugin-permission-name">
+                  {t(REVOCABLE_LABEL_KEY[permission])}
+                  <code className="plugin-permission-code">{permission}</code>
+                </div>
+                {!isDeclared && (
+                  <div className="plugin-permission-note">
+                    {t("settings.pluginPermissionUndeclared")}
+                  </div>
+                )}
+                {isRevoked && (
+                  <div
+                    className="plugin-permission-note is-revoked"
+                    data-testid={`plugin-permission-revoked-${pluginId}-${permission}`}
+                  >
+                    {t("settings.pluginPermissionRevokedTag")}
+                  </div>
+                )}
+              </div>
+              <button
+                className={`settings-toggle${granted ? " is-on" : ""}`}
+                role="switch"
+                type="button"
+                aria-checked={granted}
+                aria-label={t("settings.pluginPermissionToggle", {
+                  permission,
+                  name: pluginName,
+                })}
+                disabled={!isDeclared}
+                aria-disabled={!isDeclared}
+                data-testid={`plugin-permission-toggle-${pluginId}-${permission}`}
+                onClick={() => {
+                  if (!isDeclared) return;
+                  if (isRevoked) app.plugins.restorePluginPermission(pluginId, permission);
+                  else app.plugins.revokePluginPermission(pluginId, permission);
+                }}
+              >
+                <span className="settings-toggle-thumb" />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+      <div className="plugin-permissions-footer">
+        <button
+          className="settings-action-btn"
+          type="button"
+          disabled={!anyRevoked}
+          data-testid={`plugin-permissions-reset-${pluginId}`}
+          onClick={() => app.plugins.resetPluginPermissions(pluginId)}
+        >
+          {t("settings.pluginPermissionsReset")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- #403: capability denial audit log ---------------- */
+
+/** Timestamped denials with counts; bounded by `geode.pluginDenialLogMax`. */
+function PluginDenialLogPanel() {
+  const t = useI18n();
+  const log = useStore(pluginDenialLog);
+  const max = useStore(pluginDenialLogMax);
+  // Newest first: an audit log is read from the latest event backwards.
+  const entries = [...log].reverse();
+
+  return (
+    <div className="settings-card plugin-denial-log" data-testid="plugin-denial-log">
+      <div className="plugin-denial-head">
+        <div className="setting-name">{t("settings.pluginDenialLogTitle")}</div>
+        <span className="plugin-denial-count" data-testid="plugin-denial-log-count">
+          {t("settings.pluginDenialLogCount", { n: log.length })}
+        </span>
+      </div>
+      <div className="setting-desc">{t("settings.pluginDenialLogDesc")}</div>
+      <div className="setting-item plugin-denial-max-row">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.pluginDenialLogMax")}</div>
+          <div className="setting-desc">
+            {t("settings.pluginDenialLogMaxDesc", { n: DEFAULT_PLUGIN_DENIAL_LOG_MAX })}
+          </div>
+        </div>
+        <input
+          className="settings-text-input plugin-denial-max-input"
+          type="number"
+          min={1}
+          max={PLUGIN_DENIAL_LOG_MAX_CAP}
+          step={1}
+          value={max}
+          aria-label={t("settings.pluginDenialLogMax")}
+          data-testid="settings-plugin-denial-log-max"
+          onChange={(e) => {
+            const parsed = Number.parseInt(e.target.value, 10);
+            if (Number.isFinite(parsed)) setPluginDenialLogMax(parsed);
+          }}
+        />
+      </div>
+      <div className="plugin-denial-actions">
+        <button
+          className="settings-action-btn"
+          type="button"
+          disabled={log.length === 0}
+          data-testid="settings-plugin-denial-log-clear"
+          onClick={() => clearPluginDenialLog()}
+        >
+          {t("settings.pluginDenialLogClear")}
+        </button>
+        <button
+          className="settings-action-btn"
+          type="button"
+          data-testid="settings-plugin-denial-log-reset"
+          onClick={() => resetPluginDenialLogMax()}
+        >
+          {t("settings.pluginDenialLogResetMax")}
+        </button>
+      </div>
+      {entries.length === 0 ? (
+        <div className="settings-empty" data-testid="plugin-denial-log-empty">
+          {t("settings.pluginDenialLogEmpty")}
+        </div>
+      ) : (
+        <div className="plugin-denial-list" data-testid="plugin-denial-log-list">
+          {entries.map((entry, index) => (
+            <div
+              className="plugin-denial-entry"
+              key={`${entry.at}-${entry.pluginId}-${entry.permission}-${index}`}
+              data-testid={`plugin-denial-entry-${index}`}
+            >
+              <time className="plugin-denial-time" dateTime={new Date(entry.at).toISOString()}>
+                {formatPluginDenialTime(entry.at)}
+              </time>
+              <span className="plugin-denial-plugin">
+                {entry.pluginName ? `${entry.pluginName} (${entry.pluginId})` : entry.pluginId}
+              </span>
+              <code className="plugin-denial-permission">{entry.permission}</code>
+              <span className="plugin-denial-reason">
+                {t(
+                  entry.reason === "revoked"
+                    ? "settings.pluginDenialReasonRevoked"
+                    : "settings.pluginDenialReasonUndeclared",
+                )}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -466,6 +698,9 @@ function PluginsSection({
         </div>
       )}
 
+      {/* #403: capability denial audit log, below the external plugins it records */}
+      <PluginDenialLogPanel />
+
       <div className="plugin-group-header">
         <h3 className="plugin-group-title">{t("settings.pluginGroupObsidian")}</h3>
       </div>
@@ -553,6 +788,17 @@ function PluginList({
 }) {
   const app = useApp();
   const t = useI18n();
+  // #403: per-plugin permission panels expand independently; the denial log
+  // store drives the revoked badge and denial counters.
+  const [expandedPlugins, setExpandedPlugins] = useState<ReadonlySet<string>>(new Set());
+  const denials = useStore(pluginDenialLog);
+  const toggleExpanded = (id: string) =>
+    setExpandedPlugins((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
 
   if (entries.length === 0) {
     return (
@@ -566,8 +812,14 @@ function PluginList({
     <div className="plugin-list" data-testid={`settings-plugin-list-${group}`}>
       {entries.map(({ plugin, enabled, source, sandboxed }) => {
         const description = getPluginDescription(plugin);
+        const pluginName = getPluginName(plugin);
+        const permissionsOpen = source === "external" && expandedPlugins.has(plugin.id);
+        const revokedCount =
+          source === "external" ? app.plugins.getRevokedPermissions(plugin.id).length : 0;
+        const denialCount = denials.filter((entry) => entry.pluginId === plugin.id).length;
         return (
-        <div className="plugin-item" key={plugin.id} data-testid={`plugin-item-${plugin.id}`}>
+        <Fragment key={plugin.id}>
+        <div className="plugin-item" data-testid={`plugin-item-${plugin.id}`}>
           <div className="plugin-info">
             <div className="plugin-name">
               {getPluginName(plugin)}
@@ -643,6 +895,28 @@ function PluginList({
                 </svg>
               </button>
             )}
+            {source === "external" && (
+              <button
+                className="plugin-permissions-expand"
+                type="button"
+                aria-expanded={permissionsOpen}
+                aria-label={t("settings.pluginPermissions")}
+                title={t("settings.pluginPermissions")}
+                data-testid={`plugin-permissions-toggle-${plugin.id}`}
+                onClick={() => toggleExpanded(plugin.id)}
+              >
+                <Icon name={permissionsOpen ? "chevron-down" : "chevron-right"} size={13} />
+                <span>{t("settings.pluginPermissions")}</span>
+                {(revokedCount > 0 || denialCount > 0) && (
+                  <span
+                    className={`plugin-permissions-badge${revokedCount > 0 ? " has-revoked" : ""}`}
+                    data-testid={`plugin-permissions-badge-${plugin.id}`}
+                  >
+                    {revokedCount > 0 ? revokedCount : denialCount}
+                  </span>
+                )}
+              </button>
+            )}
             <button
               className={`settings-toggle${enabled ? " is-on" : ""}`}
               role="switch"
@@ -660,6 +934,10 @@ function PluginList({
             </button>
           </div>
         </div>
+        {permissionsOpen && (
+          <ExternalPluginPermissions pluginId={plugin.id} pluginName={pluginName} />
+        )}
+        </Fragment>
         );
       })}
     </div>
