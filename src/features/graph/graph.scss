@@ -1141,3 +1141,135 @@
   color: var(--text-muted);
   font-size: 10.5px;
 }
+
+/* #371: node search dropdown — absolute overlay inside the relative wrapper,
+   so result rows never stretch the flex toolbar or stack over the canvas. */
+.graph-node-search {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.graph-node-search-results {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 20;
+  min-width: 180px;
+  max-height: 260px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: var(--shadow-modal);
+}
+
+.graph-node-search-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.graph-node-search-row > button:first-child {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 5px 7px;
+  font-size: 11.5px;
+  text-align: left;
+  color: var(--text-normal);
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.graph-node-search-row > button:first-child:hover {
+  background: var(--bg-hover);
+}
+
+.graph-node-search-open {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  color: var(--text-muted);
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.graph-node-search-open:hover {
+  background: var(--bg-hover);
+  color: var(--text-normal);
+}
+
+.graph-node-search-empty {
+  padding: 8px 10px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+/* #371: GPU entry button — same visual tokens as .graph-fit-btn */
+.graph-gpu-btn {
+  padding: 3px 10px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.graph-gpu-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-normal);
+}
+
+/* #371: community/time legend swatches and labels */
+.graph-legend-swatch {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+}
+
+.graph-legend-clusters,
+.graph-legend-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* #371: themed filter/time select field labels */
+.graph-select-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.graph-select-field select {
+  padding: 3px 6px;
+  font-size: 11.5px;
+  color: var(--text-normal);
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.graph-select-field select:focus {
+  outline: 1px solid var(--accent);
+}
