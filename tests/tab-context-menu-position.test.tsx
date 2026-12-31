@@ -125,11 +125,11 @@ describe("tab context menu viewport clamping (#454)", () => {
 
     // Shrink the viewport while the menu stays open; the resize listener must
     // re-measure and re-clamp instead of keeping the stale top.
-    setViewport(400);
+    setViewport(600);
     await act(async () => {
       window.dispatchEvent(new Event("resize"));
     });
-    expect(menuTop(menu)).toBe(Math.max(0, 400 - measuredHeight - 8));
+    expect(menuTop(menu)).toBe(Math.max(0, 600 - measuredHeight - 8));
     expect(menuTop(menu) + measuredHeight).toBeLessThanOrEqual(window.innerHeight);
   });
 
