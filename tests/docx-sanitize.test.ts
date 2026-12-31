@@ -75,4 +75,53 @@ describe("sanitizeDocxHtml", () => {
   it("survives empty input", () => {
     expect(sanitizeDocxHtml("")).toBe("");
   });
+
+  it("rejects protocol-relative //host and \\host URLs even with whitespace or control chars", () => {
+    const out = sanitizeDocxHtml(
+      '<a href="//evil.example">slash</a>' +
+        '<a href="\\\\evil.example">backslash</a>' +
+        '<a href="/\\evil.example">mixed1</a>' +
+        '<a href="\\/evil.example">mixed2</a>' +
+        '<a href="/\t/evil.example">tab</a>' +
+        '<a href=" / \\\\evil.example">spaces</a>' +
+        '<a href="\\\\\t\\\\evil.example">bs-tab</a>' +
+        '<img src="//evil.example/x.png" alt="ext">' +
+        '<img src="\\\\evil.example\\x.png" alt="ext2">',
+    );
+    expect(out).not.toContain("evil.example");
+    expect(out).toContain(">slash<");
+    expect(out).toContain(">backslash<");
+    expect(out).toContain('alt="ext"');
+    expect(out).toContain('alt="ext2"');
+  });
+
+  it("keeps same-origin relative paths and anchors, and restricts img src to same-origin or raster data", () => {
+    const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==";
+    const out = sanitizeDocxHtml(
+      '<a href="/notes/a.md">root</a>' +
+        '<a href="./a.md">dot</a>' +
+        '<a href="../a.md">dotdot</a>' +
+        '<a href="#section">anchor</a>' +
+        '<a href="">empty</a>' +
+        '<a href="mailto:a@b.test">mail</a>' +
+        `<img src="${png}" alt="inline">` +
+        '<img src="/media/a.png" alt="root-img">' +
+        '<img src="./media/b.png" alt="rel-img">' +
+        '<img src="https://evil.example/x.png" alt="remote-img">' +
+        '<img src="data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=" alt="svg-img">',
+    );
+    expect(out).toContain('href="/notes/a.md"');
+    expect(out).toContain('href="./a.md"');
+    expect(out).toContain('href="../a.md"');
+    expect(out).toContain('href="#section"');
+    expect(out).toContain('href=""');
+    expect(out).toContain('href="mailto:a@b.test"');
+    expect(out).toContain(png);
+    expect(out).toContain('src="/media/a.png"');
+    expect(out).toContain('src="./media/b.png"');
+    expect(out).not.toContain("evil.example");
+    expect(out).not.toContain("svg+xml");
+    expect(out).toContain('alt="remote-img"');
+    expect(out).toContain('alt="svg-img"');
+  });
 });
