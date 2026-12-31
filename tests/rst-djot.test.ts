@@ -397,3 +397,38 @@ describe("editor scanners and folding", () => {
     expect(foldRstDjotSection(djot, 0, "djot")?.to).toBeGreaterThan(0);
   });
 });
+
+describe("issue #432: RST footnote definition continuation lines", () => {
+  it("does not duplicate continuation lines as body paragraphs", () => {
+    const src = ".. [1] 首行\n   续行";
+    const meta = parseRst("fn.rst", src);
+    expect(meta.footnotes.map((f) => [f.id, f.content])).toEqual([["1", "首行 续行"]]);
+    const dom = htmlDom(renderRstToHtml(src));
+    const bodyText = Array.from(dom.querySelectorAll("p"))
+      .filter((p) => !p.closest(".footnotes-list"))
+      .map((p) => p.textContent)
+      .join("\n");
+    expect(bodyText).not.toContain("续行");
+  });
+
+  it("consumes multiple continuation lines while keeping following paragraphs", () => {
+    const src = [
+      "Text [1]_.",
+      "",
+      ".. [1] First line.",
+      "   Second line.",
+      "    Third line.",
+      "",
+      "Following paragraph.",
+    ].join("\n");
+    const meta = parseRst("fn.rst", src);
+    expect(meta.footnotes).toHaveLength(1);
+    expect(meta.footnotes[0]?.content).toBe("First line. Second line. Third line.");
+    const dom = htmlDom(renderRstToHtml(src));
+    expect(dom.querySelector(".footnotes-list")?.textContent).toContain("First line. Second line. Third line.");
+    const bodyParagraphs = Array.from(dom.querySelectorAll("p"))
+      .filter((p) => !p.closest(".footnotes-list"))
+      .map((p) => p.textContent);
+    expect(bodyParagraphs).toEqual(["Text [1].", "Following paragraph."]);
+  });
+});
