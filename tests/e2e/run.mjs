@@ -13,10 +13,10 @@
  */
 import { mkdirSync, writeFileSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
-import os from "node:os";
 import { createRequire } from "node:module";
 import { connectCdp, waitForCdp, sleep } from "./cdp.mjs";
 import { startMockLlm } from "./mock-llm.mjs";
+import { resolveBackupTarget } from "./backup-target.mjs";
 
 const requireCjs = createRequire(import.meta.url);
 const JSZip = requireCjs("jszip");
@@ -969,7 +969,7 @@ async function main() {
 
   // ---- 14. T-057: optional off-disk backup writes a real archive outside ----
   await runCase("offdisk-backup", async () => {
-    const target = process.env.GEODE_E2E_BACKUP || path.join(os.tmpdir(), "adkm-e2e-backup");
+    const target = resolveBackupTarget(process.env.GEODE_E2E_BACKUP);
     rmSync(target, { recursive: true, force: true });
     mkdirSync(target, { recursive: true });
 
