@@ -18,6 +18,7 @@ import {
   resolveXref,
   type DocIndex,
 } from "./docsAsCode";
+import { extensionOf, isIndexable, stripDocExtension } from "./parsers/indexable";
 
 const STORAGE_KEY = "geode.autoUpdateLinks";
 
@@ -72,8 +73,8 @@ type LinkSyntax = "wikilink" | "markdown" | "xref" | "xref-short" | "link-macro"
 interface CaptureEntry {
   oldFile: string;
   newFile: string;
-  /** resolved through the markdown name map (vs the attachment map) */
-  isMd: boolean;
+  /** resolved as an indexable document (vs the attachment map) */
+  isDoc: boolean;
   /** R70: `[[wikilink]]` vs `[text](md.md)` — drives the per-kind rewrite branch */
   kind: "wikilink" | "markdown";
   /** A2: which AsciiDoc macro produced the link; `wikilink`/`markdown` for the
@@ -166,20 +167,19 @@ async function doLinkUpdate(
   await documents.flushAll();
   await metadata.ensureFresh(documents.getOpenPaths(), (p) => documents.get(p)?.getText());
 
-  // affected files (old path → new path), documents (.md/.adoc) and attachments
-  // separately
+  // affected files (old path → new path), indexable documents and attachments
+  // separately (same format set as the metadata index: md/adoc/txt/rst/djot)
   const affectedDocs = new Map<string, string>();
   const affectedAtt = new Map<string, string>();
-  const isDocPath = (p: string): boolean => /\.(md|adoc)$/i.test(p);
   if (isFolder) {
     const prefix = oldPath + "/";
     for (const f of vault.getFiles()) {
       if (!f.path.startsWith(prefix)) continue;
       const dest = newPath + f.path.slice(oldPath.length);
-      if (isDocPath(f.path)) affectedDocs.set(f.path, dest);
+      if (isIndexable(f.path)) affectedDocs.set(f.path, dest);
       else affectedAtt.set(f.path, dest);
     }
-  } else if (isDocPath(oldPath)) {
+  } else if (isIndexable(oldPath)) {
     affectedDocs.set(oldPath, newPath);
   } else if (vault.fileExists(oldPath)) {
     affectedAtt.set(oldPath, newPath);
@@ -242,12 +242,12 @@ async function doLinkUpdate(
           if (resolved === null) continue;
           const destDoc = affectedDocs.get(resolved);
           if (destDoc !== undefined) {
-            (map ??= new Map()).set(key, { oldFile: resolved, newFile: destDoc, isMd: false, kind: "markdown", syntax: link.syntax });
+            (map ??= new Map()).set(key, { oldFile: resolved, newFile: destDoc, isDoc: false, kind: "markdown", syntax: link.syntax });
             continue;
           }
           const destAtt = affectedAtt.get(resolved);
           if (destAtt !== undefined) {
-            (map ??= new Map()).set(key, { oldFile: resolved, newFile: destAtt, isMd: false, kind: "markdown", syntax: link.syntax });
+            (map ??= new Map()).set(key, { oldFile: resolved, newFile: destAtt, isDoc: false, kind: "markdown", syntax: link.syntax });
           }
           continue;
         }
@@ -259,12 +259,12 @@ async function doLinkUpdate(
           if (resolved === null) continue;
           const destMd = affectedDocs.get(resolved);
           if (destMd !== undefined) {
-            (map ??= new Map()).set(key, { oldFile: resolved, newFile: destMd, isMd: true, kind: "markdown", syntax: "markdown" });
+            (map ??= new Map()).set(key, { oldFile: resolved, newFile: destMd, isDoc: true, kind: "markdown", syntax: "markdown" });
             continue;
           }
           const destAtt = affectedAtt.get(resolved);
           if (destAtt !== undefined) {
-            (map ??= new Map()).set(key, { oldFile: resolved, newFile: destAtt, isMd: false, kind: "markdown", syntax: "markdown" });
+            (map ??= new Map()).set(key, { oldFile: resolved, newFile: destAtt, isDoc: false, kind: "markdown", syntax: "markdown" });
           }
           continue;
         }
@@ -272,7 +272,7 @@ async function doLinkUpdate(
         if (md !== null) {
           const dest = affectedDocs.get(md);
           if (dest !== undefined) {
-            (map ??= new Map()).set(key, { oldFile: md, newFile: dest, isMd: true, kind: "wikilink", syntax: "wikilink" });
+            (map ??= new Map()).set(key, { oldFile: md, newFile: dest, isDoc: true, kind: "wikilink", syntax: "wikilink" });
           }
           continue;
         }
@@ -280,7 +280,7 @@ async function doLinkUpdate(
         if (att !== null) {
           const dest = affectedAtt.get(att);
           if (dest !== undefined) {
-            (map ??= new Map()).set(key, { oldFile: att, newFile: dest, isMd: false, kind: "wikilink", syntax: "wikilink" });
+            (map ??= new Map()).set(key, { oldFile: att, newFile: dest, isDoc: false, kind: "wikilink", syntax: "wikilink" });
           }
         }
       }
@@ -327,12 +327,28 @@ async function doLinkUpdate(
   // happens to navigate, but the bytes are wrong and break the vault when
   // opened in Obsidian, which never falls back for path-form linkpaths).
   // Browser-E2E finding, contract amendment recorded in ARCHITECTURE R16.
+  // Compare against cap.newFile's REAL extension (never hardcoded `.md`): an
+  // explicit document suffix is authoritative; an extension-less path matches
+  // on the stripped stem only if the extension probe resolves to cap.newFile.
+  const pathFormStillResolves = (
+    p: string,
+    fromPath: string,
+    cap: CaptureEntry,
+    resolve: (target: string, fromPath: string) => string | null,
+  ): boolean => {
+    if (!cap.isDoc) return p.toLowerCase() === cap.newFile.toLowerCase();
+    const ext = extensionOf(p);
+    if (ext !== "" && isIndexable(p)) {
+      return p.toLowerCase() === cap.newFile.toLowerCase();
+    }
+    return (
+      stripDocExtension(p).toLowerCase() === stripDocExtension(cap.newFile).toLowerCase() &&
+      resolve(p, fromPath) === cap.newFile
+    );
+  };
   const stillResolves = (target: string, fromPath: string, cap: CaptureEntry): boolean => {
     const t = target.trim();
-    if (t.includes("/")) {
-      const exact = cap.isMd ? t.replace(/\.md$/i, "") + ".md" : t;
-      return exact.toLowerCase() === cap.newFile.toLowerCase();
-    }
+    if (t.includes("/")) return pathFormStillResolves(t, fromPath, cap, resolveUnified);
     return resolveUnified(t, fromPath) === cap.newFile;
   };
   // markdown variant: judge the normalized (decoded, anchor-stripped, relative-
@@ -343,8 +359,9 @@ async function doLinkUpdate(
     const p = metadata.normalizeMdHref(href, fromPath);
     if (p === null) return false;
     if (p.includes("/")) {
-      const exact = cap.isMd ? p.replace(/\.md$/i, "") + ".md" : p;
-      return exact.toLowerCase() === cap.newFile.toLowerCase();
+      return pathFormStillResolves(p, fromPath, cap, (q, from) =>
+        metadata.resolveMarkdownLink(q, from),
+      );
     }
     return metadata.resolveMarkdownLink(href, fromPath) === cap.newFile;
   };
@@ -530,16 +547,24 @@ async function doLinkUpdate(
         // new target text: keep the author's style (full path vs basename),
         // then verify it disambiguates; fall back to the full path
         // (MetadataCache.fileToLinktext rule). md drops the .md suffix —
-        // also for originals written as `[[A.md]]`; attachments keep theirs.
-        const fullForm = cap.isMd ? cap.newFile.replace(/\.md$/i, "") : cap.newFile;
+        // also for originals written as `[[A.md]]`; other indexable docs keep
+        // cap.newFile's real extension (explicit suffix wins in
+        // resolveExtensionOrder); attachments keep theirs.
+        const fullForm =
+          cap.isDoc && extensionOf(cap.newFile) === "md"
+            ? stripDocExtension(cap.newFile)
+            : cap.newFile;
         const baseForm = fullForm.split("/").pop() ?? fullForm;
         let next = link.target.includes("/") ? fullForm : baseForm;
         if (resolveUnified(next, rPath) !== cap.newFile) {
           next = fullForm;
           if (resolveUnified(next, rPath) !== cap.newFile) {
-            throw new Error(
-              `no unambiguous link text for "${link.target}" (tried "${next}" -> ${cap.newFile})`,
-            );
+            next = cap.newFile;
+            if (resolveUnified(next, rPath) !== cap.newFile) {
+              throw new Error(
+                `no unambiguous link text for "${link.target}" (tried "${next}" -> ${cap.newFile})`,
+              );
+            }
           }
         }
 
