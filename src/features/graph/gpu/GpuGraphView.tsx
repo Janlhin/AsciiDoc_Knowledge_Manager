@@ -523,9 +523,9 @@ export function GpuGraphView() {
     const edges = graph.edges
       .filter((e) => remap.has(e.source) && remap.has(e.target))
       .map((e) => ({
+        ...e,
         source: remap.get(e.source) ?? 0,
         target: remap.get(e.target) ?? 0,
-        broken: e.broken,
       }));
     return { nodes, edges };
   }, [graph, query]);
