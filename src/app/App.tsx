@@ -1823,8 +1823,13 @@ export function TabBar({ leaf }: { leaf: PaneLeaf }) {
   const [menuTop, setMenuTop] = useState<number | null>(null);
   useLayoutEffect(() => {
     if (!menu) return;
-    const height = menuRef.current?.offsetHeight ?? 0;
-    setMenuTop(Math.max(0, Math.min(menu.y, window.innerHeight - height - 8)));
+    const clamp = () => {
+      const height = menuRef.current?.offsetHeight ?? 0;
+      setMenuTop(Math.max(0, Math.min(menu.y, window.innerHeight - height - 8)));
+    };
+    clamp();
+    window.addEventListener("resize", clamp);
+    return () => window.removeEventListener("resize", clamp);
   }, [menu]);
   useEffect(() => {
     if (!menu) return;
