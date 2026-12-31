@@ -56,7 +56,7 @@ import {
 import { getEmbedUrl, hydrateEmbeds } from "./embeds";
 import { hydrateCodeCopy } from "./codeCopy";
 import { runMarkdownPostProcessors } from "./markdownPostProcess";
-import { renderPreview, toggleTaskOnLine } from "./preview";
+import { planTaskToggle, renderPreview } from "./preview";
 import { isAsciiDocPath, renderAsciiDocPreview } from "@core/asciidoctorPreview";
 import { formatOfPath } from "@core/parsers/indexable";
 import { isRstDjotPath, renderRstDjotPreview } from "@core/rstDjotPreview";
@@ -66,7 +66,7 @@ import { IncludeWarningBar } from "./IncludeWarningBar";
 import {
   hydrateAdocChecklists,
   parseAdocChecklist,
-  toggleAdocChecklistLine,
+  planAdocChecklistToggle,
 } from "@core/adocChecklist";
 import { restrictAdocPassthrough } from "@core/security";
 import { adocFoldService, markdownFoldService, rstDjotFoldService } from "./folding";
@@ -492,23 +492,13 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
   // heightmap only on a fold toggle, not on every portaled re-render.
   const onPropertiesLayoutChange = useCallback(() => viewRef.current?.requestMeasure(), []);
 
-  /** preview-mode splice — task-checkbox precedent: apply to the handle's
-   *  canonical text, sync every attached view via setText (NOT the undo
-   *  history — preview edits don't undo, recorded口径), persist via modify */
-  const applyPreviewEdit = useCallback(
-    (edit: PropertyEdit) => {
-      const h = handleRef.current;
-      if (!h) return;
-      const cur = h.getText();
-      const next = cur.slice(0, edit.from) + edit.insert + cur.slice(edit.to);
-      const path = h.path;
-      h.setText(next);
-      void app.vault.modify(path, next).catch((err) => {
-        console.error(`[editor] failed to save property edit in ${path}`, err);
-      });
-    },
-    [app],
-  );
+  /** preview-mode splice — route through the shared handle as a local edit so
+   *  it marks dirty, joins any in-flight debounce save, and persists via the
+   *  baseline-checked write (conflict detection), matching the live-mode panel
+   *  and FilePropertiesPanel. Never setText + bare vault.modify. */
+  const applyPreviewEdit = useCallback((edit: PropertyEdit) => {
+    handleRef.current?.applyExternalEdits([edit]);
+  }, []);
 
   const setHandle = useCallback((h: DocumentHandle | null) => {
     handleRef.current = h;
@@ -1426,22 +1416,15 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
       if (checkbox) {
         e.preventDefault();
         const line = Number(checkbox.dataset.line);
-        if (isAsciiDocPath(handle.path) && (adocResult?.sourceSnapshot !== handle.getText() || checkbox.dataset.sourceText !== handle.getText().split("\n")[line])) return;
-        // A7: `.adoc` checkboxes rewrite through the adoc line toggle; the
-        // Markdown path keeps its existing toggleTaskOnLine behaviour.
-        const next = isAsciiDocPath(handle.path)
-          ? toggleAdocChecklistLine(handle.getText(), line, checkbox.dataset.sourceText)
-          : toggleTaskOnLine(handle.getText(), line);
-        if (next !== null) {
-          const path = handle.path;
-          // setText syncs every attached view (other panes) without marking
-          // dirty; the explicit modify below persists it — our own
-          // file:modified echo then no-ops via the content equality check
-          handle.setText(next);
-          void app.vault.modify(path, next).catch((err) => {
-            console.error(`[editor] failed to save task toggle in ${path}`, err);
-          });
-        }
+        const text = handle.getText();
+        if (isAsciiDocPath(handle.path) && (adocResult?.sourceSnapshot !== text || checkbox.dataset.sourceText !== text.split("\n")[line])) return;
+        // A7: `.adoc` checkboxes use the adoc line plan; Markdown uses the
+        // equivalent single-character plan. Both go through the shared handle's
+        // applyExternalEdits so dirty/checked-save/conflict handling is shared.
+        const edit = isAsciiDocPath(handle.path)
+          ? planAdocChecklistToggle(text, line)
+          : planTaskToggle(text, line);
+        if (edit) handle.applyExternalEdits([edit]);
         return;
       }
 
@@ -1511,7 +1494,7 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
         if (!/^https?:/i.test(href)) e.preventDefault();
       }
     },
-    [app, handle],
+    [app, handle, adocResult],
   );
 
   /* ---------- chrome ---------- */
