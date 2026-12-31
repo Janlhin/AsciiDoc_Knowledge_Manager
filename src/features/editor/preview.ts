@@ -27,7 +27,10 @@ export interface TaskToggleEdit {
  *  line is not a task line. R76: the marker is any single non-`]` char
  *  (`[^\]]`, the converged task definition) so clicking a custom-state checkbox
  *  (`[/]`/`[>]`…) toggles it too; flip mirrors format.ts toggleTaskStatus —
- *  done (`x`/`X`) → empty, anything else → done. */
+ *  done (`x`/`X`) → empty, anything else → done. Offsets are document-absolute
+ *  (against the whole canonical source, not line-local), matching
+ *  `planAdocChecklistToggle`, so the edit splices correctly through
+ *  `DocumentHandle.applyExternalEdits`. */
 export function planTaskToggle(source: string, line: number): TaskToggleEdit | null {
   const lines = source.split("\n");
   if (line < 0 || line >= lines.length) return null;
@@ -35,9 +38,12 @@ export function planTaskToggle(source: string, line: number): TaskToggleEdit | n
   if (!m) return null;
   const pre = m[1];
   const mark = m[2];
+  let lineStart = 0;
+  for (let i = 0; i < line; i++) lineStart += lines[i].length + 1;
+  const markOffset = lineStart + pre.length;
   return {
-    from: pre.length,
-    to: pre.length + 1,
+    from: markOffset,
+    to: markOffset + 1,
     insert: mark === "x" || mark === "X" ? " " : "x",
   };
 }
@@ -45,10 +51,7 @@ export function planTaskToggle(source: string, line: number): TaskToggleEdit | n
 /** Toggle the checkbox marker on a given 0-based line. Returns null if not a task
  *  line (full-string convenience wrapper over `planTaskToggle`). */
 export function toggleTaskOnLine(source: string, line: number): string | null {
-  const edit = planTaskToggle(source, line);
-  if (!edit) return null;
-  const lines = source.split("\n");
-  const text = lines[line];
-  lines[line] = text.slice(0, edit.from) + edit.insert + text.slice(edit.to);
-  return lines.join("\n");
+  const plan = planTaskToggle(source, line);
+  if (!plan) return null;
+  return source.slice(0, plan.from) + plan.insert + source.slice(plan.to);
 }
