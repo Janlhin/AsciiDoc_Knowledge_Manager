@@ -6,6 +6,8 @@
 import { describe, expect, it } from "vitest";
 import {
   addRule,
+  colorFromPicker,
+  colorInputValue,
   defaultRules,
   genRuleId,
   makePresetRule,
@@ -97,6 +99,27 @@ describe("preset factories", () => {
     expect(unresolved.color).toBe("#8b7cf680");
     const fallback = makePresetRule("status", "nope");
     expect(fallback.query).toBe("resolved");
+  });
+
+  it("#447: unresolved preset colour is shown as #rrggbb in <input type=\"color\">", () => {
+    const unresolved = makePresetRule("status", "unresolved");
+    expect(unresolved.color).toBe("#8b7cf680");
+    expect(colorInputValue(unresolved.color)).toBe("#8b7cf6");
+    expect(colorInputValue("#e06c75")).toBe("#e06c75");
+    expect(colorInputValue("#8B7CF680")).toBe("#8B7CF6");
+    expect(colorInputValue("not-a-color")).toBe("#000000");
+    expect(parseGroupRules([unresolved])[0].color).toBe("#8b7cf680");
+  });
+
+  it("#447: picking a new colour keeps the original rule's alpha digit pair", () => {
+    const unresolved = makePresetRule("status", "unresolved");
+    expect(colorFromPicker(unresolved.color, "#3aa655")).toBe("#3aa65580");
+    // 6-digit originals stay 6-digit after a pick
+    expect(colorFromPicker("#e06c75", "#3aa655")).toBe("#3aa655");
+    // an uppercase 8-digit original keeps its alpha pair
+    expect(colorFromPicker("#8B7CF680", "#3aa655")).toBe("#3aa65580");
+    // a non-hex picker value is written back unchanged
+    expect(colorFromPicker("#8b7cf680", "not-a-color")).toBe("not-a-color");
   });
 
   it("tag preset matches tag nodes by label fragment", () => {

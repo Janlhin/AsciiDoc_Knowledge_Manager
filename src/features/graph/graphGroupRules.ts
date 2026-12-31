@@ -36,7 +36,7 @@ export interface GraphGroupRule {
    * unused for `orphan`.
    */
   query: string;
-  /** `#rrggbb` fill colour. */
+  /** `#rrggbb` (or `#rrggbbaa` for the semi-transparent `unresolved` preset) fill colour. */
   color: string;
 }
 
@@ -66,6 +66,31 @@ const STATUS_BUCKETS: readonly GroupStatusBucket[] = ["resolved", "broken", "unr
 export const GROUP_RULES_MAX = 24;
 
 const HEX_RE = /^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/;
+
+/**
+ * `#447`: `<input type="color">` only accepts `#rrggbb`, so an 8-digit rule
+ * colour (`#8b7cf680` for the `unresolved` preset) would be rejected and shown
+ * as black. Crop to the first 7 characters for the picker while the rule keeps
+ * its full alpha for node rendering.
+ */
+export function colorInputValue(color: string): string {
+  return HEX_RE.test(color) ? color.slice(0, 7) : "#000000";
+}
+
+/**
+ * #447: persist the colour picker's new value back onto a rule. The picker
+ * only emits `#rrggbb`; if the original rule colour carried an alpha digit
+ * pair (`#rrggbbaa`, e.g. the semi-transparent `unresolved` preset), keep
+ * those two alpha digits so the preset's semi-transparent semantics survive
+ * a colour change instead of being reset to opaque.
+ */
+export function colorFromPicker(original: string, picked: string): string {
+  const alpha = /^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})$/.exec(original)?.[1];
+  if (alpha && /^#[0-9a-fA-F]{6}$/.test(picked)) {
+    return `${picked}${alpha}`;
+  }
+  return picked;
+}
 
 /** Default fill colour per preset kind (status presets pick their bucket colour). */
 const PRESET_COLORS: Record<GroupRuleKind, string> = {

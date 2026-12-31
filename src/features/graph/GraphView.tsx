@@ -68,6 +68,8 @@ import {
 } from "./graphTime";
 import {
   addRule,
+  colorFromPicker,
+  colorInputValue,
   defaultRules,
   makePresetRule,
   moveRule,
@@ -4156,9 +4158,9 @@ export function GraphView() {
                 type="color"
                 className="graph-group-color"
                 data-testid={`graph-rule-color-${i}`}
-                value={r.color}
+                value={colorInputValue(r.color)}
                 aria-label={t("graph.groupColor")}
-                onChange={(e) => patchRule(r.id, { color: e.target.value })}
+                onChange={(e) => patchRule(r.id, { color: colorFromPicker(r.color, e.target.value) })}
               />
               <select
                 className="graph-rule-kind"
