@@ -72,6 +72,18 @@ describe("issue #411 — follow-link external URL scheme allowlist", () => {
     view.destroy();
   });
 
+  it("does not open a same-document anchor (#section) in an external tab", () => {
+    const { app, openFile, resolveMarkdownLink } = makeApp();
+    const view = makeView("#section");
+    followLinkAtCursor(app, view, "note.md", "current");
+    expect(openSpy).not.toHaveBeenCalled();
+    // Same-document anchors stay in the app: the internal resolver is consulted
+    // instead of handing the fragment to window.open.
+    expect(resolveMarkdownLink).toHaveBeenCalledWith("", "note.md");
+    expect(openFile).not.toHaveBeenCalled();
+    view.destroy();
+  });
+
   it.each(ALLOWED)("opens allowed external target: %s", (href, expected) => {
     const { app } = makeApp();
     const view = makeView(href);
