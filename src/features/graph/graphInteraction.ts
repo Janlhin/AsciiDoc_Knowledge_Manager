@@ -3,8 +3,8 @@
  *
  * No DOM singletons, no rendering — these are unit-testable off the Tauri
  * runtime. The canvas itself is one focusable element; arrow keys walk the
- * visible node set by projection, Tab/Shift+Tab step by stable id order, and the
- * caller owns activation (open / locate) and Escape clearing.
+ * visible node set by projection, Tab/Shift+Tab step by stable id order and stop
+ * at either end, and the caller owns activation (open / locate) and Escape clearing.
  */
 
 /** Minimal node shape the focus geometry needs (graph coords). */
@@ -105,7 +105,13 @@ export function pickFocusDirection(
   return best ?? fallback;
 }
 
-/** Stable next/previous node in id order (Tab / Shift+Tab). */
+/**
+ * Stable next/previous node in id order (Tab / Shift+Tab).
+ *
+ * Returns null past either end (WCAG 2.1.2): the caller leaves the event
+ * unprevented so the browser moves focus out of the canvas instead of trapping
+ * keyboard users in a node ring.
+ */
 export function pickTabStep(
   nodes: readonly FocusableNode[],
   current: FocusableNode | null,
@@ -113,9 +119,9 @@ export function pickTabStep(
 ): FocusableNode | null {
   if (nodes.length === 0) return null;
   const sorted = [...nodes].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  if (sorted.length === 1) return sorted[0];
   const idx = current ? sorted.findIndex((n) => n.id === current.id) : -1;
   if (idx < 0) return sorted[forward ? 0 : sorted.length - 1];
-  const next = forward ? (idx + 1) % sorted.length : (idx - 1 + sorted.length) % sorted.length;
+  const next = idx + (forward ? 1 : -1);
+  if (next < 0 || next >= sorted.length) return null;
   return sorted[next];
 }
