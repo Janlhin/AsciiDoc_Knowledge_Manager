@@ -13,6 +13,11 @@ export default defineConfig({
     },
   },
   clearScreen: false,
+  // Issue #375: unsigned local builds have no release/update artifact chain
+  // (#152/#154). Only signed release builds opt in via ADKM_RELEASE_BUILD=true.
+  define: {
+    __ADKM_RELEASE_BUILD__: JSON.stringify(process.env.ADKM_RELEASE_BUILD === "true"),
+  },
   test: {
     // test:coverage（package.json）有意排除 tests/gpu-graph-layout.test.ts：v8 插桩下会触碰 30s 超时，理由见 DECISIONS.adoc D-054。
     coverage: {

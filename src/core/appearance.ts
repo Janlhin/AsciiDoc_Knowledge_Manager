@@ -660,6 +660,9 @@ const MONOSPACE_FONT_KEY = "geode.monospaceFont";
 // default stacks — kept byte-identical to the CSS `var(--font-*, <stack>)`
 // fallbacks so an unset font and a removed override render the same.
 const STACK_INTERFACE = '"Segoe UI", -apple-system, system-ui, sans-serif';
+// Text prose inherits the interface font before the default UI stack (matches the
+// CSS `var(--font-text, var(--font-interface, ...))` chain in editor.scss).
+const STACK_TEXT = `var(--font-interface, ${STACK_INTERFACE})`;
 const STACK_MONOSPACE = 'ui-monospace, "Cascadia Code", Consolas, "SF Mono", Menlo, monospace';
 
 /**
@@ -713,7 +716,7 @@ export function setTextFont(raw: string): void {
   persistString(TEXT_FONT_KEY, sanitizeFontFamily(raw));
   // when the text font is set-but-missing, fall back to the user's interface
   // override (then its default stack) — mirrors the CSS var(--font-text, var(--font-interface, …)).
-  applyFont("--font-text", raw, `var(--font-interface, ${STACK_INTERFACE})`);
+  applyFont("--font-text", raw, STACK_TEXT);
 }
 export function setMonospaceFont(raw: string): void {
   monospaceFont.set(raw);
@@ -726,6 +729,6 @@ export function applyAppearanceSettings(): void {
   applyReadableLineLength(readableLineLength.get());
   applyAccentColor(accentColor.get());
   applyFont("--font-interface", interfaceFont.get(), STACK_INTERFACE);
-  applyFont("--font-text", textFont.get(), STACK_INTERFACE);
+  applyFont("--font-text", textFont.get(), STACK_TEXT);
   applyFont("--font-monospace", monospaceFont.get(), STACK_MONOSPACE);
 }

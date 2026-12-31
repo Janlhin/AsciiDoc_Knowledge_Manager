@@ -420,6 +420,7 @@ export const en = {
   "backup.remote.reason.bad-path": "The repository path is invalid",
   "backup.remote.reason.empty": "Enter a repository address",
   "backup.remote.reason.token-missing": "No token stored for this remote — add one first",
+  "backup.remote.reason.token-denied": "Keychain unlock was declined — the stored token was not read",
   "backup.remote.reason.public":
     "This repository is public. Make it private and check again — nothing was pushed",
   "backup.remote.reason.internal":
@@ -890,6 +891,7 @@ export const zh: Record<keyof typeof en, string> = {
   "backup.remote.reason.bad-path": "仓库路径不合法",
   "backup.remote.reason.empty": "请填写仓库地址",
   "backup.remote.reason.token-missing": "这个端还没有令牌，请先设置",
+  "backup.remote.reason.token-denied": "已拒绝解锁系统密钥环——未读取已存令牌",
   "backup.remote.reason.public": "该仓库是公开的。请先改成私有再检查——本次没有推送任何内容",
   "backup.remote.reason.internal": "GitLab 的 internal 项目不够私有，请把可见性改成 Private",
   "backup.remote.reason.not-found": "找不到仓库（或该令牌看不到它）",

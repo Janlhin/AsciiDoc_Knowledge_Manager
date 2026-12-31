@@ -85,6 +85,17 @@ export const editorInfoField = StateField.define<MarkdownFileInfo | null>({
   },
   update(value, tr) {
     for (const e of tr.effects) if (e.is(setEditorInfo)) return e.value;
+    const host = tr.state.facet(editorInfoHostFacet);
+    if (!host) return value;
+    // Reconfiguration (file switch / compat reload) changes the path facet or
+    // host; rebuild so `.file` never stays pinned to the old path.
+    if (
+      !value ||
+      tr.startState.facet(editorPathFacet) !== tr.state.facet(editorPathFacet) ||
+      tr.startState.facet(editorInfoHostFacet) !== host
+    ) {
+      return makeFileInfo(host, tr.state.facet(editorPathFacet), tr.state.field(editorEditorField, false) ?? null);
+    }
     return value;
   },
 });
@@ -115,7 +126,7 @@ export function editorFieldsExtension(app: App, registry: FileRegistry): Extensi
           // these fields from their own update()/decoration provider (which runs after this
           // microtask), and the dispatch carries no doc change → no docChanged → no autosave
           // (data-safety: 底线① untouched).
-          const info = makeFileInfo(host, view.state.facet(editorPathFacet), view);
+          const info = makeFileInfo(host, () => view.state.facet(editorPathFacet)(), view);
           queueMicrotask(() => {
             if (this.destroyed) return;
             view.dispatch({ effects: [setEditorView.of(view), setEditorInfo.of(info)] });

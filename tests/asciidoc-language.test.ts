@@ -115,6 +115,19 @@ describe("scanAsciiDocLine — inline macros", () => {
     expect(line.slice(tok!.from, tok!.to)).toBe("link:https://example.com[the site]");
   });
 
+  it("highlights a nested {attr} inside an xref label without overlapping tokens", () => {
+    const line = "xref:foo[{bar}]";
+    const tokens = types(line);
+    expect(tokens.map((tk) => [tk.type, line.slice(tk.from, tk.to)])).toEqual([
+      ["xref", "xref:foo["],
+      ["attrRef", "{bar}"],
+      ["xref", "]"],
+    ]);
+    for (let i = 1; i < tokens.length; i += 1) {
+      expect(tokens[i].from).toBeGreaterThanOrEqual(tokens[i - 1].to);
+    }
+  });
+
   it("tokens an include:: directive", () => {
     const line = "include::shared/setup.adoc[]";
     const tok = firstOf(types(line), "include");

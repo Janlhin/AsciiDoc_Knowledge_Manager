@@ -33,9 +33,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useApp } from "@app/AppContext";
 import { useI18n, type I18nKey } from "@core/i18n";
-import { reducedMotion } from "@core/motion";
+import { reducedMotion, watchReducedMotion } from "@core/motion";
 import { useStore } from "@core/store";
-import { usePrefersReducedMotion } from "@core/usePrefersReducedMotion";
 import { excludedRaw } from "@core/excludedFiles";
 import {
   DEFAULT_PREFS,
@@ -296,8 +295,9 @@ type DragState =
   | { kind: "pan"; moved: boolean; startSX: number; startSY: number; origin: CameraState }
   | { kind: "box"; startSX: number; startSY: number };
 
-/** Reactive reduced-motion store hook (issue #328). */
+/** Reactive reduced-motion store hook (issue #328, unified in #368). */
 function useSystemReducedMotion(): boolean {
+  useEffect(() => watchReducedMotion(), []);
   return useStore(reducedMotion);
 }
 
@@ -308,8 +308,7 @@ export function GpuGraphView() {
   const lastActiveFile = useStore(app.workspace.lastActiveFile);
   useStore(excludedRaw);
 
-  const reducedMotion = usePrefersReducedMotion();
-  const systemReduced = useSystemReducedMotion();
+  const reducedMotion = useSystemReducedMotion();
 
 
   const [prefs, setPrefs] = useState<GraphPrefs>(() => {
@@ -422,9 +421,8 @@ export function GpuGraphView() {
     toY: Float32Array;
   } | null>(null);
   /** mirror of the reduced-motion flag for the mount-once bench effect. */
-  const effectiveReducedMotion = reducedMotion || systemReduced;
-  const reducedMotionRef = useRef(effectiveReducedMotion);
-  reducedMotionRef.current = effectiveReducedMotion;
+  const reducedMotionRef = useRef(reducedMotion);
+  reducedMotionRef.current = reducedMotion;
 
   const [graph, setGraph] = useState<GpuGraph>({ nodes: [], edges: [] });
   const displayGraphRef = useRef<GpuGraph>({ nodes: [], edges: [] });
@@ -525,9 +523,9 @@ export function GpuGraphView() {
     const edges = graph.edges
       .filter((e) => remap.has(e.source) && remap.has(e.target))
       .map((e) => ({
+        ...e,
         source: remap.get(e.source) ?? 0,
         target: remap.get(e.target) ?? 0,
-        broken: e.broken,
       }));
     return { nodes, edges };
   }, [graph, query]);
@@ -1830,24 +1828,28 @@ export function GpuGraphView() {
               <span>
                 {t("app.gpuFps")}: {hudFps}
               </span>
-              <span data-testid="gpu-hud-layout">
+              <span data-testid="gpu-hud-layout" className="gpu-hud-detail gpu-hud-detail-layout">
                 workers {hud.workers} · 核 {hud.cores} · SAB {sabText} · WASM {wasmText} ·{" "}
                 {hud.tier}
                 {hud.tierReason ? ` (${hud.tierReason})` : ""}
               </span>
-              <span data-testid="gpu-hud-frametime">
+              <span data-testid="gpu-hud-frametime" className="gpu-hud-detail gpu-hud-detail-frametime">
                 med {hud.medianMs.toFixed(1)} / p95 {hud.p95Ms.toFixed(1)} / p99{" "}
                 {hud.p99Ms.toFixed(1)} / 1% {hud.onePercentLowMs.toFixed(1)} ms · visible{" "}
                 {hud.visible}/{hud.total}
               </span>
-              <span data-testid="gpu-hud-visible-edges">
+              <span data-testid="gpu-hud-visible-edges" className="gpu-hud-detail gpu-hud-detail-frametime">
                 edges visible {hud.visibleEdges}/{hud.totalEdges}
               </span>
               {prefs.mode === "folder" && folderEdgeSync.computing && (
-                <span data-testid="gpu-folder-computing">{t("graph.folderEdgesComputing")}</span>
+                <span data-testid="gpu-folder-computing" className="gpu-hud-detail gpu-hud-detail-frametime">
+                  {t("graph.folderEdgesComputing")}
+                </span>
               )}
               {boxed.length > 0 && (
-                <span>{t("app.gpuBoxCount", { n: String(boxed.length) })}</span>
+                <span className="gpu-hud-detail gpu-hud-detail-frametime">
+                  {t("app.gpuBoxCount", { n: String(boxed.length) })}
+                </span>
               )}
             </div>
           </div>

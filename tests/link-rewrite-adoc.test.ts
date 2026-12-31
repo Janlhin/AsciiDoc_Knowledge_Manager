@@ -29,6 +29,7 @@ import { isIndexable } from "@core/parsers/indexable";
 interface FakeVault {
   files: Map<string, string>;
   folders: Set<string>;
+  writeCount: number;
   getFiles: () => Array<{ kind: "file"; path: string; name: string; basename: string; extension: string; size: number; mtime: number }>;
   getIndexableFiles: () => ReturnType<FakeVault["getFiles"]>;
   read: (p: string) => Promise<string>;
@@ -49,7 +50,7 @@ function nameOf(path: string): { name: string; basename: string; extension: stri
   };
 }
 
-function makeVault(seed: Record<string, string>): FakeVault {
+function makeVault(seed: Record<string, string>, events: EventBus): FakeVault {
   const files = new Map<string, string>(Object.entries(seed));
   const folders = new Set<string>();
   for (const p of files.keys()) {
@@ -67,14 +68,23 @@ function makeVault(seed: Record<string, string>): FakeVault {
       size: content.length,
       mtime: 1,
     }));
+  let writeCount = 0;
+  const emitRename = (oldP: string, newP: string) => {
+    events.emit("file:renamed", { oldPath: oldP, newPath: newP });
+    events.emit("vault:changed", { reason: "rename" });
+  };
   return {
     files,
     folders,
+    get writeCount() {
+      return writeCount;
+    },
     getFiles,
     getIndexableFiles: () => getFiles().filter((f) => isIndexable(f.path)),
     read: async (p) => files.get(p) ?? "",
     readFresh: async (p) => files.get(p) ?? "",
     modify: async (p, c) => {
+      writeCount++;
       files.set(p, c);
     },
     fileExists: (p) => files.has(p),
@@ -83,6 +93,7 @@ function makeVault(seed: Record<string, string>): FakeVault {
       if (files.has(oldP)) {
         files.set(newP, files.get(oldP)!);
         files.delete(oldP);
+        emitRename(oldP, newP);
         return;
       }
       // folder rename: move every prefixed entry
@@ -95,13 +106,14 @@ function makeVault(seed: Record<string, string>): FakeVault {
       }
       folders.delete(oldP);
       folders.add(newP);
+      emitRename(oldP, newP);
     },
   };
 }
 
-async function makeDeps(seed: Record<string, string>): Promise<{ deps: LinkRewriteDeps; vault: FakeVault }> {
+async function makeDeps(seed: Record<string, string>): Promise<{ deps: LinkRewriteDeps; vault: FakeVault; metadata: MetadataIndex }> {
   const events = new EventBus();
-  const vault = makeVault(seed);
+  const vault = makeVault(seed, events);
   const metadata = new MetadataIndex(vault as unknown as Vault, events);
   await metadata.rebuildAll();
   const documents = {
@@ -109,7 +121,7 @@ async function makeDeps(seed: Record<string, string>): Promise<{ deps: LinkRewri
     getOpenPaths: () => [],
     get: () => null,
   } as unknown as DocumentManager;
-  return { deps: { vault: vault as unknown as Vault, metadata, documents }, vault };
+  return { deps: { vault: vault as unknown as Vault, metadata, documents }, vault, metadata };
 }
 
 describe("A2 adoc rename rewrite", () => {
@@ -213,5 +225,94 @@ describe("A2 adoc rename rewrite", () => {
     const body = vault.files.get("note.md")!;
     expect(body).toContain("[[home]]");
     expect(body).toContain("[See](home.md)");
+  });
+});
+
+describe("issue #427: isDocPath and .md suffix hardcoding", () => {
+  it("rewrites a path-form wikilink to a renamed .rst document and refreshes the index", async () => {
+    const { deps, vault, metadata } = await makeDeps({
+      "Notes/a.rst": "= A\n",
+      "guide.md": "# Guide\n\n[[Notes/a]]\n",
+    });
+
+    const result = await renameWithLinkUpdate(deps, "Notes/a.rst", "Docs/b.rst");
+
+    expect(result.skipped).toEqual([]);
+    expect(result.filesChanged).toBe(1);
+    expect(result.linksRewritten).toBe(1);
+    expect(vault.files.get("guide.md")).toContain("[[Docs/b.rst]]");
+    expect(vault.files.get("guide.md")).not.toContain("[[Notes/a]]");
+    const paths = metadata.getAll().map((m) => m.path);
+    expect(paths).toContain("Docs/b.rst");
+    expect(paths).not.toContain("Notes/a.rst");
+    expect(metadata.resolveLink("Notes/a", "guide.md")).toBeNull();
+    expect(metadata.resolveLink("Docs/b.rst", "guide.md")).toBe("Docs/b.rst");
+  });
+
+  it("rewrites wikilinks to every indexable format under a renamed folder", async () => {
+    const { deps, vault } = await makeDeps({
+      "Notes/a.rst": "= A\n",
+      "Notes/b.txt": "B\n",
+      "Notes/c.djot": "# C\n",
+      "Notes/d.adoc": "= D\n",
+      "guide.md": "[[Notes/a]]\n[[Notes/b]]\n[[Notes/c]]\n[[Notes/d]]\n",
+    });
+
+    const result = await renameWithLinkUpdate(deps, "Notes", "Docs");
+
+    expect(result.skipped).toEqual([]);
+    expect(result.linksRewritten).toBe(4);
+    const body = vault.files.get("guide.md")!;
+    expect(body).toContain("[[Docs/a.rst]]");
+    expect(body).toContain("[[Docs/b.txt]]");
+    expect(body).toContain("[[Docs/c.djot]]");
+    expect(body).toContain("[[Docs/d.adoc]]");
+    expect(body).not.toContain("[[Notes/");
+  });
+
+  it("rewrites markdown hrefs using the real extension of the renamed document", async () => {
+    const { deps, vault } = await makeDeps({
+      "Notes/a.rst": "= A\n",
+      "guide.md": "[A](Notes/a.rst)\n",
+    });
+
+    const result = await renameWithLinkUpdate(deps, "Notes/a.rst", "Docs/b.rst");
+
+    expect(result.skipped).toEqual([]);
+    expect(result.linksRewritten).toBe(1);
+    expect(vault.files.get("guide.md")).toContain("[A](Docs/b.rst)");
+  });
+
+  it("does not rewrite or write an .adoc referrer whose basename link still resolves", async () => {
+    const { deps, vault, metadata } = await makeDeps({
+      "Folder/Note.adoc": "= Note\n",
+      "guide.md": "[[Note]]\n",
+    });
+    const writesBefore = vault.writeCount;
+
+    const result = await renameWithLinkUpdate(deps, "Folder/Note.adoc", "Other/Note.adoc");
+
+    expect(result.skipped).toEqual([]);
+    expect(result.filesChanged).toBe(0);
+    expect(result.linksRewritten).toBe(0);
+    expect(vault.writeCount).toBe(writesBefore);
+    expect(vault.files.get("guide.md")).toBe("[[Note]]\n");
+    expect(metadata.resolveLink("Note", "guide.md")).toBe("Other/Note.adoc");
+  });
+
+  it("keeps attachments distinct from indexable documents on folder rename", async () => {
+    const { deps, vault } = await makeDeps({
+      "Notes/a.adoc": "= A\n",
+      "Notes/pic.png": "PNG",
+      "guide.md": "[[Notes/a]]\n[[Notes/pic.png]]\n",
+    });
+
+    const result = await renameWithLinkUpdate(deps, "Notes", "Docs");
+
+    expect(result.skipped).toEqual([]);
+    expect(result.linksRewritten).toBe(2);
+    const body = vault.files.get("guide.md")!;
+    expect(body).toContain("[[Docs/a.adoc]]");
+    expect(body).toContain("[[Docs/pic.png]]");
   });
 });

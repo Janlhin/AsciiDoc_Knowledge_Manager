@@ -64,6 +64,13 @@ interface Note {
   text: string;
 }
 
+/** Credential read outcome: "denied" (unlock prompt declined) is distinct from
+ *  "missing" (no token stored), so a declined unlock never clears `hasToken`. */
+type TokenRead =
+  | { status: "ok"; token: string }
+  | { status: "missing" }
+  | { status: "denied"; error: string };
+
 interface CardRuntime {
   busy: boolean;
   stage: BackupStage | null;
@@ -189,11 +196,12 @@ export function BackupSection() {
 
   /** The credential read can be declined (native unlock prompt) — that is not
    *  the same thing as "no token stored", so the two are reported apart. */
-  const readToken = async (kind: RemoteKind): Promise<{ token: string | null; error: string | null }> => {
+  const readToken = async (kind: RemoteKind): Promise<TokenRead> => {
     try {
-      return { token: await secretGet(remoteSecretName(kind)), error: null };
+      const token = await secretGet(remoteSecretName(kind));
+      return token === null || token === "" ? { status: "missing" } : { status: "ok", token };
     } catch (err) {
-      return { token: null, error: err instanceof Error ? err.message : String(err) };
+      return { status: "denied", error: err instanceof Error ? err.message : String(err) };
     }
   };
 
@@ -204,7 +212,11 @@ export function BackupSection() {
       lastReason: result.reason,
       lastMessage: result.message,
       lastCommit: result.commit,
-      hasToken: result.reason !== "token-missing",
+      // Only a confirmed missing token changes hasToken; a declined unlock
+      // leaves the stored-credential flag (and the Clear button) intact.
+      hasToken: result.reason === "token-missing"
+        ? false
+        : gitBackupSettings.get().remotes[kind].hasToken,
     });
   };
 
@@ -229,22 +241,23 @@ export function BackupSection() {
       return blocked;
     }
     const remote = cfg.remotes[kind];
-    const { token, error } = await readToken(kind);
-    if (token === null) {
-      const missing: RemoteRunResult = {
+    const read = await readToken(kind);
+    if (read.status !== "ok") {
+      const denied = read.status === "denied";
+      const blocked: RemoteRunResult = {
         kind,
         ok: false,
         status: "failed",
         commit: null,
         files: 0,
-        reason: "token-missing",
-        message: error,
+        reason: denied ? "token-denied" : "token-missing",
+        message: denied ? read.error : null,
         largeFiles: [],
         at: Date.now(),
       };
-      persistResult(kind, missing);
-      patchRuntime(kind, { busy: false, stage: null, result: missing });
-      return missing;
+      persistResult(kind, blocked);
+      patchRuntime(kind, { busy: false, stage: null, result: blocked });
+      return blocked;
     }
     patchRuntime(kind, { busy: true, stage: "prepare", result: null, note: null });
     const result = await runRemoteBackup(
@@ -252,7 +265,7 @@ export function BackupSection() {
         kind,
         url: remote.url,
         username: remote.username,
-        token,
+        token: read.token,
         gitPath: cfg.gitPath,
         allowLargeFiles: opts.allowLargeFiles === true,
         largeFileBytes: cfg.largeFileBytes,
@@ -274,7 +287,14 @@ export function BackupSection() {
     if (runner === null) return;
     const cfg = gitBackupSettings.get();
     const remote = cfg.remotes[kind];
-    const { token } = await readToken(kind);
+    const read = await readToken(kind);
+    if (read.status === "denied") {
+      patchRuntime(kind, {
+        busy: false,
+        note: { tone: "err", text: `${t(key("reason.token-denied"))} — ${read.error}` },
+      });
+      return;
+    }
     patchRuntime(kind, { busy: true, note: null });
     try {
       const res = await checkRemote(
@@ -282,7 +302,7 @@ export function BackupSection() {
           kind,
           url: remote.url,
           username: remote.username,
-          token,
+          token: read.status === "ok" ? read.token : null,
           gitPath: cfg.gitPath,
           now: Date.now(),
         },
@@ -678,10 +698,14 @@ function LocalZipBlock() {
         now: Date.now(),
       });
       if (!result.ok) {
-        setNote({ tone: "err", text: t("backup.failed", { reason: result.reason }) });
+        setNote(result.reason === "busy"
+          ? { tone: "warn", text: t("backup.running") }
+          : { tone: "err", text: t("backup.failed", { reason: result.reason }) });
         return;
       }
       setNote({ tone: "ok", text: t("backup.done", { name: result.name, n: result.documents }) });
+    } catch (err) {
+      setNote({ tone: "err", text: t("backup.failed", { reason: err instanceof Error ? err.message : String(err) }) });
     } finally {
       setBusy(false);
     }
@@ -798,15 +822,15 @@ function ScheduledBackupBlock() {
 
   const onEncrypt = async () => {
     if (encryptPw === "" || encrypting) return;
-    const grant = await resolveDir();
-    if (!grant) {
-      setNotice(t("backup.noDir"));
-      return;
-    }
-    setEncrypting(true);
-    setNotice(null);
-    const code = generateRecoveryCode();
     try {
+      const grant = await resolveDir();
+      if (!grant) {
+        setNotice(t("backup.noDir"));
+        return;
+      }
+      setEncrypting(true);
+      setNotice(null);
+      const code = generateRecoveryCode();
       saveBackupSettings({ ...backupSettings.get(), dir: grant.dir, dirToken: grant.token });
       const result = await runEncryptedBackup(app.vault, tauriBackupIO(), {
         dir: grant.dir,
@@ -815,12 +839,14 @@ function ScheduledBackupBlock() {
         now: Date.now(),
       }, { password: encryptPw, recoveryCode: code });
       if (!result.ok) {
-        setNotice(t("backup.encryptFailed", { reason: result.reason }));
+        setNotice(result.reason === "busy" ? t("backup.running") : t("backup.encryptFailed", { reason: result.reason }));
         return;
       }
       setShownCode(code);
       setEncryptPw("");
       setNotice(t("backup.encryptDone", { name: result.name }));
+    } catch (err) {
+      setNotice(t("backup.encryptFailed", { reason: err instanceof Error ? err.message : String(err) }));
     } finally {
       setEncrypting(false);
     }

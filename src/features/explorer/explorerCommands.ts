@@ -60,7 +60,9 @@ export function registerExplorerCommands(app: ExplorerApp): Array<() => void> {
           await vault.create(path, "");
           const paneId = workspace.splitActivePane("row");
           workspace.openFile(path, paneId ? { paneId } : { newTab: true });
-        })();
+        })().catch((err: unknown) => {
+          showCommandNotice(err instanceof Error ? err.message : String(err));
+        });
       },
     }),
     // R180 (G4-b): Obsidian "Reveal active file in navigation".

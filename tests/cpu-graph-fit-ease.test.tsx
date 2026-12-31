@@ -100,6 +100,23 @@ function wheel(deltaY: number): Promise<void> {
   });
 }
 
+function probe(name: string, ...args: unknown[]): Promise<void> {
+  return act(async () => {
+    const fn = (globalThis as Record<string, unknown>)[name] as
+      | ((...a: unknown[]) => void)
+      | undefined;
+    fn?.(...args);
+  });
+}
+
+function snapshots(): Array<{ id: string }> {
+  return (
+    (globalThis as Record<string, unknown>).__geodeGraphSnapshots?.() as
+      | Array<{ id: string }>
+      | undefined
+  ) ?? [];
+}
+
 function pan(dx: number): Promise<void> {
   return act(async () => {
     const el = canvasEl();
@@ -357,5 +374,42 @@ describe("#256 CPU graph first-open fit", () => {
     await driveUntil(() => false, 40);
     expect(camera().transform.k).toBeCloseTo(userK, 5);
     expect(camera().autoFitCount).toBe(1);
+  });
+});
+
+describe("#440 snapshot restore camera", () => {
+  it("does not fit the stale layout before the rebuild debounce; settle fits the restored layout once", async () => {
+    expect(await driveUntil(() => camera().fitCount >= 1, 400)).toBe(true);
+    expect(await driveUntil(() => !camera().tweening, 40)).toBe(true);
+
+    await probe("__geodeGraphSaveSnapshot", "global view");
+    expect(snapshots()).toHaveLength(1);
+    const id = snapshots()[0].id;
+
+    // Switch to local mode with an anchor and settle under the new camera scope.
+    await click("graph-mode-local");
+    await waitDebounce();
+    await act(async () => {
+      lastActiveFile.set("n00.adoc");
+    });
+    await waitDebounce();
+    expect(await driveUntil(() => camera().autoFitCount >= 2, 400)).toBe(true);
+    expect(await driveUntil(() => !camera().tweening, 40)).toBe(true);
+    const before = camera();
+
+    // Restoring the global snapshot changes prefs; rebuild is debounced 250ms.
+    await probe("__geodeGraphRestoreSnapshot", id);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 120));
+    });
+    // Past the old premature 80ms fitToView(), still before rebuild: no fit on old nodes.
+    expect(camera().fitCount).toBe(before.fitCount);
+    expect(camera().autoFitCount).toBe(before.autoFitCount);
+
+    await waitDebounce();
+    expect(await driveUntil(() => camera().autoFitCount > before.autoFitCount, 400)).toBe(true);
+    expect(await driveUntil(() => !camera().tweening, 40)).toBe(true);
+    expect(camera().fitCount).toBe(before.fitCount + 1);
+    expect(camera().autoFitCount).toBe(before.autoFitCount + 1);
   });
 });

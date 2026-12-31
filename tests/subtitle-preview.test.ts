@@ -92,6 +92,23 @@ describe("ASS / SSA style layer and safe degradation", () => {
     expect(assColorToHex("&H000000FF&")).toBe("#ff0000");
   });
 
+  it("parses single-digit centiseconds as tenths of a second (#430)", () => {
+    expect(parseAssTime("0:00:01.5")).toBe(1500);
+    expect(parseAssTime("0:00:01.9")).toBe(1900);
+    expect(parseAssTime("0:00:01.0")).toBe(1000);
+    expect(parseAssTime("0:00:01.05")).toBe(1050);
+    expect(parseAssTime("1:02:03.5")).toBe(3_723_500);
+    expect(parseAssTime("0:00:01.123")).toBeNull();
+
+    const doc = parseSubtitle(
+      "[Events]\nFormat: Start, End, Style, Text\nDialogue: 0:00:01.5,0:00:02.9,,Single digit centiseconds",
+      "ass",
+    );
+    expect(doc.cues).toHaveLength(1);
+    expect(doc.cues[0].startMs).toBe(1500);
+    expect(doc.cues[0].endMs).toBe(2900);
+  });
+
   it("degrades \\move / \\t / vector drawing to static style without throwing", () => {
     const doc = parseSubtitle(ass, "ass");
     expect(doc.degradedEffects).toBe(true);

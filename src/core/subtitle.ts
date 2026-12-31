@@ -102,7 +102,7 @@ export function assColorToHex(raw: string): string | undefined {
 export function parseAssTime(raw: string): number | null {
   const m = /^(\d{1,3}):([0-5]\d):([0-5]\d)\.(\d{1,2})$/.exec(raw.trim());
   if (!m) return null;
-  const frac = m[4].length === 1 ? Number(m[4]) * 100 : Number(m[4]);
+  const frac = Number(m[4].padEnd(2, "0"));
   return ((Number(m[1]) * 60 + Number(m[2])) * 60 + Number(m[3])) * 1000 + frac * 10;
 }
 

@@ -33,13 +33,15 @@ export async function saveTextFile(
 ): Promise<"saved" | "cancelled"> {
   if (isTauri()) {
     const { invoke } = await import("@tauri-apps/api/core");
-    const saved = await invoke<null | undefined>("export_save_text", {
+    // Rust returns the written path (`Some(String)`) on success and `null`
+    // (`None`) on cancel; `false` is treated as cancel for defensive parity.
+    const saved = await invoke<string | null | false>("export_save_text", {
       suggestedName: opts.suggestedName,
       filterName: opts.filterName,
       extensions: opts.extensions,
       content,
     });
-    return saved === null ? "cancelled" : "saved";
+    return !saved ? "cancelled" : "saved";
   }
 
   const blob = new Blob([content], { type: "text/plain;charset=utf-8" });

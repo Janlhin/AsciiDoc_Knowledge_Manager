@@ -11,7 +11,7 @@
  * and individual names are bounded so a bad blob can't blow up storage or the
  * settings list.
  */
-import { DEFAULT_PREFS, type GraphPrefs } from "./graphPrefs";
+import { parseGraphPrefs, type GraphPrefs } from "./graphPrefs";
 
 /** Whitelisted prefs carried by a snapshot (everything else stays session-only). */
 export interface SnapshotPrefs {
@@ -105,22 +105,20 @@ function coerceSnapshot(raw: unknown): GraphSnapshot | null {
   const rawPrefs = s.prefs as Record<string, unknown> | undefined;
   if (!rawPrefs || typeof rawPrefs !== "object") return null;
   if (!MODES.includes(rawPrefs.mode as GraphPrefs["mode"])) return null;
-  const merged: GraphPrefs = {
-    ...DEFAULT_PREFS,
-    ...rawPrefs,
-    forces: { ...DEFAULT_PREFS.forces, ...(rawPrefs.forces ?? {}) },
-    display: { ...DEFAULT_PREFS.display, ...(rawPrefs.display ?? {}) },
-    filters: { ...DEFAULT_PREFS.filters, ...(rawPrefs.filters ?? {}) },
-    groups: Array.isArray(rawPrefs.groups) ? (rawPrefs.groups as GraphPrefs["groups"]) : [],
-    groupRules: Array.isArray(rawPrefs.groupRules)
-      ? (rawPrefs.groupRules as GraphPrefs["groupRules"])
-      : [],
-  };
+  // #443: normalize through parseGraphPrefs so tampered/corrupt fields (e.g.
+  // forces.repel = "x") cannot reach the force simulation or get written back
+  // into geode.graphPrefs when the snapshot is restored.
+  let prefs: GraphPrefs;
+  try {
+    prefs = parseGraphPrefs(JSON.stringify(rawPrefs));
+  } catch {
+    return null;
+  }
   return {
     id: s.id,
     name,
     createdAt: s.createdAt,
-    prefs: captureSnapshotPrefs(merged),
+    prefs: captureSnapshotPrefs(prefs),
   };
 }
 

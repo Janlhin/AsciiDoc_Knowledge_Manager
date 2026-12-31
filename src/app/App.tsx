@@ -12,6 +12,7 @@ import {
 } from "@core/appearance";
 import type { NewTabMode } from "@core/appearance";
 import { resolveAttachmentDeletion } from "@core/attachmentDeletion";
+import { isIndexable } from "@core/parsers/indexable";
 import { resolveNewNoteExtension } from "@core/newNote";
 import { isEditableTextPath } from "@core/attachments";
 import { heavyLoadMode } from "@core/heavyLoad";
@@ -286,7 +287,9 @@ export function App() {
             keep: settings.keep,
             now: Date.now(),
           });
-          if (!result.ok) {
+          // A long-running backup can still be in flight on the next 30s poll:
+          // `busy` means the schedule is already being served, not a failure.
+          if (!result.ok && result.reason !== "busy") {
             showCommandNotice(t("backup.failed", { reason: result.reason }));
             if (result.message) console.error("[backup] scheduled run failed", result.message);
           }
@@ -558,7 +561,7 @@ export function App() {
               // the live index still holds this note's references; the "ask" prompt runs pre-flush.
               const orphans = await resolveAttachmentDeletion(
                 app.metadata,
-                path.endsWith(".md") ? new Set([path]) : new Set(),
+                isIndexable(path) ? new Set([path]) : new Set(),
                 [path],
                 attachmentDeleteMode.get(),
               );
@@ -772,7 +775,7 @@ export function App() {
               now: Date.now(),
             });
             if (!result.ok) {
-              showCommandNotice(t("backup.failed", { reason: result.reason }));
+              showCommandNotice(result.reason === "busy" ? t("backup.running") : t("backup.failed", { reason: result.reason }));
               if (result.message) console.error("[backup] failed", result.message);
               return;
             }

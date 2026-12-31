@@ -121,43 +121,51 @@ export function registerEditorCommands(app: EditorCommandsApp): Array<() => void
       name: () => t("cmd.toggleSpellcheck"),
       callback: () => setSpellcheckEnabled(!spellcheckEnabled.get()),
     }),
+    // Fold/focus commands are active-FILE gated too (issue #450): the raw
+    // documents.getActiveView() latch can point at a background pane's editor
+    // while a preview/graph/attachment tab is active.
     app.commands.register({
       id: "editor:toggle-fold",
       name: () => t("cmd.toggleFold"),
+      available: () => activeFileEditorView(app) !== null,
       callback: () => {
-        const active = app.documents.getActiveView();
+        const active = activeFileEditorView(app);
         if (active) toggleFoldAtCursor(active.view);
       },
     }),
     app.commands.register({
       id: "editor:fold-all",
       name: () => t("cmd.foldAll"),
+      available: () => activeFileEditorView(app) !== null,
       callback: () => {
-        const active = app.documents.getActiveView();
+        const active = activeFileEditorView(app);
         if (active) foldAllInView(active.view);
       },
     }),
     app.commands.register({
       id: "editor:unfold-all",
       name: () => t("cmd.unfoldAll"),
+      available: () => activeFileEditorView(app) !== null,
       callback: () => {
-        const active = app.documents.getActiveView();
+        const active = activeFileEditorView(app);
         if (active) unfoldAllInView(active.view);
       },
     }),
     app.commands.register({
       id: "editor:fold",
       name: () => t("cmd.fold"),
+      available: () => activeFileEditorView(app) !== null,
       callback: () => {
-        const active = app.documents.getActiveView();
+        const active = activeFileEditorView(app);
         if (active) foldAtCursor(active.view);
       },
     }),
     app.commands.register({
       id: "editor:unfold",
       name: () => t("cmd.unfold"),
+      available: () => activeFileEditorView(app) !== null,
       callback: () => {
-        const active = app.documents.getActiveView();
+        const active = activeFileEditorView(app);
         if (active) unfoldAtCursor(active.view);
       },
     }),
@@ -165,8 +173,9 @@ export function registerEditorCommands(app: EditorCommandsApp): Array<() => void
     app.commands.register({
       id: "editor:focus",
       name: () => t("cmd.focusEditor"),
+      available: () => activeFileEditorView(app) !== null,
       callback: () => {
-        const active = app.documents.getActiveView();
+        const active = activeFileEditorView(app);
         if (active) active.view.focus();
       },
     }),

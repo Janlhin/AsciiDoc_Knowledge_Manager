@@ -21,6 +21,59 @@ export type UpdateProgress =
   | { kind: "progress"; downloaded: number; contentLength: number | null }
   | { kind: "finished" };
 
+/** Semantic category for an updater failure — UI never renders raw plugin errors. */
+export type UpdateErrorKind = "no-channel" | "network" | "security" | "unknown";
+
+export interface UpdateErrorInfo {
+  kind: UpdateErrorKind;
+  retryable: boolean;
+}
+
+/** Injected at build time (vite.config.ts): true only for signed release builds. */
+declare const __ADKM_RELEASE_BUILD__: boolean;
+
+/** False by default for unsigned local builds, which ship no latest.json/.sig. */
+export function isReleaseBuild(): boolean {
+  return typeof __ADKM_RELEASE_BUILD__ !== "undefined" && __ADKM_RELEASE_BUILD__;
+}
+
+/**
+ * Classify a raw updater/reqwest error into a user-facing category.
+ * Unsigned local builds always report "no-channel": their endpoint has no
+ * release manifest, so reqwest's English exception is never surfaced.
+ */
+export function classifyUpdateError(err: unknown, releaseBuild: boolean): UpdateErrorInfo {
+  if (!releaseBuild) return { kind: "no-channel", retryable: false };
+  const message = err instanceof Error ? err.message : String(err);
+  // 404 / missing release asset / no published release → no update channel.
+  if (/\b404\b|not found|no release|no update channel|release[^\n]*(missing|absent)/i.test(message)) {
+    return { kind: "no-channel", retryable: false };
+  }
+  // Signature / manifest / checksum verification failures → security risk, never install.
+  if (
+    /signature|minisign|pubkey|public key|verif(?:y|ication)|checksum|tamper|manifest|failed to parse|decod(?:e|ing)/i
+      .test(message)
+  ) {
+    return { kind: "security", retryable: false };
+  }
+  // Transport / TLS / HTTP status errors → retryable network failure.
+  if (
+    /error sending request|http status|\b[45]\d{2}\b|tls|certificate|dns|connect(?:ion)?|timeout|timed out|network|unreachable|proxy|socket|reqwest|hyper/i
+      .test(message)
+  ) {
+    return { kind: "network", retryable: true };
+  }
+  return { kind: "unknown", retryable: true };
+}
+
+/** Thrown by checkForUpdate on unsigned local builds without touching the network. */
+export class UpdateChannelUnavailableError extends Error {
+  constructor() {
+    super("update channel unavailable in this build");
+    this.name = "UpdateChannelUnavailableError";
+  }
+}
+
 /** The `Update` resource from the last successful check, held module-level
  *  between check and install. Cleared when a check reports "up to date". */
 let pendingUpdate: Update | null = null;
@@ -33,6 +86,7 @@ export function updateSupported(): boolean {
 /** null = up to date. Rejects on network/endpoint errors (caller shows the error). */
 export async function checkForUpdate(): Promise<UpdateInfo | null> {
   if (!updateSupported()) return null;
+  if (!isReleaseBuild()) throw new UpdateChannelUnavailableError();
   const update = await check();
   pendingUpdate = update;
   if (update === null) return null;

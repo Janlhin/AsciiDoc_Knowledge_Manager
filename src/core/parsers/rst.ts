@@ -97,12 +97,11 @@ function indentOf(line: string): number {
 }
 
 /** Collect directive bodies (indented lines following a `.. name::` line). */
-function collectDirectives(lines: readonly SourceLine[]): {
-  byIndex: Map<number, DirectiveInfo>;
-  consumed: Set<number>;
-} {
+function collectDirectives(
+  lines: readonly SourceLine[],
+  consumed: Set<number>,
+): Map<number, DirectiveInfo> {
   const byIndex = new Map<number, DirectiveInfo>();
-  const consumed = new Set<number>();
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
     const code = CODE_DIRECTIVE.exec(line.text);
@@ -142,7 +141,7 @@ function collectDirectives(lines: readonly SourceLine[]): {
     });
     i = j - 1;
   }
-  return { byIndex, consumed };
+  return byIndex;
 }
 
 function pushLink(
@@ -183,6 +182,7 @@ function scanRst(
   const fn = new FootnoteCollector();
   const namedTargets = new Map<string, string>();
   const adornmentLevels = new Map<string, number>();
+  const consumed = new Set<number>();
   const out: string[] = [];
 
   const levelOf = (ch: string): number => {
@@ -224,15 +224,17 @@ function scanRst(
       let j = i + 1;
       while (j < lines.length && lines[j].text.trim() !== "" && indentOf(lines[j].text) >= 3) {
         body.push(lines[j].text.trim());
+        consumed.add(j);
         j += 1;
       }
       const def = footnoteDefFromLine(fdef[1], body.join(" "), start, start + text.length);
       footnotes.push(def);
       fn.define(def.id, def.content);
+      consumed.add(i);
       i = j - 1;
     }
   }
-  const { byIndex: directives, consumed } = collectDirectives(lines);
+  const directives = collectDirectives(lines, consumed);
 
   /** Inline scan on raw text; escapes plain segments and returns rendered HTML. */
   const renderInline = (
