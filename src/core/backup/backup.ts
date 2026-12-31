@@ -34,6 +34,8 @@ import {
   type BackupDiff,
   type BackupManifest,
 } from "./backupManifest";
+import { restoreSelectedEntries } from "./restorePlan";
+import type { RestoreInspectIO } from "./restorePlan";
 import type { Vault } from "../vault";
 
 const STORAGE_KEY = "adkm.backup";
@@ -505,13 +507,22 @@ export interface RestoreProbe {
 export interface RestoreSummary {
   written: number;
   skipped: number;
+  /** Existing files replaced after explicit approval (#401); 0 when absent. */
+  overwritten?: number;
+  /** Target-side folder holding pre-overwrite copies (#401), when any overwrite happened. */
+  undoDir?: string | null;
 }
+
+/** Per-entry write outcome: create-only, replaced (approved overwrite), or skipped. */
+export type RestoreWriteStatus = "written" | "skipped" | "overwritten";
 
 /** Per-file write back-end for restore; injected so the flow is testable without Tauri. */
 export interface RestoreIO {
   probe: (session: string, relPaths: string[]) => Promise<RestoreProbe>;
-  confirm: (session: string, total: number) => Promise<boolean>;
-  writeRestoredFile: (session: string, relPath: string, bytes: Uint8Array) => Promise<"written" | "skipped">;
+  /** Native gate; `overwriteCount` is the number of existing files the user approved replacing. */
+  confirm: (session: string, total: number, overwriteCount?: number) => Promise<boolean>;
+  /** `overwrite` must be true only for conflicts the user explicitly approved (#401). */
+  writeRestoredFile: (session: string, relPath: string, bytes: Uint8Array, overwrite?: boolean) => Promise<RestoreWriteStatus>;
   finish: (session: string) => Promise<RestoreSummary>;
 }
 
@@ -522,6 +533,13 @@ function bytesToBase64(bytes: Uint8Array): string {
     bin += String.fromCharCode(...bytes.subarray(i, Math.min(i + chunk, bytes.length)));
   }
   return btoa(bin);
+}
+
+function base64ToBytes(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
 }
 
 /**
@@ -552,22 +570,19 @@ export async function openRestoreArchive(
 /**
  * Read entries one at a time and write them into a confirmed restore session,
  * returning the tally. Conflict probe and the native confirmation gate run
- * before this call.
+ * before this call. This is the all-files, create-only default; the selective
+ * restore (#401) goes through `restoreSelectedEntries`.
  */
 export async function restoreEntries(
   session: string,
   archive: RestoreArchive,
   io: RestoreIO,
 ): Promise<RestoreSummary> {
-  for (const rel of archive.relPaths) {
-    const bytes = await archive.readEntry(rel);
-    await io.writeRestoredFile(session, rel, bytes);
-  }
-  return io.finish(session);
+  return restoreSelectedEntries(session, archive, io, { paths: archive.relPaths, overwrite: [] });
 }
 
 /** Desktop restore back-end. Each entry is confined under the session target. */
-export function tauriRestoreIO(): RestoreIO {
+export function tauriRestoreIO(): RestoreIO & RestoreInspectIO {
   const invoke = async <T>(cmd: string, args: Record<string, unknown>): Promise<T> => {
     const { invoke: call } = await import("@tauri-apps/api/core");
     return call<T>(cmd, args);
@@ -576,19 +591,36 @@ export function tauriRestoreIO(): RestoreIO {
     async probe(session, relPaths) {
       return invoke<RestoreProbe>("restore_probe", { session, relPaths });
     },
-    async confirm(session, total) {
-      return invoke<boolean>("restore_confirm", { session, total });
+    async confirm(session, total, overwriteCount) {
+      return invoke<boolean>("restore_confirm", {
+        session,
+        total,
+        overwriteCount: overwriteCount ?? 0,
+      });
     },
-    async writeRestoredFile(session, relPath, bytes) {
+    async writeRestoredFile(session, relPath, bytes, overwrite) {
       const res = await invoke<{ status: string }>("restore_write_file", {
         session,
         relPath,
         data: bytesToBase64(bytes),
+        overwrite: overwrite === true,
       });
-      return res.status === "skipped" ? "skipped" : "written";
+      if (res.status === "skipped") return "skipped";
+      return res.status === "overwritten" ? "overwritten" : "written";
     },
     async finish(session) {
       return invoke<RestoreSummary>("restore_finish", { session });
+    },
+    async readExisting(session, relPath, maxBytes) {
+      const res = await invoke<{ exists: boolean; size: number; data: string | null }>(
+        "restore_read_existing",
+        { session, relPath, maxBytes },
+      );
+      return {
+        exists: res.exists,
+        size: res.size,
+        bytes: res.data === null ? null : base64ToBytes(res.data),
+      };
     },
   };
 }

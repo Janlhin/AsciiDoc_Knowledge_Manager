@@ -11,4 +11,5 @@ export * from "./backupManifest";
 export * from "./backupSchedule";
 export * from "./gitBackup";
 export * from "./gitBackupTauri";
+export * from "./restorePlan";
 export * from "./snapshots";

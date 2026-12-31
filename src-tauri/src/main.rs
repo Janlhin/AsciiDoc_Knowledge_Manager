@@ -144,6 +144,7 @@ fn main() {
             restore_probe,
             restore_confirm,
             restore_write_file,
+            restore_read_existing,
             restore_finish,
             secret_set,
             secret_get,

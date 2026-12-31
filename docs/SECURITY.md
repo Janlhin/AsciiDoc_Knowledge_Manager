@@ -71,10 +71,16 @@ itself. Follow issue #117: <https://github.com/Janlhin/AsciiDoc_Knowledge_Manage
   token under that approved directory. Only app-named backup artifacts (`.zip`,
   `.adkmenc`, `.manifest.json`) may be listed or deleted; deleting a backup
   requires a native confirmation.
-- **Restore is create-only behind a mandatory native gate.** The restore target
-  is created through a native folder picker; `restore_confirm` is a required
-  native confirmation before any write. Existing files are counted as skipped
-  and are never overwritten; traversal and absolute paths are refused.
+- **Restore is create-only by default behind a mandatory native gate.** The
+  restore target is created through a native folder picker; `restore_confirm`
+  is a required native confirmation before any write. Existing files are
+  counted as skipped and are not replaced unless the user explicitly approved
+  that conflict after seeing its diff (#401); an approved overwrite is written
+  atomically and the replaced original is first copied to
+  `<target>/.adkm-restore-undo/<session>/` so it stays reversible.
+  `restore_read_existing` backs the preview and only reads inside the session
+  target (oversized files are reported uncomparable, never sent). Traversal and
+  absolute paths are refused on every read and write path.
 - **Remaining boundary: code provenance inside one WebView.** The allowlist
   decides *which* local plugin scripts may be approved, not how they are
   isolated. Approved plugins still run as unsandboxed JavaScript in the same
