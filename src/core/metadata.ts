@@ -454,6 +454,15 @@ export interface ParseErrorEntry {
   message: string;
 }
 
+/** #473: one incoming resolved link — the source note plus the LinkRef
+ *  occurrence inside it (offset, context) for search context/jump targets. */
+export interface IncomingLinkRef {
+  /** the note that links TO the target */
+  sourcePath: string;
+  /** the link occurrence inside `sourcePath` */
+  link: LinkRef;
+}
+
 /** Supplies previously-persisted metadata (T-039). Returning an empty map is
  *  fine: every miss simply falls back to reading and parsing the file. */
 export type MetadataHydrator = () => Promise<Map<string, HydratedMetadata>>;
@@ -482,6 +491,10 @@ export class MetadataIndex {
   private attachmentRefMapCache: { rev: number; map: Map<string, Set<string>> } | null = null;
   /** R106 (㉟ 续): note path → its frontmatter aliases (only notes that have any) */
   private aliasMapCache: { rev: number; map: Map<string, string[]> } | null = null;
+  /** #473: target path → incoming resolved links (source + LinkRef). Built in
+   *  one vault pass per index revision so link-aware search reads a note's
+   *  backlinks in O(1) instead of scanning every note per file. */
+  private backlinkMapCache: { rev: number; map: Map<string, IncomingLinkRef[]> } | null = null;
   /** §9.2: path → parse/read failure message for files the last index pass could
    *  not ingest. Cleared on successful rebuild; re-registered on the next failure. */
   private parseErrors = new Map<string, string>();
@@ -952,22 +965,44 @@ export class MetadataIndex {
     return this.attachmentMaps;
   }
 
+  /** #473: target path → every incoming link that resolves to it (source path +
+   *  the LinkRef occurrence). Built in a single pass over the index and cached
+   *  per revision, so link-aware search (`backlink:` / `orphan:`) never scans
+   *  the whole vault once per candidate file. Self-links are excluded. */
+  getBacklinkMap(): Map<string, IncomingLinkRef[]> {
+    const rev = this.revision.get();
+    if (this.backlinkMapCache?.rev === rev) return this.backlinkMapCache.map;
+    const map = new Map<string, IncomingLinkRef[]>();
+    for (const meta of this.byPath.values()) {
+      for (const link of meta.links) {
+        const target = this.resolveByKind(link, meta.path);
+        if (target === null || target === meta.path) continue;
+        let list = map.get(target);
+        if (!list) map.set(target, (list = []));
+        list.push({ sourcePath: meta.path, link });
+      }
+    }
+    // stable order mirroring getBacklinks' sort by source path (links within a
+    // source keep document order)
+    for (const list of map.values()) {
+      list.sort((a, b) => a.sourcePath.localeCompare(b.sourcePath));
+    }
+    this.backlinkMapCache = { rev, map };
+    return map;
+  }
+
   /** Backlinks: every file that links to `path`, with context snippets. */
   getBacklinks(path: string): BacklinkEntry[] {
+    const incoming = this.getBacklinkMap().get(path);
+    if (!incoming) return [];
     const out: BacklinkEntry[] = [];
-    for (const meta of this.byPath.values()) {
-      if (meta.path === path) continue;
-      const hits = meta.links.filter((l) => this.resolveByKind(l, meta.path) === path);
-      if (hits.length === 0) continue;
-      out.push({
-        sourcePath: meta.path,
-        contexts: hits.map((l) => ({
-          snippet: l.context ?? "",
-          from: l.from,
-        })),
-      });
+    for (const { sourcePath, link } of incoming) {
+      const last = out[out.length - 1];
+      const context = { snippet: link.context ?? "", from: link.from };
+      if (last && last.sourcePath === sourcePath) last.contexts.push(context);
+      else out.push({ sourcePath, contexts: [context] });
     }
-    return out.sort((a, b) => a.sourcePath.localeCompare(b.sourcePath));
+    return out;
   }
 
   /** Outgoing resolved + unresolved links for a file. */

@@ -149,6 +149,11 @@
   color: var(--text-normal);
 }
 
+/* #473: reference-context line (xref:/backlink:) — clicking jumps to the link */
+.search-line.search-line-ref {
+  font-style: italic;
+}
+
 .search-panel mark {
   background: var(--accent-muted);
   color: var(--accent);
@@ -283,4 +288,15 @@
 .search-index-snippet {
   white-space: normal;
   line-height: 1.55;
+}
+
+/* #473: full-text index mode cannot evaluate link-aware operators */
+.search-degrade-note {
+  margin: 0 6px 6px;
+  padding: 4px 8px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  background: var(--code-bg);
 }

@@ -9,12 +9,22 @@
  *   primary := "(" or ")" | "..." | /regex/flags | operator operand | word
  *
  * Operators (lowercase only): file: path: content: tag: line: match-case:
- * ignore-case: task: task-todo: task-done:. The operand is the single token
+ * ignore-case: task: task-todo: task-done: xref: backlink: orphan:. The operand is the single token
  * (word / phrase / regex) or paren group glued to the colon; an empty operand
  * degrades the whole token to a literal word (except task*, whose empty operand
- * = "any task line"). Field operators rebind only default-field terms inside a
+ * = "any task line", and orphan:, whose empty operand = "any orphan note").
+ * Field operators rebind only default-field terms inside a
  * group operand; explicit operators inside keep their own field.
  * Property predicate: `[key]` (key exists) / `[key:value]` (substring value).
+ *
+ * Link-aware operators (issue #473, evaluated against metadata-derived link
+ * sets on SearchInput — never a vault scan):
+ *   xref:<pattern>      outgoing AsciiDoc cross-reference (syntax xref /
+ *                       xref-short) whose target / decoded target / alias /
+ *                       resolved path matches <pattern>;
+ *   backlink:<pattern>  incoming link whose SOURCE path matches <pattern>
+ *                       (the candidate note is backlinked by that pattern);
+ *   orphan:[tag/<tag>]  no incoming links at all, optionally filtered by tag.
  */
 
 export type CaseMode = "default" | "sensitive" | "insensitive";
@@ -36,7 +46,11 @@ export type SearchExpr =
   | { type: "task"; state: "any" | "todo" | "done"; child: SearchExpr | null }
   // R68: `[key]` / `[key:value]` — note-level frontmatter property predicate.
   // value null = key exists; else a substring text match against the value(s).
-  | { type: "property"; key: string; value: { kind: "text"; text: string; caseMode: CaseMode } | null };
+  | { type: "property"; key: string; value: { kind: "text"; text: string; caseMode: CaseMode } | null }
+  // #473: link-aware note-level predicates.
+  | { type: "xref"; matcher: SearchMatcher }
+  | { type: "backlink"; matcher: SearchMatcher }
+  | { type: "orphan"; tag: { kind: "text"; text: string; caseMode: CaseMode } | null };
 
 export type SearchParseErrorCode =
   | "bad-regex"
@@ -49,6 +63,39 @@ export interface ParsedSearch {
   error: { code: SearchParseErrorCode; detail?: string } | null;
 }
 
+/** #473: one outgoing link of a note, as derived from NoteMetadata.links
+ *  (`resolvedPath` comes from MetadataIndex.resolveByKind). */
+export interface SearchOutLink {
+  /** raw target as written */
+  target: string;
+  /** display alias / link text, when present */
+  alias?: string;
+  /** resolved vault path, or null when unresolved */
+  resolvedPath: string | null;
+  /** AsciiDoc macro syntax; undefined for wikilink / markdown sources */
+  syntax?: "xref" | "xref-short" | "link-macro" | "include";
+  /** 0-based char span of the link in the owning note */
+  from: number;
+  to: number;
+  /** surrounding-line snippet captured at parse time */
+  context?: string;
+}
+
+/** #473: one incoming link (backlink) of a note. */
+export interface SearchBacklink {
+  /** the note that links TO this input's note */
+  sourcePath: string;
+  /** basename of `sourcePath` (with extension) */
+  sourceBasename: string;
+  /** syntax of the incoming link, when AsciiDoc */
+  syntax?: "xref" | "xref-short" | "link-macro" | "include";
+  /** 0-based char span of the link inside the SOURCE note (jump target) */
+  from: number;
+  to: number;
+  /** surrounding-line snippet from the SOURCE note (citation context) */
+  context?: string;
+}
+
 export interface SearchInput {
   path: string;
   fileName: string;
@@ -58,11 +105,26 @@ export interface SearchInput {
   /** R68: frontmatter fields for `[property]` search (case-insensitive key
    *  lookup). Absent when the note has no frontmatter. */
   frontmatter?: Readonly<Record<string, string | string[]>>;
+  /** #473: outgoing links for `xref:`. Absent = no link data (never matches). */
+  outgoingLinks?: readonly SearchOutLink[];
+  /** #473: incoming links for `backlink:` / `orphan:`. An explicit empty array
+   *  means "no incoming links" (orphan); absent means "link data unavailable"
+   *  and never satisfies `orphan:`. */
+  backlinks?: readonly SearchBacklink[];
 }
 
 export interface SearchMatchRange {
   from: number;
   to: number;
+}
+
+/** #473: one link-level hit from `xref:` / `backlink:`. `path` is the file that
+ *  owns the reference sentence (the jump target), `from`/`to` its link span. */
+export interface SearchLinkMatch {
+  path: string;
+  from: number;
+  to: number;
+  context: string;
 }
 
 export interface SearchOutcome {
@@ -71,6 +133,8 @@ export interface SearchOutcome {
   ranges: SearchMatchRange[];
   /** basename match ranges (default/file fields) for file-name highlighting */
   nameRanges: SearchMatchRange[];
+  /** #473: reference context hits (sorted by discovery, deduped) */
+  linkMatches: SearchLinkMatch[];
 }
 
 // ---------------------------------------------------------------------------
@@ -78,7 +142,7 @@ export interface SearchOutcome {
 
 // longer task variants MUST precede `task` so `task-todo:` isn't read as `task:`
 const OPERATOR_RE =
-  /^(task-todo|task-done|task|file|path|content|tag|line|match-case|ignore-case):/;
+  /^(task-todo|task-done|task|file|path|content|tag|line|match-case|ignore-case|xref|backlink|orphan):/;
 /** A markdown list item with a checkbox: `- [ ] …` / `* [x] …` / `1. [/] …`.
  *  Any single non-`]` char is a checkbox state (matches R40 TASK_BOX_RE +
  *  Obsidian): `[ ]` = todo, anything else (x/X/`/`/`-`/`>`…) = done. */
@@ -344,10 +408,31 @@ class Parser {
 
   private parseOperator(name: string, prefixLen: number): SearchExpr {
     this.pos += prefixLen;
+    const c = this.s[this.pos];
+    const emptyOperand = c === undefined || this.isWs(c) || c === ")";
+    // #473: link-aware operators take a single matcher leaf (no group operand).
+    // xref:/backlink: degrade an empty operand to a literal word; orphan: with
+    // no operand means "any orphan note".
+    const emptyLinkOperand = emptyOperand || c === "(";
+    if (name === "xref" || name === "backlink") {
+      if (emptyLinkOperand) return textTerm("default", `${name}:`);
+      return { type: name, matcher: this.parseLinkMatcher() };
+    }
+    if (name === "orphan") {
+      if (emptyLinkOperand) return { type: "orphan", tag: null };
+      let raw: string;
+      if (c === '"') {
+        raw = this.parseQuoted();
+      } else {
+        const end = this.wordEnd(this.pos);
+        raw = this.s.slice(this.pos, end);
+        this.pos = end;
+      }
+      return { type: "orphan", tag: orphanTagOperand(raw) };
+    }
     const taskState =
       name === "task" ? "any" : name === "task-todo" ? "todo" : name === "task-done" ? "done" : null;
-    const c = this.s[this.pos];
-    if (c === undefined || this.isWs(c) || c === ")") {
+    if (emptyOperand) {
       // empty operand: task* = "any task line"; others degrade to a literal word
       if (taskState) return { type: "task", state: taskState, child: null };
       return textTerm("default", `${name}:`);
@@ -376,6 +461,18 @@ class Parser {
       default:
         return rebindField(operand, name as SearchField);
     }
+  }
+
+  /** #473: operand of xref:/backlink: — a quoted phrase, a regex literal, or a
+   *  single bare token (the leaf shapes the other operators accept). */
+  private parseLinkMatcher(): SearchMatcher {
+    const c = this.s[this.pos];
+    if (c === '"') return { kind: "text", text: this.parseQuoted(), caseMode: "default" };
+    if (c === "/") return this.parseRegex();
+    const end = this.wordEnd(this.pos);
+    const text = this.s.slice(this.pos, end);
+    this.pos = end;
+    return { kind: "text", text, caseMode: "default" };
   }
 
   /** `[key]` / `[key:value]` — null (no consumption) when the `[` does not begin
@@ -414,6 +511,16 @@ class Parser {
   }
 }
 
+/** #473: `orphan:` tag operand — a tag name (leading `#` stripped), kept
+ *  verbatim so a hierarchical tag such as `orphan:tag/xxx` names `tag/xxx`.
+ *  The evaluator also accepts the part after a leading `tag/` (`xxx`), so both
+ *  readings of `orphan:tag/xxx` work. Empty ⇒ null (any orphan note). */
+function orphanTagOperand(raw: string): { kind: "text"; text: string; caseMode: CaseMode } | null {
+  let tag = raw.trim();
+  if (tag.startsWith("#")) tag = tag.slice(1);
+  return tag.length === 0 ? null : { kind: "text", text: tag, caseMode: "default" };
+}
+
 /** Rebind default-field terms (recursively) to an explicit field. */
 function rebindField(expr: SearchExpr, field: SearchField): SearchExpr {
   switch (expr.type) {
@@ -433,6 +540,9 @@ function rebindField(expr: SearchExpr, field: SearchField): SearchExpr {
       if (expr.child) rebindField(expr.child, field);
       return expr;
     case "property":
+    case "xref":
+    case "backlink":
+    case "orphan":
       return expr; // note-level leaf — no default-field term to rebind
     default:
       for (const child of expr.children) rebindField(child, field);
@@ -440,16 +550,25 @@ function rebindField(expr: SearchExpr, field: SearchField): SearchExpr {
   }
 }
 
+function applyCaseToMatcher(m: SearchMatcher, mode: "sensitive" | "insensitive"): void {
+  if (m.kind === "text") m.caseMode = mode;
+  else if (mode === "sensitive") m.flags = m.flags.replace(/i/g, "");
+  else if (!m.flags.includes("i")) m.flags += "i";
+}
+
 /** Rebind case mode of every matcher (regex: strip/add the "i" flag). */
 function rebindCase(expr: SearchExpr, mode: "sensitive" | "insensitive"): SearchExpr {
   switch (expr.type) {
-    case "term": {
-      const m = expr.matcher;
-      if (m.kind === "text") m.caseMode = mode;
-      else if (mode === "sensitive") m.flags = m.flags.replace(/i/g, "");
-      else if (!m.flags.includes("i")) m.flags += "i";
+    case "term":
+      applyCaseToMatcher(expr.matcher, mode);
       return expr;
-    }
+    case "xref":
+    case "backlink":
+      applyCaseToMatcher(expr.matcher, mode);
+      return expr;
+    case "orphan":
+      if (expr.tag) expr.tag.caseMode = mode;
+      return expr;
     case "not":
     case "line":
       rebindCase(expr.child, mode);
@@ -473,6 +592,8 @@ interface NodeResult {
   matched: boolean;
   ranges: SearchMatchRange[];
   nameRanges: SearchMatchRange[];
+  /** #473: link-level hits; empty for non-link operators */
+  links: SearchLinkMatch[];
 }
 
 /** The content slice a subtree is evaluated against (full file or one line). */
@@ -547,8 +668,24 @@ function caseSensitive(mode: CaseMode, ctx: EvalCtx): boolean {
 }
 
 const NO_RANGES: SearchMatchRange[] = [];
-const NO_MATCH: NodeResult = { matched: false, ranges: NO_RANGES, nameRanges: NO_RANGES };
-const MATCH_NO_RANGES: NodeResult = { matched: true, ranges: NO_RANGES, nameRanges: NO_RANGES };
+const NO_LINKS: SearchLinkMatch[] = [];
+const NO_MATCH: NodeResult = { matched: false, ranges: NO_RANGES, nameRanges: NO_RANGES, links: NO_LINKS };
+const MATCH_NO_RANGES: NodeResult = { matched: true, ranges: NO_RANGES, nameRanges: NO_RANGES, links: NO_LINKS };
+
+/** #473: dedupe link hits (a `line:`-wrapped link operator can re-visit the
+ *  same note-level link once per line scope). */
+function dedupeLinks(links: SearchLinkMatch[]): SearchLinkMatch[] {
+  if (links.length <= 1) return links;
+  const seen = new Set<string>();
+  const out: SearchLinkMatch[] = [];
+  for (const link of links) {
+    const key = `${link.path}\u0000${link.from}\u0000${link.to}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(link);
+  }
+  return out;
+}
 
 export function evaluateSearch(
   expr: SearchExpr,
@@ -565,8 +702,36 @@ export function evaluateSearch(
   };
   const scope: Scope = { text: input.content, offset: 0, isLine: false, lower: null, lines: null };
   const r = evalExpr(expr, ctx, scope, true);
-  if (!r.matched) return { matched: false, ranges: [], nameRanges: [] };
-  return { matched: true, ranges: mergeRanges(r.ranges), nameRanges: mergeRanges(r.nameRanges) };
+  if (!r.matched) return { matched: false, ranges: [], nameRanges: [], linkMatches: [] };
+  return {
+    matched: true,
+    ranges: mergeRanges(r.ranges),
+    nameRanges: mergeRanges(r.nameRanges),
+    linkMatches: dedupeLinks(r.links),
+  };
+}
+
+/** #473: true when any node in the expression is a link-aware operator
+ *  (xref: / backlink: / orphan:). The FTS index cannot evaluate these. */
+export function usesLinkOperators(expr: SearchExpr | null): boolean {
+  if (!expr) return false;
+  switch (expr.type) {
+    case "xref":
+    case "backlink":
+    case "orphan":
+      return true;
+    case "term":
+    case "property":
+      return false;
+    case "not":
+    case "line":
+      return usesLinkOperators(expr.child);
+    case "task":
+      return expr.child ? usesLinkOperators(expr.child) : false;
+    case "and":
+    case "or":
+      return expr.children.some((child) => usesLinkOperators(child));
+  }
 }
 
 /** `collect=false` = boolean-only evaluation (under `not`, ranges are discarded). */
@@ -575,19 +740,22 @@ function evalExpr(expr: SearchExpr, ctx: EvalCtx, scope: Scope, collect: boolean
     case "and": {
       const ranges: SearchMatchRange[] = [];
       const nameRanges: SearchMatchRange[] = [];
+      const links: SearchLinkMatch[] = [];
       for (const child of expr.children) {
         const r = evalExpr(child, ctx, scope, collect);
         if (!r.matched) return NO_MATCH;
         ranges.push(...r.ranges);
         nameRanges.push(...r.nameRanges);
+        links.push(...r.links);
       }
-      return { matched: true, ranges, nameRanges };
+      return { matched: true, ranges, nameRanges, links };
     }
     case "or": {
       // all matched branches contribute ranges; unmatched branches contribute none
       let matched = false;
       const ranges: SearchMatchRange[] = [];
       const nameRanges: SearchMatchRange[] = [];
+      const links: SearchLinkMatch[] = [];
       for (const child of expr.children) {
         const r = evalExpr(child, ctx, scope, collect);
         if (!r.matched) continue;
@@ -595,8 +763,9 @@ function evalExpr(expr: SearchExpr, ctx: EvalCtx, scope: Scope, collect: boolean
         if (!collect) break;
         ranges.push(...r.ranges);
         nameRanges.push(...r.nameRanges);
+        links.push(...r.links);
       }
-      return matched ? { matched: true, ranges, nameRanges } : NO_MATCH;
+      return matched ? { matched: true, ranges, nameRanges, links } : NO_MATCH;
     }
     case "not": {
       const r = evalExpr(expr.child, ctx, scope, false);
@@ -607,6 +776,7 @@ function evalExpr(expr: SearchExpr, ctx: EvalCtx, scope: Scope, collect: boolean
       let matched = false;
       const ranges: SearchMatchRange[] = [];
       const nameRanges: SearchMatchRange[] = [];
+      const links: SearchLinkMatch[] = [];
       for (const line of scope.lines) {
         const r = evalExpr(expr.child, ctx, line, collect);
         if (!r.matched) continue;
@@ -614,8 +784,9 @@ function evalExpr(expr: SearchExpr, ctx: EvalCtx, scope: Scope, collect: boolean
         if (!collect) break;
         ranges.push(...r.ranges);
         nameRanges.push(...r.nameRanges);
+        links.push(...r.links);
       }
-      return matched ? { matched: true, ranges, nameRanges } : NO_MATCH;
+      return matched ? { matched: true, ranges, nameRanges, links } : NO_MATCH;
     }
     case "task": {
       // R68: like `line:`, but each line must be a checkbox item of the right
@@ -624,6 +795,7 @@ function evalExpr(expr: SearchExpr, ctx: EvalCtx, scope: Scope, collect: boolean
       let matched = false;
       const ranges: SearchMatchRange[] = [];
       const nameRanges: SearchMatchRange[] = [];
+      const links: SearchLinkMatch[] = [];
       for (const line of scope.lines) {
         const box = TASK_LINE_RE.exec(line.text);
         if (!box) continue;
@@ -636,8 +808,9 @@ function evalExpr(expr: SearchExpr, ctx: EvalCtx, scope: Scope, collect: boolean
         if (!collect) break;
         ranges.push(...r.ranges);
         nameRanges.push(...r.nameRanges);
+        links.push(...r.links);
       }
-      return matched ? { matched: true, ranges, nameRanges } : NO_MATCH;
+      return matched ? { matched: true, ranges, nameRanges, links } : NO_MATCH;
     }
     case "property": {
       // R68: note-level frontmatter predicate (scope-independent, like tag).
@@ -656,6 +829,67 @@ function evalExpr(expr: SearchExpr, ctx: EvalCtx, scope: Scope, collect: boolean
       }
       return NO_MATCH;
     }
+    // #473: link-aware operators are note-level predicates over the link sets
+    // that SearchPanel derived from metadata — scope-independent like tag:.
+    case "xref": {
+      const links = ctx.input.outgoingLinks ?? [];
+      let matched = false;
+      const hits: SearchLinkMatch[] = [];
+      for (const link of links) {
+        if (link.syntax !== "xref" && link.syntax !== "xref-short") continue;
+        const candidates = [
+          link.target,
+          decodeTarget(link.target),
+          link.alias,
+          link.resolvedPath,
+        ];
+        if (!matcherMatchesAny(expr.matcher, ctx, candidates)) continue;
+        matched = true;
+        if (!collect) break;
+        hits.push({
+          path: ctx.input.path,
+          from: link.from,
+          to: link.to,
+          context: link.context ?? "",
+        });
+      }
+      return matched ? { matched: true, ranges: NO_RANGES, nameRanges: NO_RANGES, links: hits } : NO_MATCH;
+    }
+    case "backlink": {
+      const incoming = ctx.input.backlinks ?? [];
+      let matched = false;
+      const hits: SearchLinkMatch[] = [];
+      for (const back of incoming) {
+        if (!matcherMatchesAny(expr.matcher, ctx, [back.sourcePath, back.sourceBasename])) continue;
+        matched = true;
+        if (!collect) break;
+        hits.push({
+          path: back.sourcePath,
+          from: back.from,
+          to: back.to,
+          context: back.context ?? "",
+        });
+      }
+      return matched ? { matched: true, ranges: NO_RANGES, nameRanges: NO_RANGES, links: hits } : NO_MATCH;
+    }
+    case "orphan": {
+      // Missing backlink data (undefined) is "unknown", not orphan; only an
+      // explicit empty incoming set proves orphanhood.
+      const incoming = ctx.input.backlinks;
+      if (incoming === undefined || incoming.length > 0) return NO_MATCH;
+      if (expr.tag) {
+        const sensitive = caseSensitive(expr.tag.caseMode, ctx);
+        const needle = sensitive ? expr.tag.text : expr.tag.text.toLowerCase();
+        if (needle.length > 0) {
+          // `orphan:tag/xxx` matches tag `tag/xxx` (verbatim) or `xxx` (filter style)
+          const needles = needle.startsWith("tag/") ? [needle, needle.slice(4)] : [needle];
+          const tags = sensitive ? ctx.input.tags : lowerTags(ctx);
+          const hit = tags.some((tag) => needles.some((n) => n.length > 0 && tagMatches(tag, n)));
+          if (!hit) return NO_MATCH;
+        }
+      }
+      return MATCH_NO_RANGES;
+    }
     case "term":
       return evalTerm(expr, ctx, scope, collect);
   }
@@ -666,7 +900,9 @@ function evalTerm(term: TermExpr, ctx: EvalCtx, scope: Scope, collect: boolean):
   switch (term.field) {
     case "content": {
       const r = matchContent(matcher, ctx, scope, collect);
-      return r.matched ? { matched: true, ranges: r.ranges, nameRanges: NO_RANGES } : NO_MATCH;
+      return r.matched
+        ? { matched: true, ranges: r.ranges, nameRanges: NO_RANGES, links: NO_LINKS }
+        : NO_MATCH;
     }
     case "default": {
       // default = content ∪ basename. The basename side is skipped inside
@@ -680,6 +916,7 @@ function evalTerm(term: TermExpr, ctx: EvalCtx, scope: Scope, collect: boolean):
         matched: true,
         ranges: content.matched ? content.ranges : NO_RANGES,
         nameRanges: name.matched ? name.ranges : NO_RANGES,
+        links: NO_LINKS,
       };
     }
     case "file": {
@@ -689,6 +926,7 @@ function evalTerm(term: TermExpr, ctx: EvalCtx, scope: Scope, collect: boolean):
         matched: true,
         ranges: NO_RANGES,
         nameRanges: clampToBasename(r.ranges, ctx.input.basename.length),
+        links: NO_LINKS,
       };
     }
     case "path":
@@ -696,6 +934,51 @@ function evalTerm(term: TermExpr, ctx: EvalCtx, scope: Scope, collect: boolean):
     case "tag":
       return matchTags(matcher, ctx) ? MATCH_NO_RANGES : NO_MATCH;
   }
+}
+
+/** #473: decode a link target for matching (percent-encoded paths such as
+ *  `10%20Standard/` must match `"10 Standard"`). Malformed escapes stay raw. */
+function decodeTarget(target: string): string {
+  try {
+    return decodeURIComponent(target);
+  } catch {
+    return target;
+  }
+}
+
+/** #473: does a link matcher hit any of the candidate strings? Text matchers
+ *  are case-insensitive unless match-case/the Aa toggle makes them sensitive;
+ *  regex matchers test every candidate. */
+function matcherMatchesAny(
+  matcher: SearchMatcher,
+  ctx: EvalCtx,
+  values: ReadonlyArray<string | null | undefined>,
+): boolean {
+  const strings: string[] = [];
+  for (const v of values) {
+    if (typeof v === "string" && v.length > 0) strings.push(v);
+  }
+  if (strings.length === 0) return false;
+  if (matcher.kind === "regex") {
+    const re = getRegex(ctx, matcher);
+    for (const s of strings) {
+      re.lastIndex = 0;
+      if (re.test(s)) return true;
+    }
+    return false;
+  }
+  const sensitive = caseSensitive(matcher.caseMode, ctx);
+  const needle = sensitive ? matcher.text : lowerNeedle(ctx, matcher);
+  if (needle.length === 0) return true;
+  for (const s of strings) {
+    if ((sensitive ? s : s.toLowerCase()).includes(needle)) return true;
+  }
+  return false;
+}
+
+/** Exact tag, or prefix at a "/" boundary (`work` hits `work/phone`, not `workshop`). */
+function tagMatches(tag: string, needle: string): boolean {
+  return tag === needle || (tag.startsWith(needle) && tag[needle.length] === "/");
 }
 
 function matchContent(
@@ -745,7 +1028,7 @@ function matchTags(matcher: SearchMatcher, ctx: EvalCtx): boolean {
   const tags = sensitive ? ctx.input.tags : lowerTags(ctx);
   // exact tag, or prefix at a "/" boundary (tag:work hits work/phone, not workshop)
   for (const tag of tags) {
-    if (tag === needle || (tag.startsWith(needle) && tag[needle.length] === "/")) return true;
+    if (tagMatches(tag, needle)) return true;
   }
   return false;
 }

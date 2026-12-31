@@ -10,7 +10,8 @@
  * Per-line match snippets are deferred (deriveLineHits is still SearchPanel-local).
  */
 import { t } from "../i18n";
-import { evaluateSearch, parseSearchQuery, type SearchInput } from "./search";
+import { evaluateSearch, parseSearchQuery, usesLinkOperators, type SearchInput } from "./search";
+import { linkFieldsFor } from "./linkInput";
 import type { MetadataIndex } from "../metadata";
 import type { Vault } from "../vault";
 
@@ -47,6 +48,10 @@ export async function runQueryBlock(raw: string, ctx: QueryBlockContext): Promis
   if (parsed.error) return { error: parsed.error.detail ?? parsed.error.code, total: 0, files: [] };
   if (!parsed.expr) return { total: 0, files: [] }; // empty query → empty result
   const expr = parsed.expr;
+  // #473: link-aware operators need the cached reverse link map + each note's
+  // own outgoing links (no per-file vault scan).
+  const linkAware = usesLinkOperators(expr);
+  const backlinkMap = linkAware ? ctx.metadata.getBacklinkMap() : null;
 
   const hits: QueryFileHit[] = [];
   const deadline = Date.now() + QUERY_BLOCK_TIME_BUDGET_MS;
@@ -68,11 +73,14 @@ export async function runQueryBlock(raw: string, ctx: QueryBlockContext): Promis
       content,
       tags: meta?.tags.map((tag) => tag.tag) ?? [], // index stores tags without '#'
       frontmatter: meta?.frontmatter?.fields,
+      ...(backlinkMap ? linkFieldsFor(ctx.metadata, f.path, meta, backlinkMap) : {}),
     };
     const outcome = evaluateSearch(expr, input);
     if (!outcome.matched) continue;
     const nameMatch = outcome.nameRanges.length > 0;
-    hits.push({ path: f.path, basename: f.basename, count: outcome.ranges.length + (nameMatch ? 1 : 0) });
+    const baseCount = outcome.ranges.length + outcome.linkMatches.length + (nameMatch ? 1 : 0);
+    const count = baseCount + (linkAware && baseCount === 0 ? 1 : 0);
+    hits.push({ path: f.path, basename: f.basename, count });
   }
   hits.sort((a, b) => a.path.localeCompare(b.path));
   return { total: hits.length, files: hits };

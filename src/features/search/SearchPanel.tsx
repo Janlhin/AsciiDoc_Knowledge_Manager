@@ -5,7 +5,13 @@ import { Icon } from "@app/icons";
 import { useStore } from "@core/store";
 import { useI18n } from "@core/i18n";
 import type { I18nKey } from "@core/i18n";
-import { parseSearchQuery, evaluateSearch } from "@core/search";
+import {
+  parseSearchQuery,
+  evaluateSearch,
+  usesLinkOperators,
+  indexSupportsQuery,
+  linkFieldsFor,
+} from "@core/search";
 import { excludedRaw, isExcluded } from "@core/excludedFiles";
 import type { SearchInput, SearchMatchRange, SearchParseErrorCode } from "@core/search";
 import "./search.scss";
@@ -21,6 +27,9 @@ interface LineHit {
   /** R80: the full (untrimmed-window) line + its marks, for "more context" */
   fullText: string;
   fullMarks: SearchMatchRange[];
+  /** #473: reference-context line from `xref:` / `backlink:` — clicking opens
+   *  `jump.path` and reveals the link span there (not the result file's row). */
+  jump?: { path: string; from: number; to: number };
 }
 
 /** R80: result sort orders. "relevance" is the prior default (name match → count
@@ -271,6 +280,15 @@ export function SearchPanel() {
     () => (!trimmed || tagMode ? null : parseSearchQuery(trimmed)),
     [trimmed, tagMode],
   );
+  // #473: xref:/backlink:/orphan: need metadata link sets, which the substring
+  // engine evaluates. While such a query is active in "Full text" mode the
+  // panel automatically degrades to substring results and shows a notice.
+  const linkAware = useMemo(
+    () => (parsed && !parsed.error ? usesLinkOperators(parsed.expr) : false),
+    [parsed],
+  );
+  const indexFallback =
+    searchMode === "index" && trimmed.length > 0 && !indexSupportsQuery(trimmed);
 
   /* ---------- tag mode ---------- */
 
@@ -286,7 +304,9 @@ export function SearchPanel() {
   /* ---------- full-text mode ---------- */
 
   useEffect(() => {
-    if (searchMode === "index") return; // T-041: the index mode owns its own effect
+    // T-041: the index mode owns its own effect — except for link-aware
+    // operators, which it cannot evaluate (#473): those fall back to substring.
+    if (searchMode === "index" && !indexFallback) return;
     const expr = parsed && !parsed.error ? parsed.expr : null;
     if (!expr) {
       setAllResults([]);
@@ -299,6 +319,9 @@ export function SearchPanel() {
     void (async () => {
       const t0 = performance.now();
       const files = app.vault.getIndexableFiles();
+      // #473: one cached reverse-map lookup per note instead of a vault scan;
+      // outgoing links come from the note's own metadata entries.
+      const backlinkMap = linkAware ? app.metadata.getBacklinkMap() : null;
       const out: FileResult[] = [];
       for (const f of files) {
         if (isExcluded(f.path)) continue; // R96: excluded files don't appear in search
@@ -319,17 +342,34 @@ export function SearchPanel() {
           tags: meta?.tags.map((tag) => tag.tag) ?? [],
           // R68: frontmatter fields drive the `[property]` operator
           frontmatter: meta?.frontmatter?.fields,
+          ...(backlinkMap ? linkFieldsFor(app.metadata, f.path, meta, backlinkMap) : {}),
         };
         const outcome = evaluateSearch(expr, input, matchCase);
         if (!outcome.matched) continue;
         const nameMatch = outcome.nameRanges.length > 0;
+        const linkCount = outcome.linkMatches.length;
+        const baseTotal = outcome.ranges.length + linkCount + (nameMatch ? 1 : 0);
+        // #473: a link-only match with no reference lines (orphan:) still
+        // contributes one result for the note itself.
+        const total = baseTotal + (linkAware && baseTotal === 0 ? 1 : 0);
+        const lines: LineHit[] =
+          linkCount > 0
+            ? outcome.linkMatches.map((m, i) => ({
+                lineNo: i + 1,
+                text: m.context || m.path,
+                marks: [],
+                fullText: m.context || m.path,
+                fullMarks: [],
+                jump: { path: m.path, from: m.from, to: m.to },
+              }))
+            : deriveLineHits(content, outcome.ranges);
         out.push({
           path: f.path,
           basename: f.basename,
           nameMatch,
           nameMarks: outcome.nameRanges,
-          total: outcome.ranges.length + (nameMatch ? 1 : 0),
-          lines: deriveLineHits(content, outcome.ranges),
+          total,
+          lines,
         });
       }
       if (!cancelled) {
@@ -343,11 +383,12 @@ export function SearchPanel() {
     return () => {
       cancelled = true;
     };
-  }, [app.vault, app.metadata, parsed, rev, excluded, matchCase, searchMode]);
+  }, [app.vault, app.metadata, parsed, rev, excluded, matchCase, searchMode, indexFallback, linkAware]);
 
   /* ---------- T-041: index-backed full-text mode ---------- */
   useEffect(() => {
-    if (searchMode !== "index") return;
+    // #473: link-aware queries fall back to the substring effect instead.
+    if (searchMode !== "index" || indexFallback) return;
     const q = debounced.trim();
     if (!q) {
       setIndexHits([]);
@@ -374,7 +415,7 @@ export function SearchPanel() {
     return () => {
       cancelled = true;
     };
-  }, [searchMode, debounced]);
+  }, [searchMode, debounced, indexFallback]);
 
   // R80: sort + truncate derived from allResults (re-sort never re-scans).
   const results = useMemo(
@@ -392,6 +433,11 @@ export function SearchPanel() {
   };
 
   const openFile = (path: string) => app.workspace.openFile(path);
+  /** #473: open the file that owns a reference and reveal the link span. */
+  const openAt = (jump: { path: string; from: number; to: number }) => {
+    app.workspace.openFile(jump.path);
+    app.workspace.requestReveal(jump.path, jump.from, jump.to);
+  };
 
   /* ---------- R80: toolbar handlers ---------- */
   const changeSort = (key: SortKey) => {
@@ -558,12 +604,17 @@ export function SearchPanel() {
                 {r.total > 0 && <span className="search-tag-count">{r.total}</span>}
               </div>
               {!isCollapsed &&
-                r.lines.map((line) => (
+                r.lines.map((line, i) => (
                   <div
-                    key={line.lineNo}
-                    className="search-line"
-                    onClick={() => openFile(r.path)}
-                    title={t("search.lineTooltip", { line: line.lineNo })}
+                    key={i}
+                    className={"search-line" + (line.jump ? " search-line-ref" : "")}
+                    data-testid={line.jump ? "search-link-context" : undefined}
+                    onClick={() => (line.jump ? openAt(line.jump) : openFile(r.path))}
+                    title={
+                      line.jump
+                        ? t("search.linkContextTooltip")
+                        : t("search.lineTooltip", { line: line.lineNo })
+                    }
                   >
                     {highlightRanges(
                       moreContext ? line.fullText : line.text,
@@ -719,7 +770,14 @@ export function SearchPanel() {
           </button>
         </div>
       )}
-      <div className="search-results">{searchMode === "index" ? indexBody : body}</div>
+      <div className="search-results">
+        {indexFallback && (
+          <div className="search-degrade-note" data-testid="search-index-fallback" role="status">
+            {t("search.indexLinkFallback")}
+          </div>
+        )}
+        {searchMode === "index" && !indexFallback ? indexBody : body}
+      </div>
     </div>
   );
 }
