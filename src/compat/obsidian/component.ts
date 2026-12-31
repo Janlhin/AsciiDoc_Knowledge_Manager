@@ -23,7 +23,9 @@ export class Component {
     // are loaded by addChild(), and each child's _loadPromise covers its own children.
     const all = (async () => {
       await own;
-      await Promise.all([...this._children].map((child) => child._loadPromise));
+      // A child that was unloaded has its _loadPromise reset to null; treat it as
+      // an already-settled promise instead of handing null to Promise.all.
+      await Promise.all([...this._children].map((child) => child._loadPromise ?? Promise.resolve()));
     })();
     // observed via loadComponentAsync when the caller cares; never unhandled
     all.catch(() => undefined);
