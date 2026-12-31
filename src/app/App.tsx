@@ -31,6 +31,8 @@ import { resolveRightPanel, isPanelAvailable } from "./rightPanelRegistry";
 import { Explorer } from "@features/explorer/Explorer";
 import { resolveLeftPanel } from "@features/explorer/explorerPanel";
 import { SearchPanel } from "@features/search/SearchPanel";
+import { TasksPanel } from "@features/tasks/TasksPanel";
+import { registerTaskCommands } from "@features/tasks/taskCommands";
 import { EditorPane } from "@features/editor/EditorPane";
 import { EditorDisabledPlaceholder } from "@features/editor/EditorDisabledPlaceholder";
 import { isEditorEnabled } from "@features/editor/editorEnabled";
@@ -815,6 +817,7 @@ export function App() {
         callback: () => workspace.openModal("vaultswitcher"),
       }),
     );
+    disposers.push(...registerTaskCommands(app));
     if (isTauri()) {
       disposers.push(
         commands.register({
@@ -1193,6 +1196,18 @@ export function App() {
                   <Icon name="help-circle" size={15} />
                 </button>
               )}
+              {rightPanelAvailable("tasks") && (
+                <button
+                  role="tab"
+                  aria-selected={effectiveRight === "tasks"}
+                  className={`right-tab${effectiveRight === "tasks" ? " is-active" : ""}`}
+                  title={t("app.tabTasks")}
+                  data-testid="right-tab-tasks"
+                  onClick={() => app.workspace.setRightPanel("tasks")}
+                >
+                  <Icon name="check" size={15} />
+                </button>
+              )}
               {/* plugin-contributed sidebar panels (compat registerView): one tab each */}
               {rightPanels.map((p) => (
                 <button
@@ -1231,6 +1246,8 @@ export function App() {
                 <BacklinksPanel />
               ) : effectiveRight === "syntax-guide" ? (
                 <SyntaxGuidePanel />
+              ) : effectiveRight === "tasks" ? (
+                <TasksPanel />
               ) : (
                 <div className="right-panel-disabled" data-testid="right-panel-disabled">
                   {t("app.rightPanelDisabled")}

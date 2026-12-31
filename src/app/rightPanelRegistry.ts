@@ -50,6 +50,8 @@ export const KNOWN_BUILTIN_PANELS: ReadonlySet<string> = new Set([
   "backlinks",
   "syntax-guide",
   "tts",
+  // #381: shell-owned vault-wide task panel (no plugin gate, not a fallback target)
+  "tasks",
 ]);
 
 /** Is this panel owned by one of the #70 right-panel plugins? */

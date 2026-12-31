@@ -76,13 +76,18 @@ export interface SearchOutcome {
 // ---------------------------------------------------------------------------
 // Parser
 
+import { parseAdocChecklist } from "../adocChecklist";
+import { formatOfPath } from "../parsers/indexable";
+
 // longer task variants MUST precede `task` so `task-todo:` isn't read as `task:`
 const OPERATOR_RE =
   /^(task-todo|task-done|task|file|path|content|tag|line|match-case|ignore-case):/;
 /** A markdown list item with a checkbox: `- [ ] …` / `* [x] …` / `1. [/] …`.
  *  Any single non-`]` char is a checkbox state (matches R40 TASK_BOX_RE +
- *  Obsidian): `[ ]` = todo, anything else (x/X/`/`/`-`/`>`…) = done. */
-const TASK_LINE_RE = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]+\[([^\]])\]/;
+ *  Obsidian): `[ ]` = todo, anything else (x/X/`/`/`-`/`>`…) = done.
+ *  Exported so the vault-wide task panel uses the identical definition (#381).
+ *  AsciiDoc `%interactive` checklists are handled by `parseAdocChecklist`. */
+export const TASK_LINE_RE = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]+\[([^\]])\]/;
 const REGEX_FLAGS = "imsu";
 /** Guard for query-literal regexes: automatic ```query blocks scan the whole
  *  vault on the main thread, so oversized / exponentially backtracking patterns
@@ -537,6 +542,8 @@ interface EvalCtx {
   lowerTags: readonly string[] | null;
   regexes: Map<SearchMatcher, RegExp>; // compiled once, "g" appended
   lowerNeedles: Map<SearchMatcher, string>;
+  /** #381: content offset -> checked state for AsciiDoc `%interactive` items. */
+  adocTaskOffsets: Map<number, boolean> | null;
 }
 
 /** A text matcher's effective case sensitivity (R143): an explicit
@@ -562,6 +569,7 @@ export function evaluateSearch(
     lowerTags: null,
     regexes: new Map(),
     lowerNeedles: new Map(),
+    adocTaskOffsets: null,
   };
   const scope: Scope = { text: input.content, offset: 0, isLine: false, lower: null, lines: null };
   const r = evalExpr(expr, ctx, scope, true);
@@ -618,16 +626,27 @@ function evalExpr(expr: SearchExpr, ctx: EvalCtx, scope: Scope, collect: boolean
       return matched ? { matched: true, ranges, nameRanges } : NO_MATCH;
     }
     case "task": {
-      // R68: like `line:`, but each line must be a checkbox item of the right
-      // state; an optional child constrains the same line.
+      // R68 / #381: like `line:`, but each line must be a checkbox item of the
+      // right state; an optional child constrains the same line. AsciiDoc files
+      // use %interactive scanner items (gated on the block option), Markdown
+      // uses TASK_LINE_RE.
       if (!scope.lines) scope.lines = splitLines(scope);
+      const isAdoc = formatOfPath(ctx.input.path) === "adoc";
+      const adocTasks = isAdoc ? adocTaskOffsets(ctx) : null;
       let matched = false;
       const ranges: SearchMatchRange[] = [];
       const nameRanges: SearchMatchRange[] = [];
       for (const line of scope.lines) {
-        const box = TASK_LINE_RE.exec(line.text);
-        if (!box) continue;
-        const done = box[1] !== " ";
+        let done: boolean;
+        if (adocTasks) {
+          const checked = adocTasks.get(line.offset);
+          if (checked === undefined) continue;
+          done = checked;
+        } else {
+          const box = TASK_LINE_RE.exec(line.text);
+          if (!box) continue;
+          done = box[1] !== " ";
+        }
         if (expr.state === "todo" && done) continue;
         if (expr.state === "done" && !done) continue;
         const r = expr.child ? evalExpr(expr.child, ctx, line, collect) : MATCH_NO_RANGES;
@@ -834,6 +853,22 @@ function lowerName(ctx: EvalCtx, key: NameKey): LoweredText {
 
 function lowerTags(ctx: EvalCtx): readonly string[] {
   return (ctx.lowerTags ??= ctx.input.tags.map((t) => t.toLowerCase()));
+}
+
+/** Map each `%interactive` task's content offset to its checked state.
+ *  Keyed by offset (not line index) so nested `line:` scopes stay aligned. */
+function adocTaskOffsets(ctx: EvalCtx): Map<number, boolean> {
+  if (ctx.adocTaskOffsets !== null) return ctx.adocTaskOffsets;
+  const map = new Map<number, boolean>();
+  const lines = ctx.input.content.split("\n");
+  ctx.adocTaskOffsets = map;
+  for (const item of parseAdocChecklist(ctx.input.content)) {
+    if (!item.interactive) continue;
+    let off = 0;
+    for (let i = 0; i < item.line; i++) off += lines[i].length + 1;
+    map.set(off, item.checked);
+  }
+  return map;
 }
 
 function lowerNeedle(ctx: EvalCtx, matcher: TextMatcher): string {
