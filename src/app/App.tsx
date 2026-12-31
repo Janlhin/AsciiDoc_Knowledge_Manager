@@ -24,6 +24,7 @@ import { workerPool } from "@core/workers/workerPool";
 import type { PaneLeaf, PaneNode, PaneSplit, TabState } from "@core/types";
 import type { SidebarPanelContribution } from "@core/plugins";
 import { Icon } from "./icons";
+import { Ribbon } from "./Ribbon";
 import { SidebarPanelIcon } from "./components/SidebarPanelIcon";
 export { SidebarPanelIcon };
 import { isUiMotionReduced, useFlipMotion } from "./useFlipMotion";
@@ -943,94 +944,20 @@ export function App() {
       <div ref={appBodyRef} className="app-body workspace">
         {/* ribbon (R94: hidden when showRibbon is off) */}
         {ribbonVisible && (
-        <nav className="ribbon workspace-ribbon side-dock-ribbon mod-left" aria-label={t("app.ribbonAria")}>
-          {explorerEnabled && (
-            <RibbonButton
-              icon="files"
-              title={t("app.ribbonExplorer")}
-              active={ws.leftSidebarOpen && effectiveLeft === "explorer"}
-              onClick={() =>
-                effectiveLeft === "explorer" && ws.leftSidebarOpen
-                  ? app.workspace.toggleLeftSidebar()
-                  : app.workspace.setLeftPanel("explorer")
-              }
-            />
-          )}
-          {searchEnabled && (
-            <RibbonButton
-              icon="search"
-              title={t("app.ribbonSearch")}
-              active={ws.leftSidebarOpen && effectiveLeft === "search"}
-              onClick={() =>
-                effectiveLeft === "search" && ws.leftSidebarOpen
-                  ? app.workspace.toggleLeftSidebar()
-                  : app.workspace.setLeftPanel("search")
-              }
-            />
-          )}
-          {bookmarksEnabled && (
-            <RibbonButton
-              icon="bookmark"
-              title={t("app.ribbonBookmarks")}
-              active={ws.leftSidebarOpen && effectiveLeft === "bookmarks"}
-              onClick={() =>
-                effectiveLeft === "bookmarks" && ws.leftSidebarOpen
-                  ? app.workspace.toggleLeftSidebar()
-                  : app.workspace.setLeftPanel("bookmarks")
-              }
-            />
-          )}
-          {graphAvailable && (
-            <>
-              <RibbonButton icon="graph" title={t("app.ribbonGraph")} onClick={() => app.workspace.openGraph()} />
-              <RibbonButton icon="graph" title={t("app.ribbonGpuGraph")} onClick={() => app.workspace.openGpuGraph()} />
-            </>
-          )}
-          <RibbonButton
-            icon="command"
-            title={t("app.ribbonPalette")}
-            onClick={() => app.workspace.openModal("palette")}
+          <Ribbon
+            t={t}
+            ws={ws}
+            effectiveLeft={effectiveLeft}
+            effectiveRight={effectiveRight}
+            explorerEnabled={explorerEnabled}
+            searchEnabled={searchEnabled}
+            bookmarksEnabled={bookmarksEnabled}
+            graphAvailable={graphAvailable}
+            rightPanelAvailable={rightPanelAvailable}
+            leftPanels={leftPanels}
+            ribbonItems={ribbonItems}
+            workspace={app.workspace}
           />
-          {rightPanelAvailable("syntax-guide") && (
-            <RibbonButton
-              icon="help-circle"
-              title={t("app.ribbonSyntaxGuide")}
-              testid="ribbon-syntax-guide"
-              active={ws.rightSidebarOpen && effectiveRight === "syntax-guide"}
-              onClick={() => app.workspace.setRightPanel("syntax-guide")}
-            />
-          )}
-          {/* plugin-contributed sidebar panels (compat registerView): one selector button each */}
-          {leftPanels.map((p) => (
-            <button
-              key={p.id}
-              className={`ribbon-btn${ws.leftSidebarOpen && effectiveLeft === p.id ? " is-active" : ""}`}
-              title={p.title}
-              aria-label={p.title}
-              data-testid={`sidebar-panel-btn-${p.id}`}
-              onClick={() =>
-                effectiveLeft === p.id && ws.leftSidebarOpen
-                  ? app.workspace.toggleLeftSidebar()
-                  : app.workspace.setLeftPanel(p.id)
-              }
-            >
-              <SidebarPanelIcon panel={p} />
-            </button>
-          ))}
-          {/* plugin-contributed ribbon icons (compat addRibbonIcon); els own their handlers */}
-          <PluginElementHost
-            items={ribbonItems}
-            elClassName="ribbon-btn"
-            testid="plugin-ribbon-items"
-          />
-          <div className="ribbon-spacer" />
-          <RibbonButton
-            icon={ws.theme === "dark" ? "sun" : "moon"}
-            title={t("app.ribbonTheme")}
-            onClick={() => app.workspace.toggleTheme()}
-          />
-          <RibbonButton icon="settings" title={t("app.ribbonSettings")} onClick={() => app.workspace.openModal("settings")} />
-        </nav>
         )}
 
         {/* left sidebar */}
@@ -1395,26 +1322,6 @@ function SidebarPanelHost({ panel }: { panel: SidebarPanelContribution }) {
   }, [panel]);
   return (
     <div ref={hostRef} className="sidebar-panel-host" data-testid={`sidebar-panel-${panel.id}`} />
-  );
-}
-
-function RibbonButton(props: {
-  icon: string;
-  title: string;
-  active?: boolean;
-  testid?: string;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      className={`ribbon-btn${props.active ? " is-active" : ""}`}
-      title={props.title}
-      aria-label={props.title}
-      data-testid={props.testid}
-      onClick={props.onClick}
-    >
-      <Icon name={props.icon} size={20} />
-    </button>
   );
 }
 
