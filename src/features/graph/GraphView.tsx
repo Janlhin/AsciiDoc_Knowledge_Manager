@@ -1960,7 +1960,7 @@ export function GraphView() {
             forceCollide<SimNode>((d) =>
               d.nodeKind === "folder"
                 ? folderRadius(d, s.prefs.display.nodeSize) + 4
-                : nodeRadius(d, s.prefs.display.nodeSize) + 5,
+                : drawRadius(d, s.prefs.mode, s.prefs.display.nodeSize) + 5,
             ),
           )
           // #271: directory cohesion — docs and child folder hubs pull gently
