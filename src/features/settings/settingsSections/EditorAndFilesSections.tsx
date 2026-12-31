@@ -67,8 +67,10 @@ import {
 import { useI18n } from "@core/i18n";
 import { autoUpdateLinks, setAutoUpdateLinks } from "@core/linkRewrite";
 import {
+  adocInsertLinkSyntax,
   linkPathFormat,
   linkUseMarkdown,
+  setAdocInsertLinkSyntax,
   setLinkPathFormat,
   setLinkUseMarkdown,
 } from "@core/linkFormat";
@@ -453,6 +455,7 @@ function FilesAndLinksSection() {
   const attachMode = useStore(attachmentDeleteMode);
   const useMdLinks = useStore(linkUseMarkdown);
   const linkPath = useStore(linkPathFormat);
+  const adocSyntax = useStore(adocInsertLinkSyntax);
   const xrefMode = useStore(adocXrefOpenMode);
   /* R89: default location for new notes */
   const newNoteLoc = useStore(newNoteLocation);
@@ -619,6 +622,32 @@ function FilesAndLinksSection() {
           <option value="shortest">{t("settings.linkPathShortest")}</option>
           <option value="relative">{t("settings.linkPathRelative")}</option>
           <option value="absolute">{t("settings.linkPathAbsolute")}</option>
+        </select>
+      </div>
+
+      {/* Issue #385: AsciiDoc link syntax (xref / xref-short / link-macro),
+          shared by link insertion and unlinked-mention conversion. */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.adocInsertLinkSyntax")}</div>
+          <div className="setting-desc">{t("settings.adocInsertLinkSyntaxDesc")}</div>
+        </div>
+        <select
+          className="settings-select"
+          data-testid="settings-adoc-insert-link-syntax"
+          value={adocSyntax}
+          aria-label={t("settings.adocInsertLinkSyntax")}
+          onChange={(e) =>
+            setAdocInsertLinkSyntax(
+              e.target.value === "xref-short" || e.target.value === "link-macro"
+                ? e.target.value
+                : "xref",
+            )
+          }
+        >
+          <option value="xref">{t("settings.adocInsertLinkXref")}</option>
+          <option value="xref-short">{t("settings.adocInsertLinkXrefShort")}</option>
+          <option value="link-macro">{t("settings.adocInsertLinkMacro")}</option>
         </select>
       </div>
 

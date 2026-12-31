@@ -22,9 +22,9 @@
  */
 import type { NoteMetadata } from "./types";
 import type { Vault } from "./vault";
-import { formatLink, linkUseMarkdown } from "./linkFormat";
-import { maskCodeRegions, parseNote, type MetadataIndex } from "./metadata";
-import { stripDocExtension } from "./parsers/indexable";
+import { formatAdocLink, formatLink, linkUseMarkdown } from "./linkFormat";
+import { maskCodeRegions, parseDocument, type MetadataIndex } from "./metadata";
+import { formatOfPath, stripDocExtension } from "./parsers/indexable";
 import type { DocumentManager } from "./documents";
 
 /** One plain-text mention: [from,to) is a code-unit span of the source file's
@@ -117,7 +117,83 @@ export function deriveMentionTerms(meta: NoteMetadata): string[] {
   };
   add(stripDocExtension(meta.path.split("/").pop() ?? meta.path));
   for (const alias of meta.aliases) add(alias);
+  // Issue #385: AsciiDoc notes declare aliases via `:aliases: A, B` (also
+  // `:alias:`), not YAML frontmatter; `parseAsciiDoc` records them in
+  // `adocAttributes` (lower-cased keys).
+  const adocAliases = meta.adocAttributes?.aliases ?? meta.adocAttributes?.alias;
+  if (adocAliases) {
+    for (const raw of adocAliases.split(/[,;]/)) add(raw);
+  }
   return out;
+}
+
+/** Issue #385: AsciiDoc regions that must never be reported as unlinked mentions. */
+const ADOC_ATTR_LINE = /^:!?[A-Za-z0-9_-]+!?:\s*.*$/;
+const ADOC_DIRECTIVE = /^(ifdef|ifndef|ifeval|endif)::/;
+const ADOC_BLOCK_ATTR = /^\[[^\]\n]*\]$/;
+const ADOC_VERBATIM_FENCE = /^(\/{4}|-{4,}|\.{4,}|\+{4,}|\${4})\s*$/;
+const ADOC_XREF = /xref:[^\[\s]+\[[^\]]*\]/g;
+const ADOC_LINK_MACRO = /link:[^\[\s]+\[[^\]]*\]/g;
+const ADOC_SHORT_XREF = /<<[^<>\n]+>>/g;
+const ADOC_INCLUDE = /include::[^\[\n]*\[[^\]\n]*\]/g;
+const ADOC_ANCHOR = /\[\[[A-Za-z0-9_:-]+\]\]/g;
+
+/**
+ * Same-length mask for `.adoc` sources: attribute lines (`:name: value`,
+ * `:name!:`), conditional directives, line/block comments (`//`), verbatim
+ * fences (`----`, `....`, `++++`, `////`, `$$$$`), block attribute lines
+ * (`[source,adoc]`, `[#id]`), inline code, anchors, and every existing adoc
+ * link macro (`xref:`, `link:`, `<<…>>`, `include::`) plus `sourceMeta.links`.
+ * Whitespace-preserving so every mention offset stays aligned with `content`.
+ */
+function buildAdocMasked(content: string, sourceMeta: NoteMetadata): string {
+  const chars = content.split("");
+  const blank = (from: number, to: number): void => {
+    for (let i = Math.max(0, from); i < to && i < chars.length; i++) chars[i] = " ";
+  };
+  let start = 0;
+  let fenceChar = "";
+  for (const rawLine of content.split("\n")) {
+    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+    const lineStart = start;
+    start += rawLine.length + 1;
+    const fence = ADOC_VERBATIM_FENCE.exec(line);
+    if (fence) {
+      if (!fenceChar) fenceChar = fence[1];
+      else if (fenceChar === fence[1]) fenceChar = "";
+      blank(lineStart, lineStart + rawLine.length);
+      continue;
+    }
+    if (
+      fenceChar ||
+      line.startsWith("//") ||
+      ADOC_ATTR_LINE.test(line) ||
+      ADOC_DIRECTIVE.test(line) ||
+      ADOC_BLOCK_ATTR.test(line)
+    ) {
+      blank(lineStart, lineStart + rawLine.length);
+    }
+  }
+  // inline code (verbatim fences are already blanked away)
+  const inlineMasked = maskCodeRegions(chars.join(""));
+  for (let i = 0; i < chars.length; i++) {
+    if (inlineMasked[i] === " " && chars[i] !== " ") chars[i] = " ";
+  }
+  let masked = chars.join("");
+  const blanks = (re: RegExp): void => {
+    for (const m of masked.matchAll(re)) blank(m.index!, m.index! + m[0].length);
+    masked = chars.join("");
+  };
+  blanks(ADOC_XREF);
+  blanks(ADOC_LINK_MACRO);
+  blanks(ADOC_SHORT_XREF);
+  blanks(ADOC_INCLUDE);
+  blanks(ADOC_ANCHOR);
+  for (const link of sourceMeta.links) blank(link.from, link.to);
+  for (const m of masked.matchAll(/\[\[#[^[\]]*\]\]/g)) {
+    blank(m.index!, m.index! + m[0].length);
+  }
+  return chars.join("");
 }
 
 /**
@@ -130,9 +206,10 @@ export function deriveMentionTerms(meta: NoteMetadata): string[] {
  *  - tag spans (`sourceMeta.tags` with from>0 — i.e. body `#tag`, not the
  *    frontmatter `tags:` entries which carry from===0 — length 1+tag.length).
  * Hence `[[Name]]`, `#Name`, and names inside code / frontmatter are never
- * reported as unlinked mentions.
+ * reported as unlinked mentions. `.adoc` sources take the AsciiDoc mask above.
  */
 function buildMasked(content: string, sourceMeta: NoteMetadata): string {
+  if (formatOfPath(sourceMeta.path) === "adoc") return buildAdocMasked(content, sourceMeta);
   let masked = content;
   const fmTo = sourceMeta.frontmatter?.to ?? 0;
   if (fmTo > 0) masked = " ".repeat(Math.min(fmTo, content.length)) + content.slice(fmTo);
@@ -252,6 +329,9 @@ function enqueue<T>(fn: () => Promise<T>): Promise<T> {
  * Otherwise try the disambiguating full path `[[fullPathNoExt|surfaceText]]`
  * and verify IT resolves to activePath; if neither resolves, throw (the caller
  * turns this into skip + report).
+ * Issue #385: `.adoc` SOURCES go through `formatAdocLink` (adocInsertLinkSyntax
+ * + linkPathFormat, resolve-back verified); `.md` sources keep the frozen
+ * wikilink / markdown branch byte-unchanged.
  */
 function buildLinkInsert(
   metadata: MetadataIndex,
@@ -259,6 +339,15 @@ function buildLinkInsert(
   activePath: string,
   sourcePath: string,
 ): string {
+  if (formatOfPath(sourcePath) === "adoc") {
+    const adoc = formatAdocLink(metadata, activePath, sourcePath, surfaceText);
+    if (adoc === null) {
+      throw new Error(
+        `no resolvable adoc link form for mention "${surfaceText}" -> ${activePath}`,
+      );
+    }
+    return adoc;
+  }
   if (linkUseMarkdown.get()) {
     const md = formatLink(metadata, activePath, sourcePath, { alias: surfaceText });
     if (md === null) {
@@ -337,7 +426,8 @@ async function doLink(
     const content = handle !== null ? handle.getText() : await vault.readFresh(sourcePath);
 
     // ③ re-derive mentions from fresh content — offsets correct by construction
-    const sourceMeta = parseNote(sourcePath, content);
+    //    parseDocument (not parseNote) so `.adoc` xrefs / macros are indexed too
+    const sourceMeta = parseDocument(sourcePath, content);
     const mentions = findUnlinkedMentions(content, sourceMeta, terms);
 
     let targets: MentionSpan[];
@@ -380,7 +470,7 @@ async function doLink(
     // KIND (resolveByKind) — a markdown insert `[t](My%20Note.md)` carries a
     // percent-encoded/relative href that the wikilink resolver can't decode;
     // routing it through resolveMarkdownLink (as R70 does) avoids false skips.
-    const reparsed = parseNote(sourcePath, rewritten);
+    const reparsed = parseDocument(sourcePath, rewritten);
     let delta = 0;
     for (const e of edits) {
       const at = e.from + delta;

@@ -21,9 +21,12 @@ import type { MetadataIndex } from "./metadata";
 import { Store } from "./store";
 
 export type LinkPathFormat = "shortest" | "relative" | "absolute";
+/** Issue #385: AsciiDoc link syntax used when inserting links into `.adoc` sources. */
+export type AdocInsertLinkSyntax = "xref" | "xref-short" | "link-macro";
 
 const USE_MD_KEY = "geode.linkUseMarkdown";
 const PATH_FMT_KEY = "geode.linkPathFormat";
+const ADOC_SYNTAX_KEY = "geode.adocInsertLinkSyntax";
 
 function readBool(key: string, fallback: boolean): boolean {
   try {
@@ -43,10 +46,21 @@ function readPathFormat(): LinkPathFormat {
   }
 }
 
+function readAdocInsertLinkSyntax(): AdocInsertLinkSyntax {
+  try {
+    const v = localStorage.getItem(ADOC_SYNTAX_KEY);
+    return v === "xref-short" || v === "link-macro" ? v : "xref";
+  } catch {
+    return "xref";
+  }
+}
+
 /** Create markdown links `[..](..)` instead of wikilinks `[[..]]` (default OFF). */
 export const linkUseMarkdown = new Store<boolean>(readBool(USE_MD_KEY, false));
 /** Path form for new links (default "shortest"). */
 export const linkPathFormat = new Store<LinkPathFormat>(readPathFormat());
+/** Issue #385: syntax for links inserted into `.adoc` sources (default "xref"). */
+export const adocInsertLinkSyntax = new Store<AdocInsertLinkSyntax>(readAdocInsertLinkSyntax());
 
 export function setLinkUseMarkdown(on: boolean): void {
   linkUseMarkdown.set(on);
@@ -61,6 +75,16 @@ export function setLinkPathFormat(fmt: LinkPathFormat): void {
   linkPathFormat.set(fmt);
   try {
     localStorage.setItem(PATH_FMT_KEY, fmt);
+  } catch {
+    /* storage unavailable — session-only */
+  }
+}
+
+export function setAdocInsertLinkSyntax(syntax: AdocInsertLinkSyntax): void {
+  const next = syntax === "xref-short" || syntax === "link-macro" ? syntax : "xref";
+  adocInsertLinkSyntax.set(next);
+  try {
+    localStorage.setItem(ADOC_SYNTAX_KEY, next);
   } catch {
     /* storage unavailable — session-only */
   }
@@ -177,4 +201,46 @@ export function formatLink(
   // not encoded by encodeMdHref, so `#^id` stays intact.
   const subMd = opts?.subpath ? `#${encodeMdHref(opts.subpath)}` : "";
   return `[${display}](${href}${subMd})`;
+}
+
+/**
+ * Issue #385: build an AsciiDoc link to `targetPath` referenced from `fromPath`
+ * with `surfaceText` as its display text. Single insertion point shared by
+ * link insertion and unlinked-mention conversion, governed by
+ * `adocInsertLinkSyntax` (xref / xref-short / link-macro) + `linkPathFormat`
+ * (shortest / relative / absolute). The path is resolve-back verified with
+ * `resolveMarkdownLink` (the resolver `parseAsciiDoc`'s xref / link-macro /
+ * short-xref links route to), then percent-encoded for safe serialization.
+ * Returns null when no safe form exists (caller skips, never writes broken links).
+ */
+export function formatAdocLink(
+  metadata: MetadataIndex,
+  targetPath: string,
+  fromPath: string,
+  surfaceText: string,
+): string | null {
+  const fmt = linkPathFormat.get();
+  const base = targetPath.slice(targetPath.lastIndexOf("/") + 1);
+  let path: string;
+  if (fmt === "relative") {
+    path = relativePath(fromPath, targetPath);
+  } else if (fmt === "absolute") {
+    path = targetPath;
+  } else {
+    path = metadata.resolveMarkdownLink(base, fromPath) === targetPath ? base : targetPath;
+  }
+  if (metadata.resolveMarkdownLink(path, fromPath) !== targetPath) {
+    if (metadata.resolveMarkdownLink(targetPath, fromPath) !== targetPath) return null;
+    path = targetPath;
+  }
+  // `]` closes the macro's display group; `<<>>` additionally splits on `,` and
+  // closes on `>` — an unsafe surface would silently truncate on re-parse.
+  if (surfaceText.includes("]") || surfaceText.includes("\n")) return null;
+  const syntax = adocInsertLinkSyntax.get();
+  if (syntax === "xref-short") {
+    if (/[,<>]/.test(surfaceText)) return null;
+    return `<<${encodeMdHref(path)},${surfaceText}>>`;
+  }
+  if (syntax === "link-macro") return `link:${encodeMdHref(path)}[${surfaceText}]`;
+  return `xref:${encodeMdHref(path)}[${surfaceText}]`;
 }

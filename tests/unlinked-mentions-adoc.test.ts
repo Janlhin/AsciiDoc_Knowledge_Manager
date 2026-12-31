@@ -5,7 +5,9 @@
  *
  * Covers both hardcoded sites in `src/core/unlinkedMentions.ts`:
  *  - `deriveMentionTerms` (matching term from the active note's basename)
- *  - `buildLinkInsert` fallback (extension-less vault-root path for disambiguation)
+ *  - link path disambiguation (full vault-root path when the basename is ambiguous)
+ * Issue #385 changed the default insertion syntax for `.adoc` sources from
+ * `[[..]]` to `xref:path.adoc[..]`, so the link assertions below expect xref.
  */
 import { describe, expect, it } from "vitest";
 import { EventBus } from "@core/events";
@@ -95,7 +97,7 @@ describe("issue #422: unlinked mentions across all indexable extensions", () => 
     }
   });
 
-  it("links a plain-text mention of a default .adoc note without an extension in the wikilink", async () => {
+  it("links a plain-text mention of a default .adoc note with xref syntax", async () => {
     const { deps, vault } = await makeDeps({
       "Notes/Welcome.adoc": "= Welcome\n",
       "Notes/Other.adoc": "= Other\n\nSee Welcome for details.\n",
@@ -104,10 +106,12 @@ describe("issue #422: unlinked mentions across all indexable extensions", () => 
     expect(res.skipped).toEqual([]);
     expect(res.filesChanged).toBe(1);
     expect(res.mentionsLinked).toBe(1);
-    expect(vault.files.get("Notes/Other.adoc")).toBe("= Other\n\nSee [[Welcome]] for details.\n");
+    expect(vault.files.get("Notes/Other.adoc")).toBe(
+      "= Other\n\nSee xref:Welcome.adoc[Welcome] for details.\n",
+    );
   });
 
-  it("uses the extension-less full path in the disambiguation fallback for .adoc", async () => {
+  it("uses the full path in the disambiguation fallback for .adoc", async () => {
     const { deps, vault } = await makeDeps({
       "Notes/Welcome.adoc": "= Welcome\n",
       "Archive/Welcome.adoc": "= Welcome\n",
@@ -117,7 +121,7 @@ describe("issue #422: unlinked mentions across all indexable extensions", () => 
     expect(res.skipped).toEqual([]);
     expect(res.filesChanged).toBe(1);
     expect(vault.files.get("Archive/Other.adoc")).toBe(
-      "= Other\n\nSee [[Notes/Welcome|Welcome]] for details.\n",
+      "= Other\n\nSee xref:Notes/Welcome.adoc[Welcome] for details.\n",
     );
     expect(deps.metadata.resolveLink("Notes/Welcome", "Archive/Other.adoc")).toBe("Notes/Welcome.adoc");
   });
@@ -131,7 +135,7 @@ describe("issue #422: unlinked mentions across all indexable extensions", () => 
       const res = await linkAllMentionsInFile(deps, `Notes/Welcome${ext}`, "Notes/Other.adoc");
       expect(res.skipped, ext).toEqual([]);
       expect(vault.files.get("Notes/Other.adoc"), ext).toBe(
-        "= Other\n\nSee [[Welcome]] for details.\n",
+        `= Other\n\nSee xref:Welcome${ext}[Welcome] for details.\n`,
       );
     }
   });
