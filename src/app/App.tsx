@@ -413,9 +413,10 @@ export function App() {
         // #475: focus writing mode — in-memory overlay hiding ribbon / both
         // sidebars / tab bars / status bar and enforcing the readable column.
         // Never writes the persisted show* settings, so exit restores fully.
+        // Stays unbound by default: Mod+Shift+F belongs to app:show-search
+        // (searchCommands.ts) and duplicate keymaps would silently swallow one.
         id: "app:toggle-focus-mode",
         name: () => t("cmd.toggleFocusMode"),
-        hotkey: "Mod+Shift+F",
         callback: () => toggleFocusMode(),
       }),
       commands.register({

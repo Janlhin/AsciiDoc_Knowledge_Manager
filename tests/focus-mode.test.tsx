@@ -2,7 +2,7 @@
 /**
  * Issue #475 — focus writing mode (专注写作模式).
  *
- * `app:toggle-focus-mode` (default Mod+Shift+F) is an IN-MEMORY overlay: it
+ * `app:toggle-focus-mode` is an IN-MEMORY overlay: it
  * hides the ribbon, both sidebars, the tab title bars and the status bar, and
  * enforces the readable column width. Toggling again or pressing Esc restores
  * the exact prior layout. The overlay must NEVER write the persisted
@@ -183,12 +183,12 @@ afterEach(async () => {
 });
 
 describe("issue #475 — focus writing mode overlay", () => {
-  it("registers app:toggle-focus-mode with the Mod+Shift+F default hotkey", async () => {
+  it("registers app:toggle-focus-mode without a default hotkey (Mod+Shift+F belongs to app:show-search)", async () => {
     const { app, commands } = makeApp();
     await mountApp(app);
     const cmd = commands.list().find((c) => c.id === "app:toggle-focus-mode");
     expect(cmd).toBeDefined();
-    expect(cmd?.hotkey).toBe("Mod+Shift+F");
+    expect(cmd?.hotkey).toBeUndefined();
     expect(getCommandName(cmd!)).toBe("Toggle focus mode");
   });
 
