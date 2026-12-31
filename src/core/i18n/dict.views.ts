@@ -479,6 +479,28 @@ export const en = {
   "settings.cmdPalette.unpin": "Remove from pinned commands",
   "settings.cmdPalette.noMatch": "No matching commands.",
 
+  // ---- settings: command chains (#398) ----
+  "settings.chain.heading": "Command chains",
+  "settings.chain.note": "Pick existing commands in order to build a named chain, then bind a hotkey or pin it like any other command.",
+  "settings.chain.name": "Chain name",
+  "settings.chain.namePlaceholder": "Chain name…",
+  "settings.chain.pickCommand": "Add a command in order…",
+  "settings.chain.steps": "Commands (in order)",
+  "settings.chain.noSteps": "No commands added yet.",
+  "settings.chain.save": "Save chain",
+  "settings.chain.edit": "Edit",
+  "settings.chain.cancelEdit": "Cancel",
+  "settings.chain.delete": "Delete",
+  "settings.chain.empty": "No command chains yet.",
+  "settings.chain.cancelRunning": "Cancel running chain",
+  "settings.chain.error.emptyName": "Please enter a chain name.",
+  "settings.chain.error.emptySteps": "Please add at least one command.",
+  "settings.chain.error.recursion": "A command chain cannot reference itself directly or indirectly.",
+  "settings.chain.error.unknown": "Unknown command in chain: {id}",
+  "settings.chain.error.unavailable": "Command unavailable, chain stopped: {name}",
+  "settings.chain.error.failed": "Command failed, chain stopped: {name}",
+  "settings.chain.error.cancelled": "Command chain cancelled",
+
   // ---- settings: about ----
   // ADKM: identity copy lives in src/core/product.ts.
   // These keys are retained so the future I18N pass has a stable slot.
@@ -1254,6 +1276,28 @@ export const zh: Record<keyof typeof en, string> = {
   "settings.cmdPalette.empty": "暂无固定命令。",
   "settings.cmdPalette.unpin": "从固定命令中移除",
   "settings.cmdPalette.noMatch": "没有匹配的命令。",
+
+  // ---- settings: command chains (#398) ----
+  "settings.chain.heading": "命令链",
+  "settings.chain.note": "按顺序挑选已有命令组成命名命令链，可像普通命令一样绑定热键或置顶。",
+  "settings.chain.name": "命令链名称",
+  "settings.chain.namePlaceholder": "输入命令链名称…",
+  "settings.chain.pickCommand": "按顺序添加命令…",
+  "settings.chain.steps": "命令序列（按顺序执行）",
+  "settings.chain.noSteps": "尚未添加命令。",
+  "settings.chain.save": "保存命令链",
+  "settings.chain.edit": "编辑",
+  "settings.chain.cancelEdit": "取消",
+  "settings.chain.delete": "删除",
+  "settings.chain.empty": "暂无命令链。",
+  "settings.chain.cancelRunning": "取消正在运行的命令链",
+  "settings.chain.error.emptyName": "请输入命令链名称。",
+  "settings.chain.error.emptySteps": "请至少添加一条命令。",
+  "settings.chain.error.recursion": "命令链不能直接或间接引用自身。",
+  "settings.chain.error.unknown": "命令链中存在未知命令：{id}",
+  "settings.chain.error.unavailable": "命令不可用，命令链已中止：{name}",
+  "settings.chain.error.failed": "命令执行失败，命令链已中止：{name}",
+  "settings.chain.error.cancelled": "命令链已取消",
 
   // ---- settings: about ----
   // ADKM: 品牌文案已迁至 src/core/product.ts。保留键位供未来 I18N 改造。

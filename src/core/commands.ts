@@ -64,6 +64,22 @@ export class CommandRegistry {
     return true;
   }
 
+  /** Remove several commands with a single revision bump (batch teardown). */
+  removeByIds(ids: ReadonlyArray<string>): void {
+    let removed = false;
+    for (const id of ids) {
+      if (this.commands.delete(id)) removed = true;
+    }
+    if (!removed) return;
+    this.parsedCache = null;
+    this.revision.update((n) => n + 1);
+  }
+
+  /** Look up a registered command by id (used by command chains to await callbacks). */
+  get(id: string): Command | undefined {
+    return this.commands.get(id);
+  }
+
   execute(id: string): boolean {
     const cmd = this.commands.get(id);
     if (!cmd) return false;

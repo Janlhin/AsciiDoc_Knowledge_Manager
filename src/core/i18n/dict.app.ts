@@ -81,6 +81,8 @@ export const en = {
 
   // ---- command names (App.tsx registrations) ----
   "cmd.commandPalette": "Open command palette",
+  "cmd.manageCommandChains": "Manage command chains",
+  "cmd.cancelCommandChain": "Cancel running command chain",
   "cmd.quickSwitcher": "Quick switcher: open note",
   "cmd.newNote": "Create new note",
   "cmd.newNoteInNewPane": "Create new note in new pane",
@@ -601,6 +603,8 @@ export const zh: Record<keyof typeof en, string> = {
 
   // ---- command names (App.tsx registrations) ----
   "cmd.commandPalette": "打开命令面板",
+  "cmd.manageCommandChains": "管理命令链",
+  "cmd.cancelCommandChain": "取消正在运行的命令链",
   "cmd.quickSwitcher": "快速切换：打开笔记",
   "cmd.newNote": "新建笔记",
   "cmd.newNoteInNewPane": "在右侧新建笔记",
