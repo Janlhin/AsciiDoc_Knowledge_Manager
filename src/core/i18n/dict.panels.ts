@@ -235,6 +235,30 @@ export const en = {
   "ai.proofreadTooLarge": "The note is too large to send.",
   "ai.proofreadNoProvider": "Configure an AI provider first.",
   "ai.proofreadTruncated": "The note was truncated before sending.",
+  // #478: apply findings one by one (line diff + snapshot rollback)
+  "ai.proofreadPreview": "Preview changes",
+  "ai.proofreadApplyThis": "Apply this change",
+  "ai.proofreadApplyAll": "Apply all",
+  "ai.proofreadApplied": "Applied",
+  "ai.proofreadClose": "Close",
+  "ai.proofreadDiffTitle": "Line {n} — proposed change",
+  "ai.proofreadDiffOld": "Current line",
+  "ai.proofreadDiffNew": "After change",
+  "ai.proofreadAppliedNotice":
+    "{n} change(s) applied. A snapshot was saved before applying — restore it from File recovery if needed.",
+  "ai.proofreadRolledBack": "Write failed — rolled back to the previous content: {error}",
+  "ai.proofreadBlockedNoEdit":
+    "The model gave no verifiable original/replacement pair, so this finding is view-only.",
+  "ai.proofreadBlockedExcerpt": "The quoted excerpt does not match the note — applying is refused.",
+  "ai.proofreadBlockedOriginal":
+    "The proposed original text was not found verbatim on that line — applying is refused.",
+  "ai.proofreadBlockedMultiline": "The proposed change spans multiple lines; edit it manually.",
+  "ai.proofreadBlockedIdentical": "The replacement is identical to the original — nothing to apply.",
+  "ai.proofreadBlockedContentChanged":
+    "The note changed after proofreading — re-run the check before applying.",
+  "ai.proofreadBlockedOverlap": "Overlaps another change in this batch and was skipped.",
+  "ai.proofreadBlockedSnapshot": "Could not record a snapshot, so nothing was applied.",
+  "ai.proofreadBlockedUnknown": "This change cannot be applied.",
 
   // ---- context menu ----
   "ctxMenu.copy": "Copy",
@@ -487,6 +511,27 @@ export const zh: Record<keyof typeof en, string> = {
   "ai.proofreadTooLarge": "笔记过大，未发送。",
   "ai.proofreadNoProvider": "请先配置 AI 提供商。",
   "ai.proofreadTruncated": "笔记过长，已截断后发送。",
+  // #478：逐条应用（行级 diff 确认 + 快照回滚）
+  "ai.proofreadPreview": "预览改动",
+  "ai.proofreadApplyThis": "应用此条",
+  "ai.proofreadApplyAll": "全部应用",
+  "ai.proofreadApplied": "已应用",
+  "ai.proofreadClose": "关闭",
+  "ai.proofreadDiffTitle": "第 {n} 行改动预览",
+  "ai.proofreadDiffOld": "旧行",
+  "ai.proofreadDiffNew": "新行",
+  "ai.proofreadAppliedNotice":
+    "已应用 {n} 条改动；应用前已自动保存快照，可在「文件恢复」中回滚。",
+  "ai.proofreadRolledBack": "写入失败，已自动回滚到应用前的内容：{error}",
+  "ai.proofreadBlockedNoEdit": "模型未给出可逐字核对的 original / replacement，此条仅可跳转查看。",
+  "ai.proofreadBlockedExcerpt": "模型引用的 excerpt 与笔记原文不一致，已拒绝应用。",
+  "ai.proofreadBlockedOriginal": "模型给出的 original 在该行原文中找不到，已拒绝应用。",
+  "ai.proofreadBlockedMultiline": "改动跨越多行，暂不支持自动应用，请手动编辑。",
+  "ai.proofreadBlockedIdentical": "建议与原文相同，无需应用。",
+  "ai.proofreadBlockedContentChanged": "笔记内容在校阅后已变化，请重新校对后再应用。",
+  "ai.proofreadBlockedOverlap": "与同批其他改动重叠，已跳过。",
+  "ai.proofreadBlockedSnapshot": "无法记录应用前快照，已取消应用。",
+  "ai.proofreadBlockedUnknown": "此改动无法应用。",
 
   // ---- 右键菜单 ----
   "ctxMenu.copy": "复制",

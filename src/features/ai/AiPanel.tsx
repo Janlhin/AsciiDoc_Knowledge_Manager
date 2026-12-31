@@ -1,10 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useApp } from "@app/AppContext";
 import { Icon } from "@app/icons";
-import { locale as localeStore, useI18n } from "@core/i18n";
+import { locale as localeStore, useI18n, type I18nKey } from "@core/i18n";
 import { streamChat } from "@core/llm/client";
 import { capContext, splitCodeFences } from "@core/llm/sse";
 import { parseProofreadReply, type ProofreadIssue, type ProofreadParseResult } from "@core/llm/proofread";
+import { applyRequireDiff } from "@core/llm/applySettings";
+import {
+  applyProofreadIssues,
+  previewProofreadIssue,
+  type ProofreadApplyReason,
+  type ProofreadIssueOutcome,
+} from "@core/llm/proofreadApply";
 import { startProofread, type ProofreadStart } from "@core/llm/proofreadRunner";
 import { consumeLlmTurn, pendingLlmTurn } from "@core/llm/request";
 import {
@@ -51,20 +58,97 @@ function AssistantBody({ text, streaming }: { text: string; streaming: boolean }
   );
 }
 
+/** #478: why a finding cannot be applied → localized explanation. */
+const APPLY_BLOCK_KEY: Record<ProofreadApplyReason, I18nKey> = {
+  "no-edit": "ai.proofreadBlockedNoEdit",
+  "excerpt-mismatch": "ai.proofreadBlockedExcerpt",
+  "original-missing": "ai.proofreadBlockedOriginal",
+  multiline: "ai.proofreadBlockedMultiline",
+  identical: "ai.proofreadBlockedIdentical",
+  "content-changed": "ai.proofreadBlockedContentChanged",
+  overlap: "ai.proofreadBlockedOverlap",
+  "snapshot-failed": "ai.proofreadBlockedSnapshot",
+};
+
+function blockText(t: ReturnType<typeof useI18n>, reason: ProofreadApplyReason | undefined): string {
+  return t(APPLY_BLOCK_KEY[reason ?? "no-edit"] ?? "ai.proofreadBlockedUnknown");
+}
+
 /**
  * T-047: findings from an AI proofreading turn, as a jumpable list.
  *
  * Rendered under the assistant bubble, not instead of it: the prose verdict
  * stays readable, and a reply we could not parse degrades to a notice rather
  * than to an empty panel that pretends the check ran.
+ *
+ * Issue #478: every finding also offers "preview changes" → a line-level diff
+ * (old line vs the replaced line) with "apply this" / "apply all". Applying is
+ * gated by `adkm.ai.applyRequireDiff` (default true): only inside that diff
+ * confirmation can a finding be applied — no silent whole-document overwrite.
+ * The apply itself snapshots the note first and splices exactly `from..to`
+ * through the DocumentManager; a failed write rolls back automatically.
  */
 function ProofreadBody({ result }: { result: ProofreadParseResult }) {
   const app = useApp();
   const t = useI18n();
+  const requireDiff = useStore(applyRequireDiff);
+  const [previewIndex, setPreviewIndex] = useState<number | null>(null);
+  const [outcomes, setOutcomes] = useState<Record<number, ProofreadIssueOutcome>>({});
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  /** Synchronous guard: two clicks in one frame must not run two applies. */
+  const busyRef = useRef(false);
 
   const jump = (it: ProofreadIssue) => {
     app.workspace.openFile(it.path);
     app.workspace.revealTarget.set({ path: it.path, from: it.from, to: it.from + 1 });
+  };
+
+  /** Live note text for the diff preview: open buffer first, then vault cache. */
+  const liveContent = (path: string): string | null =>
+    app.documents.get(path)?.getText() ?? app.vault.readCached(path) ?? null;
+
+  const applyTargets = async (targets: Array<{ issue: ProofreadIssue; index: number }>) => {
+    if (busyRef.current || targets.length === 0) return;
+    busyRef.current = true;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const res = await applyProofreadIssues(
+        { vault: app.vault, documents: app.documents, now: () => Date.now() },
+        targets[0].issue.path,
+        targets.map((x) => x.issue),
+      );
+      setOutcomes((prev) => {
+        const next = { ...prev };
+        res.outcomes.forEach((outcome, i) => {
+          const index = targets[i]?.index;
+          if (index !== undefined) next[index] = outcome;
+        });
+        return next;
+      });
+      const appliedCount = res.outcomes.filter((o) => o.status === "applied").length;
+      const rolled = res.outcomes.find((o) => o.status === "rolled-back");
+      const rejected = res.outcomes.find((o) => o.status === "rejected");
+      if (rolled !== undefined && rolled.status === "rolled-back") {
+        setNotice(t("ai.proofreadRolledBack", { error: rolled.error }));
+      } else if (appliedCount > 0) {
+        setNotice(t("ai.proofreadAppliedNotice", { n: appliedCount }));
+      } else if (rejected !== undefined && rejected.status === "rejected") {
+        setNotice(blockText(t, rejected.reason));
+      }
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : String(e));
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  };
+
+  const applyOne = (index: number) => {
+    const issue = result.issues[index];
+    if (issue === undefined) return;
+    void applyTargets([{ issue, index }]);
   };
 
   if (!result.parsed) {
@@ -82,6 +166,10 @@ function ProofreadBody({ result }: { result: ProofreadParseResult }) {
     );
   }
   const dropped = result.rejected + result.outOfRange;
+  const remaining = result.issues
+    .map((issue, index) => ({ issue, index }))
+    .filter(({ issue, index }) => issue.edit !== undefined && outcomes[index]?.status !== "applied");
+  const applyAll = () => void applyTargets(remaining);
   return (
     <div className="ai-proofread" data-testid="ai-proofread-result">
       <div className="ai-proofread-head">{t("ai.proofreadIssues", { n: result.issues.length })}</div>
@@ -91,32 +179,137 @@ function ProofreadBody({ result }: { result: ProofreadParseResult }) {
         </div>
       )}
       <ul className="ai-proofread-list">
-        {result.issues.map((it, index) => (
-          <li key={`${it.from}:${index}`} className={`ai-proofread-item sev-${it.severity}`}>
-            <button
-              className="ai-proofread-jump"
-              data-testid="ai-proofread-issue"
-              title={t("ai.proofreadJump", { n: it.line })}
-              onClick={() => jump(it)}
+        {result.issues.map((it, index) => {
+          const outcome = outcomes[index];
+          const applied = outcome?.status === "applied";
+          const open = previewIndex === index;
+          const preview = open ? previewProofreadIssue(liveContent(it.path), it) : null;
+          return (
+            <li
+              key={`${it.from}:${index}`}
+              className={`ai-proofread-item sev-${it.severity}${applied ? " is-applied" : ""}`}
             >
-              <span className="ai-proofread-top">
-                <span className={`ai-proofread-dot sev-${it.severity}`} />
-                <span className="ai-proofread-line">:{it.line}</span>
-                <span className="ai-proofread-cat">
-                  {it.category === "other"
-                    ? t("ai.proofreadCatOther")
-                    : t(`docaudit.cat.${it.category}` as Parameters<typeof t>[0])}
-                </span>
-              </span>
-              <span className="ai-proofread-msg">{it.message}</span>
-              {it.suggestion !== undefined && (
-                <span className="ai-proofread-sug">{it.suggestion}</span>
+              <div className="ai-proofread-row">
+                <button
+                  className="ai-proofread-jump"
+                  data-testid="ai-proofread-issue"
+                  title={t("ai.proofreadJump", { n: it.line })}
+                  onClick={() => jump(it)}
+                >
+                  <span className="ai-proofread-top">
+                    <span className={`ai-proofread-dot sev-${it.severity}`} />
+                    <span className="ai-proofread-line">:{it.line}</span>
+                    <span className="ai-proofread-cat">
+                      {it.category === "other"
+                        ? t("ai.proofreadCatOther")
+                        : t(`docaudit.cat.${it.category}` as Parameters<typeof t>[0])}
+                    </span>
+                  </span>
+                  <span className="ai-proofread-msg">{it.message}</span>
+                  {it.suggestion !== undefined && (
+                    <span className="ai-proofread-sug">{it.suggestion}</span>
+                  )}
+                  {it.excerpt !== "" && <span className="ai-proofread-excerpt">{it.excerpt}</span>}
+                </button>
+                <div className="ai-proofread-actions">
+                  {applied && (
+                    <span className="ai-proofread-applied" data-testid="ai-proofread-applied">
+                      {t("ai.proofreadApplied")}
+                    </span>
+                  )}
+                  <button
+                    className="ai-proofread-action"
+                    data-testid="ai-proofread-preview"
+                    aria-expanded={open}
+                    onClick={() => setPreviewIndex((cur) => (cur === index ? null : index))}
+                  >
+                    {t("ai.proofreadPreview")}
+                  </button>
+                  {!requireDiff && !applied && (
+                    <button
+                      className="ai-proofread-action"
+                      data-testid="ai-proofread-apply-direct"
+                      disabled={busy}
+                      onClick={() => applyOne(index)}
+                    >
+                      {t("ai.proofreadApplyThis")}
+                    </button>
+                  )}
+                </div>
+              </div>
+              {open && preview !== null && (
+                <div
+                  className="ai-proofread-diff"
+                  data-testid="ai-proofread-diff"
+                  role="group"
+                  aria-label={t("ai.proofreadDiffTitle", { n: it.line })}
+                >
+                  <div className="ai-proofread-diff-head">
+                    {t("ai.proofreadDiffTitle", { n: it.line })}
+                  </div>
+                  <div className="ai-proofread-diff-line ai-proofread-diff-old" data-testid="ai-proofread-diff-old">
+                    <span className="ai-proofread-diff-tag">{t("ai.proofreadDiffOld")}</span>
+                    <code className="ai-proofread-diff-text">{preview.oldLine}</code>
+                  </div>
+                  {applied ? (
+                    <div className="ai-proofread-diff-done" data-testid="ai-proofread-diff-applied">
+                      {t("ai.proofreadApplied")}
+                    </div>
+                  ) : preview.newLine !== null ? (
+                    <div className="ai-proofread-diff-line ai-proofread-diff-new" data-testid="ai-proofread-diff-new">
+                      <span className="ai-proofread-diff-tag">{t("ai.proofreadDiffNew")}</span>
+                      <code className="ai-proofread-diff-text">{preview.newLine}</code>
+                    </div>
+                  ) : (
+                    <div className="ai-proofread-diff-blocked" data-testid="ai-proofread-diff-blocked">
+                      {blockText(t, preview.reason)}
+                    </div>
+                  )}
+                  {outcome?.status === "rejected" && (
+                    <div className="ai-proofread-diff-blocked" data-testid="ai-proofread-diff-rejected">
+                      {blockText(t, outcome.reason)}
+                    </div>
+                  )}
+                  <div className="ai-proofread-diff-actions">
+                    {!applied && preview.newLine !== null && (
+                      <button
+                        className="ai-proofread-apply"
+                        data-testid="ai-proofread-apply-one"
+                        disabled={busy}
+                        onClick={() => applyOne(index)}
+                      >
+                        {t("ai.proofreadApplyThis")}
+                      </button>
+                    )}
+                    {remaining.length > 0 && (
+                      <button
+                        className="ai-proofread-apply"
+                        data-testid="ai-proofread-apply-all"
+                        disabled={busy}
+                        onClick={applyAll}
+                      >
+                        {t("ai.proofreadApplyAll")}
+                      </button>
+                    )}
+                    <button
+                      className="ai-proofread-action"
+                      data-testid="ai-proofread-close"
+                      onClick={() => setPreviewIndex(null)}
+                    >
+                      {t("ai.proofreadClose")}
+                    </button>
+                  </div>
+                </div>
               )}
-              {it.excerpt !== "" && <span className="ai-proofread-excerpt">{it.excerpt}</span>}
-            </button>
-          </li>
-        ))}
+            </li>
+          );
+        })}
       </ul>
+      {notice !== null && (
+        <div className="ai-proofread-hint ai-proofread-notice" data-testid="ai-proofread-apply-notice" role="status">
+          {notice}
+        </div>
+      )}
     </div>
   );
 }

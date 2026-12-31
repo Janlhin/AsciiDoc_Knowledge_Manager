@@ -179,8 +179,9 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   { id: "backup-restore-code", sectionId: "backup", kind: "setting", nameKey: "backup.restoreCodePlaceholder", extraKeys: ["backup.restoreCredentialLabel", "backup.restoreAction", "backup.recoveryCodeTitle"], targetTestId: "settings-backup-restore-code" },
   { id: "backup-restore-btn", sectionId: "backup", kind: "setting", nameKey: "backup.restoreAction", extraKeys: ["backup.restoreCredentialLabel", "backup.recoveryCodeTitle"], targetTestId: "settings-backup-restore-btn" },
 
-  // ---- Core plugins / Community plugins / Doc audit ----
+  // ---- Core plugins / Community plugins / Doc audit / AI apply ----
   { id: "core-plugins-warnings-muted", sectionId: "core-plugins", kind: "setting", nameKey: "settings.pluginWarnMuted", descKey: "settings.pluginWarnMutedDesc", targetTestId: "settings-plugin-warnings-muted" },
+  { id: "ai-apply-require-diff", sectionId: "ai", kind: "setting", nameKey: "settings.aiApplyRequireDiff", descKey: "settings.aiApplyRequireDiffDesc", targetTestId: "settings-ai-apply-require-diff" },
   { id: "core-plugins-reset", sectionId: "core-plugins", kind: "setting", nameKey: "settings.resetCorePlugins", targetTestId: "settings-reset-core-plugins" },
   { id: "plugins-bundle-panel", sectionId: "plugins", kind: "setting", nameKey: "settings.bundleTemplates", descKey: "settings.bundleTemplatesDesc", extraKeys: ["settings.bundleGlobalTemplate", "settings.bundleVaultProfile", "settings.bundleClearVault", "settings.bundleUseGlobal"], targetTestId: "settings-bundle-panel" },
   { id: "plugins-bundle-global-template", sectionId: "plugins", kind: "setting", nameKey: "settings.bundleGlobalTemplate", extraKeys: ["settings.bundleTemplates", "settings.bundleVaultProfile"], targetTestId: "settings-global-template" },

@@ -4,6 +4,7 @@ import {
 } from "react";
 import { confirmAction } from "@core/confirm";
 import { auditConfigStore, setAuditRuleEnabled, updateAuditConfig } from "@core/auditSettings";
+import { applyRequireDiff, setApplyRequireDiff } from "@core/llm/applySettings";
 import { AUDIT_CATEGORIES, type AuditCategory } from "@core/audit/docAudit";
 import { useI18n } from "@core/i18n";
 import { useStore } from "@core/store";
@@ -86,6 +87,7 @@ function AiSection() {
   const t = useI18n();
   const providers = useStore(llmProviders);
   const activeId = useStore(activeLlmProviderId);
+  const requireDiff = useStore(applyRequireDiff);
   const [presetId, setPresetId] = useState<string>(PROVIDER_PRESETS[0]?.id ?? "custom");
   const [selectedId, setSelectedId] = useState<string>(activeId);
   const selected = providers.find((p) => p.id === selectedId) ?? providers[0] ?? null;
@@ -128,6 +130,24 @@ function AiSection() {
             </button>
           </div>
         </div>
+      </div>
+
+      {/* #478: applying AI proofreading findings always requires the diff confirm unless turned off */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.aiApplyRequireDiff")}</div>
+          <div className="setting-desc">{t("settings.aiApplyRequireDiffDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${requireDiff ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={requireDiff}
+          aria-label={t("settings.aiApplyRequireDiff")}
+          data-testid="settings-ai-apply-require-diff"
+          onClick={() => setApplyRequireDiff(!requireDiff)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
       </div>
 
       {providers.length === 0 ? (

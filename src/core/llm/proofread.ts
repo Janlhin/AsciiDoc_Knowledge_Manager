@@ -12,6 +12,11 @@
  *   - unknown `category` → "other" (never silently re-labelled as a known rule)
  *   - a line number beyond the note is dropped and counted, not clamped
  *   - nothing parseable → `parsed: false`, the panel keeps the prose and says so
+ *
+ * Issue #478: a finding is only APPLICABLE when the model also returned a
+ * structured `original`/`replacement` pair that checks out against the note —
+ * a free-text `suggestion` stays view-only. Every block reason is kept on the
+ * issue (`editBlocked`) so the panel can say why applying is refused.
  */
 import {
   AUDIT_CATEGORIES,
@@ -34,6 +39,22 @@ const MAX_FINDINGS_IN_PROMPT = 40;
 
 export type ProofreadCategory = AuditCategory | "other";
 
+/** Issue #478: a structured, verifiable edit proposed by the model. */
+export interface ProofreadEdit {
+  /** Exact single-line text from the note that this edit replaces. */
+  original: string;
+  /** Single-line text taking the place of `original` (empty = deletion). */
+  replacement: string;
+}
+
+/** Why a finding has no applicable edit attached (issue #478). */
+export type ProofreadEditBlock =
+  | "no-edit"
+  | "excerpt-mismatch"
+  | "original-missing"
+  | "multiline"
+  | "identical";
+
 export interface ProofreadIssue {
   path: string;
   category: ProofreadCategory;
@@ -41,11 +62,17 @@ export interface ProofreadIssue {
   /** 1-based line in the audited note. */
   line: number;
   column: number;
-  /** 0-based char offset (jump target), always inside the note. */
+  /** 0-based char offset: span start when a verified edit is attached, else the jump target. */
   from: number;
+  /** 0-based exclusive end of the editable span; equals `from` when no edit is attached. */
+  to: number;
   message: string;
   excerpt: string;
   suggestion?: string;
+  /** Structured edit verified against the note at parse time (#478). */
+  edit?: ProofreadEdit;
+  /** Why `edit` is absent — present only when the finding cannot be applied. */
+  editBlocked?: ProofreadEditBlock;
 }
 
 export interface ProofreadParseResult {
@@ -127,11 +154,12 @@ function systemPromptZh(cfg: AuditConfig, findings: readonly AuditIssue[]): stri
     "## 输出格式（必须遵守）",
     "1. 先用 1–2 句话给出总评；",
     "2. 然后输出恰好一个 ```json 代码块，形如：",
-    '{"summary": "总评", "issues": [{"line": 12, "category": "punctuation", "severity": "warning", "message": "问题描述", "suggestion": "如何修改"}]}',
+    '{"summary": "总评", "issues": [{"line": 12, "category": "punctuation", "severity": "warning", "message": "问题描述", "suggestion": "如何修改", "original": "第 12 行中要替换的原文片段", "replacement": "替换后的文本"}]}',
     "3. `line` 必须是笔记中真实存在的行号（从 1 开始），不要臆造；定位不到具体行的问题不要报告。",
     "4. `severity` 取 error / warning / info 之一；`suggestion` 可省略。",
-    '5. 没有问题时输出 {"summary": "…", "issues": []}。',
-    "6. 用简体中文写 message 与 suggestion。",
+    "5. `original` 必须与第 `line` 行的原文逐字一致且不跨行，`replacement` 必须单行；无法逐字摘出原文时省略这两个字段（问题仍会显示，但不能自动应用）。不要给出跨行或整篇重写。",
+    '6. 没有问题时输出 {"summary": "…", "issues": []}。',
+    "7. 用简体中文写 message 与 suggestion。",
   ].join("\n");
 }
 
@@ -154,11 +182,12 @@ function systemPromptEn(cfg: AuditConfig, findings: readonly AuditIssue[]): stri
     "## Output format (mandatory)",
     "1. Start with a 1–2 sentence verdict.",
     "2. Then emit exactly one ```json block shaped like:",
-    '{"summary": "verdict", "issues": [{"line": 12, "category": "punctuation", "severity": "warning", "message": "what is wrong", "suggestion": "how to fix it"}]}',
+    '{"summary": "verdict", "issues": [{"line": 12, "category": "punctuation", "severity": "warning", "message": "what is wrong", "suggestion": "how to fix it", "original": "the exact text on line 12 to replace", "replacement": "the replacement text"}]}',
     "3. `line` must be a real 1-based line number in the note. Never invent one; skip findings you cannot locate.",
     "4. `severity` is error / warning / info; `suggestion` is optional.",
-    '5. With no findings, emit {"summary": "…", "issues": []}.',
-    "6. Write message and suggestion in English.",
+    "5. `original` must be verbatim from line `line` and stay on a single line; `replacement` must be a single line. Omit both fields when you cannot quote the exact original text (the finding is still shown, but cannot be applied). Never propose cross-line or whole-document rewrites.",
+    '6. With no findings, emit {"summary": "…", "issues": []}.',
+    "7. Write message and suggestion in English.",
   ].join("\n");
 }
 
@@ -323,6 +352,29 @@ function lineTextAt(content: string, starts: readonly number[], line: number): s
   return content.slice(start, Math.max(start, end));
 }
 
+/** Excerpt recorded on a finding: the note's own line text, trimmed + capped. */
+export function excerptOfLine(lineText: string): string {
+  return lineText.trim().slice(0, 120);
+}
+
+/** 0-based `[start, end)` span of a 1-based line, or null when out of range. */
+export function proofreadLineSpan(
+  content: string,
+  line: number,
+): { start: number; end: number; text: string } | null {
+  if (line < 1) return null;
+  const starts = lineStartsOf(content);
+  const start = starts[line - 1];
+  if (start === undefined) return null;
+  const end = line < starts.length ? starts[line] - 1 : content.length;
+  return { start, end, text: content.slice(start, Math.max(start, end)) };
+}
+
+/** Raw string (never trimmed — edits must match the note byte for byte). */
+function asRawString(value: unknown): string | null {
+  return typeof value === "string" ? value : null;
+}
+
 function readLineNumber(value: unknown): number | null {
   if (typeof value === "number") return Number.isInteger(value) ? value : null;
   if (typeof value === "string" && /^\d+$/.test(value.trim())) return Number(value.trim());
@@ -380,11 +432,38 @@ export function parseProofreadReply(
     const lineText = lineTextAt(note.content, starts, line);
     const rawColumn = readLineNumber(record.column) ?? 1;
     const column = Math.min(Math.max(1, rawColumn), Math.max(1, lineText.length));
-    const from = starts[line - 1] + Math.min(column - 1, Math.max(0, lineText.length - 1));
-    const excerpt =
-      lineText.trim().slice(0, 120) ||
-      (asText(record.quote) ?? asText(record.excerpt) ?? "").slice(0, 120);
+    const columnFrom = starts[line - 1] + Math.min(column - 1, Math.max(0, lineText.length - 1));
+    const claimed = asText(record.quote) ?? asText(record.excerpt);
+    const excerpt = excerptOfLine(lineText) || (claimed ?? "").slice(0, 120);
     const suggestion = asText(record.suggestion)?.slice(0, 300);
+
+    // Issue #478: only a verbatim single-line `original`/`replacement` pair that
+    // agrees with the quoted line (and any claimed excerpt) becomes applicable.
+    const original = asRawString(record.original);
+    const replacement = asRawString(record.replacement);
+    let from = columnFrom;
+    let to = columnFrom;
+    let edit: ProofreadEdit | undefined;
+    let editBlocked: ProofreadEditBlock | undefined;
+    if (original === null || original === "" || replacement === null) {
+      editBlocked = "no-edit";
+    } else if (claimed !== null && !lineText.includes(claimed)) {
+      editBlocked = "excerpt-mismatch";
+    } else if (/[\r\n]/.test(original) || /[\r\n]/.test(replacement)) {
+      editBlocked = "multiline";
+    } else if (original === replacement) {
+      editBlocked = "identical";
+    } else {
+      const at = lineText.indexOf(original);
+      if (at < 0) {
+        editBlocked = "original-missing";
+      } else {
+        edit = { original, replacement };
+        from = starts[line - 1] + at;
+        to = from + original.length;
+      }
+    }
+
     issues.push({
       path: note.path,
       category: normalizeCategory(record.category),
@@ -392,9 +471,11 @@ export function parseProofreadReply(
       line,
       column,
       from,
+      to,
       message: message.slice(0, 300),
       excerpt,
       ...(suggestion === undefined ? {} : { suggestion }),
+      ...(edit === undefined ? { editBlocked: editBlocked ?? "no-edit" } : { edit }),
     });
   }
 
