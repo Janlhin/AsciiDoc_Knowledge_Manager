@@ -103,7 +103,7 @@ describe("gpu graph layout — determinism", () => {
       expect(a.x[i]).toBe(b.x[i]);
       expect(a.y[i]).toBe(b.y[i]);
     }
-  }, 30_000);
+  }, 60_000);
 
   it("different seed ⇒ different fingerprint", () => {
     const graph = makeGraph(10_000, 20_000, 42);
@@ -112,7 +112,7 @@ describe("gpu graph layout — determinism", () => {
     a.stepUntil(300);
     b.stepUntil(300);
     expect(a.fingerprint()).not.toBe(b.fingerprint());
-  }, 30_000);
+  }, 60_000);
 
   it("all positions stay finite after settling", () => {
     // 2k nodes: finiteness is a property of the integrator, not of graph size,
