@@ -137,6 +137,7 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   { id: "files-excluded-files", sectionId: "files-and-links", kind: "setting", nameKey: "settings.excludedFiles", descKey: "settings.excludedFilesDesc", targetTestId: "settings-excluded-files" },
   { id: "files-uri-links", sectionId: "files-and-links", kind: "setting", nameKey: "settings.uriLinksEnabled", descKey: "settings.uriLinksEnabledDesc", targetTestId: "settings-uri-links-enabled" },
   { id: "files-restrict-adoc", sectionId: "files-and-links", kind: "setting", nameKey: "settings.restrictAdocPassthrough", descKey: "settings.restrictAdocPassthroughDesc", targetTestId: "settings-restrict-adoc-toggle" },
+  { id: "files-respect-adoc-header-attributes", sectionId: "files-and-links", kind: "setting", nameKey: "settings.respectAdocHeaderAttributes", descKey: "settings.respectAdocHeaderAttributesDesc", targetTestId: "settings-respect-adoc-header-attributes-toggle" },
   { id: "files-rebuild-cache", sectionId: "files-and-links", kind: "setting", nameKey: "settings.rebuildCache", descKey: "settings.rebuildCacheDesc", extraKeys: ["settings.rebuildCacheButton"], targetTestId: "settings-rebuild-cache" },
 
   // ---- Templates / Daily notes / Unique notes ----

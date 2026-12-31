@@ -64,6 +64,10 @@ import {
   restrictAdocPassthrough,
   setRestrictAdocPassthrough,
 } from "@core/security";
+import {
+  respectHeaderAttributes,
+  setRespectHeaderAttributes,
+} from "@core/adocRenderSettings";
 import { useI18n } from "@core/i18n";
 import { autoUpdateLinks, setAutoUpdateLinks } from "@core/linkRewrite";
 import {
@@ -474,6 +478,7 @@ function FilesAndLinksSection() {
   /* R275: enable obsidian:// URI in-app routing (Files & Links → Advanced). */
   const uriLinks = useStore(uriLinksEnabled);
   const restrictAdoc = useStore(restrictAdocPassthrough);
+  const respectAdocHeader = useStore(respectHeaderAttributes);
 
   return (
     <section>
@@ -749,6 +754,24 @@ function FilesAndLinksSection() {
           aria-label={t("settings.restrictAdocPassthrough")}
           data-testid="settings-restrict-adoc-toggle"
           onClick={() => setRestrictAdocPassthrough(!restrictAdoc)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+
+      {/* #477: respect whitelisted AsciiDoc document-header render attributes. Default OFF. */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.respectAdocHeaderAttributes")}</div>
+          <div className="setting-desc">{t("settings.respectAdocHeaderAttributesDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${respectAdocHeader ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={respectAdocHeader}
+          aria-label={t("settings.respectAdocHeaderAttributes")}
+          data-testid="settings-respect-adoc-header-attributes-toggle"
+          onClick={() => setRespectHeaderAttributes(!respectAdocHeader)}
         >
           <span className="settings-toggle-thumb" />
         </button>

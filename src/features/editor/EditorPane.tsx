@@ -69,6 +69,8 @@ import {
   planAdocChecklistToggle,
 } from "@core/adocChecklist";
 import { restrictAdocPassthrough } from "@core/security";
+import { respectHeaderAttributes } from "@core/adocRenderSettings";
+import { hydratePlantUml } from "./plantumlRender";
 import { adocFoldService, markdownFoldService, rstDjotFoldService } from "./folding";
 import { adocAssistExtensions, adocSmartListExtension } from "./asciiDocAssists";
 import { PropertiesPanel } from "./PropertiesPanel";
@@ -1122,6 +1124,7 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
       read: (p) => app.vault.read(p),
       files: app.vault.getFiles().map((f) => f.path),
       restrict: restrictAdocPassthrough.get(),
+      respectHeaderAttributes: respectHeaderAttributes.get(),
     })
       .then(({ html, warnings, checklistMarkers }) => {
         if (!cancelled) setAdocResult({ html, warnings, checklistMarkers, sourceSnapshot: source });
@@ -1204,6 +1207,9 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
         imageSrc: (p) => getEmbedUrl(app, p),
         fromPath: handle.path,
       });
+      // Issue #477: `[plantuml…]` placeholders get an explicit on-demand
+      // render button (no automatic network request; source stays readable).
+      hydratePlantUml(el, { translate: t });
     }
     const owner = runMarkdownPostProcessors(el, app, handle.path, handle.getText());
     // R135: unload any children the processors added when this render is torn down — React replaces the
