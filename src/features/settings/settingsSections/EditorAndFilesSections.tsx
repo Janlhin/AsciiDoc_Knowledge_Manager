@@ -21,6 +21,8 @@ import {
   setSmartLists,
   vimMode,
   setVimMode,
+  pasteHtmlAsSyntax,
+  setPasteHtmlAsSyntax,
   showBacklinksInDocument,
   setShowBacklinksInDocument,
   foldHeading,
@@ -93,6 +95,7 @@ function EditorSection() {
   const autoPairMd = useStore(autoPairMarkdown);
   const smartList = useStore(smartLists);
   const vim = useStore(vimMode);
+  const smartHtmlPaste = useStore(pasteHtmlAsSyntax);
   const backlinksInDoc = useStore(showBacklinksInDocument);
   const foldH = useStore(foldHeading);
   const newTabMode = useStore(defaultNewTabMode);
@@ -372,6 +375,24 @@ function EditorSection() {
           aria-label={t("settings.smartLists")}
           data-testid="settings-smart-lists-toggle"
           onClick={() => setSmartLists(!smartList)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+
+      {/* #394: smart paste HTML as target-format syntax (default OFF — zero regression for plain text) */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.pasteHtmlAsSyntax")}</div>
+          <div className="setting-desc">{t("settings.pasteHtmlAsSyntaxDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${smartHtmlPaste ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={smartHtmlPaste}
+          aria-label={t("settings.pasteHtmlAsSyntax")}
+          data-testid="settings-paste-html-as-syntax-toggle"
+          onClick={() => setPasteHtmlAsSyntax(!smartHtmlPaste)}
         >
           <span className="settings-toggle-thumb" />
         </button>

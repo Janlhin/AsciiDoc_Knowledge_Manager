@@ -50,11 +50,12 @@ import { editorLivePreviewModeFacet, editorPathFacet } from "@core/editorContext
 import { MARKDOWN_WRAP_CHARS, markdownWrapInput } from "@core/bracketWrap";
 // aliased: `t` is taken by @lezer/highlight tags in this file
 import { t as tr } from "@core/i18n";
-import { autoPairBrackets, autoPairMarkdown, foldHeading, hideReferenceMarks, indentUsingTabs, showLineNumbers, smartLists, tabIndentSize, vimMode } from "@core/appearance";
+import { autoPairBrackets, autoPairMarkdown, foldHeading, hideReferenceMarks, indentUsingTabs, pasteHtmlAsSyntax, showLineNumbers, smartLists, tabIndentSize, vimMode } from "@core/appearance";
 import { getEditorExtensions } from "@core/editorExtensions";
 import { linkPathFormat } from "@core/linkFormat";
 import type { DocFormat } from "@core/parsers/indexable";
 import { attachmentIngest } from "./attachments";
+import { smartHtmlPaste, type HtmlPasteDraft } from "./smartHtmlPaste";
 import { adocFoldService, markdownFolding, markdownFoldService, rstDjotFoldService } from "./folding";
 import { djotLanguageSupport, rstLanguageSupport } from "./rstDjotLanguage";
 import { foldPersistence } from "./foldPersistence";
@@ -774,6 +775,8 @@ export function buildEditorExtensions(opts: {
   formatExtrasCompartment?: Compartment;
   /** stable container for the React PropertiesPanel portal (R22) */
   propertiesHost?: HTMLElement;
+  /** #394: EditorPane callback receiving a converted HTML paste draft for preview */
+  onHtmlPastePreview?: (draft: HtmlPasteDraft) => void;
 }): Extension[] {
   const { app, getPath, mode, modeCompartment, lineNumberCompartment, indentCompartment, closeBracketsCompartment, markdownWrapCompartment, smartListCompartment, adocAssistCompartment, vimCompartment, foldServiceCompartment, compatExtensionCompartment, languageCompartment, format, formatExtrasCompartment = new Compartment() } =
     opts;
@@ -904,6 +907,10 @@ export function buildEditorExtensions(opts: {
     // R17 — base list, NOT the mode compartment: fold state lives in the
     // EditorState and must survive live<->source reconfigures
     attachmentIngest(app, getPath),
+    // #394: opt-in rich-text / HTML → target-format syntax (preview before insert).
+    // Reads the setting live so toggling needs no view rebuild; placed after
+    // attachmentIngest so mixed image + HTML payloads stay with image ingestion.
+    smartHtmlPaste(() => pasteHtmlAsSyntax.get(), getPath, opts.onHtmlPastePreview ?? (() => {})),
     markdownFolding(),
     // R156: the foldService (gated by Fold heading / Fold indent settings) — base list like
     // markdownFolding so it survives live↔source; EditorPane reconfigures it on toggle.
