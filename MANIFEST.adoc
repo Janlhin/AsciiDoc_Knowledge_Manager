@@ -56,7 +56,7 @@
 |Opensidian |https://github.com/jpzk/opensidian |GPL-3.0 |未采用。Rust + 原生 JS，无 TypeScript
 |Lokus |https://github.com/lokus-ai/lokus |FCL-1.0-MIT |未采用。延迟开源许可，非 OSI 认可
 |Luhmann |https://github.com/graemeg/luhmann |BSD-3-Clause（源文件头标 MIT，存在矛盾） |未采用。Pascal，无法进入 TS 生态；仅借鉴其能力边界认知
-|Otterly |https://github.com/ajkdrag/otterly |MIT |未采用。Svelte 技术栈，功能面窄于本项目需求
+|Otterly |https://github.com/ajkdrag/otterly |MIT |未直接依赖；按路径 A 读取源码学设计后自写，采纳 3 项索引设计点（FTS5 持久化、规则版本失效、结构变更增量操作），详见 `DECISIONS.adoc` D-071
 |Mdit |https://github.com/hjinco/mdit |Apache-2.0 |未采用。块编辑器与源码可编辑模型冲突
 |===
 
