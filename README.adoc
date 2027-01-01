@@ -143,6 +143,10 @@ tests/              单测与浏览器 E2E
 demo-vault/         示例库，可直接打开
 docs/               项目文档与规范
 assets/             图标等二进制素材
+archive/            旧版 Web 应用只读归档（不参与构建）
+compat-fixtures/    第三方 Obsidian 插件兼容夹具（测试载荷）
+.calibration/       一次性校准脚本遗留（待清理，见 DECISIONS.adoc D-007）
+.claude/            上游自主开发契约遗留（待清理，见 DECISIONS.adoc D-007）
 ----
 
 根目录获准保留的配置与门禁文件（白名单之外的根条目须先获批准，见 `AGENTS.md` 禁止事项）：
