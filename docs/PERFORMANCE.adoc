@@ -30,6 +30,22 @@ a `MessageChannel` macrotask poll measures time until the DOM changes (immune to
 rAF throttling).
 * Numbers are single representative runs; treat ±30% as noise.
 
+== 规范级别与门禁
+
+优化类条款按 MUST / SHOULD / MAY 分级，与 `AGENTS.md`「性能行为约束」一一对应（#647）：
+
+[options="header"]
+|===
+|条款 |级别 |门禁 / 验证通道
+|无测量不得宣称提升 |MUST |`npm run verify:frame-budget`；`npm run perf:e2e`（手动，`tests/e2e/`）
+|不破坏业务与数据完整性 |MUST |`npm run verify`（含单测、覆盖率、导入边界、孤立模块）；`npm run verify:import-boundaries`
+|无理由不得新增线程/进程 |MUST |`scripts/check-worker-assets.mjs`；`npm run verify:frame-budget`；PR 说明须含瓶颈测量与降级路径
+|引入重大依赖须批准并记 ADR |MUST |`npm run security:audit`；`npm run verify:format-libs`；`MANIFEST.adoc` + `DECISIONS.adoc`
+|记录优化前后数据 |MUST |PR 描述含命令、夹具、机器、commit 与改前/改后数值
+|附可复跑脚本 |SHOULD |`scripts/` 入口或 `docs/perf-1000-adoc.adoc` 命令块
+|P3 纯结构优化用静态指标替代 wall-clock |MAY |PR 写明替代口径（如缓存条目数、调用次数、检查点数）+ 对应单元测试
+|===
+
 == Results — bench=10000
 
 [options="header"]
