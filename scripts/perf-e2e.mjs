@@ -13,6 +13,7 @@
  *             2 no metric measured (prerequisites missing) | 3 partial run.
  */
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
@@ -1006,8 +1007,13 @@ function finish(args, machine, corpus, exe, vault, coldVault, measurements, note
       };
     }
   }
+  const binary = describeBinary(existsSync(exe) ? exe : null, REPO);
+  if (!binary.comparableToBaseline) {
+    notes.push(`被测二进制为 ${binary.profile} 档（SHA256 ${binary.sha256?.slice(0, 12) ?? "n/a"}），与正式 release 基线不可比；请先命令行永久删除 src-tauri/target 与 dist 后完整重建再测`);
+  }
   const report = buildReport({
     exe: existsSync(exe) ? exe : null,
+    binary,
     vault,
     coldVault,
     port: args.port,
@@ -1022,6 +1028,56 @@ function finish(args, machine, corpus, exe, vault, coldVault, measurements, note
   console.log(formatSummary(report));
   console.log(`report: ${path.resolve(args.out)}`);
   return exitCodeOf(report);
+}
+
+/**
+ * Identify the measured executable by SHA256 and build profile (issue #646).
+ * `tauri:fast` writes a marker next to the exe with its own SHA256; a marker
+ * whose hash still matches the exe means the fast profile produced it, so the
+ * run is flagged as not comparable to release baselines.
+ */
+export function describeBinary(exe, repoRoot = REPO) {
+  if (!exe || !existsSync(exe)) {
+    return {
+      sha256: null,
+      sizeBytes: null,
+      modifiedAt: null,
+      profile: "unknown",
+      comparableToBaseline: false,
+      buildNotes: ["release executable unavailable"],
+    };
+  }
+  const content = readFileSync(exe);
+  const sha256 = createHash("sha256").update(content).digest("hex");
+  const stat = statSync(exe);
+  const notes = [];
+  let profile = "release";
+  const markerPath = path.join(repoRoot, "src-tauri", "target", "release", "adkm.build-profile.json");
+  if (existsSync(markerPath)) {
+    try {
+      const marker = JSON.parse(readFileSync(markerPath, "utf8"));
+      if (marker.exeSha256?.toLowerCase() === sha256) {
+        profile = marker.profile === "fast" ? "fast" : "unknown";
+        notes.push(`fast build marker: opt-level=${marker.optLevel ?? "?"}, lto=${marker.lto ?? "?"}, codegen-units=${marker.codegenUnits ?? "?"}`);
+      } else {
+        notes.push("build-profile marker exists but does not match exe SHA256 (stale; treated as release)");
+      }
+    } catch (err) {
+      notes.push(`build-profile marker unreadable: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  if (process.env.ADKM_E2E_BUILD_PROFILE === "fast") {
+    profile = "fast";
+    notes.push("ADKM_E2E_BUILD_PROFILE=fast");
+  }
+  return {
+    sha256,
+    sizeBytes: stat.size,
+    modifiedAt: stat.mtime.toISOString(),
+    profile,
+    comparableToBaseline: profile === "release",
+    buildNotes: notes,
+  };
 }
 
 export { defaultIncrementalTarget, measureIncremental, resolveIncrementalTarget };
