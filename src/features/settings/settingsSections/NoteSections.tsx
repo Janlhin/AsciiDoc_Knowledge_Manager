@@ -18,9 +18,11 @@ import {
   dailyNoteFolder,
   dailyNoteFormat,
   dailyNoteTemplate,
+  dailyNoteExtension,
   setDailyNoteFolder,
   setDailyNoteFormat,
   setDailyNoteTemplate,
+  setDailyNoteExtension,
 } from "@core/dailyNote";
 import {
   uniqueNoteFolder,
@@ -140,6 +142,7 @@ function DailyNotesSection() {
   const dailyFolder = useStore(dailyNoteFolder);
   const dailyFormat = useStore(dailyNoteFormat);
   const dailyTemplate = useStore(dailyNoteTemplate);
+  const dailyExt = useStore(dailyNoteExtension);
 
   return (
     <section>
@@ -191,6 +194,22 @@ function DailyNotesSection() {
           data-testid="settings-daily-template"
           onChange={(e) => setDailyNoteTemplate(e.target.value)}
         />
+      </div>
+
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.dailyNoteExtension")}</div>
+        </div>
+        <select
+          className="settings-select"
+          value={dailyExt === ".adoc" ? ".adoc" : ".md"}
+          aria-label={t("settings.dailyNoteExtension")}
+          data-testid="settings-daily-extension"
+          onChange={(e) => setDailyNoteExtension(e.target.value)}
+        >
+          <option value=".md">.md</option>
+          <option value=".adoc">.adoc</option>
+        </select>
       </div>
     </section>
   );

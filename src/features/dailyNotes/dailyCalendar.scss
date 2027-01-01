@@ -1,0 +1,162 @@
+/* Issue #399 — daily notes calendar sidebar panel. */
+.daily-calendar {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  padding: 8px;
+  overflow-y: auto;
+  font-size: 12px;
+  color: var(--text-normal);
+}
+
+.daily-calendar-header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.daily-calendar-title {
+  flex: 1;
+  text-align: center;
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.daily-calendar-nav {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  color: var(--text-muted);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.daily-calendar-nav:hover {
+  color: var(--text-normal);
+  background: var(--bg-hover);
+}
+
+.daily-calendar-today {
+  padding: 3px 7px;
+  color: var(--text-muted);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.daily-calendar-today:hover {
+  color: var(--text-normal);
+  background: var(--bg-hover);
+}
+
+.daily-calendar-streak {
+  margin: 8px 0;
+  padding: 6px 8px;
+  color: var(--accent);
+  background: var(--accent-muted);
+  border-radius: 5px;
+  text-align: center;
+}
+
+.daily-calendar-weekdays,
+.daily-calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+}
+
+.daily-calendar-weekday {
+  padding: 3px 0;
+  color: var(--text-faint);
+  text-align: center;
+  font-size: 11px;
+}
+
+.daily-calendar-day {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 30px;
+  padding: 2px 0;
+  color: var(--text-normal);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.daily-calendar-day:hover {
+  background: var(--bg-hover);
+}
+
+.daily-calendar-day.is-outside {
+  color: var(--text-faint);
+}
+
+.daily-calendar-day.is-today {
+  border-color: var(--accent);
+}
+
+.daily-calendar-day.is-written .daily-calendar-day-num {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.daily-calendar-dot {
+  width: 4px;
+  height: 4px;
+  background: var(--accent);
+  border-radius: 50%;
+}
+
+.daily-calendar-on-this-day {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.daily-calendar-section-title {
+  margin-bottom: 6px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.daily-calendar-empty {
+  color: var(--text-faint);
+  line-height: 1.5;
+}
+
+.daily-calendar-remember-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  margin-bottom: 4px;
+  padding: 6px 8px;
+  color: var(--text-normal);
+  background: var(--bg-panel-alt);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.daily-calendar-remember-item:hover {
+  background: var(--bg-hover);
+}
+
+.daily-calendar-remember-years {
+  color: var(--text-muted);
+  font-size: 11px;
+}

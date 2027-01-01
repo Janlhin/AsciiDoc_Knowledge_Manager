@@ -170,6 +170,16 @@ export const en = {
   "outline.filterPlaceholder": "Filter…",
   "outline.noMatch": "No matching headings",
 
+  // ---- daily notes calendar (#399) ----
+  "calendar.today": "Today",
+  "calendar.streak": "Writing streak: {days} days",
+  "calendar.onThisDay": "On this day",
+  "calendar.onThisDayEmpty": "No notes from previous years on this date.",
+  "calendar.yearsAgo": "{years} years ago",
+  "calendar.monthPrev": "Previous month",
+  "calendar.monthNext": "Next month",
+  "calendar.weekdays": "Su,Mo,Tu,We,Th,Fr,Sa",
+
   // ---- tags ----
   "tags.title": "Tags",
   "tags.empty": "No tags in vault",
@@ -451,6 +461,16 @@ export const zh: Record<keyof typeof en, string> = {
   "outline.collapseSection": "折叠小节",
   "outline.filterPlaceholder": "过滤…",
   "outline.noMatch": "无匹配标题。",
+
+  // ---- daily notes calendar (#399) ----
+  "calendar.today": "今天",
+  "calendar.streak": "连续写作 {days} 天",
+  "calendar.onThisDay": "那年今日",
+  "calendar.onThisDayEmpty": "这一天没有往年日记。",
+  "calendar.yearsAgo": "{years} 年前",
+  "calendar.monthPrev": "上个月",
+  "calendar.monthNext": "下个月",
+  "calendar.weekdays": "日,一,二,三,四,五,六",
 
   // ---- tags ----
   "tags.title": "标签",

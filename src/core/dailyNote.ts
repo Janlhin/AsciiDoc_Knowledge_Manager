@@ -9,8 +9,10 @@ import type { Workspace } from "./workspace";
 const FOLDER_KEY = "geode.dailyNote.folder";
 const FORMAT_KEY = "geode.dailyNote.format";
 const TEMPLATE_KEY = "geode.dailyNote.template";
+const EXT_KEY = "geode.dailyNoteExtension";
 const DEFAULT_FOLDER = "Daily Notes";
 const DEFAULT_FORMAT = "YYYY-MM-DD";
+const DEFAULT_EXTENSION = ".md";
 
 /** Back-compat default folder (was the only value pre-R48). */
 export const DAILY_FOLDER = DEFAULT_FOLDER;
@@ -53,6 +55,14 @@ export function setDailyNoteTemplate(v: string): void {
   persist(TEMPLATE_KEY, v);
 }
 
+/** Daily-note file extension (default ".md", selectable ".adoc" — #399). Stored RAW;
+ *  any unknown value falls back to ".md" at consumption (Obsidian compat default). */
+export const dailyNoteExtension = new Store<string>(readInitial(EXT_KEY, DEFAULT_EXTENSION));
+export function setDailyNoteExtension(v: string): void {
+  dailyNoteExtension.set(v);
+  persist(EXT_KEY, v);
+}
+
 /** Effective folder: trimmed + stripped of leading/trailing slashes (a trailing
  *  "/" would otherwise make a "folder//date.md" double-slash path — R17
  *  attachmentFolder precedent), and rejected back to DEFAULT if any segment is
@@ -71,6 +81,11 @@ function effFormat(): string {
   return dailyNoteFormat.get().trim() || DEFAULT_FORMAT;
 }
 
+/** Effective extension: only ".adoc" opts in; anything else stays ".md" (#399). */
+function effExtension(): ".md" | ".adoc" {
+  return dailyNoteExtension.get().trim().toLowerCase() === ".adoc" ? ".adoc" : ".md";
+}
+
 /* ============================ pure date helpers ============================ */
 
 /** The configured date stamp for a date (default YYYY-MM-DD, local). */
@@ -79,23 +94,96 @@ export function dailyStamp(date: Date): string {
 }
 
 export function dailyNotePath(date: Date): string {
-  return `${effFolder()}/${dailyStamp(date)}.md`;
+  return `${effFolder()}/${dailyStamp(date)}${effExtension()}`;
+}
+
+function parseStampWithExt(path: string, ext: ".md" | ".adoc"): Date | null {
+  const re = ext === ".adoc" ? /\.adoc$/i : /\.md$/i;
+  const base = path.slice(path.lastIndexOf("/") + 1).replace(re, "");
+  const m = moment(base, effFormat(), true); // strict
+  return m.isValid() ? m.toDate() : null;
 }
 
 /** Parse the configured date stamp out of a path's BASENAME → local-midnight Date,
  *  or null. moment STRICT parse against the configured format keeps the R43
  *  over-match guards (embedded digits "12025-06-14.md", date-named PARENT folders
- *  "2020-01-01-backup/2026-06-14.md", impossible dates "2026-13-40") all → null. */
+ *  "2020-01-01-backup/2026-06-14.md", impossible dates "2026-13-40") all → null.
+ *  Only the configured extension is accepted (gates relative nav). */
 export function parseDailyStamp(path: string): Date | null {
-  const base = path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
-  const m = moment(base, effFormat(), true); // strict
-  return m.isValid() ? m.toDate() : null;
+  return parseStampWithExt(path, effExtension());
 }
 
-/** True iff `path` is a daily note under the configured folder (gates relative nav
- *  so only a REAL daily note seeds the base date — R43 review fix). */
+/** True iff `path` is a daily note under the configured folder with the configured
+ *  extension (gates relative nav so only a REAL daily note seeds the base date —
+ *  R43 review fix, #399 extension branch). */
 export function isDailyNotePath(path: string): boolean {
   return path.startsWith(effFolder() + "/") && parseDailyStamp(path) !== null;
+}
+
+/** Canonical local YYYY-MM-DD key (independent of the configured filename format). */
+export function dateKey(date: Date): string {
+  return moment(date).format("YYYY-MM-DD");
+}
+
+/** Index existing daily notes by canonical local date → vault-relative path.
+ *  When configured for ".adoc", legacy ".md" notes under the same folder are
+ *  also recognized so the calendar heatmap/streak keeps prior history; the
+ *  configured extension wins when both exist for one date. */
+export function dailyNotePathByDate(files: readonly { path: string }[]): Map<string, string> {
+  const ext = effExtension();
+  const exts: ReadonlyArray<".md" | ".adoc"> = ext === ".adoc" ? [".adoc", ".md"] : [".md"];
+  const prefix = `${effFolder()}/`;
+  const out = new Map<string, string>();
+  for (const { path } of files) {
+    if (!path.startsWith(prefix)) continue;
+    for (const candidate of exts) {
+      if (!path.toLowerCase().endsWith(candidate)) continue;
+      const date = parseStampWithExt(path, candidate);
+      if (date === null) continue;
+      const key = dateKey(date);
+      if (!out.has(key) || candidate === ext) out.set(key, path);
+      break;
+    }
+  }
+  return out;
+}
+
+/** Consecutive writing days ending today, or ending yesterday when today is not
+ *  written yet (the streak is still alive until the day ends). */
+export function dailyWritingStreak(today: Date, written: ReadonlySet<string>): number {
+  let cursor = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  if (!written.has(dateKey(cursor))) {
+    cursor = addDays(cursor, -1);
+    if (!written.has(dateKey(cursor))) return 0;
+  }
+  let days = 0;
+  while (written.has(dateKey(cursor))) {
+    days++;
+    cursor = addDays(cursor, -1);
+  }
+  return days;
+}
+
+export interface OnThisDayEntry {
+  date: Date;
+  path: string;
+  yearsAgo: number;
+}
+
+/** Previous-year daily notes sharing today's month/day, most recent first. */
+export function onThisDay(today: Date, byDate: ReadonlyMap<string, string>): OnThisDayEntry[] {
+  const mmdd = `${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  const out: OnThisDayEntry[] = [];
+  for (const [key, path] of byDate) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key);
+    if (m === null) continue;
+    const year = Number(m[1]);
+    if (`${m[2]}-${m[3]}` !== mmdd || year >= today.getFullYear()) continue;
+    const date = new Date(year, Number(m[2]) - 1, Number(m[3]));
+    if (dateKey(date) !== key) continue;
+    out.push({ date, path, yearsAgo: today.getFullYear() - year });
+  }
+  return out.sort((a, b) => b.date.getTime() - a.date.getTime());
 }
 
 export function addDays(date: Date, n: number): Date {
@@ -122,11 +210,13 @@ export function monthGrid(year: number, month0: number): Date[][] {
 /* ============================ create/open ============================ */
 
 /** New note body: the configured template (expanded) if set + readable, else a
- *  "# stamp" heading. */
+ *  "# stamp" / "= stamp" heading matching the configured extension (#399). */
 async function dailyNoteContent(vault: Vault, date: Date): Promise<string> {
+  const ext = effExtension();
   const tpl = dailyNoteTemplate.get().trim();
   if (tpl) {
-    const tplPath = /\.md$/i.test(tpl) ? tpl : `${tpl}.md`;
+    const explicitExt = /\.(?:md|adoc)$/i.exec(tpl)?.[0].toLowerCase();
+    const tplPath = explicitExt ? tpl : `${tpl}${ext}`;
     if (vault.fileExists(tplPath)) {
       try {
         const raw = await vault.read(tplPath);
@@ -136,14 +226,19 @@ async function dailyNoteContent(vault: Vault, date: Date): Promise<string> {
       }
     }
   }
-  return `# ${dailyStamp(date)}\n\n`;
+  return `${ext === ".adoc" ? "=" : "#"} ${dailyStamp(date)}\n\n`;
 }
 
 /** Open (creating if needed) the daily note for `date`, honoring the configured
- *  folder/format/template. Decoupled (explicit vault+workspace) so any caller with
- *  a vault and workspace can reuse it. */
+ *  folder/format/extension/template. When configured for ".adoc", an existing
+ *  legacy ".md" note for that date is opened instead of creating a duplicate.
+ *  Decoupled (explicit vault+workspace) so any caller with a vault and workspace
+ *  can reuse it. */
 export async function openOrCreateDailyNote(vault: Vault, workspace: Workspace, date: Date): Promise<void> {
-  const path = dailyNotePath(date);
+  const configured = dailyNotePath(date);
+  const path = effExtension() === ".adoc" && !vault.fileExists(configured)
+    ? dailyNotePathByDate(vault.getFiles()).get(dateKey(date)) ?? configured
+    : configured;
   if (!vault.fileExists(path)) {
     try { await vault.createFolder(effFolder()); } catch { /* folder exists */ }
     try {

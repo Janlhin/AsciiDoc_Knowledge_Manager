@@ -18,6 +18,7 @@ export const RIGHT_PANEL_PLUGIN: Readonly<Record<string, string>> = {
   allproperties: "properties",
   fileproperties: "properties",
   ai: "ai",
+  calendar: "daily-note",
   "syntax-guide": "syntax-guide",
   tts: "reader-tts",
 };
@@ -34,6 +35,7 @@ export const RIGHT_PANEL_FALLBACK_ORDER: readonly string[] = [
   "ai",
   // Opt-in panels: ordered last so they are only chosen when every standard
   // panel above is unavailable (never ahead of the standard panels).
+  "calendar",
   "tts",
   "syntax-guide",
 ];
@@ -48,6 +50,7 @@ export const KNOWN_BUILTIN_PANELS: ReadonlySet<string> = new Set([
   "tags",
   "ai",
   "backlinks",
+  "calendar",
   "syntax-guide",
   "tts",
 ]);
