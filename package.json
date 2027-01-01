@@ -45,7 +45,7 @@
     "perf:e2e": "pwsh -NoProfile -File scripts/perf-e2e.ps1",
     "lint": "oxlint src scripts tests",
     "lint:styles": "stylelint \"src/**/*.scss\"",
-    "verify": "npm run lint && npm run lint:styles && npm run typecheck && npm run typecheck:scripts && npm run verify:commands && npm run verify:doc-links && npm run verify:format-libs && npm run verify:json-schemas && npm run verify:import-boundaries && npm run verify:orphan-modules && npm run verify:class-styles && npm run verify:coverage-ratchet && npm run verify:frame-budget && npm test && npm run test:coverage && npm run build",
+    "verify": "npm run lint && npm run lint:styles && npm run typecheck && npm run typecheck:scripts && npm run verify:commands && npm run verify:doc-links && npm run verify:format-libs && npm run verify:json-schemas && npm run verify:import-boundaries && npm run verify:orphan-modules && npm run verify:class-styles && npm run verify:no-any && npm run verify:coverage-ratchet && npm run verify:frame-budget && npm test && npm run test:coverage && npm run build",
     "bench:graph-scale": "node scripts/graph-scale-bench.ts",
     "profile:hotspots": "node scripts/profile-hotspots.ts",
     "profile:bigfile": "node scripts/profile-bigfile.ts",
@@ -63,6 +63,7 @@
     "verify:class-styles": "node scripts/verify-class-styles.ts",
     "verify:coverage-ratchet": "node scripts/verify-coverage-ratchet.ts",
     "verify:frame-budget": "node scripts/verify-frame-budget.ts",
+    "verify:no-any": "node scripts/verify-no-any.ts",
     "security:audit": "npm audit --omit=dev --audit-level=high --registry=https://registry.npmjs.org"
   },
   "lint-staged": {
