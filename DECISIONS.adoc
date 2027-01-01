@@ -1089,3 +1089,18 @@
 ** *保留项*：`components/ShellChrome.tsx` 仍被 `tests/sidebar-panel-icon-svg.test.tsx`（#408 图标净化）直接导入，`components/SidebarPanelIcon.tsx` 被 `App.tsx` / `Ribbon.tsx` / `ShellChrome.tsx` 引用，均不删除。
 * *验证方式*：`tests/verify-orphan-modules.test.ts` 先 RED——真实仓库断言列出 3 个孤儿 `src/app/components/PaneTree.tsx` / `VaultFlow.tsx` / `tabDrag.ts`，`node scripts/verify-orphan-modules.ts` 退出码 1；删除后 GREEN（438 个模块、429 可达、9 允许、0 孤儿、退出码 0）。测试另覆盖规格解析、动态导入与 worker 可达性、循环 / 类型边、允许名单命中与过期提示、悬空导入；`tests/verify-import-boundaries.test.ts`、`tests/sidebar-panel-icon-svg.test.tsx` 通过；`npm run typecheck`、`npm run lint`、`npm run verify` 退出码 0。
 * *复审条件*：允许名单只缩不增（`Ribbon.tsx` / `ShellChrome.tsx` / `probeGate.ts` 待并入或删除，四个 barrel 与 `usePrefersReducedMotion.ts` 待确认消费者）；后续拆分 App 壳层的 PR 若确有生产引用，必须先在 `App.tsx` 接线再新增模块，不得把新拆分文件加入允许名单。
+
+== D-069 `verify-doc-links.ts` 自研前的 0–4 级检索记录（#717）
+
+* *日期*：2027-01-02
+* *背景*：「先搜寻，后自研」要求不得跳级到自研而无检索证据；`scripts/verify-doc-links.ts`（#36）此前只写了「Lightweight documentation link guard / no new dependencies」，未留现成方案比较。
+* *检索记录*：
+** *0 级（本仓已有实现）*：关键词 `verify-doc-links` / `link-check` / `断链`，渠道 `grep -rn` 全仓与 `package.json` scripts → 仅 `scripts/verify-doc-links.ts` 一个链接校验入口；`AGENTS.md` 条款索引按标题文本检索，不校验文件可达性；无其他可复用实现。
+** *1 级（已装依赖 / 标准库）*：查 `package.json` 依赖与 `node_modules` → 未安装 `remark-validate-links`、`markdown-link-check`、`lychee` 或任何 link checker；`@asciidoctor/core` 负责渲染，不提供文档链接可达性校验。
+** *2 级（官方文档与工具能力）*：Web 检索关键词 `remark-validate-links markdown-link-check lychee link checker AsciiDoc support`，核对三者的 README / crates.io / 对比资料：
+*** `remark-validate-links`：remark 生态插件，面向 Markdown 的本地链接与标题锚点，需要整套 remark 管线。
+*** `markdown-link-check`：Node CLI，逐文件运行，默认会请求网络 URL，面向 Markdown 标准链接。
+*** `lychee`：Rust 静态二进制，支持 Markdown / HTML / 纯文本与离线模式，但按公开对比资料不解析 `[[wikilink]]`，也未声明支持 AsciiDoc `xref:` 语法。
+** *3 级（候选排除理由）*：本仓文档以 AsciiDoc 为主，核心语法是 `xref:DECISIONS.adoc[...]` 与 `link:...`（共 87 篇文档、54 个相对/xref 目标），三者都不能覆盖 `xref:`；采用它们需额外依赖或 CI 二进制，并会漏掉本仓主要链接形态，与「零新依赖 + 接入 `npm run verify`」目标冲突。
+** *4 级（决定自研）*：维持 `scripts/verify-doc-links.ts`（纯 Node、零新依赖、覆盖相对路径与 `xref:` 两种语法，已接入 `npm run verify` 与 CI）。覆盖不全与 md 工具链缺失另由 #672 跟踪，不属本条「检索留痕」范围。
+* *复审条件*：若日后出现支持 AsciiDoc `xref:` 且零新依赖的现成工具，或文档全面迁移离开 `xref:`，重开本决策评估替换。
