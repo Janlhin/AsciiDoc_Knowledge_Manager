@@ -6,7 +6,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setLocale, t } from "@core/i18n";
 import {
   buildSettingsSearchIndex,
@@ -15,6 +15,7 @@ import {
   NAV_GROUPS,
   normalizeSearchText,
   searchSettingsEntries,
+  searchSettingsOnce,
   SETTING_ROW_INDEX,
   type PluginTabSearchInput,
 } from "@features/settings/settingsSearch";
@@ -206,5 +207,37 @@ describe("settings search matching (#275)", () => {
       buildSettingsSearchIndex().find((e) => e.targetTestId === "settings-line-numbers-toggle")!,
       "ＬＩＮＥ ＮＵＭＢＥＲＳ",
     )).toBe(true);
+  });
+});
+
+describe("settings search memoization (#650)", () => {
+  const originalLocale = setLocale("en");
+
+  afterEach(() => {
+    setLocale(originalLocale);
+  });
+
+  it("reuses the built index for identical locale and plugin tabs", () => {
+    const first = buildSettingsSearchIndex(pluginTabs);
+    const second = buildSettingsSearchIndex(pluginTabs);
+    expect(second).toBe(first);
+    expect(buildSettingsSearchIndex()).not.toBe(first);
+  });
+
+  it("rebuilds when the active locale changes", () => {
+    setLocale("en");
+    const en = buildSettingsSearchIndex();
+    setLocale("zh");
+    const zh = buildSettingsSearchIndex();
+    expect(zh).not.toBe(en);
+  });
+
+  it("single-pass search matches the two-pass results and section ids", () => {
+    const entries = buildSettingsSearchIndex(pluginTabs);
+    for (const query of ["show line numbers", "editor", "备份", "zzzz-no-such-setting", ""]) {
+      const once = searchSettingsOnce(entries, query);
+      expect(once.results).toEqual(searchSettingsEntries(entries, query));
+      expect(once.sectionIds).toEqual(matchedSectionIds(entries, query));
+    }
   });
 });

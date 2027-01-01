@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useApp } from "@app/AppContext";
 import { Icon } from "@app/icons";
 import { confirmAction } from "@core/confirm";
@@ -28,9 +28,8 @@ import { SettingsSearchBox } from "./SettingsSearchBox";
 import { SettingsSnapshotSection } from "./SettingsSnapshotSection";
 import {
   buildSettingsSearchIndex,
-  matchedSectionIds,
   NAV_GROUPS,
-  searchSettingsEntries,
+  searchSettingsOnce,
   type SettingsSearchEntry,
 } from "./settingsSearch";
 import { StartupSection, AppearanceSection } from "./settingsSections/DisplaySections";
@@ -135,8 +134,12 @@ export function SettingsModal() {
     })),
   );
   const searchActive = searchQuery.trim() !== "";
-  const searchResults = searchSettingsEntries(searchIndex, searchQuery);
-  const visibleSections = searchActive ? matchedSectionIds(searchIndex, searchQuery) : null;
+  // Cache the index by (locale, plugin tabs) and score each entry once per keystroke (#650).
+  const { results: searchResults, sectionIds } = useMemo(
+    () => searchSettingsOnce(searchIndex, searchQuery),
+    [searchIndex, searchQuery],
+  );
+  const visibleSections = searchActive ? sectionIds : null;
   const visiblePluginTabs = visibleSections === null
     ? pluginTabs
     : pluginTabs.filter((s) => visibleSections.has(`plugin:${s.id}`));
