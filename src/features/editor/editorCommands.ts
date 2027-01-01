@@ -35,6 +35,7 @@ import { togglePropertiesFold } from "./foldProperties";
 import { registerFormatCommands } from "./formatCommands";
 import { registerBlockRefCommands } from "./blockRefCommands";
 import { registerEditorMotionCommands } from "./editorMotionCommands";
+import { registerEditorBlockCommands } from "./editorBlockCommands";
 import { registerEditorEditCommands } from "./editorEditCommands";
 import { registerLinkCommands } from "./linkCommands";
 import { registerTableCommands } from "./tableCommands";
@@ -282,6 +283,7 @@ export function registerEditorCommands(app: EditorCommandsApp): Array<() => void
     ...registerFormatCommands(app, getView),
     ...registerBlockRefCommands(app, getView),
     ...registerEditorMotionCommands(app, getView),
+    ...registerEditorBlockCommands(app, getView),
     ...registerEditorEditCommands(app, getView),
     // R201: follow-link (⌥Enter) / open-link-in-new-leaf (⌘Enter) — need the path too
     ...registerLinkCommands(app, getActive),
