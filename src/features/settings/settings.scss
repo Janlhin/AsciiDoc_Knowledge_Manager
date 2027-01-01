@@ -1640,6 +1640,74 @@
   color: var(--text-muted);
 }
 
+/* ---- Configuration snapshot (#386) ---- */
+
+.settings-snapshot-import-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-snapshot-import-panel {
+  margin: 12px 0;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-panel-alt);
+}
+
+.settings-snapshot-section-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 16px;
+  margin-bottom: 12px;
+}
+
+.settings-snapshot-section-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-normal);
+  cursor: pointer;
+}
+
+.settings-snapshot-import-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.settings-snapshot-notice,
+.settings-snapshot-error {
+  margin: 8px 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.settings-snapshot-notice {
+  color: var(--text-muted);
+}
+
+.settings-snapshot-error {
+  color: var(--danger);
+}
+
+.settings-snapshot-rollback-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 8px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.settings-snapshot-desc {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .settings-nav-item {
     transition:
