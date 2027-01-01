@@ -49,6 +49,7 @@ const RIGHT_PANEL_LABEL_KEY: Readonly<Record<string, I18nKey>> = {
   ai: "app.tabAi",
   "syntax-guide": "app.tabSyntaxGuide",
   tts: "app.tabTts",
+  tasks: "app.tabTasks",
 };
 
 /** One row per owning plugin in the consolidated panel list. */

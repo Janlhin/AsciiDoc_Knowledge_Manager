@@ -100,11 +100,15 @@ export function resolveRightPanel(
 }
 
 /** Panels that can be selected as the default right-sidebar panel right now:
- *  every known builtin panel whose owning plugin is enabled. */
+ *  every known builtin panel whose owning plugin is enabled. Follows the
+ *  fallback order first (so standard/opt-in ordering never shifts), then
+ *  appends known builtin panels intentionally excluded from fallback (e.g.
+ *  #381 tasks) last. */
 export function selectableRightPanels(
   isEnabled: (pluginId: string) => boolean,
 ): readonly string[] {
-  return RIGHT_PANEL_FALLBACK_ORDER.filter((id) => isPanelAvailable(id, isEnabled));
+  const ordered = [...new Set([...RIGHT_PANEL_FALLBACK_ORDER, ...KNOWN_BUILTIN_PANELS])];
+  return ordered.filter((id) => isPanelAvailable(id, isEnabled));
 }
 
 /** Unique plugin ids that own right-sidebar panels, in display order.
