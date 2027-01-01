@@ -11,7 +11,7 @@
  * even when the UI is in the other language, and future zh-Hant fragments are
  * picked up through `localizedTexts` automatically).
  */
-import { localizedTexts, t, type I18nKey } from "@core/i18n";
+import { locale, localizedTexts, t, type I18nKey } from "@core/i18n";
 import { CORE_PLUGIN_ROWS } from "./corePluginRows";
 import { NAV_GROUPS, type SectionId } from "./settingsIa";
 
@@ -265,11 +265,20 @@ function makeEntry(def: SettingsSearchDef, groupKey?: I18nKey): SettingsSearchEn
   };
 }
 
+/** Cache key: index contents depend on the active UI locale and enabled plugin tabs. */
+let cachedIndexKey = "";
+let cachedIndex: SettingsSearchEntry[] = [];
+
 /** Build the full searchable index: fixed sections, setting rows, core-plugin
- *  rows, and the currently enabled dynamic `plugin:<id>` tabs. */
+ *  rows, and the currently enabled dynamic `plugin:<id>` tabs. The result is
+ *  cached by (locale, pluginTabs) so typing in the search box never rebuilds
+ *  ~160 localized entries (issue #650). Callers must treat the array as readonly. */
 export function buildSettingsSearchIndex(
   pluginTabs: readonly PluginTabSearchInput[] = [],
 ): SettingsSearchEntry[] {
+  const key = `${locale.get()}|${JSON.stringify(pluginTabs)}`;
+  if (key === cachedIndexKey) return cachedIndex;
+  cachedIndexKey = key;
   const entries: SettingsSearchEntry[] = [];
 
   for (const group of NAV_GROUPS) {
@@ -327,6 +336,7 @@ export function buildSettingsSearchIndex(
     );
   }
 
+  cachedIndex = entries;
   return entries;
 }
 
@@ -368,6 +378,28 @@ export function matchedSectionIds(
   query: string,
 ): Set<string> {
   return new Set(searchSettingsEntries(entries, query, entries.length).map((e) => e.sectionId));
+}
+
+/** Single-pass match for a keystroke: scores every entry once and returns both
+ *  the ranked top-`limit` results and the set of matching section ids (issue #650). */
+export function searchSettingsOnce(
+  entries: readonly SettingsSearchEntry[],
+  query: string,
+  limit = 40,
+): { results: SettingsSearchEntry[]; sectionIds: Set<string> } {
+  const q = normalizeSearchText(query.trim());
+  if (!q) return { results: [], sectionIds: new Set() };
+  const matches: Array<{ entry: SettingsSearchEntry; index: number; score: number }> = [];
+  const sectionIds = new Set<string>();
+  for (let index = 0; index < entries.length; index++) {
+    const entry = entries[index];
+    const score = scoreEntry(entry, q);
+    if (score < 0) continue;
+    matches.push({ entry, index, score });
+    sectionIds.add(entry.sectionId);
+  }
+  matches.sort((a, b) => b.score - a.score || a.index - b.index);
+  return { results: matches.slice(0, limit).map((m) => m.entry), sectionIds };
 }
 
 /** Human-readable section label for results / sidebar. */
