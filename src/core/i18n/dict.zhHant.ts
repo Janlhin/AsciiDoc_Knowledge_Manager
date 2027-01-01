@@ -961,6 +961,9 @@ export const zhHant = {
   "settings.templateFolder": "範本資料夾位置",
   "settings.templateDateFormat": "日期格式",
   "settings.templateTimeFormat": "時間格式",
+  "settings.snippetFolder": "片段資料夾位置",
+  "settings.snippetFolderDesc":
+    "存放行內片段檔案（.txt / .adoc）的資料夾。在編輯器中輸入 ;trigger 即可展開；首行可寫 ;trigger 加描述，$0 定位游標，$SELECTION 包裹所選文字。片段不參與筆記索引。",
   "settings.dailyNotes": "日記",
   "settings.dailyNoteFolder": "新檔案位置",
   "settings.dailyNoteFormat": "日期格式",

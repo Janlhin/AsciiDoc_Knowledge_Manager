@@ -45,6 +45,7 @@ import {
   templateFolder,
   templateTimeFormat,
 } from "@core/templates";
+import { setSnippetFolder, snippetFolder } from "@core/snippets";
 
 export { TemplatesSection, DailyNotesSection, UniqueNotesSection, QuickSwitcherSection, NoteComposerSection, PagePreviewSection };
 
@@ -56,6 +57,7 @@ function TemplatesSection() {
   const tplFolder = useStore(templateFolder);
   const tplDateFormat = useStore(templateDateFormat);
   const tplTimeFormat = useStore(templateTimeFormat);
+  const snipFolder = useStore(snippetFolder);
 
   return (
     <section>
@@ -106,6 +108,24 @@ function TemplatesSection() {
           aria-label={t("settings.templateTimeFormat")}
           data-testid="settings-template-time-format"
           onChange={(e) => setTemplateTimeFormat(e.target.value)}
+        />
+      </div>
+
+      {/* #471: inline snippet folder — `.txt` / `.adoc` snippets expanded with `;trigger` */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.snippetFolder")}</div>
+          <div className="setting-desc">{t("settings.snippetFolderDesc")}</div>
+        </div>
+        <input
+          className="settings-text-input"
+          type="text"
+          value={snipFolder}
+          placeholder="snippets"
+          spellCheck={false}
+          aria-label={t("settings.snippetFolder")}
+          data-testid="settings-snippet-folder"
+          onChange={(e) => setSnippetFolder(e.target.value)}
         />
       </div>
     </section>

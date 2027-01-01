@@ -61,6 +61,7 @@ import { foldPersistence } from "./foldPersistence";
 import { livePreview, propertiesHostFacet } from "./livePreview";
 import { editorSearchPhrases } from "./searchCommands";
 import { slashCommandSource } from "./slashCommands";
+import { snippetCompletionSource } from "./snippetCompletion";
 import { tagCompletionSource } from "./tagCompletion";
 import { openWikilink, wikilinkTarget } from "./wikilinks";
 import { asciiDocLanguageSupport } from "./asciidocLanguage";
@@ -888,6 +889,9 @@ export function buildEditorExtensions(opts: {
         slashCommandSource(app),
         tagCompletionSource(app),
         adocCompletionSource(app, getPath),
+        // #471: `;trigger` inline snippets (shares the override list with the
+        // other sources; `;` never collides with `/`, `[[`, `#` or `{attr}`).
+        snippetCompletionSource(app),
       ],
       icons: false,
     }),
