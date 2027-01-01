@@ -1,4 +1,5 @@
 import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { useApp } from "./AppContext";
 import { useStore } from "@core/store";
@@ -26,7 +27,7 @@ import { workerPool } from "@core/workers/workerPool";
 import type { PaneLeaf, PaneNode, PaneSplit, TabState } from "@core/types";
 import type { SidebarPanelContribution } from "@core/plugins";
 import { Icon } from "./icons";
-import { Ribbon } from "./Ribbon";
+import { Ribbon, RibbonButton } from "./Ribbon";
 import { SidebarPanelIcon } from "./components/SidebarPanelIcon";
 export { SidebarPanelIcon };
 import { isUiMotionReduced, useFlipMotion } from "./useFlipMotion";
@@ -188,6 +189,8 @@ export function App() {
   const ribbonVisible = useStore(showRibbon) && !inFocus;
   /* R100: Obsidian "Show status bar" — hide the bottom status bar; #475 focus overlays it off */
   const statusBarVisible = useStore(showStatusBar) && !inFocus;
+  /* #384: optional gentle status-bar hint (no modal) */
+  const vaultHealthHint = useStore(vaultHealthStartupHint);
 
   useStore(app.plugins.revision); // re-render when a builtin plugin is enabled/disabled
   /* plugin-contributed sidebar panels (compat registerView custom views) */
@@ -242,6 +245,24 @@ export function App() {
   const mainRef = useRef<HTMLElement>(null);
   const appBodyRef = useRef<HTMLDivElement>(null);
   const previousThemeRef = useRef(ws.theme);
+  /* PR #573: the extracted <Ribbon> takes no reviewEnabled prop; portal the
+     plugin-gated review button into its <nav> so the ribbon stays componentized. */
+  const ribbonReviewHost = useMemo(() => {
+    const el = document.createElement("div");
+    el.style.display = "contents";
+    return el;
+  }, []);
+  useEffect(() => {
+    const host = ribbonReviewHost;
+    if (!host || !ribbonVisible || !reviewEnabled) return;
+    const nav = appBodyRef.current?.querySelector("nav.ribbon");
+    if (!nav) return;
+    const anchor = nav.querySelector('[data-testid="ribbon-syntax-guide"]');
+    if (host.parentNode !== nav) nav.insertBefore(host, anchor);
+    return () => {
+      if (host.parentNode === nav) nav.removeChild(host);
+    };
+  }, [ribbonReviewHost, ribbonVisible, reviewEnabled, effectiveLeft, ws.leftSidebarOpen]);
   useFlipMotion(mainRef);
   useEffect(() => {
     if (previousThemeRef.current === ws.theme) return;
@@ -991,20 +1012,37 @@ export function App() {
       <div ref={appBodyRef} className="app-body workspace">
         {/* ribbon (R94: hidden when showRibbon is off) */}
         {ribbonVisible && (
-          <Ribbon
-            t={t}
-            ws={ws}
-            effectiveLeft={effectiveLeft}
-            effectiveRight={effectiveRight}
-            explorerEnabled={explorerEnabled}
-            searchEnabled={searchEnabled}
-            bookmarksEnabled={bookmarksEnabled}
-            graphAvailable={graphAvailable}
-            rightPanelAvailable={rightPanelAvailable}
-            leftPanels={leftPanels}
-            ribbonItems={ribbonItems}
-            workspace={app.workspace}
-          />
+          <>
+            <Ribbon
+              t={t}
+              ws={ws}
+              effectiveLeft={effectiveLeft}
+              effectiveRight={effectiveRight}
+              explorerEnabled={explorerEnabled}
+              searchEnabled={searchEnabled}
+              bookmarksEnabled={bookmarksEnabled}
+              graphAvailable={graphAvailable}
+              rightPanelAvailable={rightPanelAvailable}
+              leftPanels={leftPanels}
+              ribbonItems={ribbonItems}
+              workspace={app.workspace}
+            />
+            {reviewEnabled &&
+              createPortal(
+                <RibbonButton
+                  icon="calendar"
+                  title={t("app.ribbonReview")}
+                  testid="ribbon-review"
+                  active={ws.leftSidebarOpen && effectiveLeft === "review"}
+                  onClick={() =>
+                    effectiveLeft === "review" && ws.leftSidebarOpen
+                      ? app.workspace.toggleLeftSidebar()
+                      : app.workspace.setLeftPanel("review")
+                  }
+                />,
+                ribbonReviewHost,
+              )}
+          </>
         )}
 
         {/* left sidebar (#475: overlaid hidden in focus mode without touching ws state) */}
@@ -1194,12 +1232,17 @@ export function App() {
                 </button>
               )}
               {rightPanelAvailable("tasks") && (
+                <button
+                  role="tab"
                   aria-selected={effectiveRight === "tasks"}
                   className={`right-tab${effectiveRight === "tasks" ? " is-active" : ""}`}
                   title={t("app.tabTasks")}
                   data-testid="right-tab-tasks"
                   onClick={() => app.workspace.setRightPanel("tasks")}
+                >
                   <Icon name="check" size={15} />
+                </button>
+              )}
               {/* plugin-contributed sidebar panels (compat registerView): one tab each */}
               {rightPanels.map((p) => (
                 <button
@@ -1339,7 +1382,7 @@ export function App() {
       <ConflictHost />
 
       {/* #400: batch HTML site export options dialog (event-driven one-shot) */}
-      <ExportSiteDialog />
+      {app.workspace.exportSiteRequest && <ExportSiteDialog />}
     </div>
   );
 }

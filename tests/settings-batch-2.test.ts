@@ -177,9 +177,10 @@ describe("settings batch 2 — coercion and clamping (#405)", () => {
   it("normalizes non-negative integer counts for the denial log and large-note threshold", async () => {
     const s = await loadSettings();
     s.denialLog.setPluginDenialLogMax(-10);
-    expect(s.denialLog.pluginDenialLogMax.get()).toBe(0);
+    expect(s.denialLog.pluginDenialLogMax.get()).toBe(1);
     s.denialLog.setPluginDenialLogMax(12.6);
-    expect(s.denialLog.pluginDenialLogMax.get()).toBe(13);
+    // PR 585 truncates fractional caps (matches normalizePluginDenialLogMax).
+    expect(s.denialLog.pluginDenialLogMax.get()).toBe(12);
     s.startup.setLargeNoteEditorWarnKb(0);
     expect(s.startup.largeNoteEditorWarnKb.get()).toBe(1);
     s.startup.setLargeNoteEditorWarnKb(512.4);

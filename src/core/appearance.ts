@@ -733,6 +733,8 @@ export const indexProgressInStatusBar = new Store<boolean>(readBool(INDEX_PROGRE
 export function setIndexProgressInStatusBar(on: boolean): void {
   indexProgressInStatusBar.set(on);
   persistBool(INDEX_PROGRESS_KEY, on);
+}
+
 /** R87 (㊶): strict line breaks in the READING view. OFF (default) = a single
  *  newline renders as `<br>` (Obsidian's default reading behaviour); ON = strict
  *  CommonMark (single newline joins; needs two trailing spaces / a blank line).
@@ -873,30 +875,6 @@ export function setMonospaceFont(raw: string): void {
   monospaceFont.set(raw);
   persistString(MONOSPACE_FONT_KEY, sanitizeFontFamily(raw));
   applyFont("--font-monospace", raw, STACK_MONOSPACE);
-}
-
-/** Issue #405 (settings batch 2): paste rich HTML as editor markup instead of
- *  raw HTML. Default OFF = the prior behaviour (HTML is pasted verbatim). The
- *  HTML-to-adoc/md conversion is tracked by the smart-paste feature issue. */
-const PASTE_HTML_AS_SYNTAX_KEY = "geode.pasteHtmlAsSyntax";
-export const pasteHtmlAsSyntax = new Store<boolean>(readBool(PASTE_HTML_AS_SYNTAX_KEY, false));
-
-export function setPasteHtmlAsSyntax(on: boolean): void {
-  pasteHtmlAsSyntax.set(on);
-  persistBool(PASTE_HTML_AS_SYNTAX_KEY, on);
-}
-
-/** Issue #405 (settings batch 2): reopen a note at its last cursor line and
- *  scroll position. Default ON = the intended reading-breakpoint behaviour once
- *  the feature issue wires it; the store is the single setting skeleton. */
-const REMEMBER_CURSOR_PER_FILE_KEY = "geode.rememberCursorPerFile";
-export const rememberCursorPerFile = new Store<boolean>(
-  readBool(REMEMBER_CURSOR_PER_FILE_KEY, true),
-);
-
-export function setRememberCursorPerFile(on: boolean): void {
-  rememberCursorPerFile.set(on);
-  persistBool(REMEMBER_CURSOR_PER_FILE_KEY, on);
 }
 
 /** Issue #405: editor/preview body line height (was hard-coded as 1.65 in

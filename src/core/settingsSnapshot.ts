@@ -68,6 +68,13 @@ export const SNAPSHOT_SECTIONS: readonly SnapshotSectionDef[] = [
       "geode.obsidianCss",
       "geode.detectAllExtensions",
       "geode.locale",
+      // CR-006: merged settings from PRs #388/#405/#482/#603
+      "geode.editorLineHeight",
+      "geode.indexProgressInStatusBar",
+      "geode.recentFilesWindowDays",
+      "geode.recentFilesMode",
+      "geode.rightPanelAutoFollowActiveFile",
+      "adkm.focus.autoHideSidebars",
     ],
   },
   {
@@ -126,6 +133,27 @@ export const SNAPSHOT_SECTIONS: readonly SnapshotSectionDef[] = [
       "geode.explorerSort",
       "geode.backlinksContext",
       "geode.propertiesInDocument",
+      // CR-006: merged settings from PRs #388/#405/#470/#482/#592/#603
+      "geode.adocAttributeHeaderAsProperties",
+      "geode.adocCompletionEnabled",
+      "geode.adocCompletionMaxItems",
+      "geode.adocCompletionRankByRecent",
+      "geode.adocInsertLinkSyntax",
+      "geode.auditRespectExcludedFiles",
+      "geode.backlinksInDocument",
+      "geode.dailyNoteExtension",
+      "geode.exportPreserveInternalLinks",
+      "geode.pasteHtmlAsSyntax",
+      "geode.quickCaptureFolder",
+      "geode.rememberCursorPerFile",
+      "geode.switcherAnchorModeEnabled",
+      "geode.switcherMaxResults",
+      "adkm.asciidoctor.respectHeaderAttributes",
+      "adkm.attachments.dedupeByHash",
+      "adkm.review.dueField",
+      "adkm.review.maxPerDay",
+      "adkm.search.confirmBatchSize",
+      "adkm.snippets.folder",
     ],
   },
   {
@@ -141,6 +169,9 @@ export const SNAPSHOT_SECTIONS: readonly SnapshotSectionDef[] = [
       "geode.plugins.safeMode.v1",
       "geode.plugins.warningsMuted.v1",
       PROFILE_KEY,
+      // CR-006: merged plugin/capability settings
+      "adkm.compat.gapLogLimit",
+      "geode.pluginDenialLogMax",
     ],
   },
   {
@@ -156,6 +187,16 @@ export const SNAPSHOT_SECTIONS: readonly SnapshotSectionDef[] = [
       "adkm.heavyLoadMode",
       "geode.hotkeyOverrides",
       "geode.readerTts.settings",
+      // CR-006: merged startup / backup / keychain / AI / command-chain settings
+      "adkm.ai.applyRequireDiff",
+      "adkm.workspace.startupTemplate",
+      "adkm.workspace.startupTemplateMode",
+      "geode.backupIncremental",
+      "geode.backupVerifyZip",
+      "geode.commandChains",
+      "geode.largeNoteEditorWarnKb",
+      "geode.secretIdleTimeoutMinutes",
+      "geode.vaultHealthDigestOnStartup",
     ],
   },
 ];
@@ -176,6 +217,7 @@ const JSON_KEYS = new Set<string>([
   "geode.plugins.enabled.v1",
   "geode.hotkeyOverrides",
   "geode.readerTts.settings",
+  "geode.commandChains",
   PROFILE_KEY,
 ]);
 

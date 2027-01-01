@@ -7,15 +7,37 @@
  * idle, when the `geode.indexProgressInStatusBar` setting is off, or when the
  * status bar itself is hidden (the footer isn't rendered).
  */
-import { useStore } from "@core/store";
+import { Store, useStore } from "@core/store";
 import { useI18n } from "@core/i18n";
 import { indexProgressInStatusBar } from "@core/appearance";
-import { cancelSearchIndex, indexProgress } from "@core/indexer";
+import * as indexer from "@core/indexer";
+import type { IndexProgressState } from "@core/indexer";
+
+/** Idle stand-in when the indexer module is partially stubbed (e.g. test harnesses
+ *  that only provide `startSearchIndex`); real runtime always has the live store. */
+const IDLE_PROGRESS: IndexProgressState = { active: false, processed: 0, total: 0, written: 0 };
+const FALLBACK_PROGRESS = new Store<IndexProgressState>({ ...IDLE_PROGRESS });
+
+function indexProgressStore(): Store<IndexProgressState> {
+  try {
+    return indexer.indexProgress ?? FALLBACK_PROGRESS;
+  } catch {
+    return FALLBACK_PROGRESS;
+  }
+}
+
+function cancelIndexing(): void {
+  try {
+    indexer.cancelSearchIndex?.();
+  } catch {
+    // optional in partial harnesses
+  }
+}
 
 export function IndexProgressStatus() {
   const t = useI18n();
   const enabled = useStore(indexProgressInStatusBar);
-  const progress = useStore(indexProgress);
+  const progress = useStore(indexProgressStore());
   if (!enabled || !progress.active || progress.total <= 0) return null;
   return (
     <span className="status-item status-index-progress" data-testid="status-index-progress">
@@ -28,7 +50,7 @@ export function IndexProgressStatus() {
         data-testid="index-progress-cancel"
         title={t("status.cancelIndexing")}
         aria-label={t("status.cancelIndexing")}
-        onClick={() => cancelSearchIndex()}
+        onClick={() => cancelIndexing()}
       >
         ×
       </button>

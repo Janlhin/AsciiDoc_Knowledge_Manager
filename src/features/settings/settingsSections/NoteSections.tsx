@@ -6,10 +6,6 @@ import {
   setSwitcherShowAttachments,
   switcherShowAllTypes,
   setSwitcherShowAllTypes,
-  switcherAnchorModeEnabled,
-  setSwitcherAnchorModeEnabled,
-  switcherMaxResults,
-  setSwitcherMaxResults,
   extractReplaceMode,
   setExtractReplaceMode,
   type ExtractReplaceMode,
@@ -230,21 +226,6 @@ function DailyNotesSection() {
         />
       </div>
 
-      <div className="setting-item">
-        <div className="setting-info">
-          <div className="setting-name">{t("settings.dailyNoteExtension")}</div>
-        </div>
-        <select
-          className="settings-select"
-          value={dailyExt === ".adoc" ? ".adoc" : ".md"}
-          aria-label={t("settings.dailyNoteExtension")}
-          data-testid="settings-daily-extension"
-          onChange={(e) => setDailyNoteExtension(e.target.value)}
-        >
-          <option value=".md">.md</option>
-          <option value=".adoc">.adoc</option>
-        </select>
-      </div>
     </section>
   );
 }
@@ -405,8 +386,8 @@ function QuickSwitcherSection() {
         <input
           type="number"
           className="settings-text-input"
-          min={1}
-          max={1000}
+          min={SWITCHER_MAX_RESULTS_RANGE.min}
+          max={SWITCHER_MAX_RESULTS_RANGE.max}
           step={1}
           aria-label={t("settings.switcherMaxResults")}
           data-testid="settings-switcher-max-results"
@@ -417,14 +398,6 @@ function QuickSwitcherSection() {
           }}
         />
       </div>
-      {/* #388: @ anchor mode + result cap */}
-          className={`settings-toggle${anchorMode ? " is-on" : ""}`}
-          aria-checked={anchorMode}
-          onClick={() => setSwitcherAnchorModeEnabled(!anchorMode)}
-          min={SWITCHER_MAX_RESULTS_RANGE.min}
-          max={SWITCHER_MAX_RESULTS_RANGE.max}
-            const n = Number.parseInt(e.target.value, 10);
-            if (Number.isFinite(n)) setSwitcherMaxResults(n);
     </section>
   );
 }

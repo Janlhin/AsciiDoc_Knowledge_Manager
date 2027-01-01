@@ -56,6 +56,8 @@ export const KNOWN_BUILTIN_PANELS: ReadonlySet<string> = new Set([
   // Shell-owned panels (no plugin toggle); not in the fallback order so a
   // stale/unknown persisted id never auto-selects them.
   "recent",
+  // ADR-004: vault tasks panel (shell-owned, selectable as default panel).
+  "tasks",
 ]);
 
 /** Is this panel owned by one of the #70 right-panel plugins? */

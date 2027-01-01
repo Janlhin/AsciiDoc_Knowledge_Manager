@@ -195,9 +195,16 @@ describe("issue #482 settings UI — controls live in the sections from the issu
   });
 
   it("startup: workspace startup template", async () => {
+    // CR-004: the canonical #474 <select> is the single control for
+    // `adkm.workspace.startupTemplate` (shared with #482's batch3 store).
     await renderSettings("startup");
-    expect((query("settings-startup-template") as HTMLInputElement).value).toBe("");
-    await typeInto("settings-startup-template", "writing");
+    const select = query("settings-startup-template") as HTMLSelectElement;
+    expect(select.value).toBe("");
+    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set;
+    await act(async () => {
+      setter?.call(select, "writing");
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
     expect(localStorage.getItem("adkm.workspace.startupTemplate")).toBe("writing");
     expect(batch3.workspaceStartupTemplate.get()).toBe("writing");
     await closeModal();

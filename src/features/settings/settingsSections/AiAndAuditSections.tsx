@@ -352,10 +352,22 @@ function DocAuditSection() {
         </button>
       </div>
       {/* #388: required fields check reads AsciiDoc header attributes */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.auditRequiredAttributesForAdoc")}</div>
+          <div className="setting-desc">{t("settings.auditRequiredAttributesForAdocDesc")}</div>
+        </div>
+        <button
           className={`settings-toggle${requiredAttrsForAdoc ? " is-on" : ""}`}
+          role="switch"
           aria-checked={requiredAttrsForAdoc}
+          aria-label={t("settings.auditRequiredAttributesForAdoc")}
           data-testid="settings-audit-required-attributes-for-adoc"
           onClick={() => setAuditRequiredAttributesForAdoc(!requiredAttrsForAdoc)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
     </section>
   );
 }

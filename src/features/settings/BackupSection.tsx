@@ -27,6 +27,7 @@ import {
   replayChain,
   resolveBackupDir,
   resolveChainReplay,
+  RESTORE_COMPARE_MAX_BYTES,
   restoreEntries,
   restorePickDir,
   restoreSelectedEntries,
@@ -875,6 +876,8 @@ interface RestorePlanState {
   /** Conflicting entries the user explicitly approved to overwrite. */
   approved: Record<string, boolean>;
   preview: RestorePreview | null;
+  /** Non-null when an incremental chain replay degraded to a partial chain. */
+  chainWarning?: string | null;
 }
 
 /**
@@ -956,7 +959,7 @@ function ScheduledBackupBlock() {
     }
   };
 
-  /** Pick an archive + target folder, then label every entry against the target. */
+  /** Pick an archive (or a chain of them) + target folder, then label every entry. */
   const onRestore = async () => {
     if (restoring || analyzing) return;
     const input = document.createElement("input");
@@ -989,36 +992,129 @@ function ScheduledBackupBlock() {
         password: restorePw || undefined,
         recoveryCode: restoreCode || undefined,
       };
-      // Two-phase restore: open every selected archive for entry names only,
-      // resolve the chain that ends at the newest one, and hand a single lazy
-      // handle to the existing probe/confirm/write flow. Nothing is decompressed
-      // before the confirmation gates.
-      const members: OpenedChainMember[] = [];
-      for (const file of picked) {
-        const opened = await openRestoreArchive(new Uint8Array(await file.arrayBuffer()), credential);
-        members.push({
-          name: file.name,
-          relPaths: opened.relPaths,
-          readEntry: opened.readEntry,
-          manifest: await readArchiveManifest(opened),
-        });
+      // Phase 1 (#401/#402): open the selected archive(s) for entry names only.
+      // A single legacy archive opens directly; multiple archives are replayed
+      // as an incremental chain ending at the newest one into a single lazy
+      // handle. Then compare one entry at a time against the target. Nothing is
+      // written until the user picks files and approves any overwrites.
+      let opened: RestoreArchive;
+      let chainWarning: string | null = null;
+      if (picked.length > 1 || (picked.length === 1 && typeof picked[0]!.name === "string")) {
+        const members: OpenedChainMember[] = [];
+        for (const file of picked) {
+          const member = await openRestoreArchive(new Uint8Array(await file.arrayBuffer()), credential);
+          members.push({
+            name: file.name,
+            relPaths: member.relPaths,
+            readEntry: member.readEntry,
+            manifest: await readArchiveManifest(member),
+          });
+        }
+        const chainPlan = resolveChainReplay(members);
+        opened = await replayChain(members, chainPlan.chain);
+        chainWarning =
+          chainPlan.broken !== null
+            ? t("backup.restoreChainBroken", {
+                reason: t(`backup.chainBroken.${chainPlan.broken}` as I18nKey),
+              })
+            : null;
+      } else {
+        opened = await openRestoreArchive(new Uint8Array(await picked[0]!.arrayBuffer()), credential);
       }
-      const plan = resolveChainReplay(members);
-      const archive = await replayChain(members, plan.chain);
-      const relPaths = archive.relPaths;
-      // F-05: probe conflicts before anything is written. Existing files are
-      // never overwritten; skipped entries are reported in the final tally.
-      const probe = await io.probe(grant.token, relPaths);
-      const confirmMsg = probe.conflictCount > 0
-        ? t("backup.restoreConfirmConflict", {
-            existing: probe.conflictCount,
-            fresh: probe.newCount,
-            dir: grant.dir,
-          })
-        : t("backup.restoreConfirm", { count: relPaths.length, dir: grant.dir });
-      const approved = await confirmAction(confirmMsg, t("backup.restoreAction"));
-      if (!approved) {
-        setNotice(t("backup.restoreCancelled"));
+      if (typeof io.readExisting !== "function") {
+        // Probe-only backend (#402): no per-entry inspection, so confirm the
+        // replayed chain up front and write it without the selective plan.
+        const probe = await io.probe(grant.token, opened.relPaths);
+        const confirmMsg = t("backup.restorePlanConfirm", {
+          fresh: probe.newCount,
+          overwrite: probe.conflictCount,
+          dir: grant.dir,
+        });
+        const approved = await confirmAction(confirmMsg, t("backup.restoreAction"));
+        if (!approved) {
+          setNotice(t("backup.restoreCancelled"));
+          return;
+        }
+        const summary = await restoreEntries(grant.token, opened, io);
+        const prefix = chainWarning !== null ? `${chainWarning} ` : "";
+        setNotice(
+          prefix +
+            (summary.skipped > 0
+              ? t("backup.restoreDoneSkipped", {
+                  written: summary.written,
+                  skipped: summary.skipped,
+                  dir: grant.dir,
+                })
+              : t("backup.restoreDone", { n: summary.written, dir: grant.dir })),
+        );
+        return;
+      }
+      const entries = await classifyRestoreEntries(opened, grant.token, io);
+      const checked: Record<string, boolean> = {};
+      for (const entry of entries) {
+        if (entry.status === "new") checked[entry.path] = true;
+      }
+      setPlan({
+        token: grant.token,
+        dir: grant.dir,
+        opened,
+        entries,
+        checked,
+        approved: {},
+        preview: null,
+        chainWarning,
+      });
+    } catch (err) {
+      setNotice(t("backup.restoreFailed", { reason: err instanceof Error ? err.message : String(err) }));
+    } finally {
+      setAnalyzing(false);
+      setRestorePw("");
+      setRestoreCode("");
+    }
+  };
+
+  const patchPreview = (path: string, patch: Partial<RestorePreview>) => {
+    setPlan((prev) => {
+      if (prev === null || prev.preview === null || prev.preview.path !== path) return prev;
+      return { ...prev, preview: { ...prev.preview, ...patch } };
+    });
+  };
+
+  /** Show what overwriting would change. Binary files only get the prompt. */
+  const openPreview = async (entry: RestoreEntry) => {
+    if (plan === null) return;
+    const { token, opened } = plan;
+    setPlan((prev) =>
+      prev === null
+        ? prev
+        : { ...prev, preview: { path: entry.path, binary: entry.binary, diff: null, error: null } },
+    );
+    if (entry.binary) return;
+    try {
+      const existing = await tauriRestoreIO().readExisting(token, entry.path, RESTORE_COMPARE_MAX_BYTES);
+      const archived = new TextDecoder().decode(await opened.readEntry(entry.path));
+      if (existing.bytes === null) {
+        // Over the compare cap (or unreadable): stay conservative, no diff.
+        patchPreview(entry.path, { diff: null, error: t("backup.restoreDiffUnavailable") });
+        return;
+      }
+      const diff = diffText(new TextDecoder().decode(existing.bytes), archived);
+      patchPreview(entry.path, { diff, error: null });
+    } catch (err) {
+      patchPreview(entry.path, { diff: null, error: err instanceof Error ? err.message : String(err) });
+    }
+  };
+
+  const toggleEntry = (entry: RestoreEntry) => {
+    if (plan === null) return;
+    // An identical file has nothing to restore: re-writing it would only be
+    // counted as skipped by the create-only backend.
+    if (entry.status === "same") return;
+    if (entry.status === "conflict") {
+      // Conflicts are never ticked directly: revoke an approval, or open the
+      // preview and let the user decide there.
+      if (plan.approved[entry.path] === true) {
+        setPlan({ ...plan, approved: { ...plan.approved, [entry.path]: false } });
         return;
       }
       void openPreview(entry);
@@ -1071,20 +1167,27 @@ function ScheduledBackupBlock() {
         setNotice(t("backup.restoreCancelled"));
         return;
       }
-      const summary = await restoreEntries(grant.token, archive, io);
-      const chainWarning = plan.broken !== null
-        ? `${t("backup.restoreChainBroken", { reason: t(`backup.chainBroken.${plan.broken}` as I18nKey) })} `
-        : "";
-      setNotice(
-        chainWarning +
-          (summary.skipped > 0
-            ? t("backup.restoreDoneSkipped", {
-                written: summary.written,
-                skipped: summary.skipped,
-                dir: grant.dir,
-              })
-            : t("backup.restoreDone", { n: summary.written, dir: grant.dir })),
-      );
+      // Phase 2: write one selected entry at a time; create-only unless the
+      // entry was explicitly approved for overwrite.
+      const summary = await restoreSelectedEntries(plan.token, plan.opened, io, {
+        paths: fresh,
+        overwrite: overwrites,
+      });
+      const overwritten = summary.overwritten ?? 0;
+      let text: string;
+      if (overwritten > 0) {
+        text = t("backup.restoreDoneOverwritten", { written: summary.written, overwritten, dir: plan.dir });
+        if (summary.undoDir !== undefined && summary.undoDir !== null && summary.undoDir !== "") {
+          text = `${text}. ${t("backup.restoreUndoHint", { dir: summary.undoDir })}`;
+        }
+      } else if (summary.skipped > 0) {
+        text = t("backup.restoreDoneSkipped", { written: summary.written, skipped: summary.skipped, dir: plan.dir });
+      } else {
+        text = t("backup.restoreDone", { n: summary.written, dir: plan.dir });
+      }
+      if (plan.chainWarning) text = `${plan.chainWarning} ${text}`;
+      setNotice(text);
+      setPlan(null);
     } catch (err) {
       setNotice(t("backup.restoreFailed", { reason: err instanceof Error ? err.message : String(err) }));
     } finally {

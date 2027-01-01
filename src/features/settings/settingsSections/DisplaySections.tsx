@@ -1,13 +1,8 @@
 import { useApp } from "@app/AppContext";
 import { setStartupMode, startupMode, type StartupMode } from "@core/startup";
-import {
-  indexProgressInStatusBar,
-  largeNoteEditorWarnKb,
-  setIndexProgressInStatusBar,
-  setLargeNoteEditorWarnKb,
-} from "@core/startup";
 import { heavyLoadMode, setHeavyLoadMode, type HeavyLoadMode } from "@core/heavyLoad";
 import { setVaultHealthDigestOnStartup, vaultHealthDigestOnStartup } from "@core/vaultHealth";
+import { largeNoteEditorWarnKb, setLargeNoteEditorWarnKb } from "@core/largeNote";
 import {
   EDITOR_LINE_HEIGHT_MAX,
   EDITOR_LINE_HEIGHT_MIN,
@@ -56,7 +51,6 @@ import {
 } from "@core/workspaceStartup";
 import { WORKSPACE_PRESETS } from "@core/workspacePresets";
 import { useI18n } from "@core/i18n";
-import { vaultHealthDigestOnStartup, setVaultHealthDigestOnStartup } from "@core/issue388Settings";
 import type { ThemeKind } from "@core/types";
 import { useStore } from "@core/store";
 import {
@@ -67,10 +61,8 @@ import {
   type MotionIntensity,
 } from "@core/motion";
 import {
-  workspaceStartupTemplate,
   setWorkspaceStartupTemplate,
-  focusAutoHideSidebars,
-  setFocusAutoHideSidebars,
+  setFocusAutoHideSidebars as setBatch3FocusAutoHideSidebars,
 } from "@core/settingsBatch3";
 
 export { StartupSection, AppearanceSection };
@@ -88,11 +80,8 @@ function StartupSection() {
      applies that preset when a vault opens, gated by the apply mode below. */
   const template = useStore(startupTemplate);
   const templateMode = useStore(startupTemplateMode);
-  /* Issue #482: workspace template applied at launch ("" = restore last layout) */
-  const startupTemplate = useStore(workspaceStartupTemplate);
   const warnKb = useStore(largeNoteEditorWarnKb);
   const indexProgress = useStore(indexProgressInStatusBar);
-  const digestHint = useStore(vaultHealthDigestOnStartup);
   const healthDigest = useStore(vaultHealthDigestOnStartup);
   const options: Array<{ value: StartupMode; label: string; desc: string }> = [
     { value: "restore", label: t("settings.startup.restore"), desc: t("settings.startup.restoreDesc") },
@@ -144,7 +133,13 @@ function StartupSection() {
             value={template}
             aria-label={t("settings.startup.template")}
             data-testid="settings-startup-template"
-            onChange={(e) => setStartupTemplate(e.target.value as WorkspaceStartupTemplate)}
+            onChange={(e) => {
+              const next = e.target.value as WorkspaceStartupTemplate;
+              setStartupTemplate(next);
+              // CR-004: keep the #482 batch3 store in sync with the single
+              // canonical startup-template control (shared `adkm.workspace.startupTemplate` key).
+              setWorkspaceStartupTemplate(next);
+            }}
           >
             <option value="">{t("settings.startup.templateRestore")}</option>
             {WORKSPACE_PRESETS.map((preset) => (
@@ -203,32 +198,21 @@ function StartupSection() {
         ))}
       </div>
 
-      {/* Issue #482: workspace template applied on launch (empty = restore last layout) */}
-      <div className="setting-item">
-        <div className="setting-info">
-          <div className="setting-name">{t("settings.workspaceStartupTemplate")}</div>
-          <div className="setting-desc">{t("settings.workspaceStartupTemplateDesc")}</div>
-        </div>
-        <input
-          className="settings-text-input"
-          type="text"
-          value={startupTemplate}
-          spellCheck={false}
-          aria-label={t("settings.workspaceStartupTemplate")}
-          data-testid="settings-startup-template"
-          onChange={(e) => setWorkspaceStartupTemplate(e.target.value)}
-        />
-      </div>
       {/* Issue #405 (settings batch 2): large-note warning threshold + index progress */}
       <h3 className="settings-subheader" data-testid="settings-subheader-large-notes">
         {t("settings.subheaderLargeNotes")}
       </h3>
       <div className="settings-card">
+        <div className="setting-item">
+          <div className="setting-info">
             <div className="setting-name">{t("settings.largeNoteEditorWarnKb")}</div>
             <div className="setting-desc">{t("settings.largeNoteEditorWarnKbDesc")}</div>
+          </div>
+          <input
             type="number"
             min={1}
             step={1}
+            className="settings-text-input"
             value={warnKb}
             aria-label={t("settings.largeNoteEditorWarnKb")}
             data-testid="settings-large-note-editor-warn-kb"
@@ -236,8 +220,13 @@ function StartupSection() {
               const kb = Number(e.target.value);
               if (Number.isFinite(kb)) setLargeNoteEditorWarnKb(kb);
             }}
+          />
+        </div>
+        <div className="setting-item">
+          <div className="setting-info">
             <div className="setting-name">{t("settings.indexProgressInStatusBar")}</div>
             <div className="setting-desc">{t("settings.indexProgressInStatusBarDesc")}</div>
+          </div>
           <button
             className={`settings-toggle${indexProgress ? " is-on" : ""}`}
             role="switch"
@@ -248,17 +237,24 @@ function StartupSection() {
           >
             <span className="settings-toggle-thumb" />
           </button>
-          <div className="setting-name">{t("settings.vaultHealthDigestOnStartup")}</div>
-          <div className="setting-desc">{t("settings.vaultHealthDigestOnStartupDesc")}</div>
-          className={`settings-toggle${digestHint ? " is-on" : ""}`}
-          aria-checked={digestHint}
-          aria-label={t("settings.vaultHealthDigestOnStartup")}
-          data-testid="settings-vault-health-digest-toggle"
-          onClick={() => setVaultHealthDigestOnStartup(!digestHint)}
+        </div>
+        <div className="setting-item">
+          <div className="setting-info">
+            <div className="setting-name">{t("settings.vaultHealthDigestOnStartup")}</div>
+            <div className="setting-desc">{t("settings.vaultHealthDigestOnStartupDesc")}</div>
+          </div>
+          <button
             className={`settings-toggle${healthDigest ? " is-on" : ""}`}
+            role="switch"
             aria-checked={healthDigest}
+            aria-label={t("settings.vaultHealthDigestOnStartup")}
             data-testid="settings-vault-health-digest-on-startup"
             onClick={() => setVaultHealthDigestOnStartup(!healthDigest)}
+          >
+            <span className="settings-toggle-thumb" />
+          </button>
+        </div>
+      </div>
     </>
   );
 }
@@ -284,18 +280,14 @@ function AppearanceSection() {
   const t = useI18n();
   const ws = useStore(app.workspace.state);
   const quickZoom = useStore(quickFontZoom);
-  /* Issue #482: focus mode also hides sidebars / ribbon / status bar (default ON) */
-  const focusAutoHide = useStore(focusAutoHideSidebars);
   /* R94: interface — show inline title + show ribbon */
   const inlineTitle = useStore(showInlineTitle);
   const ribbon = useStore(showRibbon);
   /* R100: interface — show tab title bar + show status bar */
   const tabTitleBar = useStore(showTabTitleBar);
   const statusBar = useStore(showStatusBar);
-  /* #475: focus writing mode — also hide both sidebars while focused (default ON) */
+  /* #475 / #482: focus writing mode — also hide both sidebars while focused (default ON) */
   const focusAutoHide = useStore(focusAutoHideSidebars);
-  /* Issue #404: show search-index backfill progress in the status bar */
-  const indexProgressOn = useStore(indexProgressInStatusBar);
   const accent = useStore(accentColor);
   // the <input type=color> needs a literal hex; with no override, reflect the
   // theme's actual --accent (read live) rather than hardcoding a color value.
@@ -475,7 +467,7 @@ function AppearanceSection() {
         </button>
       </div>
 
-      {/* #475: focus writing mode — auto-hide both sidebars (default ON) */}
+      {/* #475 / #482: focus writing mode — auto-hide both sidebars (default ON) */}
       <div className="setting-item">
         <div className="setting-info">
           <div className="setting-name">{t("settings.focusAutoHideSidebars")}</div>
@@ -487,20 +479,14 @@ function AppearanceSection() {
           aria-checked={focusAutoHide}
           aria-label={t("settings.focusAutoHideSidebars")}
           data-testid="settings-focus-auto-hide-sidebars"
-          onClick={() => setFocusAutoHideSidebars(!focusAutoHide)}
+          onClick={() => {
+            setFocusAutoHideSidebars(!focusAutoHide);
+            setBatch3FocusAutoHideSidebars(!focusAutoHide);
+          }}
         >
           <span className="settings-toggle-thumb" />
         </button>
       </div>
-      {/* Issue #404: search-index backfill progress in the status bar (default ON) */}
-          <div className="setting-name">{t("settings.indexProgressInStatusBar")}</div>
-          <div className="setting-desc">{t("settings.indexProgressInStatusBarDesc")}</div>
-          className={`settings-toggle${indexProgressOn ? " is-on" : ""}`}
-          aria-checked={indexProgressOn}
-          aria-label={t("settings.indexProgressInStatusBar")}
-          data-testid="settings-index-progress-toggle"
-          onClick={() => setIndexProgressInStatusBar(!indexProgressOn)}
-      {/* Issue #482: focus writing mode auto-hides sidebars / ribbon / status bar (default ON) */}
       </div>
 
       <h3 className="settings-subheader" data-testid="settings-subheader-display">{t("settings.subheaderDisplay")}</h3>

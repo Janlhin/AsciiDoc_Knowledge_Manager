@@ -142,25 +142,33 @@ export function saveBackupIncremental(enabled: boolean): void {
  *  Default OFF = the historical full-archive behaviour. The chain engine and
  *  archive read-back verification are tracked by the differential-backup
  *  feature issue; these stores are the setting skeletons. */
-const BACKUP_INCREMENTAL_KEY = "geode.backupIncremental";
 const BACKUP_VERIFY_ZIP_KEY = "geode.backupVerifyZip";
 function readBackupFlag(key: string, fallback: boolean): boolean {
+  try {
     const v = localStorage.getItem(key);
     return v === null ? fallback : v === "true";
+  } catch {
     return fallback;
+  }
+}
 function persistBackupFlag(key: string, value: boolean): void {
+  try {
     localStorage.setItem(key, String(value));
+  } catch {
     /* storage unavailable — session-only */
-export const backupIncremental = new Store<boolean>(readBackupFlag(BACKUP_INCREMENTAL_KEY, false));
+  }
+}
+/** Settings skeleton alias sharing the `geode.backupIncremental` store above. */
 export function setBackupIncremental(on: boolean): void {
-  backupIncremental.set(on);
-  persistBackupFlag(BACKUP_INCREMENTAL_KEY, on);
+  saveBackupIncremental(on);
+}
 /** Read the written archive back and verify entry count + CRC after writing
  *  (guards against silent truncation). Default OFF = prior behaviour. */
 export const backupVerifyZip = new Store<boolean>(readBackupFlag(BACKUP_VERIFY_ZIP_KEY, false));
 export function setBackupVerifyZip(on: boolean): void {
   backupVerifyZip.set(on);
   persistBackupFlag(BACKUP_VERIFY_ZIP_KEY, on);
+}
 const BASELINE_KEY = "adkm.backup.baseline";
 
 /** Last successful backup's baseline manifest; null on a fresh or corrupt store. */

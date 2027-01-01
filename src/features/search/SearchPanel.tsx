@@ -1165,10 +1165,6 @@ export function SearchPanel() {
       )}
       {searchMode === "index" && indexHits.length > 0 && (
         <div className="search-toolbar" data-testid="search-toolbar">
-        </div>
-      )}
-      {searchMode === "index" && indexHits.length > 0 && (
-        <div className="search-toolbar" data-testid="search-toolbar">
           <button
             className="search-tool-btn"
             data-testid="search-export"
@@ -1180,6 +1176,8 @@ export function SearchPanel() {
           </button>
         </div>
       )}
+      {batchBar}
+      {batchSummaryPane}
       <div className="search-results">
         {indexFallback && (
           <div className="search-degrade-note" data-testid="search-index-fallback" role="status">

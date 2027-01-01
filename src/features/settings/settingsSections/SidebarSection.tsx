@@ -5,7 +5,6 @@ import { useI18n, type I18nKey } from "@core/i18n";
 import { confirmAction } from "@core/confirm";
 import { getPluginName, type PluginManager } from "@core/plugins";
 import { pluginWarningsMuted } from "@core/pluginWarnings";
-import { recentFilesWindowDays, setRecentFilesWindowDays } from "@core/recentFiles";
 import { useStore } from "@core/store";
 import {
   RECENT_FILES_WINDOW_DAYS_RANGE,
@@ -57,6 +56,7 @@ const RIGHT_PANEL_LABEL_KEY: Readonly<Record<string, I18nKey>> = {
   ai: "app.tabAi",
   "syntax-guide": "app.tabSyntaxGuide",
   tts: "app.tabTts",
+  tasks: "app.tabTasks",
   recent: "app.tabRecentFiles",
 };
 
@@ -83,7 +83,6 @@ function SidebarSection() {
   useStore(app.plugins.revision);
   const ws = useStore(app.workspace.state);
   const warningsMuted = useStore(pluginWarningsMuted);
-  const windowDays = useStore(recentFilesWindowDays);
   const recentDays = useStore(recentFilesWindowDays);
   const autoFollow = useStore(rightPanelAutoFollowActiveFile);
   const entryById = new Map(app.plugins.list().map((e) => [e.plugin.id, e]));
@@ -141,6 +140,7 @@ function SidebarSection() {
           </select>
         </div>
 
+        {/* #388: recent-files window + right-panel auto-follow */}
         <div className="setting-item">
           <div className="setting-info">
             <div className="setting-name">{t("settings.recentFilesWindowDays")}</div>
@@ -149,24 +149,23 @@ function SidebarSection() {
           <input
             className="settings-text-input"
             type="number"
-            min={0}
-            step={1}
-            value={windowDays}
+            min={RECENT_FILES_WINDOW_DAYS_RANGE.min}
+            max={RECENT_FILES_WINDOW_DAYS_RANGE.max}
+            value={recentDays}
             aria-label={t("settings.recentFilesWindowDays")}
             data-testid="settings-recent-files-window-days"
             onChange={(e) => {
               const n = Number.parseInt(e.target.value, 10);
-              setRecentFilesWindowDays(Number.isFinite(n) ? n : 0);
+              if (Number.isFinite(n)) setRecentFilesWindowDays(n);
             }}
           />
         </div>
-        {/* #388: recent-files window + right-panel auto-follow */}
-            min={RECENT_FILES_WINDOW_DAYS_RANGE.min}
-            max={RECENT_FILES_WINDOW_DAYS_RANGE.max}
-            value={recentDays}
-              if (Number.isFinite(n)) setRecentFilesWindowDays(n);
+
+        <div className="setting-item">
+          <div className="setting-info">
             <div className="setting-name">{t("settings.rightPanelAutoFollowActiveFile")}</div>
             <div className="setting-desc">{t("settings.rightPanelAutoFollowActiveFileDesc")}</div>
+          </div>
           <button
             className={`settings-toggle${autoFollow ? " is-on" : ""}`}
             role="switch"
@@ -177,6 +176,7 @@ function SidebarSection() {
           >
             <span className="settings-toggle-thumb" />
           </button>
+        </div>
       </div>
 
       <h3 className="settings-subheader" data-testid="settings-subheader-right-panels">
@@ -220,5 +220,3 @@ function SidebarSection() {
     </section>
   );
 }
-
-  tasks: "app.tabTasks",

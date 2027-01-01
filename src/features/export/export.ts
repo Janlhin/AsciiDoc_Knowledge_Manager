@@ -337,22 +337,11 @@ export async function renderNoteBody(
     // KaTeX → MathML) with the same shared engine the Markdown export uses, so
     // exported diagrams/math are self-contained too. PlantUML placeholders stay
     // as readable source (no network render in export).
-    const hydrated = await inlineEmbeds(app, path, adocHtml);
-    bodyHtml = stripAppLinks(await inlineAdocImages(app, path, hydrated));
-  } else {
-    // image embeds render as src-less <img class="geode-embed"> placeholders and
-    // ![[note]] as empty spans (noteEmbeds) — both filled by inlineEmbeds below,
-    // BEFORE the document is assembled/printed
-    const rendered = renderMarkdownToHtml(
-      content,
-      (target) => app.metadata.resolveLink(target, path),
-      {
-        resolveEmbed: (target) => app.metadata.resolveAttachment(target, path),
-        noteEmbeds: true,
-        strictLineBreaks: strictLineBreaks.get(),
-      },
-    );
-    bodyHtml = await inlineEmbeds(app, path, rendered);
+    const hydrated = await inlineEmbeds(app, path, adocHtml, includeImages);
+    const withImages = await inlineAdocImages(app, path, hydrated, { inline: includeImages });
+    return pageFor
+      ? rewriteSiteLinks(app.metadata, path, withImages, pageFor)
+      : stripAppLinks(withImages);
   }
   // image embeds render as src-less <img class="geode-embed"> placeholders and
   // ![[note]] as empty spans (noteEmbeds) — both filled by inlineEmbeds below,

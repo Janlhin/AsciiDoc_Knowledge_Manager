@@ -48,8 +48,6 @@ export const ENTRY_MODULES: readonly string[] = ["src/main.tsx"];
  * wiring the module in or deleting it. Reasons reference the consumer.
  */
 export const LEGACY_UNREACHABLE_ALLOWLIST: Readonly<Record<string, string>> = {
-  "src/app/Ribbon.tsx":
-    "alternate shell ribbon mounted only by tests (tests/ribbon-toggle.test.tsx, tests/sidebar-panel-icon-svg.test.tsx); App.tsx renders its own inline ribbon — pre-existing, outside #372",
   "src/app/components/ShellChrome.tsx":
     "b9aee49 split remainder imported only by tests/sidebar-panel-icon-svg.test.tsx (#408 icon sanitization); out of #372 scope",
   "src/app/probeGate.ts":
