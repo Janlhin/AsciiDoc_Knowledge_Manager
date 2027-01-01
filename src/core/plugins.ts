@@ -1469,7 +1469,7 @@ export class PluginManager {
   /** ONLY called for previously trusted files, or after an explicit prompt. */
   private async evaluateExternalFile(
     file: { name: string; content: string },
-    vaultRoot: string,
+    _vaultRoot: string,
     userAction: boolean,
   ): Promise<void> {
     const manifest = parseExternalPluginManifest(file.content);
