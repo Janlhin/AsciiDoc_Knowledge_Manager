@@ -17,6 +17,10 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 export const FRAME_BUDGET = {
   targetP95Ms: 12,
   hardLineP95Ms: 16.7,
+  /** 60 FPS budget (16.67 ms) and 120 FPS budget (8.33 ms), issue #649. */
+  budget60FpsMs: 16.67,
+  budget120FpsMs: 8.33,
+  maxJitterStdDevMs: 4,
   accepted200kP95Ms: 20,
   uiMainThreadMs: 8,
   regressionCiPct: 25,
@@ -46,6 +50,8 @@ export interface BenchEntry {
   mainThreadMs?: number;
   /** capability tier (S / A / B / C) */
   tier?: string;
+  /** display refresh rate; 120 engages the 8.33 ms 120 FPS budget (#649) */
+  refreshHz?: number;
   /** whether high-cost visual effects were degraded or disabled */
   effectsDegraded?: boolean;
   kind?: OperationKind;
@@ -53,10 +59,25 @@ export interface BenchEntry {
   ms?: number;
 }
 
+export interface FrameMetrics {
+  sampleCount: number;
+  avgFps: number;
+  /** 1% Low FPS = 1000 / mean of the slowest 1% frames (at least one frame). */
+  onePercentLowFps: number;
+  p95Ms: number;
+  p99Ms: number;
+  /** Frame-time standard deviation (jitter). */
+  jitterMs: number;
+  budget60: BudgetStatus;
+  budget120: BudgetStatus;
+  longTailFail: boolean;
+}
+
 export interface BudgetVerdict {
   status: BudgetStatus;
   reasons: string[];
   p95Ms?: number;
+  metrics?: FrameMetrics;
 }
 
 /** Nearest-rank percentile over finite numeric samples. */
@@ -66,6 +87,49 @@ export function percentile(samples: readonly number[], q: number): number {
   const sorted = [...finite].sort((a, b) => a - b);
   const index = Math.min(sorted.length - 1, Math.max(0, Math.ceil(q * sorted.length) - 1));
   return sorted[index] ?? 0;
+}
+
+/** Compute average FPS, 1% Low FPS, P95/P99, jitter and 60/120 FPS verdicts
+ *  from raw frame-time samples (issue #649). */
+export function summarizeFrameSamples(samples: readonly number[]): FrameMetrics {
+  const finite = samples.filter((n) => Number.isFinite(n) && n > 0 && n < 1000);
+  if (finite.length === 0) {
+    return {
+      sampleCount: 0,
+      avgFps: 0,
+      onePercentLowFps: 0,
+      p95Ms: 0,
+      p99Ms: 0,
+      jitterMs: 0,
+      budget60: "pass",
+      budget120: "pass",
+      longTailFail: false,
+    };
+  }
+  const sorted = [...finite].sort((a, b) => a - b);
+  const mean = sorted.reduce((a, b) => a + b, 0) / sorted.length;
+  const worstCount = Math.max(1, Math.ceil(sorted.length * 0.01));
+  const worstMean = sorted.slice(-worstCount).reduce((a, b) => a + b, 0) / worstCount;
+  const variance = sorted.reduce((a, b) => a + (b - mean) ** 2, 0) / sorted.length;
+  const p95Ms = percentile(finite, 0.95);
+  const p99Ms = percentile(finite, 0.99);
+  // 1% Low frame time (mean of the slowest 1% frames) catches rare long tails
+  // that nearest-rank P99 can miss on small sample counts.
+  const tailMs = worstMean;
+  const longTailFail = tailMs > FRAME_BUDGET.budget60FpsMs;
+  return {
+    sampleCount: sorted.length,
+    avgFps: 1000 / mean,
+    onePercentLowFps: 1000 / worstMean,
+    p95Ms,
+    p99Ms,
+    jitterMs: Math.sqrt(variance),
+    budget60: p95Ms <= FRAME_BUDGET.budget60FpsMs && !longTailFail ? "pass" : "fail",
+    budget120: p95Ms <= FRAME_BUDGET.budget120FpsMs && tailMs <= FRAME_BUDGET.budget120FpsMs
+      ? "pass"
+      : "warn",
+    longTailFail,
+  };
 }
 
 /** Ensure the documented budgets and existing regression gates are intact. */
@@ -135,10 +199,22 @@ export function evaluateBenchEntry(entry: BenchEntry): BudgetVerdict {
     fail("lowest capability tier must degrade visual effects automatically");
   }
 
-  const p95Ms =
-    entry.p95Ms ?? (entry.samples !== undefined && entry.samples.length > 0
-      ? percentile(entry.samples, 0.95)
-      : undefined);
+  const metrics = entry.samples !== undefined && entry.samples.length > 0
+    ? summarizeFrameSamples(entry.samples)
+    : undefined;
+  if (metrics !== undefined) {
+    if (metrics.longTailFail) {
+      fail(`1% Low frame time ${(1000 / metrics.onePercentLowFps).toFixed(2)} ms long tail exceeds ${FRAME_BUDGET.budget60FpsMs} ms 60 FPS budget`);
+    }
+    if (entry.refreshHz === 120 && metrics.budget120 === "warn") {
+      warn(`p95 ${metrics.p95Ms.toFixed(2)} ms / 1% Low ${(1000 / metrics.onePercentLowFps).toFixed(2)} ms above ${FRAME_BUDGET.budget120FpsMs} ms 120 FPS budget`);
+    }
+    if (metrics.jitterMs > FRAME_BUDGET.maxJitterStdDevMs) {
+      warn(`frame-time jitter ${metrics.jitterMs.toFixed(2)} ms exceeds ${FRAME_BUDGET.maxJitterStdDevMs} ms`);
+    }
+  }
+
+  const p95Ms = entry.p95Ms ?? metrics?.p95Ms;
 
   if (p95Ms !== undefined) {
     if (p95Ms > FRAME_BUDGET.accepted200kP95Ms) {
@@ -154,7 +230,7 @@ export function evaluateBenchEntry(entry: BenchEntry): BudgetVerdict {
       warn(`p95 ${p95Ms.toFixed(2)} ms above ${FRAME_BUDGET.targetP95Ms} ms target, within hard line`);
     }
   }
-  return { status, reasons, p95Ms };
+  return { status, reasons, p95Ms, metrics };
 }
 
 export function normalizeEntries(input: unknown): BenchEntry[] {

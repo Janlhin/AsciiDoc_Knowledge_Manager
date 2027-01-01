@@ -11,6 +11,7 @@ import {
   evaluateBenchEntry,
   evaluateBenchInput,
   percentile,
+  summarizeFrameSamples,
   type BenchEntry,
 } from "../scripts/verify-frame-budget";
 
@@ -112,5 +113,41 @@ describe("policy drift detection", () => {
     expect(checkPolicyDrift(policy, workflow, '{"thresholdPct": 30}')).toContain(
       "local baseline thresholdPct 40 was lowered",
     );
+  });
+});
+
+describe("frame tail metrics (#649)", () => {
+  it("reports average FPS, 1% Low FPS, P95/P99 and jitter", () => {
+    // 99 frames at 8 ms + 1 frame at 20 ms → 1% Low = 50 fps
+    const samples = [...Array(99).fill(8), 20];
+    const m = summarizeFrameSamples(samples);
+    expect(m.sampleCount).toBe(100);
+    expect(m.p95Ms).toBe(8);
+    expect(m.p99Ms).toBe(8); // nearest-rank convention preserved
+    expect(m.onePercentLowFps).toBeCloseTo(50, 2); // slowest 1% frame = 20 ms
+    expect(m.avgFps).toBeGreaterThan(110);
+    expect(m.jitterMs).toBeGreaterThan(0);
+    expect(m.budget60).toBe("fail"); // p99 > 16.67 long tail
+    expect(m.budget120).toBe("warn");
+    expect(m.longTailFail).toBe(true);
+  });
+
+  it("passes both 60 and 120 FPS budgets on stable 8 ms frames", () => {
+    const m = summarizeFrameSamples(Array(100).fill(8));
+    expect(m.budget60).toBe("pass");
+    expect(m.budget120).toBe("pass");
+    expect(m.onePercentLowFps).toBeCloseTo(125, 2);
+    expect(m.jitterMs).toBeCloseTo(0, 5);
+    expect(evaluateBenchEntry({ samples: Array(100).fill(8), refreshHz: 120 }).status).toBe("pass");
+  });
+
+  it("fails long-tail overruns and warns on 120 Hz displays above 8.33 ms", () => {
+    const tail = evaluateBenchEntry({ samples: [...Array(99).fill(8), 20], refreshHz: 120 });
+    expect(tail.status).toBe("fail");
+    expect(tail.reasons.join(" ")).toContain("long tail");
+    const hz120 = evaluateBenchEntry({ samples: Array(100).fill(11), refreshHz: 120 });
+    expect(hz120.status).toBe("warn");
+    expect(hz120.reasons.join(" ")).toContain("120 FPS budget");
+    expect(hz120.metrics?.budget60).toBe("pass");
   });
 });
