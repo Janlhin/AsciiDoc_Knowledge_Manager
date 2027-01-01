@@ -1089,3 +1089,12 @@
 ** *保留项*：`components/ShellChrome.tsx` 仍被 `tests/sidebar-panel-icon-svg.test.tsx`（#408 图标净化）直接导入，`components/SidebarPanelIcon.tsx` 被 `App.tsx` / `Ribbon.tsx` / `ShellChrome.tsx` 引用，均不删除。
 * *验证方式*：`tests/verify-orphan-modules.test.ts` 先 RED——真实仓库断言列出 3 个孤儿 `src/app/components/PaneTree.tsx` / `VaultFlow.tsx` / `tabDrag.ts`，`node scripts/verify-orphan-modules.ts` 退出码 1；删除后 GREEN（438 个模块、429 可达、9 允许、0 孤儿、退出码 0）。测试另覆盖规格解析、动态导入与 worker 可达性、循环 / 类型边、允许名单命中与过期提示、悬空导入；`tests/verify-import-boundaries.test.ts`、`tests/sidebar-panel-icon-svg.test.tsx` 通过；`npm run typecheck`、`npm run lint`、`npm run verify` 退出码 0。
 * *复审条件*：允许名单只缩不增（`Ribbon.tsx` / `ShellChrome.tsx` / `probeGate.ts` 待并入或删除，四个 barrel 与 `usePrefersReducedMotion.ts` 待确认消费者）；后续拆分 App 壳层的 PR 若确有生产引用，必须先在 `App.tsx` 接线再新增模块，不得把新拆分文件加入允许名单。
+
+== D-066 `src/features/` 下两个驼峰目录的命名留痕（#715）
+
+* *日期*：2027-01-02
+* *背景*：`src/features/` 共 33 个子目录，31 个为小写/连字符（`graph`、`cloud-guard`、`doc-tools`…），`dailyNotes/` 与 `readerTts/` 为驼峰。二者随对应面板组件（`DailyCalendarPanel`、`ReaderTtsBar` / `ReaderTtsPanel`）引入时沿用了组件名写法，目录与文件名、CSS 类名、`@features/...` 导入路径在生产与测试代码里已固定；其中 `EditorPane.tsx` 对 `@features/readerTts/readerTtsEnabled` 的跨 feature 引用另有既有例外登记。
+* *决策*：按「子目录：三条判据」第 2 条（无同类则留痕）补记本次取舍，**保留**这两个目录名，不做机械重命名；今后 `src/features/` 下新增目录一律用小写/连字符，不再新增驼峰目录。
+* *被否决的替代方案*：_把两个目录重命名为 `daily-notes/` 与 `reader-tts/` 并全量更新 import_：否决理由：机械改动涉及生产入口、测试导入、SCSS 路径与既有跨 feature 例外登记，收益仅是命名整齐，回归风险与 diff 噪声不划算。
+* *影响范围*：目录命名一致性审查；`verify:import-boundaries`、`verify:orphan-modules` 不受影响。
+* *复审条件*：若后续需要重构这两个功能并顺带整理 import，可在同一 PR 内改为小写/连字符；除此之外不再为目录名单独发起重命名。
