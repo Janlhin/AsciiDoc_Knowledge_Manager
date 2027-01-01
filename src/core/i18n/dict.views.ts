@@ -112,6 +112,9 @@ export const en = {
   "settings.aiRequired": "Base URL and model are required.",
   "settings.aiKeyHint":
     "Keys go to the OS credential store, never to the settings file or vault.",
+  "settings.aiApplyRequireDiff": "Require diff confirmation before applying",
+  "settings.aiApplyRequireDiffDesc":
+    "AI proofreading changes can only be applied from the line-level diff preview. Turn off to also show a direct apply button on each finding; \"Apply all\" still asks for confirmation in the preview.",
 
   // ---- settings: appearance ----
   "settings.baseColor": "Base color",
@@ -947,6 +950,9 @@ export const zh: Record<keyof typeof en, string> = {
   "settings.aiRemoveConfirm": "删除供应商「{label}」及其已存密钥？",
   "settings.aiRequired": "Base URL 与模型名称必填。",
   "settings.aiKeyHint": "密钥写入系统凭据库，不会写入设置文件或笔记库。",
+  "settings.aiApplyRequireDiff": "应用前必须预览 diff 确认",
+  "settings.aiApplyRequireDiffDesc":
+    "AI 校阅建议须先在行级 diff 预览中确认后才能应用。关闭后每条建议会多出一个直接应用按钮；「全部应用」仍需在预览中确认。",
 
   // ---- settings: appearance ----
   "settings.baseColor": "基础颜色",
