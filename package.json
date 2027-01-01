@@ -36,6 +36,7 @@
     "preview": "vp preview",
     "tauri": "tauri",
     "tauri:fast": "pwsh -NoProfile -File scripts/tauri-fast.ps1",
+    "tauri:unsigned": "pwsh -NoProfile -File scripts/tauri-build-unsigned.ps1",
     "prepare": "husky || true",
     "typecheck": "tsc --noEmit",
     "typecheck:scripts": "tsc -p scripts/tsconfig.json",
