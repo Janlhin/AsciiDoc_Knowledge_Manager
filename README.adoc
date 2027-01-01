@@ -110,6 +110,21 @@ npm run verify       # lint + 样式 lint + typecheck + 脚本 typecheck + 命�
 
 样式改动提交前请先 `npm run build`，并确认编译后的 CSS 规则集合没有意外变化。两个文件的正文永远保持纯 CSS 写法（不使用 Sass 专有语法）：`src/compat/obsidian/theme-bridge.scss`、`src/features/export/export.scss`（它们通过 `?raw` 原文注入，绕过编译）。调色板（`:root` 与 `html[data-theme]`）保持 CSS 自定义属性，Obsidian 主题会在运行时覆盖。
 
+== 验收标准
+
+本地验收以命令退出码为准，以下均在仓库根目录执行：
+
+[options="header"]
+|===
+|命令 |期望结果
+|`npm run verify` |退出码 0（lint、样式 lint、类型、命令注册、文档链接、格式库、JSON Schema、导入边界、孤立模块、样式类、覆盖率棘轮、帧预算、条款索引、单测、覆盖率、生产构建全通过）
+|`npm run typecheck` |退出码 0，零类型错误
+|`npm test` |退出码 0，全部单测通过
+|`npm run build` |退出码 0，产出可部署前端资源
+|`npm run tauri build --no-bundle` |退出码 0，产出 `src-tauri/target/release/adkm.exe`
+|`cargo build --release`（在 `src-tauri/`） |退出码 0；仅用于 Rust 侧检查，不能替代上一条桌面构建
+|===
+
 == 技术栈
 
 [options="header"]
