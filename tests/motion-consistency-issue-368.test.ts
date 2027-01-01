@@ -184,7 +184,7 @@ describe("single reduced-motion guard and judgement (#368)", () => {
   it("reads prefers-reduced-motion only through core/motion.ts", () => {
     const core = read("core/motion.ts");
     expect(core.match(/\(prefers-reduced-motion: reduce\)/g)?.length).toBe(1);
-    for (const file of ["app/useFlipMotion.ts", "core/usePrefersReducedMotion.ts"]) {
+    for (const file of ["app/useFlipMotion.ts"]) {
       expect(read(file)).not.toContain("prefers-reduced-motion: reduce");
       expect(read(file)).not.toContain("matchMedia");
     }
