@@ -28,6 +28,8 @@ export const en = {
   "syntaxGuide.diffColLeft": "First format",
   "syntaxGuide.diffColRight": "Compared format",
   "syntaxGuide.diffColNote": "Why it matters",
+  "syntaxGuide.diffSwap": "Swap A/B",
+  "syntaxGuide.diffPairEmpty": "No comparison rows for this format pair yet.",
   "syntaxGuide.refTriState": "Reference status for .adoc: valid / broken / unresolved. `xref:` and `<<>>` resolve against vault files and anchors — never mix them up with Markdown links.",
 
   // ---- AsciiDoc entries ----
@@ -160,6 +162,8 @@ export const zh: Record<keyof typeof en, string> = {
   "syntaxGuide.diffColLeft": "对照格式 A",
   "syntaxGuide.diffColRight": "对照格式 B",
   "syntaxGuide.diffColNote": "易错点",
+  "syntaxGuide.diffSwap": "互换 A/B",
+  "syntaxGuide.diffPairEmpty": "该格式组合暂无对照行",
   "syntaxGuide.refTriState": "`.adoc` 的三态引用：有效 / 断链 / 未解析。`xref:` 与 `<<>>` 按库内文件与锚点解析，切勿混同 Markdown 链接。",
 
   // ---- AsciiDoc 条目 ----

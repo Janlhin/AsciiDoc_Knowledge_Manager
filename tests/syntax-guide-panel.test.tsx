@@ -27,11 +27,13 @@ import { syntaxGuidePlugin } from "../src/plugins/syntax-guide";
 import * as dictSyntaxGuide from "../src/core/i18n/dict.syntaxGuide";
 import {
   ASCIIDOC_ENTRIES,
+  DIFF_FORMATS,
   DIFFERENCE_ROWS,
   DJOT_ENTRIES,
   MARKDOWN_ENTRIES,
   RST_ENTRIES,
   defaultSyntaxTab,
+  diffRowsForPair,
   matchesDifferenceQuery,
   matchesSyntaxQuery,
 } from "../src/features/syntaxGuide/syntaxGuideData";
@@ -103,6 +105,15 @@ function mountApp(initialPath: string | null) {
         el.dispatchEvent(new Event("input", { bubbles: true }));
       });
     },
+    async select(testid: string, value: string) {
+      const el = host.querySelector(`[data-testid="${testid}"]`) as HTMLSelectElement | null;
+      if (!el) throw new Error(`missing ${testid}`);
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set;
+        setter?.call(el, value);
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    },
     async unmount() {
       await act(async () => {
         root.unmount();
@@ -113,6 +124,25 @@ function mountApp(initialPath: string | null) {
 }
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+function diffRowIds(h: { host: HTMLElement }): string[] {
+  return [...h.host.querySelectorAll('[data-testid="syntax-guide-diff-row"]')].map(
+    (el) => el.getAttribute("data-row-id") ?? "",
+  );
+}
+
+function diffHeaders(h: { host: HTMLElement }): [string, string] {
+  const cells = h.host.querySelectorAll('[data-testid="syntax-guide-diff-row"] td');
+  return [
+    cells[0]?.querySelector("pre")?.textContent ?? "",
+    cells[1]?.querySelector("pre")?.textContent ?? "",
+  ];
+}
+
+const adocVsMarkdownIds = () =>
+  DIFFERENCE_ROWS.filter((row) => row.leftFormat === "asciidoc" && row.rightFormat === "markdown").map(
+    (row) => row.id,
+  );
 
 beforeEach(() => {
   setLocale("en");
@@ -160,12 +190,11 @@ describe("default tab follows active file extension", () => {
       expect(h.host.querySelectorAll('[data-testid="syntax-guide-entry"]').length).toBe(DJOT_ENTRIES.length);
 
       await h.click("syntax-guide-tab-differences");
-      const ids = [...h.host.querySelectorAll('[data-testid="syntax-guide-diff-row"]')].map(
-        (el) => el.getAttribute("data-row-id"),
-      );
-      expect(ids).toHaveLength(DIFFERENCE_ROWS.length);
-      expect(ids).toContain("diff-rst-heading");
-      expect(ids).toContain("diff-djot-heading");
+      expect(diffRowIds(h)).toEqual(adocVsMarkdownIds());
+      await h.select("syntax-guide-diff-right", "rst");
+      expect(diffRowIds(h)).toContain("diff-rst-heading");
+      await h.select("syntax-guide-diff-right", "djot");
+      expect(diffRowIds(h)).toContain("diff-djot-heading");
     } finally {
       await h.unmount();
     }
@@ -217,17 +246,12 @@ describe("keyword filter, difference table and copy", () => {
     try {
       await h.render();
       await h.click("syntax-guide-tab-differences");
-      expect(h.host.querySelectorAll('[data-testid="syntax-guide-diff-row"]')).toHaveLength(
-        DIFFERENCE_ROWS.length,
-      );
+      expect(diffRowIds(h)).toEqual(adocVsMarkdownIds());
       const triState = h.host.querySelector('[data-testid="syntax-guide-tristate"]');
       expect(triState?.textContent).toContain("valid / broken / unresolved");
 
       await h.type("syntax-guide-filter", "include");
-      const rowIds = [...h.host.querySelectorAll('[data-testid="syntax-guide-diff-row"]')].map(
-        (el) => el.getAttribute("data-row-id"),
-      );
-      expect(rowIds).toEqual(["diff-include"]);
+      expect(diffRowIds(h)).toEqual(["diff-include"]);
       expect(h.host.querySelector('[data-testid="syntax-guide-tristate"]')).not.toBeNull();
     } finally {
       await h.unmount();
@@ -285,6 +309,157 @@ describe("keyword filter, difference table and copy", () => {
     } finally {
       await h.unmount();
     }
+  });
+});
+
+describe("difference format pair selection (issue #374)", () => {
+  it("exposes four format options per selector and filters rows by the chosen (A, B) pair", async () => {
+    const h = mountApp("notes/index.adoc");
+    try {
+      await h.render();
+      await h.click("syntax-guide-tab-differences");
+      const left = h.host.querySelector('[data-testid="syntax-guide-diff-left"]') as HTMLSelectElement | null;
+      const right = h.host.querySelector('[data-testid="syntax-guide-diff-right"]') as HTMLSelectElement | null;
+      expect(left).not.toBeNull();
+      expect(right).not.toBeNull();
+      expect(left!.options).toHaveLength(DIFF_FORMATS.length);
+      expect([...left!.options].map((o) => o.value)).toEqual([...DIFF_FORMATS]);
+      expect([...left!.options].map((o) => o.textContent)).toEqual([
+        t("syntaxGuide.diffColAsciiDoc"),
+        t("syntaxGuide.diffColMarkdown"),
+        t("syntaxGuide.diffColRst"),
+        t("syntaxGuide.diffColDjot"),
+      ]);
+      expect(left!.getAttribute("aria-label")).toBe(t("syntaxGuide.diffColLeft"));
+      expect(right!.getAttribute("aria-label")).toBe(t("syntaxGuide.diffColRight"));
+      // Default pair has content: AsciiDoc vs Markdown.
+      expect(left!.value).toBe("asciidoc");
+      expect(right!.value).toBe("markdown");
+      expect(diffRowIds(h)).toEqual(adocVsMarkdownIds());
+
+      await h.select("syntax-guide-diff-right", "rst");
+      expect(diffRowIds(h)).toEqual(["diff-rst-heading", "diff-rst-link", "diff-rst-code"]);
+
+      await h.select("syntax-guide-diff-right", "djot");
+      expect(diffRowIds(h)).toEqual(["diff-djot-heading", "diff-djot-attr", "diff-djot-link"]);
+
+      await h.select("syntax-guide-diff-left", "rst");
+      await h.select("syntax-guide-diff-right", "asciidoc");
+      expect(diffRowIds(h)).toEqual(["diff-rst-heading", "diff-rst-link", "diff-rst-code"]);
+    } finally {
+      await h.unmount();
+    }
+  });
+
+  it("swaps A/B and reverses the compared columns", async () => {
+    const h = mountApp("notes/index.adoc");
+    try {
+      await h.render();
+      await h.click("syntax-guide-tab-differences");
+      expect(diffHeaders(h)).toEqual(["= Document Title\n== Section", "# Document Title\n## Section"]);
+
+      await h.click("syntax-guide-diff-swap");
+      const left = h.host.querySelector('[data-testid="syntax-guide-diff-left"]') as HTMLSelectElement;
+      const right = h.host.querySelector('[data-testid="syntax-guide-diff-right"]') as HTMLSelectElement;
+      expect(left.value).toBe("markdown");
+      expect(right.value).toBe("asciidoc");
+      expect(diffRowIds(h)).toEqual(adocVsMarkdownIds());
+      expect(diffHeaders(h)).toEqual(["# Document Title\n## Section", "= Document Title\n== Section"]);
+      const firstCells = h.host.querySelectorAll('[data-testid="syntax-guide-diff-row"] td');
+      expect(firstCells[0]?.textContent).toContain(t("syntaxGuide.diffColMarkdown"));
+      expect(firstCells[1]?.textContent).toContain(t("syntaxGuide.diffColAsciiDoc"));
+
+      // Swap works for non-default pairs too: AsciiDoc vs RST -> RST vs AsciiDoc.
+      await h.select("syntax-guide-diff-left", "asciidoc");
+      await h.select("syntax-guide-diff-right", "rst");
+      await h.click("syntax-guide-diff-swap");
+      expect(left.value).toBe("rst");
+      expect(right.value).toBe("asciidoc");
+      expect(diffRowIds(h)).toEqual(["diff-rst-heading", "diff-rst-link", "diff-rst-code"]);
+      const rstHeaders = diffHeaders(h);
+      expect(rstHeaders[0]).toContain("Document Title");
+      expect(rstHeaders[0]).toContain("===============");
+    } finally {
+      await h.unmount();
+    }
+  });
+
+  it("shows a dedicated empty state when the selected pair has no rows", async () => {
+    const h = mountApp("notes/index.adoc");
+    try {
+      await h.render();
+      await h.click("syntax-guide-tab-differences");
+      await h.select("syntax-guide-diff-left", "markdown");
+      await h.select("syntax-guide-diff-right", "rst");
+      expect(diffRowIds(h)).toEqual([]);
+      expect(h.host.querySelector('[data-testid="syntax-guide-diff-table"]')).toBeNull();
+      expect(h.host.querySelector('[data-testid="syntax-guide-tristate"]')).toBeNull();
+      const empty = h.host.querySelector('[data-testid="syntax-guide-diff-empty"]');
+      expect(empty?.textContent).toBe(t("syntaxGuide.diffPairEmpty"));
+      expect(h.host.querySelector('[data-testid="syntax-guide-empty"]')).toBeNull();
+      // Controls stay available so the user can pick another pair.
+      expect(h.host.querySelector('[data-testid="syntax-guide-diff-left"]')).not.toBeNull();
+
+      // Reversed pair with existing rows restores the table.
+      await h.select("syntax-guide-diff-left", "djot");
+      await h.select("syntax-guide-diff-right", "asciidoc");
+      expect(h.host.querySelector('[data-testid="syntax-guide-diff-empty"]')).toBeNull();
+      expect(diffRowIds(h)).toEqual(["diff-djot-heading", "diff-djot-attr", "diff-djot-link"]);
+      expect(h.host.querySelector('[data-testid="syntax-guide-diff-table"]')).not.toBeNull();
+    } finally {
+      await h.unmount();
+    }
+  });
+
+  it("stacks the keyword filter with the selected format pair", async () => {
+    const h = mountApp("notes/index.adoc");
+    try {
+      await h.render();
+      await h.click("syntax-guide-tab-differences");
+      await h.type("syntax-guide-filter", "include");
+      expect(diffRowIds(h)).toEqual(["diff-include"]);
+
+      // Same query on an AsciiDoc vs RST pair: rows exist but none match the keyword.
+      await h.select("syntax-guide-diff-right", "rst");
+      expect(diffRowIds(h)).toEqual([]);
+      expect(h.host.querySelector('[data-testid="syntax-guide-empty"]')).not.toBeNull();
+      expect(h.host.querySelector('[data-testid="syntax-guide-diff-empty"]')).toBeNull();
+
+      await h.type("syntax-guide-filter", "code");
+      expect(diffRowIds(h)).toEqual(["diff-rst-code"]);
+
+      await h.type("syntax-guide-filter", "");
+      expect(diffRowIds(h)).toEqual(["diff-rst-heading", "diff-rst-link", "diff-rst-code"]);
+    } finally {
+      await h.unmount();
+    }
+  });
+
+  it("supports the pair helper and ships localized labels for all three languages", () => {
+    expect(DIFFERENCE_ROWS.every((row) => DIFF_FORMATS.includes(row.leftFormat))).toBe(true);
+    expect(DIFFERENCE_ROWS.every((row) => DIFF_FORMATS.includes(row.rightFormat))).toBe(true);
+    expect(diffRowsForPair("asciidoc", "markdown").map((row) => row.id)).toEqual(adocVsMarkdownIds());
+    expect(diffRowsForPair("asciidoc", "rst").map((row) => row.id)).toEqual([
+      "diff-rst-heading",
+      "diff-rst-link",
+      "diff-rst-code",
+    ]);
+    const reversed = diffRowsForPair("markdown", "asciidoc");
+    expect(reversed.map((row) => row.id)).toEqual(adocVsMarkdownIds());
+    expect(reversed[0]?.leftFormat).toBe("markdown");
+    expect(reversed[0]?.rightFormat).toBe("asciidoc");
+    expect(reversed[0]?.leftSyntax).toBe("# Document Title\n## Section");
+    expect(reversed[0]?.rightSyntax).toBe("= Document Title\n== Section");
+    expect(diffRowsForPair("markdown", "rst")).toEqual([]);
+    expect(diffRowsForPair("rst", "djot")).toEqual([]);
+    expect(diffRowsForPair("asciidoc", "asciidoc")).toEqual([]);
+
+    expect(t("syntaxGuide.diffSwap")).toBe("Swap A/B");
+    expect(t("syntaxGuide.diffPairEmpty")).toBe("No comparison rows for this format pair yet.");
+    setLocale("zh");
+    expect(t("syntaxGuide.diffSwap")).toBe("互换 A/B");
+    expect(t("syntaxGuide.diffPairEmpty")).toBe("该格式组合暂无对照行");
+    setLocale("en");
   });
 });
 

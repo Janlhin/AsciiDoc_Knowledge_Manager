@@ -63,6 +63,59 @@
   border-color: var(--accent);
 }
 
+.syntax-guide-diff-formats {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  margin: 0 8px 6px;
+}
+
+.syntax-guide-diff-format-field {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.syntax-guide-diff-format-label {
+  color: var(--text-faint);
+  font-size: 10.5px;
+}
+
+.syntax-guide-diff-select {
+  width: 100%;
+  min-width: 0;
+  padding: 3px 4px;
+  color: var(--text-normal);
+  background: var(--bg-active);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  font-size: 11.5px;
+}
+
+.syntax-guide-diff-select:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.syntax-guide-diff-swap {
+  flex-shrink: 0;
+  padding: 3px 7px;
+  color: var(--text-muted);
+  background: var(--bg-active);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.syntax-guide-diff-swap:hover {
+  color: var(--text-normal);
+  background: var(--bg-hover);
+}
+
 .syntax-guide-notice {
   margin: 0 8px 6px;
   padding: 5px 8px;

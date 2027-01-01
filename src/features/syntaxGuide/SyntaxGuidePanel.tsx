@@ -5,12 +5,16 @@ import { useStore } from "@core/store";
 import { useI18n } from "@core/i18n";
 import { findActiveTab } from "@core/workspace";
 import {
-  DIFFERENCE_ROWS,
+  DEFAULT_DIFF_FORMATS,
+  DIFF_FORMATS,
+  DIFF_FORMAT_LABEL_KEY,
   SYNTAX_TABS,
   defaultSyntaxTab,
+  diffRowsForPair,
   entriesForTab,
   matchesDifferenceQuery,
   matchesSyntaxQuery,
+  type DiffFormat,
   type SyntaxTab,
 } from "./syntaxGuideData";
 import "./syntaxGuide.scss";
@@ -43,6 +47,8 @@ export function SyntaxGuidePanel() {
 
   const [manualTab, setManualTab] = useState<SyntaxTab | null>(null);
   const [query, setQuery] = useState("");
+  const [diffLeft, setDiffLeft] = useState<DiffFormat>(DEFAULT_DIFF_FORMATS.left);
+  const [diffRight, setDiffRight] = useState<DiffFormat>(DEFAULT_DIFF_FORMATS.right);
   const [copyNotice, setCopyNotice] = useState<"copied" | "failed" | null>(null);
   const noticeTimer = useRef<number | null>(null);
 
@@ -71,9 +77,10 @@ export function SyntaxGuidePanel() {
     () => entriesForTab(currentTab).filter((entry) => matchesSyntaxQuery(entry, query, t)),
     [currentTab, query, t],
   );
+  const pairDiffRows = useMemo(() => diffRowsForPair(diffLeft, diffRight), [diffLeft, diffRight]);
   const shownDiffRows = useMemo(
-    () => DIFFERENCE_ROWS.filter((row) => matchesDifferenceQuery(row, query, t)),
-    [query, t],
+    () => pairDiffRows.filter((row) => matchesDifferenceQuery(row, query, t)),
+    [pairDiffRows, query, t],
   );
 
   const copyExample = async (text: string) => {
@@ -92,7 +99,10 @@ export function SyntaxGuidePanel() {
   };
 
   const isDiff = currentTab === "differences";
-  const hasMatches = isDiff ? shownDiffRows.length > 0 : shownEntries.length > 0;
+  const swapDiffFormats = () => {
+    setDiffLeft(diffRight);
+    setDiffRight(diffLeft);
+  };
 
   return (
     <div className="syntax-guide-panel" data-testid="syntax-guide-panel">
@@ -140,46 +150,107 @@ export function SyntaxGuidePanel() {
         </div>
       )}
 
+      {isDiff && (
+        <div className="syntax-guide-diff-formats" data-testid="syntax-guide-diff-formats">
+          <label className="syntax-guide-diff-format-field">
+            <span className="syntax-guide-diff-format-label">{t("syntaxGuide.diffColLeft")}</span>
+            <select
+              className="syntax-guide-diff-select"
+              data-testid="syntax-guide-diff-left"
+              aria-label={t("syntaxGuide.diffColLeft")}
+              value={diffLeft}
+              onChange={(e) => setDiffLeft(e.target.value as DiffFormat)}
+            >
+              {DIFF_FORMATS.map((format) => (
+                <option key={format} value={format}>
+                  {t(DIFF_FORMAT_LABEL_KEY[format])}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            className="syntax-guide-diff-swap"
+            data-testid="syntax-guide-diff-swap"
+            title={t("syntaxGuide.diffSwap")}
+            aria-label={t("syntaxGuide.diffSwap")}
+            onClick={swapDiffFormats}
+          >
+            ⇄
+          </button>
+          <label className="syntax-guide-diff-format-field">
+            <span className="syntax-guide-diff-format-label">{t("syntaxGuide.diffColRight")}</span>
+            <select
+              className="syntax-guide-diff-select"
+              data-testid="syntax-guide-diff-right"
+              aria-label={t("syntaxGuide.diffColRight")}
+              value={diffRight}
+              onChange={(e) => setDiffRight(e.target.value as DiffFormat)}
+            >
+              {DIFF_FORMATS.map((format) => (
+                <option key={format} value={format}>
+                  {t(DIFF_FORMAT_LABEL_KEY[format])}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      )}
+
       <div className="syntax-guide-scroll">
-        {!hasMatches ? (
+        {isDiff ? (
+          pairDiffRows.length === 0 ? (
+            <div className="syntax-guide-empty" data-testid="syntax-guide-diff-empty">
+              {t("syntaxGuide.diffPairEmpty")}
+            </div>
+          ) : shownDiffRows.length === 0 ? (
+            <div className="syntax-guide-empty" data-testid="syntax-guide-empty">
+              {t("syntaxGuide.noMatch")}
+            </div>
+          ) : (
+            <>
+              <table className="syntax-guide-diff-table" data-testid="syntax-guide-diff-table">
+                <thead>
+                  <tr>
+                    <th>{t("syntaxGuide.diffColLeft")}</th>
+                    <th>{t("syntaxGuide.diffColRight")}</th>
+                    <th>{t("syntaxGuide.diffColNote")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {shownDiffRows.map((row) => (
+                    <tr
+                      key={row.id}
+                      data-testid="syntax-guide-diff-row"
+                      data-row-id={row.id}
+                    >
+                      <td>
+                        <strong>{t(row.topicKey)}</strong>
+                        <strong className="syntax-guide-diff-format">
+                          {t(DIFF_FORMAT_LABEL_KEY[row.leftFormat])}
+                        </strong>
+                        <pre>{row.leftSyntax}</pre>
+                      </td>
+                      <td>
+                        <strong className="syntax-guide-diff-format">
+                          {t(DIFF_FORMAT_LABEL_KEY[row.rightFormat])}
+                        </strong>
+                        <pre>{row.rightSyntax}</pre>
+                      </td>
+                      <td>{t(row.noteKey)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <div className="syntax-guide-tristate" data-testid="syntax-guide-tristate">
+                {t("syntaxGuide.refTriState")}
+              </div>
+            </>
+          )
+        ) : shownEntries.length === 0 ? (
           <div className="syntax-guide-empty" data-testid="syntax-guide-empty">
             {t("syntaxGuide.noMatch")}
           </div>
-        ) : isDiff ? (
-          <>
-            <table className="syntax-guide-diff-table" data-testid="syntax-guide-diff-table">
-              <thead>
-                <tr>
-                  <th>{t("syntaxGuide.diffColLeft")}</th>
-                  <th>{t("syntaxGuide.diffColRight")}</th>
-                  <th>{t("syntaxGuide.diffColNote")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {shownDiffRows.map((row) => (
-                  <tr
-                    key={row.id}
-                    data-testid="syntax-guide-diff-row"
-                    data-row-id={row.id}
-                  >
-                    <td>
-                      <strong>{t(row.topicKey)}</strong>
-                      <strong className="syntax-guide-diff-format">{t(row.leftLabelKey)}</strong>
-                      <pre>{row.leftSyntax}</pre>
-                    </td>
-                    <td>
-                      <strong className="syntax-guide-diff-format">{t(row.rightLabelKey)}</strong>
-                      <pre>{row.rightSyntax}</pre>
-                    </td>
-                    <td>{t(row.noteKey)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <div className="syntax-guide-tristate" data-testid="syntax-guide-tristate">
-              {t("syntaxGuide.refTriState")}
-            </div>
-          </>
         ) : (
           shownEntries.map((entry) => (
             <section

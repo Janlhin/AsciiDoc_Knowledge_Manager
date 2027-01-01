@@ -1504,6 +1504,8 @@ export const zhHant = {
   "syntaxGuide.diffColLeft": "對照格式 A",
   "syntaxGuide.diffColRight": "對照格式 B",
   "syntaxGuide.diffColNote": "易錯點",
+  "syntaxGuide.diffSwap": "互換 A/B",
+  "syntaxGuide.diffPairEmpty": "該格式組合暫無對照行",
   "syntaxGuide.refTriState": "`.adoc` 的三態引用：有效 / 斷鏈 / 未解析。`xref:` 與 `<<>>` 按庫內檔案與錨點解析，切勿混同 Markdown 連結。",
   "syntaxGuide.adoc.header": "文件頭與屬性",
   "syntaxGuide.adoc.headerDesc": "緊跟一級標題的元數據行；屬性可通過 {name} 在正文引用。",
