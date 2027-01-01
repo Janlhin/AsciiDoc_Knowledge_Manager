@@ -90,6 +90,7 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   { id: "appearance-tab-title-bar", sectionId: "appearance", kind: "setting", nameKey: "settings.showTabTitleBar", descKey: "settings.showTabTitleBarDesc", targetTestId: "settings-tab-title-bar-toggle" },
   { id: "appearance-ribbon", sectionId: "appearance", kind: "setting", nameKey: "settings.showRibbon", descKey: "settings.showRibbonDesc", targetTestId: "settings-ribbon-toggle" },
   { id: "appearance-status-bar", sectionId: "appearance", kind: "setting", nameKey: "settings.showStatusBar", descKey: "settings.showStatusBarDesc", targetTestId: "settings-status-bar-toggle" },
+  { id: "appearance-focus-auto-hide-sidebars", sectionId: "appearance", kind: "setting", nameKey: "settings.focusAutoHideSidebars", descKey: "settings.focusAutoHideSidebarsDesc", targetTestId: "settings-focus-auto-hide-sidebars" },
   { id: "appearance-interface-font", sectionId: "appearance", kind: "setting", nameKey: "settings.interfaceFont", descKey: "settings.interfaceFontDesc", targetTestId: "settings-font-interface" },
   { id: "appearance-text-font", sectionId: "appearance", kind: "setting", nameKey: "settings.textFont", descKey: "settings.textFontDesc", targetTestId: "settings-font-text" },
   { id: "appearance-monospace-font", sectionId: "appearance", kind: "setting", nameKey: "settings.monospaceFont", descKey: "settings.monospaceFontDesc", targetTestId: "settings-font-monospace" },

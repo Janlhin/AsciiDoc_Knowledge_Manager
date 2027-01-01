@@ -196,6 +196,8 @@ export const en = {
   "settings.showTabTitleBarDesc": "Show each pane's tab strip. When off, switch tabs with Ctrl+Tab or the command palette.",
   "settings.showStatusBar": "Show status bar",
   "settings.showStatusBarDesc": "Show the bottom status bar.",
+  "settings.focusAutoHideSidebars": "Focus mode: auto-hide sidebars",
+  "settings.focusAutoHideSidebarsDesc": "Entering focus writing mode also hides both sidebars. The original layout is restored in full on exit.",
 
   // ---- settings: Obsidian CSS (R20) ----
   "settings.obsidianCss": "Obsidian CSS",
@@ -1019,6 +1021,8 @@ export const zh: Record<keyof typeof en, string> = {
   "settings.showTabTitleBarDesc": "显示每个窗格的标签栏。关闭后可用 Ctrl+Tab 或命令面板切换标签。",
   "settings.showStatusBar": "显示状态栏",
   "settings.showStatusBarDesc": "显示底部状态栏。",
+  "settings.focusAutoHideSidebars": "专注模式：自动隐藏侧栏",
+  "settings.focusAutoHideSidebarsDesc": "进入专注写作模式时同时隐藏左右侧栏；退出时完整还原原布局。",
 
   // ---- settings: Obsidian CSS (R20) ----
   "settings.obsidianCss": "Obsidian CSS 兼容",

@@ -22,6 +22,8 @@ import {
   setShowTabTitleBar,
   showStatusBar,
   setShowStatusBar,
+  focusAutoHideSidebars,
+  setFocusAutoHideSidebars,
   accentColor,
   setAccentColor,
   interfaceFont,
@@ -152,6 +154,8 @@ function AppearanceSection() {
   /* R100: interface — show tab title bar + show status bar */
   const tabTitleBar = useStore(showTabTitleBar);
   const statusBar = useStore(showStatusBar);
+  /* #475: focus writing mode — also hide both sidebars while focused (default ON) */
+  const focusAutoHide = useStore(focusAutoHideSidebars);
   const accent = useStore(accentColor);
   // the <input type=color> needs a literal hex; with no override, reflect the
   // theme's actual --accent (read live) rather than hardcoding a color value.
@@ -325,6 +329,24 @@ function AppearanceSection() {
           aria-label={t("settings.showStatusBar")}
           data-testid="settings-status-bar-toggle"
           onClick={() => setShowStatusBar(!statusBar)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+
+      {/* #475: focus writing mode — auto-hide both sidebars (default ON) */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.focusAutoHideSidebars")}</div>
+          <div className="setting-desc">{t("settings.focusAutoHideSidebarsDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${focusAutoHide ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={focusAutoHide}
+          aria-label={t("settings.focusAutoHideSidebars")}
+          data-testid="settings-focus-auto-hide-sidebars"
+          onClick={() => setFocusAutoHideSidebars(!focusAutoHide)}
         >
           <span className="settings-toggle-thumb" />
         </button>
