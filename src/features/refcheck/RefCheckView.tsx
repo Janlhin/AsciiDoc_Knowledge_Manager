@@ -8,6 +8,7 @@
 import { useMemo, useState } from "react";
 import { useApp } from "@app/AppContext";
 import { Icon } from "@app/icons";
+import { isAsciiDocPath } from "@core/parsers/asciidoc";
 import { runReferenceCheck } from "@core/referenceReportRunner";
 import { useI18n } from "@core/i18n";
 import { useStore } from "@core/store";
@@ -158,7 +159,7 @@ export function RefCheckView() {
 
 function formatOf(path: string): RefFormat {
   const lower = path.toLowerCase();
-  if (lower.endsWith(".adoc")) return "adoc";
+  if (isAsciiDocPath(path)) return "adoc";
   if (lower.endsWith(".txt")) return "txt";
   if (lower.endsWith(".rst")) return "rst";
   if (lower.endsWith(".djot")) return "djot";

@@ -16,7 +16,7 @@
 import type { DocumentManager } from "./documents";
 import { asList, maskCodeRegions, parseDocument, parseFrontmatter, TAG_RE } from "./metadata";
 import type { MetadataIndex } from "./metadata";
-import { isAsciiDoc } from "./parsers/asciidoc";
+import { isAsciiDocPath } from "./parsers/asciidoc";
 import { buildSetProperty } from "./properties";
 import type { Vault } from "./vault";
 
@@ -142,7 +142,7 @@ async function doRename(
 
       const edits: Edit[] = [];
 
-      if (isAsciiDoc(path)) {
+      if (isAsciiDocPath(path)) {
         // AsciiDoc keeps tags in `:tags: a, b`; `#text#` there is highlighting
         for (const { tag, from } of before.tags) {
           if (matches(tag)) edits.push({ from, to: from + tag.length, insert: xform(tag) });

@@ -26,7 +26,7 @@ import type { AntoraIndex, AntoraVersionInfo } from "@core/antora";
 import { maskCodeRegions, parseFrontmatter } from "@core/metadata";
 import { findDuplicateAnchorsInNote } from "@core/duplicateAnchors";
 import { adocHeaderAttributeNames } from "@core/adocProperties";
-import { isAsciiDoc } from "@core/parsers/asciidoc";
+import { isAsciiDocPath } from "@core/parsers/asciidoc";
 import type { NoteMetadata } from "@core/types";
 
 export type AuditCategory =
@@ -369,7 +369,7 @@ export function auditNote(note: AuditNoteInput, env: AuditEnv): AuditIssue[] {
 
   // 4. required frontmatter / adoc header attributes -----------------------
   if (ruleOn("frontmatter-missing")) {
-    const adoc = isAsciiDoc(path);
+    const adoc = isAsciiDocPath(path);
     if (!adoc || cfg.auditRequiredAttributesForAdoc) {
       // AsciiDoc attribute names are case-insensitive; YAML keys are exact.
       const present = adoc

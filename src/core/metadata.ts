@@ -28,7 +28,7 @@ import { parsePlainText } from "./parsers/plaintext";
 import { parseRst } from "./parsers/rst";
 import { parseDjot } from "./parsers/djot";
 import { findFrontmatterClose } from "./frontmatter";
-import { isAsciiDoc } from "./parsers/asciidoc";
+import { isAsciiDocPath } from "./parsers/asciidoc";
 import { adocAttributeHeaderAsProperties, adocHeaderFields } from "./adocProperties";
 import { buildDocIndex, includeEdges, type IncludeEdge } from "./docsAsCode";
 
@@ -542,7 +542,7 @@ export class MetadataIndex {
   /** Issue #379: capture `.adoc` header attributes alongside the index entry so
    *  All Properties / property queries work without re-reading every file. */
   private recordAdocFields(path: string, content: string): void {
-    if (!isAsciiDoc(path)) return;
+    if (!isAsciiDocPath(path)) return;
     const fields = adocHeaderFields(content);
     if (Object.keys(fields).length > 0) this.adocFieldsByPath.set(path, fields);
     else this.adocFieldsByPath.delete(path);
@@ -1178,7 +1178,7 @@ export class MetadataIndex {
    */
   getPropertyFields(path: string): Record<string, string | string[]> | undefined {
     if (!this.byPath.has(path)) return undefined;
-    if (isAsciiDoc(path)) {
+    if (isAsciiDocPath(path)) {
       return adocAttributeHeaderAsProperties.get()
         ? this.adocFieldsByPath.get(path)
         : undefined;

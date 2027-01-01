@@ -18,7 +18,7 @@
  *   treating `:attr:` header lines as properties.
  */
 import { Store } from "./store";
-import { isAsciiDoc } from "./parsers/asciidoc";
+import { isAsciiDocPath } from "./parsers/asciidoc";
 import { findFrontmatterClose } from "./frontmatter";
 import type { ParsedProperties, PropertyEdit, PropertyEntry, PropertyValue } from "./properties";
 
@@ -53,7 +53,7 @@ export function setAdocAttributeHeaderAsProperties(on: boolean): void {
 
 /** True only when `path` is an `.adoc` file AND the feature switch is ON. */
 export function isAdocPropertiesEnabled(path?: string): boolean {
-  return path !== undefined && isAsciiDoc(path) && adocAttributeHeaderAsProperties.get();
+  return path !== undefined && isAsciiDocPath(path) && adocAttributeHeaderAsProperties.get();
 }
 
 const ADOC_ATTR_RE = /^:([A-Za-z0-9_-]+):(.*)$/;

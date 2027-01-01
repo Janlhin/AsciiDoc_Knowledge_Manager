@@ -20,6 +20,7 @@
  *  - week     → due today + 7,  interval 7 days
  */
 import type { DocumentManager } from "./documents";
+import { isAsciiDocPath } from "./parsers/asciidoc";
 import type { MetadataIndex } from "./metadata";
 import { buildSetProperty, type PropertyEdit } from "./properties";
 import { Store } from "./store";
@@ -324,7 +325,7 @@ function buildReviewFieldEdit(
 ): PropertyEdit | null {
   // AsciiDoc notes keep review data in document header attributes; every other
   // note format that can carry review data (Markdown) uses YAML frontmatter.
-  if (path.toLowerCase().endsWith(".adoc")) {
+  if (isAsciiDocPath(path)) {
     return buildSetAdocAttribute(content, field, String(value));
   }
   return buildSetProperty(content, field, value);
