@@ -9,7 +9,13 @@ import {
   getWorkspaceLayout,
   saveWorkspaceLayout,
   deleteWorkspaceLayout,
+  uniqueWorkspaceName,
 } from "@core/workspaces";
+import {
+  WORKSPACE_PRESETS,
+  buildWorkspacePreset,
+  type WorkspacePresetDef,
+} from "@core/workspacePresets";
 import "./workspaces.scss";
 
 /**
@@ -45,6 +51,15 @@ export function WorkspacesModal() {
   const load = (n: string) => {
     app.workspace.applyLayout(getWorkspaceLayout(n), (p) => app.vault.fileExists(p));
     close();
+  };
+
+  /** #474: create a NEW named workspace from a preset layout. The preset is
+   *  materialized as an opaque layout (same shape as captureLayout()) and saved
+   *  through the normal workspaces.json store; the name is the localized preset
+   *  label, suffixed when that name is already taken so nothing is clobbered. */
+  const createFromPreset = (preset: WorkspacePresetDef) => {
+    const name = uniqueWorkspaceName(t(preset.nameKey), listWorkspaceNames());
+    void saveWorkspaceLayout(app.vault, name, buildWorkspacePreset(preset.id));
   };
 
   return (
@@ -83,6 +98,24 @@ export function WorkspacesModal() {
             >
               {t("workspaces.save")}
             </button>
+          </div>
+        </div>
+
+        <div className="workspaces-preset-row" data-testid="workspaces-presets">
+          <label className="workspaces-save-label">{t("workspaces.newFromPreset")}</label>
+          <div className="workspaces-preset-buttons">
+            {WORKSPACE_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                className="workspaces-btn"
+                title={t(preset.descKey)}
+                onClick={() => createFromPreset(preset)}
+                data-testid={`workspaces-preset-${preset.id}`}
+              >
+                {t(preset.nameKey)}
+              </button>
+            ))}
           </div>
         </div>
 

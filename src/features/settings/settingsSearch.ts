@@ -73,6 +73,8 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   // ---- Startup ----
   { id: "startup-restore", sectionId: "startup", kind: "setting", nameKey: "settings.startup.restore", descKey: "settings.startup.restoreDesc", targetTestId: "settings-startup-restore" },
   { id: "startup-fresh", sectionId: "startup", kind: "setting", nameKey: "settings.startup.fresh", descKey: "settings.startup.freshDesc", targetTestId: "settings-startup-fresh" },
+  { id: "startup-workspace-template", sectionId: "startup", kind: "setting", nameKey: "settings.startup.template", descKey: "settings.startup.templateDesc", extraKeys: ["settings.startup.templateRestore", "workspaces.preset.writing", "workspaces.preset.compare", "workspaces.preset.review"], targetTestId: "settings-startup-template" },
+  { id: "startup-workspace-template-mode", sectionId: "startup", kind: "setting", nameKey: "settings.startup.templateMode", descKey: "settings.startup.templateModeDesc", extraKeys: ["settings.startup.templateModeFirst", "settings.startup.templateModeAlways"], targetTestId: "settings-startup-template-mode" },
   { id: "heavy-load-auto", sectionId: "startup", kind: "setting", nameKey: "settings.heavyLoad.auto", descKey: "settings.heavyLoad.autoDesc", targetTestId: "settings-heavy-load-auto" },
   { id: "heavy-load-on-demand", sectionId: "startup", kind: "setting", nameKey: "settings.heavyLoad.onDemand", descKey: "settings.heavyLoad.onDemandDesc", targetTestId: "settings-heavy-load-onDemand" },
 

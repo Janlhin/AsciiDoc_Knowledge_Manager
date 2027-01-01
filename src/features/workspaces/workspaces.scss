@@ -49,6 +49,18 @@
   border-color: var(--accent);
 }
 
+.workspaces-preset-row {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.workspaces-preset-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .workspaces-list {
   flex: 1;
   overflow-y: auto;

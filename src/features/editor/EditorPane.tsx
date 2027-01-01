@@ -30,7 +30,7 @@ import { getCssClasses } from "@core/metadata";
 import type { PropertyEdit } from "@core/properties";
 import type { TabState, ViewMode } from "@core/types";
 import { useI18n } from "@core/i18n";
-import { useStore } from "@core/store";
+import { Store, useStore } from "@core/store";
 import { bookmarks } from "@core/bookmarks";
 import { renameWithLinkUpdate } from "@core/linkRewrite";
 import { findFolder } from "@core/explorerMove";
@@ -56,6 +56,7 @@ import {
 import { getEmbedUrl, hydrateEmbeds } from "./embeds";
 import { hydrateCodeCopy } from "./codeCopy";
 import { runMarkdownPostProcessors } from "./markdownPostProcess";
+import { registerSyncScroller, unregisterSyncScroller } from "./scrollSync";
 import { planTaskToggle, renderPreview } from "./preview";
 import { isAsciiDocPath, renderAsciiDocPreview } from "@core/asciidoctorPreview";
 import { formatOfPath } from "@core/parsers/indexable";
@@ -99,6 +100,10 @@ interface PaneSession {
 }
 
 const paneSessions = new Map<string, PaneSession>();
+
+/** #474: fallback for app fakes without `workspace.syncScrollActive` — sync scroll
+ *  simply stays off (a module-level constant keeps the hook's store stable). */
+const SYNC_SCROLL_OFF = new Store<boolean>(false);
 
 function saveSession(tabId: string, patch: Partial<PaneSession>): void {
   const prev = paneSessions.get(tabId);
@@ -814,6 +819,22 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
     view.contentDOM.setAttribute("dir", rtl ? "rtl" : "ltr");
     view.requestMeasure(); // let CM re-read the text direction + re-render bidi
   }, [rtl]);
+
+  /* ---------- #474: 对照预设同步滚动 — register this pane's scroller ---------- */
+  // While the compare preset's layout is the applied one (workspace.syncScrollActive),
+  // scrolling this pane proportionally drives the other registered panes. Declared
+  // AFTER the CodeMirror lifecycle effect (same dep set) so viewRef.current is the
+  // freshly-built view; the preview scroller is attached by the render below.
+  // The ?? fallback keeps partial app fakes (tests, embeds) without the store safe.
+  const syncScrollStore = app.workspace.syncScrollActive ?? SYNC_SCROLL_OFF;
+  const syncScrollOn = useStore(syncScrollStore);
+  useEffect(() => {
+    if (!syncScrollOn) return;
+    const el = isPreview ? previewScrollRef.current : (viewRef.current?.scrollDOM ?? null);
+    if (!el) return;
+    registerSyncScroller(tab.id, el, () => syncScrollStore.get());
+    return () => unregisterSyncScroller(tab.id);
+  }, [app, tab.id, syncScrollOn, isPreview, handle, syncScrollStore]);
 
   /* ---------- line-number gutter preference → CM compartment (R88) ---------- */
 

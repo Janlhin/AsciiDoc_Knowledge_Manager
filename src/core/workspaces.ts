@@ -111,6 +111,18 @@ export function saveWorkspaceLayout(
   return persist(vault);
 }
 
+/** A free workspace name derived from `base`: `base` itself when unused, else
+ *  `base 2`, `base 3`, … so creating from a preset never clobbers a saved
+ *  layout that already carries that name (#474). */
+export function uniqueWorkspaceName(base: string, existing: readonly string[]): string {
+  const taken = new Set(existing);
+  if (!taken.has(base)) return base;
+  for (let n = 2; ; n += 1) {
+    const candidate = `${base} ${n}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+}
+
 /** Remove the layout for `name` (no-op if absent), then persist. A legitimate
  *  deletion may empty the store — `allowEmpty` lets that write through instead
  *  of being mistaken for a failed init read (#418). */
