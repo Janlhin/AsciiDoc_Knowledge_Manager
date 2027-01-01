@@ -12,7 +12,7 @@
 
 === jsdom — development tests only
 
-* 来源：https://github.com/jsdom/jsdom；npm `jsdom@31.0.1`，MIT。
+* 来源：https://github.com/jsdom/jsdom；npm `jsdom@31.3.0`，MIT（`package.json` / `package-lock.json` 实际值）。
 * 完整性：版本固定；完整包 URL 与 integrity 见 `package-lock.json` 的 `node_modules/jsdom`。
 * 用途：ReactDOM EPUB 生命周期测试的 DOM 环境；用户于 2026-11-15 明确批准添加。
 * 边界：仅 devDependency；不进入生产应用。复用已有 React、ReactDOM、Vitest，不增加另一套测试运行器。
@@ -62,9 +62,26 @@
 
 '''
 
-== 运行期依赖
+== 关键运行期依赖（章程 §12.3 逐项登记）
 
-运行期依赖不做逐项登记，理由：全部通过 `package.json` + `package-lock.json` 锁定，版本与完整性由 npm 校验，符合规范「版本登记在 `devDependencies` 并由 lockfile 锁定」的要求。需要逐项审计时以 lockfile 为单一真相源。
+完整依赖树与完整性校验值以 `package.json` + `package-lock.json` 为单一真相源；下表按章程 §12.3 为关键依赖补齐许可证、维护状态、版本约束与替代方案结论（#719）：
+
+[options="header"]
+|===
+|名称 / 来源 |版本约束与校验 |用途与许可结论 |维护状态与替代方案结论
+|`@asciidoctor/core` · https://github.com/asciidoctor/asciidoctor.js |`^4.3.0`（lockfile 解析 4.3.0）；integrity 见 lockfile |浏览器侧 AsciiDoc 渲染；*MIT*，保留随包许可声明 |上游活跃维护；索引阶段使用本仓自研 Tier 1 文本扫描，避免把该 Node 依赖带进索引热路径；无等价轻量替代
+|`@codemirror/view` · https://codemirror.dev/（git https://code.haverbeke.berlin/codemirror/view） |`^6.43.15`（lockfile 解析 6.43.15）；integrity 见 lockfile |编辑器视图与 CodeMirror 6 兼容层宿主实例；*MIT* |上游持续维护；6.x 次版本升级需回归 `@codemirror/*` 宿主实例共享（`instanceof` 兼容），无替代
+|`d3-force` · https://d3js.org/d3-force/ |`^3.0.1`（lockfile 解析 3.0.1）；integrity 见 lockfile |CPU 图谱力导向布局内核；*ISC*，保留许可声明 |上游稳定；大规模图谱已另建 GPU 视图（D-049~D-053），CPU 侧仍保留 d3-force 作为基线，无替代
+|===
+
+== 构建与一次性 CLI 工具
+
+[options="header"]
+|===
+|工具 |调用入口 |版本口径
+|`pandoc` |`pandoc -f gfm -t json`，全仓 Markdown 转 AsciiDoc 一次性脚本（D-048；生成脚本不入库） |一次性工具，未钉选版本；本机未安装，转换产物已逐篇做内容对等校验
+|`asciidoctor` CLI |文档命令块转换/校验入口（`docs/format-contract.adoc`、`AGENTS.md`） |未钉选版本；本机未安装；运行期渲染走 `@asciidoctor/core` 而非该 CLI
+|===
 
 '''
 
