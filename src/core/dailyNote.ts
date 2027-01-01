@@ -9,10 +9,8 @@ import type { Workspace } from "./workspace";
 const FOLDER_KEY = "geode.dailyNote.folder";
 const FORMAT_KEY = "geode.dailyNote.format";
 const TEMPLATE_KEY = "geode.dailyNote.template";
-const EXT_KEY = "geode.dailyNoteExtension";
 const DEFAULT_FOLDER = "Daily Notes";
 const DEFAULT_FORMAT = "YYYY-MM-DD";
-const DEFAULT_EXTENSION = ".md";
 
 /** Back-compat default folder (was the only value pre-R48). */
 export const DAILY_FOLDER = DEFAULT_FOLDER;
