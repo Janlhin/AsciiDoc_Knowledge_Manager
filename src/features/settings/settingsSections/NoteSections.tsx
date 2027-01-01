@@ -6,6 +6,10 @@ import {
   setSwitcherShowAttachments,
   switcherShowAllTypes,
   setSwitcherShowAllTypes,
+  switcherAnchorModeEnabled,
+  setSwitcherAnchorModeEnabled,
+  switcherMaxResults,
+  setSwitcherMaxResults,
   extractReplaceMode,
   setExtractReplaceMode,
   type ExtractReplaceMode,
@@ -288,6 +292,8 @@ function QuickSwitcherSection() {
   const existingOnly = useStore(switcherShowExistingOnly);
   const showAttachments = useStore(switcherShowAttachments);
   const showAllTypes = useStore(switcherShowAllTypes);
+  const anchorModeEnabled = useStore(switcherAnchorModeEnabled);
+  const maxResults = useStore(switcherMaxResults);
   return (
     <section>
       <h2 className="settings-heading">{t("settings.section.quickSwitcher")}</h2>
@@ -341,6 +347,44 @@ function QuickSwitcherSection() {
         >
           <span className="settings-toggle-thumb" />
         </button>
+      </div>
+
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.switcherAnchorModeEnabled")}</div>
+          <div className="setting-desc">{t("settings.switcherAnchorModeEnabledDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${anchorModeEnabled ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={anchorModeEnabled}
+          aria-label={t("settings.switcherAnchorModeEnabled")}
+          data-testid="settings-switcher-anchor-mode"
+          onClick={() => setSwitcherAnchorModeEnabled(!anchorModeEnabled)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.switcherMaxResults")}</div>
+          <div className="setting-desc">{t("settings.switcherMaxResultsDesc")}</div>
+        </div>
+        <input
+          type="number"
+          className="settings-text-input"
+          min={1}
+          max={1000}
+          step={1}
+          aria-label={t("settings.switcherMaxResults")}
+          data-testid="settings-switcher-max-results"
+          value={maxResults}
+          onChange={(e) => {
+            const value = Number(e.target.value);
+            if (e.target.value.trim() !== "") setSwitcherMaxResults(value);
+          }}
+        />
       </div>
     </section>
   );

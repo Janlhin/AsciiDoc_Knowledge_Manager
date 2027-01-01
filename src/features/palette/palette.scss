@@ -90,6 +90,18 @@
   white-space: nowrap;
 }
 
+.palette-approx {
+  flex-shrink: 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--text-warning, var(--text-muted));
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0 6px;
+  white-space: nowrap;
+}
+
 .palette-path {
   flex-shrink: 0;
   max-width: 45%;

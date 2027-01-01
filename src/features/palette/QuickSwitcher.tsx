@@ -3,16 +3,29 @@ import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent
 import { useApp } from "@app/AppContext";
 import { Icon } from "@app/icons";
 import { useStore } from "@core/store";
-import { switcherShowExistingOnly, switcherShowAttachments, switcherShowAllTypes, mergeConfirm } from "@core/appearance";
+import {
+  switcherShowExistingOnly,
+  switcherShowAttachments,
+  switcherShowAllTypes,
+  switcherAnchorModeEnabled,
+  switcherMaxResults,
+  mergeConfirm,
+} from "@core/appearance";
 import { confirmAction } from "@core/confirm";
 import { basename, stripExtension } from "@core/vault";
 import { isAttachmentPath } from "@core/attachments";
 import { useI18n } from "@core/i18n";
-import type { FileNode, HeadingRef, BlockRef } from "@core/types";
+import type { FileNode, HeadingRef, BlockRef, AnchorRef } from "@core/types";
 import { allTabs } from "@core/workspace";
 import { createNewNote } from "@core/newNote";
 import { fuzzyMatch, toSegments } from "@core/search/fuzzy";
-import { searchHeadings, searchBlocks, switcherMode, stripSigil } from "@core/search/switcherSearch";
+import {
+  searchHeadings,
+  searchBlocks,
+  searchAnchors,
+  switcherMode,
+  stripSigil,
+} from "@core/search/switcherSearch";
 import { mergeTargetMode, mergeNotes } from "@core/noteMerge";
 import "./palette.scss";
 
@@ -22,14 +35,8 @@ type Row =
   // alias, highlighted, + the canonical basename as a hint) rather than the basename.
   | { kind: "file"; file: FileNode; indices: number[]; alias?: string; aliasIndices?: number[] }
   | { kind: "heading"; path: string; heading: HeadingRef; indices: number[] }
-  | { kind: "block"; path: string; block: BlockRef; indices: number[] };
-
-/**
- * Hard cap on rendered rows. Fuzzy-scoring 10k files takes ~3ms, but
- * rendering 10k result rows takes 400–800ms per keystroke — the list is
- * keyboard-driven, so anything beyond the top results is never reached.
- */
-const MAX_RESULTS = 100;
+  | { kind: "block"; path: string; block: BlockRef; indices: number[] }
+  | { kind: "anchor"; path: string; anchor: AnchorRef; indices: number[] };
 
 /** Stash a perf number on window.__geodePerf (dev/bench inspection only). */
 function perfMark(key: string, value: number): void {
@@ -75,10 +82,12 @@ export function QuickSwitcher() {
     mergeTargetMode.set(null);
   }, []);
 
-  // R231: Quick switcher file-type settings (Obsidian core "Quick switcher")
+  // R231 / #383: Quick switcher settings (Obsidian core "Quick switcher")
   const showExistingOnly = useStore(switcherShowExistingOnly);
   const showAttachments = useStore(switcherShowAttachments);
   const showAllTypes = useStore(switcherShowAllTypes);
+  const anchorModeEnabled = useStore(switcherAnchorModeEnabled);
+  const maxResults = useStore(switcherMaxResults);
 
   // flattening the vault tree is O(files) — do it once per tree change,
   // not on every keystroke. R231: the file-type settings widen the base list
@@ -103,16 +112,30 @@ export function QuickSwitcher() {
     }
 
     function computeRows(): Row[] {
-    const mode = switcherMode(query);
+    const mode = switcherMode(query, anchorModeEnabled);
     if (mode === "heading") {
-      return searchHeadings(app.metadata.getAll(), stripSigil(query), app.workspace.getActiveFile()).map(
-        (h) => ({ kind: "heading" as const, path: h.path, heading: h.heading, indices: h.indices }),
-      );
+      return searchHeadings(
+        app.metadata.getAll(),
+        stripSigil(query, anchorModeEnabled),
+        app.workspace.getActiveFile(),
+        maxResults,
+      ).map((h) => ({ kind: "heading" as const, path: h.path, heading: h.heading, indices: h.indices }));
     }
     if (mode === "block") {
-      return searchBlocks(app.metadata.getAll(), stripSigil(query), app.workspace.getActiveFile()).map(
-        (b) => ({ kind: "block" as const, path: b.path, block: b.block, indices: b.indices }),
-      );
+      return searchBlocks(
+        app.metadata.getAll(),
+        stripSigil(query, anchorModeEnabled),
+        app.workspace.getActiveFile(),
+        maxResults,
+      ).map((b) => ({ kind: "block" as const, path: b.path, block: b.block, indices: b.indices }));
+    }
+    if (mode === "anchor") {
+      return searchAnchors(
+        app.metadata.getAll(),
+        stripSigil(query, anchorModeEnabled),
+        app.workspace.getActiveFile(),
+        maxResults,
+      ).map((a) => ({ kind: "anchor" as const, path: a.path, anchor: a.anchor, indices: a.indices }));
     }
     const q = query.trim();
 
@@ -130,7 +153,7 @@ export function QuickSwitcher() {
         .filter((f): f is FileNode => f !== undefined);
       const out: Row[] = open.map((file) => ({ kind: "file" as const, file, indices: [] }));
       for (const f of files) {
-        if (out.length >= MAX_RESULTS) break;
+        if (out.length >= maxResults) break;
         if (!openSet.has(f.path)) out.push({ kind: "file", file: f, indices: [] });
       }
       return out;
@@ -170,7 +193,7 @@ export function QuickSwitcher() {
       });
     }
     matched.sort((a, b) => b.score - a.score);
-    if (matched.length > MAX_RESULTS) matched.length = MAX_RESULTS;
+    if (matched.length > maxResults) matched.length = maxResults;
 
     const out: Row[] = matched.map(({ file, indices, alias, aliasIndices }) => ({ kind: "file", file, indices, alias, aliasIndices }));
     // R231: "Show existing only" suppresses the create-new row
@@ -178,7 +201,7 @@ export function QuickSwitcher() {
     return out;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [files, query, ws.root, showExistingOnly]);
+  }, [files, query, ws.root, showExistingOnly, anchorModeEnabled, maxResults]);
 
   const sel = rows.length === 0 ? -1 : Math.min(selected, rows.length - 1);
 
@@ -251,6 +274,13 @@ export function QuickSwitcher() {
       app.workspace.requestReveal(row.path, row.block.from, row.block.to);
       return;
     }
+    if (row.kind === "anchor") {
+      // Mirrors revealAdocAnchor's disk fallback: the Tier-1 scan's `from` is
+      // the exact offset of `[[id]]` / `[#id]`, so reveal at that position.
+      app.workspace.openFile(row.path);
+      app.workspace.requestReveal(row.path, row.anchor.from, row.anchor.from);
+      return;
+    }
     app.workspace.closeModal();
     void createNewNote(app.vault, row.name, app.workspace.getActiveFile()).then(
       (path) => app.workspace.openFile(path),
@@ -276,15 +306,17 @@ export function QuickSwitcher() {
     if (e.target === e.currentTarget) app.workspace.closeModal();
   };
 
-  const mode = switcherMode(query);
+  const mode = switcherMode(query, anchorModeEnabled);
   const placeholder =
     mergeSource !== null ? t("switcher.placeholderMerge")
     : mode === "heading" ? t("switcher.placeholderHeading")
     : mode === "block" ? t("switcher.placeholderBlock")
+    : mode === "anchor" ? t("switcher.placeholderAnchor")
     : t("switcher.placeholder");
   const emptyText =
     mode === "heading" ? t("switcher.emptyHeading")
     : mode === "block" ? t("switcher.emptyBlock")
+    : mode === "anchor" ? t("switcher.emptyAnchor")
     : t("switcher.empty");
 
   return (
@@ -375,6 +407,37 @@ export function QuickSwitcher() {
                         seg.hit ? <span key={j} className="fz-hit">{seg.text}</span> : <span key={j}>{seg.text}</span>,
                       )}
                     </span>
+                    <span className="palette-path" title={base}>{base}</span>
+                  </div>
+                );
+              }
+              if (row.kind === "anchor") {
+                const base = (row.path.replace(/\.md$/, "").split("/").pop()) ?? row.path;
+                return (
+                  <div
+                    key={`a:${row.path}:${row.anchor.from}:${row.anchor.id}`}
+                    className={`palette-item${isSel ? " is-selected" : ""}`}
+                    role="option"
+                    aria-selected={isSel}
+                    onMouseMove={() => setSelected(i)}
+                    onClick={() => activate(row)}
+                    data-testid="switcher-item"
+                    data-anchor-id={row.anchor.id}
+                    data-anchor-exact={String(row.anchor.exact)}
+                  >
+                    <span className="palette-item-icon"><Icon name="link" size={14} /></span>
+                    <span className="palette-item-name">
+                      <span className="palette-block-id">@</span>
+                      {toSegments(row.anchor.id, row.indices).map((seg, j) =>
+                        seg.hit ? <span key={j} className="fz-hit">{seg.text}</span> : <span key={j}>{seg.text}</span>,
+                      )}
+                    </span>
+                    {/* Tier-1 anchors are approximate: never present them as confirmed hits */}
+                    {!row.anchor.exact && (
+                      <span className="palette-approx" data-testid="switcher-approx">
+                        {t("switcher.approximate")}
+                      </span>
+                    )}
                     <span className="palette-path" title={base}>{base}</span>
                   </div>
                 );

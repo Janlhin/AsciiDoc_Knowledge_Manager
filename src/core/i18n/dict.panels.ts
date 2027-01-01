@@ -288,9 +288,11 @@ export const en = {
 
   // ---- quick switcher ----
   "switcher.aria": "Quick switcher",
-  "switcher.placeholder": "Find/create a note · # heading · ^ block…",
+  "switcher.placeholder": "Find/create a note · # heading · ^ block · @ anchor…",
   "switcher.placeholderHeading": "Jump to heading (# vault-wide)…",
   "switcher.placeholderBlock": "Jump to block by id (^…)…",
+  "switcher.placeholderAnchor": "Jump to anchor (@id or anchor:id)…",
+  "switcher.approximate": "approx.",
   "switcher.placeholderMerge": "Merge into… (pick a note)",
   "switcher.mergeLinksSkipped": "Merged — {count} link(s) could not be updated (see console)",
   "switcher.mergeFailed": "Merge failed — see console",
@@ -299,6 +301,7 @@ export const en = {
   "switcher.empty": "No notes in vault",
   "switcher.emptyHeading": "No matching headings",
   "switcher.emptyBlock": "No matching blocks",
+  "switcher.emptyAnchor": "No matching anchors",
   "switcher.create": "Create note: {name}",
 } as const;
 
@@ -573,9 +576,11 @@ export const zh: Record<keyof typeof en, string> = {
 
   // ---- quick switcher ----
   "switcher.aria": "快速切换",
-  "switcher.placeholder": "查找/新建笔记 · # 标题 · ^ 块…",
+  "switcher.placeholder": "查找/新建笔记 · # 标题 · ^ 块 · @ 锚点…",
   "switcher.placeholderHeading": "跳转到标题（# 全库）…",
   "switcher.placeholderBlock": "跳转到块（^ 按 id）…",
+  "switcher.placeholderAnchor": "跳转到锚点（@id 或 anchor:id）…",
+  "switcher.approximate": "近似",
   "switcher.placeholderMerge": "合并到…（选择目标笔记）",
   "switcher.mergeLinksSkipped": "已合并——{count} 个链接未能更新（详见控制台）",
   "switcher.mergeFailed": "合并失败——详见控制台",
@@ -584,5 +589,6 @@ export const zh: Record<keyof typeof en, string> = {
   "switcher.empty": "库中没有笔记。",
   "switcher.emptyHeading": "无匹配标题",
   "switcher.emptyBlock": "无匹配块",
+  "switcher.emptyAnchor": "无匹配锚点",
   "switcher.create": "新建笔记：{name}",
 };
