@@ -929,7 +929,7 @@
 
 * *日期*：2026-11-28
 * *决策*：
-** **口径**：帧时间报 median/P95/P99/1% low；布局 tick 单独成列且不计入帧时间；bench JSON 记录 CPU/核数/Worker 数/SAB/WASM/heapUsed/RSS/线程数；改前改后同夹具，无数据不宣称提升（SPES §4.2 / §6.2）。
+** **口径**：帧时间报 median/P95/P99/1% low；布局 tick 单独成列且不计入帧时间；bench JSON 记录 CPU/核数/Worker 数/SAB/WASM/heapUsed/RSS/线程数；改前改后同夹具，无数据不宣称提升。
 ** **CI 分工**：GPU 基准不进 CI（runner 无 GPU / 有头浏览器），改为 `workflow_dispatch` 手动任务；CI 只跑纯 TS 内核微基准，**当前 warn-only**，阈值取首轮本机基线 median×1.5（100k ≤300ms、200k ≤680ms），连续两轮越线才考虑升 fail。
 ** **矩阵**：4 / 8 / 16 逻辑核三档在本机（16 逻辑核 / 8 物理核）无法真实降核，改用 `benchWorkerCount` 1/2/4/8 **模拟**并在文档与 JSON 里如实标注；SMT 说明同页。
 * *实测*：30 分钟 soak（实际 1788s、59 采样）heap +0.17MiB/min（R² 0.08）、RSS −0.65MiB/min（R² 0.01）、线程 −0.9/min（R² 0.19），三条 R² 均低，判定 stable；布局质量对比（100k / seed 1，未充分收敛、两侧交叉数比较对均截断）8W 的边长 stddev 与近似交叉数高于 1W（交叉数 +12.9%），**尚不能判定多核牺牲质量**。
