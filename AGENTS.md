@@ -16,7 +16,7 @@
 | `npm run tauri build --no-bundle` | 桌面可执行文件 | 产出 `src-tauri/target/release/adkm.exe` |
 | `cargo build --release` | 仅 Rust 侧（在 `src-tauri/`） | 退出码 0 |
 
-`verify` 当前含 lint（oxlint）、样式 lint（stylelint）、类型检查、脚本类型检查、命令注册校验、文档链接校验、格式库校验、JSON Schema 校验（`verify:json-schemas`）、导入方向边界校验（`verify:import-boundaries`，#210 / D-058）、覆盖率阈值棘轮（`verify:coverage-ratchet`，#208 / D-057）、单测、覆盖率（v8，只升不降，当前阈值 lines 35 / statements 33 / functions 27 / branches 27）与生产构建。测试通道：`npm test` 已纳入 verify；覆盖率阈值已设（T-003 第 3 步）；Husky + lint-staged + commitlint 钩子已接入（T-005）；浏览器 E2E 走手动 workflow（T-004，见 `.github/workflows/e2e-manual.yml`）。
+`verify` 当前含 lint（oxlint）、样式 lint（stylelint）、类型检查、脚本类型检查、命令注册校验、文档链接校验、格式库校验、JSON Schema 校验（`verify:json-schemas`）、导入方向边界校验（`verify:import-boundaries`，#210 / D-058）、孤立模块校验（`verify:orphan-modules`，#372 / D-064，`src/` 下每个模块须从生产入口可达或列入带理由的允许名单）、覆盖率阈值棘轮（`verify:coverage-ratchet`，#208 / D-057）、单测、覆盖率（v8，只升不降，当前阈值 lines 35 / statements 33 / functions 27 / branches 27）与生产构建。测试通道：`npm test` 已纳入 verify；覆盖率阈值已设（T-003 第 3 步）；Husky + lint-staged + commitlint 钩子已接入（T-005）；浏览器 E2E 走手动 workflow（T-004，见 `.github/workflows/e2e-manual.yml`）。
 
 ## 条款索引
 
