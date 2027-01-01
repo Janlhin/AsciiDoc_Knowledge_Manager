@@ -168,6 +168,9 @@ export const en = {
   "settings.restrictAdocPassthrough": "Restricted AsciiDoc preview",
   "settings.restrictAdocPassthroughDesc":
     "Neutralize raw-HTML passthrough (++++ blocks, pass:[] macros, inline ++++) before conversion, and tighten the sanitizer allowlist. Leave off for your own trusted vault.",
+  "settings.respectAdocHeaderAttributes": "Respect AsciiDoc header attributes",
+  "settings.respectAdocHeaderAttributesDesc":
+    "Merge safe render attributes declared in the document header (:toc:, :sectnums:, :icons:, :stem: and similar) into the preview and export pipeline. Off by default; untrusted attributes such as :include-dir: or :imagesdir: are always ignored.",
   "settings.showLineNumbers": "Show line numbers",
   "settings.hideReferenceMarks": "Hide reference marks",
   "settings.hideReferenceMarksDesc": "In Live Preview, show Markdown syntax marks only at the cursor. Turn off to always show them.",
@@ -562,6 +565,12 @@ export const en = {
   "preview.warnMissing": "Unresolved",
   "preview.warnReadFailed": "Read failed",
   "preview.warnOther": "Other",
+  // ---- #477: AsciiDoc PlantUML explicit on-demand render ----
+  "preview.plantumlRenderButton": "Render PlantUML (Kroki)",
+  "preview.plantumlRenderHint":
+    "Sends the diagram source to kroki.io on demand (requires network). Nothing is sent until you click.",
+  "preview.plantumlRendering": "Rendering PlantUML…",
+  "preview.plantumlRenderFailed": "PlantUML render failed: {error}",
   "settings.update.installing": "Installing update…",
   "settings.update.checkFailed": "Unable to check for updates right now. Please try again later.",
   "settings.update.installFailed": "Update failed. Please try again later.",
@@ -1006,6 +1015,9 @@ export const zh: Record<keyof typeof en, string> = {
   "settings.restrictAdocPassthrough": "受限 AsciiDoc 预览",
   "settings.restrictAdocPassthroughDesc":
     "转换前中和原始 HTML 透传（++++ 块、pass:[] 宏、行内 ++++），并收紧净化白名单。可信的自有库建议保持关闭。",
+  "settings.respectAdocHeaderAttributes": "尊重 AsciiDoc 文档头属性",
+  "settings.respectAdocHeaderAttributesDesc":
+    "将文档头声明的安全渲染属性（:toc:、:sectnums:、:icons:、:stem: 等）并入预览与导出管线。默认关闭；:include-dir:、:imagesdir: 等不受信任的属性始终忽略。",
   "settings.showLineNumbers": "显示行号",
   "settings.hideReferenceMarks": "隐藏参考标记",
   "settings.hideReferenceMarksDesc": "实时预览中仅在光标处显示 Markdown 语法标记；关闭则始终显示。",
@@ -1375,6 +1387,11 @@ export const zh: Record<keyof typeof en, string> = {
   "preview.warnMissing": "无法解析",
   "preview.warnReadFailed": "读取失败",
   "preview.warnOther": "其他",
+  // ---- #477: AsciiDoc PlantUML 显式按需渲染 ----
+  "preview.plantumlRenderButton": "渲染 PlantUML（Kroki）",
+  "preview.plantumlRenderHint": "按需将图表源码发送到 kroki.io（需要联网），不点击不会发送任何内容。",
+  "preview.plantumlRendering": "正在渲染 PlantUML…",
+  "preview.plantumlRenderFailed": "PlantUML 渲染失败：{error}",
   "settings.update.installing": "正在安装更新…",
   "settings.update.checkFailed": "暂时无法检查更新，请稍后重试。",
   "settings.update.installFailed": "更新失败，请稍后重试。",

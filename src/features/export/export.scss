@@ -635,6 +635,19 @@
   padding: 8px 12px;
 }
 
+/* --- #477: PlantUML source fallback — export never calls Kroki (no network),
+       so the block always stays as readable source --- */
+
+.geode-export .geode-plantuml {
+  margin: 1em 0;
+}
+
+.geode-export .geode-plantuml-source {
+  font-family: ui-monospace, "Cascadia Code", Consolas, "SF Mono", Menlo, monospace;
+  text-align: left;
+  color: var(--export-text-muted);
+}
+
 /* --- print --- */
 
 @media print {

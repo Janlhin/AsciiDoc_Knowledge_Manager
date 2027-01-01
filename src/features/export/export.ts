@@ -227,7 +227,12 @@ export async function renderActiveNote(
     // bypassing its cache), then local images are inlined and in-app links are
     // neutralized for the read-only exported document.
     const adocHtml = await renderAsciiDocForExport(content);
-    bodyHtml = stripAppLinks(await inlineAdocImages(app, path, adocHtml));
+    // Issue #477: hydrate the AsciiDoc render-tier placeholders (mermaid SVG,
+    // KaTeX → MathML) with the same shared engine the Markdown export uses, so
+    // exported diagrams/math are self-contained too. PlantUML placeholders stay
+    // as readable source (no network render in export).
+    const hydrated = await inlineEmbeds(app, path, adocHtml);
+    bodyHtml = stripAppLinks(await inlineAdocImages(app, path, hydrated));
   } else {
     // image embeds render as src-less <img class="geode-embed"> placeholders and
     // ![[note]] as empty spans (noteEmbeds) — both filled by inlineEmbeds below,

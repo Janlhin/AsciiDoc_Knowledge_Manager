@@ -13,8 +13,9 @@ import { t as tr } from "@core/i18n";
  * replaces innerHTML, so this re-runs on fresh DOM). Copies `code.textContent` with the
  * single trailing newline (markdown-it artefact) trimmed.
  *
- * EXCLUDES mermaid / query placeholders: those render as `div.geode-mermaid` /
- * `div.geode-query` whose source fallback IS a real `<pre class="geode-*-source"><code>`,
+ * EXCLUDES mermaid / query / plantuml placeholders: those render as
+ * `div.geode-mermaid` / `div.geode-query` / `div.geode-plantuml` whose source
+ * fallback IS a real `<pre class="geode-*-source"><code>`,
  * present synchronously until the async mermaid/query hydration swaps it in (and
  * permanently if that render fails) — a copy button there would copy the diagram source.
  */
@@ -23,7 +24,7 @@ export function hydrateCodeCopy(root: HTMLElement): void {
   for (const pre of pres) {
     const code = pre.querySelector("code");
     if (!code) continue;
-    if (pre.closest(".geode-mermaid, .geode-query")) continue;
+    if (pre.closest(".geode-mermaid, .geode-query, .geode-plantuml")) continue;
     if (pre.querySelector(".code-copy-button")) continue;
     const label = tr("editor.copyCode");
     const btn = document.createElement("button");
