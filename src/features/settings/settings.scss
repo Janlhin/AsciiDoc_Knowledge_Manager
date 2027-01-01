@@ -1067,6 +1067,8 @@
   color: var(--text-faint);
 }
 .plugin-denial-plugin {
+  color: var(--text-normal);
+  word-break: break-word;
 }
 .plugin-denial-permission {
   font-size: 11px;
@@ -1884,6 +1886,7 @@
   color: var(--text-faint);
 }
 .obsidian-config-keys {
+  color: var(--text-muted);
 }
 .obsidian-config-issue {
   line-height: 1.45;
@@ -1902,6 +1905,7 @@
   padding: 1px 5px;
   border-radius: 4px;
 }
+
 @media (prefers-reduced-motion: no-preference) {
   .settings-nav-item {
     transition:
