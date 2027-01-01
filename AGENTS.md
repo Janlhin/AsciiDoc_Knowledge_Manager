@@ -72,6 +72,15 @@
 
 文档格式：除本文件、`CLAUDE.md`、`.claude/` 约定、`demo-vault/` 与 `compat-fixtures/` 测试载荷、`docs/CONTRIBUTING.md`、`docs/SECURITY.md`、`.github/pull_request_template.md` 外，项目文档一律 AsciiDoc（`.adoc`）；根 `README.md` 只作 GitHub 首页入口指针，GitHub 支持渲染 `.adoc`，保留 `.md` 是首页入口策略，不是平台限制。迁移理由见 `DECISIONS.adoc` D-048。
 
+## 类型覆盖率等价通道
+
+度量表要求「类型覆盖率 `type-coverage` ≥ 99%」（数据源 `npx type-coverage --at-least 99` 的 CI 日志）。本仓登记以下等价通道，并纳入 `npm run verify`：
+
+- `npm run typecheck`：`tsc --noEmit`，`strict` 与 `noUnusedLocals` / `noUnusedParameters` 全开；
+- `npm run verify:no-any`：`scripts/verify-no-any.ts` 扫描 `src/` 全部 `.ts` / `.tsx`，要求 0 处显式 `any`、0 处 `@ts-ignore` / `@ts-expect-error`（跳过注释与字符串字面量）。
+- *覆盖差异*：`type-coverage` 是表达式级推断覆盖率，也计入第三方 `.d.ts` 与隐式 `any` 传播；本通道只锁本仓源码的显式 `any` 与类型检查，不度量外部声明文件与隐式推断。TypeScript 7 不再从 `typescript` 包导出 JS 编译器 API，故暂不引入 `type-coverage` 依赖。
+- *复核条件*：当 `type-coverage` 支持 TS 7 或编译器 API 恢复时，用 `npx type-coverage --at-least 99` 替换本等价通道并更新本节。
+
 ## 禁止事项
 
 - **禁止 `--no-verify`** 绕过 Husky 门禁。
