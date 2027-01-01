@@ -67,6 +67,8 @@ import { isRstDjotPath, renderRstDjotPreview } from "@core/rstDjotPreview";
 import { localizeAdocImages } from "@core/adocImages";
 import type { IncludeWarning } from "@core/includeExpand";
 import { IncludeWarningBar } from "./IncludeWarningBar";
+import { HtmlPastePreviewModal } from "./HtmlPastePreviewModal";
+import { applyHtmlPasteDraft, type HtmlPasteDraft } from "./smartHtmlPaste";
 import {
   hydrateAdocChecklists,
   parseAdocChecklist,
@@ -568,6 +570,8 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
   // preview ↔ editor transition (this derived boolean) tears down / remounts.
   const isPreview = tab.mode === "preview";
   const [previewMenu, setPreviewMenu] = useState<PreviewMenuState | null>(null);
+  /** #394: pending rich-text/HTML paste conversion awaiting preview + confirm */
+  const [pasteDraft, setPasteDraft] = useState<HtmlPasteDraft | null>(null);
 
   useEffect(() => {
     if (isPreview || !handle || !hostRef.current) return;
@@ -622,6 +626,8 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
           formatExtrasCompartment,
           // R22: portal target for the live-mode PropertiesPanel
           propertiesHost: propertiesHostRef.current ?? undefined,
+          // #394: open the HTML→syntax preview dialog on paste
+          onHtmlPastePreview: setPasteDraft,
         }),
       ),
       parent: hostRef.current,
@@ -1826,6 +1832,18 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
         )}
       </div>
       {body}
+      {pasteDraft !== null && (
+        <HtmlPastePreviewModal
+          syntax={pasteDraft.syntax}
+          format={pasteDraft.format === "adoc" ? "adoc" : "md"}
+          onCancel={() => setPasteDraft(null)}
+          onConfirm={(syntax) => {
+            const draft = pasteDraft;
+            setPasteDraft(null);
+            applyHtmlPasteDraft(draft, syntax);
+          }}
+        />
+      )}
       {previewMenu !== null && (
         <ContextMenu
           x={previewMenu.x}

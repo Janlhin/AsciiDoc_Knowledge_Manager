@@ -222,6 +222,18 @@ export function setVimMode(on: boolean): void {
   persistBool(VIM_MODE_KEY, on);
 }
 
+/** Issue #394: "Smart HTML paste as syntax" — on Ctrl+V with `text/html`,
+ *  convert to the current file's AsciiDoc / Markdown syntax and show a
+ *  preview before inserting in one undoable transaction. Default OFF so
+ *  plain-text paste and CM's default behaviour have zero regression. */
+const PASTE_HTML_AS_SYNTAX_KEY = "geode.pasteHtmlAsSyntax";
+export const pasteHtmlAsSyntax = new Store<boolean>(readBool(PASTE_HTML_AS_SYNTAX_KEY, false));
+
+export function setPasteHtmlAsSyntax(on: boolean): void {
+  pasteHtmlAsSyntax.set(on);
+  persistBool(PASTE_HTML_AS_SYNTAX_KEY, on);
+}
+
 /** R154 (㊷): Obsidian's "Backlink in document" — show the note's linked mentions at
  *  the bottom of the reading view. Default OFF (Obsidian opt-in). Read-only: the section
  *  is appended below the rendered content in EditorPane, so it never touches the markdown
