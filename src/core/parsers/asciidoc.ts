@@ -475,7 +475,12 @@ export function parseAsciiDoc(path: string, content: string): NoteMetadata {
   };
 }
 
-/** ADKM: 该路径是否参与索引 */
-export function isAsciiDoc(path: string): boolean {
+/**
+ * Canonical AsciiDoc path predicate (single source of truth, issue #683):
+ * every caller — indexing, review write-back, ref-check, preview routing —
+ * shares this one definition so a rule change (extension set, case folding)
+ * only touches this spot.
+ */
+export function isAsciiDocPath(path: string): boolean {
   return path.toLowerCase().endsWith(".adoc");
 }

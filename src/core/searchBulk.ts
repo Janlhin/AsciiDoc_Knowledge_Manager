@@ -28,7 +28,7 @@ import { findFolder, resolveDropTarget, wouldCollide } from "./explorerMove";
 import { renameWithLinkUpdate } from "./linkRewrite";
 import { asList, parseDocument, parseFrontmatter } from "./metadata";
 import type { MetadataIndex } from "./metadata";
-import { isAsciiDoc } from "./parsers/asciidoc";
+import { isAsciiDocPath } from "./parsers/asciidoc";
 import { buildSetProperty, isInsertableKey, parseProperties, type PropertyEdit } from "./properties";
 import { isValidTagName } from "./tagRewrite";
 import { basename, parentPath, type Vault } from "./vault";
@@ -244,7 +244,7 @@ function planAddTag(path: string, content: string, tag: string): FilePlan {
   if (parseDocument(path, content).tags.some((t) => t.tag.toLowerCase() === lower)) {
     return { kind: "unchanged" };
   }
-  if (isAsciiDoc(path)) {
+  if (isAsciiDocPath(path)) {
     const edit = buildAddAdocTag(content, tag);
     if (edit === null) return { kind: "fail", reason: "unwritable" };
     const rewritten = spliceEdit(content, edit);
@@ -281,7 +281,7 @@ export async function bulkAddTags(
 /* ---------------- batch: set property ---------------- */
 
 function planSetProperty(path: string, content: string, key: string, value: string): FilePlan {
-  if (isAsciiDoc(path)) {
+  if (isAsciiDocPath(path)) {
     if (!ADOC_ATTR_KEY_RE.test(key) || /[\n\r\u2028\u2029]/.test(value)) {
       return { kind: "fail", reason: "unwritable", detail: "invalid AsciiDoc attribute key/value" };
     }

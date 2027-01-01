@@ -553,7 +553,7 @@ export function isAsciiDocWorkerActive(): boolean {
   return workerPool.hasActiveKind("adoc");
 }
 
-/** True when the path should use the AsciiDoc reading-view pipeline. */
-export function isAsciiDocPath(path: string): boolean {
-  return path.toLowerCase().endsWith(".adoc");
-}
+/** True when the path should use the AsciiDoc reading-view pipeline.
+ *  Re-exported from the parser layer (issue #683) so preview callers keep
+ *  their existing import path while the predicate has a single definition. */
+export { isAsciiDocPath } from "./parsers/asciidoc";
