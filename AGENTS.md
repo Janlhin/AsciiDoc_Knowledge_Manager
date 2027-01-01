@@ -72,6 +72,12 @@
 
 文档格式：除本文件、`CLAUDE.md`、`.claude/` 约定、`demo-vault/` 与 `compat-fixtures/` 测试载荷、`docs/CONTRIBUTING.md`、`docs/SECURITY.md`、`.github/pull_request_template.md` 外，项目文档一律 AsciiDoc（`.adoc`）；根 `README.md` 只作 GitHub 首页入口指针，GitHub 支持渲染 `.adoc`，保留 `.md` 是首页入口策略，不是平台限制。迁移理由见 `DECISIONS.adoc` D-048。
 
+## 测试 mock 边界（项目规范）
+
+- *允许 mock 系统边界*：Tauri IPC / dialog / fs / net / secrets / Worker 与第三方库（`mammoth`、`d3-force` 等）。
+- *允许渲染降噪*：子组件置 `() => null`、`@core/i18n` 文案替换——只替文案或屏蔽无关渲染，不改被测行为；按规范仲裁顺序第 2 层登记为本仓项目规范，不算越界。
+- *决策与数据 helper 收敛*：`@core/confirm`（`confirmAction`）、`@core/indexer` 等内部 helper 不再整体 mock；改走真实实现，只 stub 其系统边界（如 `window.confirm` / `@tauri-apps/plugin-dialog.ask` / Tauri invoke）。新增测试一律按此，历史测试逐 PR 收敛（#708 已先改 `tests/issue-236-phase3-integration.test.ts`）。
+
 ## 禁止事项
 
 - **禁止 `--no-verify`** 绕过 Husky 门禁。
