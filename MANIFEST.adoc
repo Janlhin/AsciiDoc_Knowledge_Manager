@@ -18,6 +18,20 @@
 * 边界：仅 devDependency；不进入生产应用。复用已有 React、ReactDOM、Vitest，不增加另一套测试运行器。
 * License conclusion: MIT permits this use. Retain the package's copyright and license notice when redistributing it; npm preserves those files. No jsdom runtime import is added to the application.
 
+=== compat-fixtures/obsidian-sort-and-permute-lines（回归夹具，不进入发布产物）
+
+* 来源：https://github.com/Vinzent03/obsidian-sort-and-permute-lines，vendored release `0.7.0`（`main.js` + `manifest.json` 原样未修改）。
+* 校验值（SHA256）：`main.js` `88dcfb1d282959885b1d4b25c1a3fbc284cd23aefe12a1c1f0a1d0a4a4e9a0ce`；`manifest.json` `52d1281adce50b6c0a340008fbe27856f4bb62cb59d7a7a098ab8e00363d3819`；`LICENSE` `e26b27a21bd8a6bd119db49f47cdc58fc3fa7fb54daba0c824802f8c0dfda134`。复核：`sha256sum compat-fixtures/obsidian-sort-and-permute-lines/*`。
+* 用途：Obsidian 兼容层回归夹具（R258 / `.calibration/r258-e2e.mjs`），测试时注入、不进入发布产物。
+* 许可结论：*MIT，允许再分发与作为夹具使用*，条件是保留随包 `LICENSE` 与版权声明。另：`main.js:6` 起含独立 `Copyright (c) Microsoft Corporation.` 许可块（VSCode sortLines 派生实现，ISC 风格无费许可），原样保留、未修改，其版权与许可文本一并保留。
+
+=== compat-fixtures/obsidian-read-time-plugin（回归夹具，不进入发布产物）
+
+* 来源：https://github.com/ryanschiang/obsidian-read-time-plugin，vendored release `1.0.0`（`main.js` + `manifest.json` 原样未修改）。
+* 校验值（SHA256）：`main.js` `b01a4d42062bcfbabe29b67c6ecc48819f401e784101b083fc1e979e357f1a8f`；`manifest.json` `a2591938dd786136883b735f6be5ad4be0130ac47055c4cb85dbeda0e4c10ca5`；`LICENSE` `1f3928c3c30de8a6d44b1bf2e0def8e20681a43611ae303b319626074dd8c707`。复核：`sha256sum compat-fixtures/obsidian-read-time-plugin/*`。
+* 用途：Obsidian 兼容层回归夹具（R259 / `.calibration/r259-e2e.mjs`），状态栏与设置面板路径；不进入发布产物。
+* 许可结论：*MIT，允许再分发与作为夹具使用*，条件是保留随包 `LICENSE` 与版权声明。
+
 === ADKM
 
 [options="header"]

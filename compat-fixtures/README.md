@@ -15,7 +15,7 @@ at test time and injects them via `window.__geodeObsidianPlugins`.
 
 - Source: <https://github.com/Vinzent03/obsidian-sort-and-permute-lines>
 - Vendored release: **0.7.0** (`main.js` + `manifest.json`, verbatim release artifacts)
-- License: **MIT** (© Vinzent03) — vendoring + redistribution permitted with attribution.
+- License: **MIT** (© Vinzent03) — vendoring + redistribution permitted with attribution. `main.js:6` also embeds an unmodified `Copyright (c) Microsoft Corporation.` license block (VSCode `sortLines` derivative, ISC-style no-fee grant); both copyright notices and license texts are retained verbatim.
 - Why this plugin: small, MIT, zero runtime dependencies (only `require('obsidian')`;
   tslib is inlined by the bundler), and exercises the core migration surface —
   `addCommand` (×11), the full `Editor` API (`getValue`/`setValue`/`replaceRange`/
