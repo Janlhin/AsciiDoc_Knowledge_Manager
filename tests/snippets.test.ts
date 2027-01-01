@@ -14,7 +14,7 @@
 import { CompletionContext, type Completion, type CompletionResult } from "@codemirror/autocomplete";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { GeodeApp } from "@app/AppContext";
 import { EventBus } from "@core/events";
 import { listTemplates, setTemplateFolder, templateFolder } from "@core/templates";
