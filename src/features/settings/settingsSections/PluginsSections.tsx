@@ -813,9 +813,14 @@ function PluginList({
       {entries.map(({ plugin, enabled, source, sandboxed }) => {
         const description = getPluginDescription(plugin);
         const pluginName = getPluginName(plugin);
-        const permissionsOpen = source === "external" && expandedPlugins.has(plugin.id);
+        // CR-003: only already-trusted external plugins expose permission
+        // overrides — showing the panel for an untrusted one would let a
+        // revocation create a consent/trust record as a side effect.
+        const permissionsAvailable =
+          source === "external" && app.plugins.hasPluginConsent?.(plugin.id) === true;
+        const permissionsOpen = permissionsAvailable && expandedPlugins.has(plugin.id);
         const revokedCount =
-          source === "external" ? app.plugins.getRevokedPermissions(plugin.id).length : 0;
+          permissionsAvailable ? app.plugins.getRevokedPermissions(plugin.id).length : 0;
         const denialCount = denials.filter((entry) => entry.pluginId === plugin.id).length;
         return (
         <Fragment key={plugin.id}>
@@ -895,7 +900,7 @@ function PluginList({
                 </svg>
               </button>
             )}
-            {source === "external" && (
+            {permissionsAvailable && (
               <button
                 className="plugin-permissions-expand"
                 type="button"

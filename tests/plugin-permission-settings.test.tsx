@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppContext } from "@app/AppContext";
 import { localePref, setLocale, t } from "@core/i18n";
 import { CapabilityDeniedError } from "@core/pluginCapabilities";
+import { CONSENT_STORE_KEY } from "@core/pluginConsent";
 import {
   clearPluginDenialLog,
   pluginDenialLog,
@@ -59,6 +60,9 @@ function makeManager(): PluginManager {
 }
 
 async function registerSamplePlugins(manager: PluginManager): Promise<void> {
+  // CR-003: only trusted external plugins have a permission override layer.
+  manager.recordConsent("C:/ui-vault", "plugin:ext-full");
+  manager.recordConsent("C:/ui-vault", "plugin:ext-net");
   await manager.register(
     {
       id: "ext-full",
@@ -272,6 +276,29 @@ describe("Settings → Plugins: per-plugin permission panel", () => {
     expect(manager.isEnabled("ext-full")).toBe(true);
     await expect(handleRef!.requestUrl!({ url: "https://example.com" })).resolves.toBeDefined();
     expect(mocks.httpRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it("CR-003: hides the permission panel until trust is recorded for an external plugin", async () => {
+    const manager = makeManager();
+    await manager.register(
+      { id: "ext-untrusted", name: "Untrusted", permissions: ["network"], onload: () => {} },
+      "external",
+      { enabled: true },
+    );
+    await renderPluginsSection(manager);
+
+    expect(q("plugin-item-ext-untrusted")).not.toBeNull();
+    expect(q("plugin-permissions-toggle-ext-untrusted")).toBeNull();
+    expect(q("plugin-permissions-panel-ext-untrusted")).toBeNull();
+    expect(localStorage.getItem(CONSENT_STORE_KEY)).toBeNull();
+
+    await act(async () => {
+      manager.recordConsent("C:/ui-vault", "plugin:ext-untrusted");
+      manager.revision.update((n) => n + 1);
+    });
+    expect(q("plugin-permissions-toggle-ext-untrusted")).not.toBeNull();
+    await click("plugin-permissions-toggle-ext-untrusted");
+    expect(q("plugin-permissions-panel-ext-untrusted")).not.toBeNull();
   });
 
   it("localizes the warning in zh", async () => {

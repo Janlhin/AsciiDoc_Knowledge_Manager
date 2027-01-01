@@ -1203,6 +1203,9 @@ export class PluginManager {
     if (!record || record.source !== "external") return;
     const consentId = record.consentId ?? pluginConsentFallbackId(id);
     const root = this.consentRoot();
+    // CR-003: a permission override must never create a consent / trust record.
+    // Double-guarded together with setConsentRevokedPermissions().
+    if (!this.hasConsent(root, consentId)) return;
     const current = getConsentRecord(root, consentId)?.revokedPermissions ?? [];
     const next = normalizeRevokedPermissions(transform([...current]));
     const unchanged =
@@ -1440,6 +1443,19 @@ export class PluginManager {
    */
   hasConsent(root: string, record: string): boolean {
     return this.hasTrustRecord(root, record);
+  }
+
+  /**
+   * CR-003: read-only trust check for a registered external plugin, resolved
+   * through its own consent identity (`consentId` or `plugin:<id>`). Never
+   * creates trust; the settings UI uses it to gate the permission panel so an
+   * untrusted plugin cannot be given a consent record via "revoke permissions".
+   */
+  hasPluginConsent(id: string): boolean {
+    const record = this.records.get(id);
+    if (!record || record.source !== "external") return false;
+    const consentId = record.consentId ?? pluginConsentFallbackId(id);
+    return this.hasConsent(this.consentRoot(), consentId);
   }
 
   /**

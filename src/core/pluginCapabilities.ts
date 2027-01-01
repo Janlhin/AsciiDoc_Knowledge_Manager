@@ -39,8 +39,9 @@ export interface CapabilitySubject {
   /**
    * #403 runtime downgrade layer: capabilities the user revoked for this
    * plugin. A plain snapshot is applied as-is; a function is re-read on every
-   * check so a revocation takes effect without reloading the plugin. Either
-   * way it only narrows the effective set (and legacy tiers ignore it).
+   * check so a revocation takes effect without reloading the plugin. A throwing
+   * function is treated as revoking every recognized capability (fail-closed)
+   * so a broken override source can only narrow access. Legacy tiers ignore it.
    */
   revoked?: readonly PluginPermission[] | (() => readonly PluginPermission[] | undefined);
 }
@@ -53,8 +54,11 @@ function resolveRevoked(
       const list = revoked();
       return Array.isArray(list) ? list : [];
     } catch {
-      // A broken override source must never widen access.
-      return [];
+      // Fail closed: a broken override source must never widen access.
+      // Resolving to all recognized capabilities revokes everything for
+      // external plugins, leaving an empty effective set at the capability
+      // gate until the override source is healthy again.
+      return PLUGIN_PERMISSIONS;
     }
   }
   return Array.isArray(revoked) ? revoked : [];
@@ -161,7 +165,10 @@ export function createCapabilityGate(
       if (effective.has(permission)) return;
       // Only a capability that would be granted from the declaration but was
       // removed by an override counts as a user revocation; anything else was
-      // never declared in the first place.
+      // never declared in the first place. On a throwing `revoked()` source,
+      // fail-closed resolution returns all PLUGIN_PERMISSIONS, so declared
+      // capabilities are consistently reported as `revoked` while undeclared
+      // ones stay `undeclared`.
       const declaredOnly = deriveEffectivePermissions(subject.source, subject.permissions ?? []);
       const reason: CapabilityDenialReason =
         declaredOnly.has(permission) && resolveRevoked(subject.revoked).includes(permission)

@@ -162,6 +162,28 @@ describe("capability gate with dynamic revocations", () => {
     gate.check("network");
     expect(() => gate.check("clipboard")).toThrow(CapabilityDeniedError);
   });
+
+  it("fails closed when the revocation callback throws", () => {
+    const onDenied = vi.fn();
+    const gate = createCapabilityGate(
+      {
+        id: "ext-broken-override",
+        source: "external",
+        permissions: ["network", "vault.write"],
+        revoked: () => {
+          throw new Error("override source unavailable");
+        },
+      },
+      onDenied,
+    );
+    // A throwing callback resolves to every recognized capability revoked.
+    expect(
+      deriveEffectivePermissions("external", ["network", "vault.write"], PLUGIN_PERMISSIONS).size,
+    ).toBe(0);
+    expect(gate.effective.size).toBe(0);
+    expect(() => gate.check("network")).toThrow(CapabilityDeniedError);
+    expect((onDenied.mock.calls[0][0] as CapabilityDeniedError).reason).toBe("revoked");
+  });
 });
 
 describe("manager: runtime downgrade", () => {
@@ -169,6 +191,7 @@ describe("manager: runtime downgrade", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const { manager, vault } = makeHarness();
     const { ref, onload } = captureHandle();
+    manager.recordConsent("C:/override-vault", "plugin:ext-rw");
     await manager.register(
       {
         id: "ext-rw",
@@ -223,6 +246,7 @@ describe("manager: runtime downgrade", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const { manager, clipboardWriteText } = makeHarness();
     const { ref, onload } = captureHandle();
+    manager.recordConsent("C:/override-vault", "plugin:ext-net");
     await manager.register(
       {
         id: "ext-net",
@@ -262,6 +286,7 @@ describe("manager: runtime downgrade", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const { manager, vault } = makeHarness();
     const { ref, onload } = captureHandle();
+    manager.recordConsent("C:/override-vault", "plugin:ext-reset");
     await manager.register(
       { id: "ext-reset", name: "Ext Reset", permissions: ["vault.write", "network"], onload },
       "external",
@@ -290,6 +315,7 @@ describe("manager: runtime downgrade", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const { manager } = makeHarness();
     const { ref, onload } = captureHandle();
+    manager.recordConsent("C:/override-vault", "plugin:ext-narrow");
     await manager.register(
       { id: "ext-narrow", name: "Ext Narrow", permissions: ["network"], onload },
       "external",
@@ -324,6 +350,7 @@ describe("manager: runtime downgrade", () => {
   it("persists revocations on the consent record across manager restarts", async () => {
     const { manager, app } = makeHarness();
     const consentId = "persist.js@cafebabe";
+    manager.recordConsent("C:/override-vault", consentId);
     await manager.register(
       { id: "ext-persist", name: "Ext Persist", permissions: ["network", "vault.write"], onload: () => {} },
       "external",
@@ -371,6 +398,7 @@ describe("manager: runtime downgrade", () => {
 
   it("falls back to a stable plugin:<id> consent record when no consentId is given", async () => {
     const { manager, app } = makeHarness();
+    manager.recordConsent("C:/override-vault", "plugin:ext-direct");
     await manager.register(
       { id: "ext-direct", name: "Ext Direct", permissions: ["network"], onload: () => {} },
       "external",
@@ -434,20 +462,77 @@ describe("consent records: permission overrides with version compatibility", () 
   });
 
   it("remembering consent again never clobbers an existing permission override", () => {
+    rememberConsentRecord(root, "p.js@h");
     setConsentRevokedPermissions(root, "p.js@h", ["vault.write"]);
     rememberConsentRecord(root, "p.js@h");
     expect(getConsentRecord(root, "p.js@h")?.revokedPermissions).toEqual(["vault.write"]);
   });
 
   it("drops non-revocable and unknown values when writing", () => {
+    rememberConsentRecord(root, "p.js@h");
     setConsentRevokedPermissions(root, "p.js@h", ["vault.read", "shell", "network"] as never);
     expect(getConsentRecord(root, "p.js@h")?.revokedPermissions).toEqual(["network"]);
   });
 
   it("clears the override field when every revocation is restored", () => {
+    rememberConsentRecord(root, "p.js@h");
     setConsentRevokedPermissions(root, "p.js@h", ["network"]);
     setConsentRevokedPermissions(root, "p.js@h", []);
     expect(getConsentRecord(root, "p.js@h")).toEqual({ id: "p.js@h" });
+  });
+
+  it("CR-003: never creates a consent record when setting overrides on an unknown id", () => {
+    setConsentRevokedPermissions(root, "untrusted.js@h", ["network"]);
+    expect(getConsentRecord(root, "untrusted.js@h")).toBeUndefined();
+    expect(localStorage.getItem(CONSENT_STORE_KEY)).toBeNull();
+    expect(localStorage.getItem(LEGACY_CONSENT_KEY)).toBeNull();
+
+    // an existing store for other records / vaults is left byte-for-byte intact
+    rememberConsentRecord(root, "trusted.js@h");
+    const before = localStorage.getItem(CONSENT_STORE_KEY);
+    setConsentRevokedPermissions(root, "untrusted.js@h", ["network", "clipboard"]);
+    setConsentRevokedPermissions("C:/other", "untrusted.js@h", ["vault.write"]);
+    expect(localStorage.getItem(CONSENT_STORE_KEY)).toBe(before);
+    expect(getConsentRecord(root, "untrusted.js@h")).toBeUndefined();
+  });
+
+  it("CR-003: revoking permissions on an untrusted external plugin cannot elevate trust", async () => {
+    const { manager, app } = makeHarness();
+    const { ref, onload } = captureHandle();
+    const consentId = "plugin:untrusted-ext";
+    await manager.register(
+      { id: "untrusted-ext", name: "Untrusted Ext", permissions: ["network"], onload },
+      "external",
+      { enabled: true },
+    );
+    expect(manager.hasConsent("C:/override-vault", consentId)).toBe(false);
+    expect(manager.hasPluginConsent("untrusted-ext")).toBe(false);
+    expect(localStorage.getItem(CONSENT_STORE_KEY)).toBeNull();
+
+    manager.revokePluginPermission("untrusted-ext", "network");
+    manager.restorePluginPermission("untrusted-ext", "network");
+    manager.resetPluginPermissions("untrusted-ext");
+
+    expect(manager.hasConsent("C:/override-vault", consentId)).toBe(false);
+    expect(manager.hasPluginConsent("untrusted-ext")).toBe(false);
+    expect(getConsentRecord("C:/override-vault", consentId)).toBeUndefined();
+    expect(localStorage.getItem(CONSENT_STORE_KEY)).toBeNull();
+    expect(manager.getRevokedPermissions("untrusted-ext")).toEqual([]);
+    // declared capability is still usable (nothing was granted or elevated)
+    await expect(ref.current!.requestUrl!({ url: "https://example.com" })).resolves.toBeDefined();
+    expect(mocks.httpRequest).toHaveBeenCalledTimes(1);
+
+    // once trust is granted through the proper consent API, overrides work again
+    manager.recordConsent("C:/override-vault", consentId);
+    expect(manager.hasPluginConsent("untrusted-ext")).toBe(true);
+    manager.revokePluginPermission("untrusted-ext", "network");
+    expect(manager.getRevokedPermissions("untrusted-ext")).toEqual(["network"]);
+    expect(getConsentRecord("C:/override-vault", consentId)).toEqual({
+      id: consentId,
+      revokedPermissions: ["network"],
+    });
+    const fresh = new PluginManager(app);
+    expect(fresh.hasConsent("C:/override-vault", consentId)).toBe(true);
   });
 
   it("ignores corrupted or unknown-version v2 payloads and still reads legacy v1", () => {

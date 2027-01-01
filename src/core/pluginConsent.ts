@@ -168,10 +168,13 @@ export function rememberConsentRecord(root: string, id: string): void {
 }
 
 /**
- * Persist the permission-override field on the consent record for `id`.
- * Only revocable, recognized capabilities are kept (canonical order). An empty
- * list clears the override; when no v2 record exists yet an empty list is a
- * no-op (nothing to override and no reason to create a record).
+ * Persist the permission-override field on an EXISTING consent record for `id`.
+ * Only revocable, recognized capabilities are kept (canonical order); an empty
+ * list clears the override. A missing consent record is a strict no-op:
+ * revoking permissions must never create a trust / consent decision (CR-003),
+ * otherwise a user trying to narrow an untrusted plugin's capabilities would
+ * elevate its trust state instead. Legacy v1 entries are existing consent
+ * records, so a v2 override record may be created for them (v2 wins on reads).
  */
 export function setConsentRevokedPermissions(
   root: string,
@@ -179,6 +182,7 @@ export function setConsentRevokedPermissions(
   revoked: readonly RevocablePluginPermission[],
 ): void {
   if (typeof id !== "string" || id.length === 0) return;
+  if (getConsentRecord(root, id) === undefined) return;
   const normalized = normalizeRevokedPermissions(revoked);
   const vaults = readV2Store();
   const list = vaults[root] ?? [];
