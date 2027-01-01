@@ -176,6 +176,7 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   { id: "hotkeys-assigned-only", sectionId: "hotkeys", kind: "setting", nameKey: "settings.hotkeysAssignedOnly", extraKeys: ["settings.hotkeysFilter"], targetTestId: "settings-hotkeys-assigned-toggle" },
   { id: "hotkeys-filter", sectionId: "hotkeys", kind: "setting", nameKey: "settings.hotkeysSearchTitle", descKey: "settings.hotkeysFilter", targetTestId: "settings-hotkeys-filter" },
   { id: "command-palette-pinned", sectionId: "command-palette", kind: "setting", nameKey: "settings.cmdPalette.newPinned", descKey: "settings.cmdPalette.note", extraKeys: ["settings.cmdPalette.pinnedHeading"], targetTestId: "cmdpalette-add-input" },
+  { id: "command-palette-chains", sectionId: "command-palette", kind: "setting", nameKey: "settings.chain.heading", descKey: "settings.chain.note", extraKeys: ["settings.chain.name", "settings.chain.steps"], targetTestId: "cmdchain-editor" },
 
   // ---- Backup (#137) ----
   { id: "backup-schedule-toggle", sectionId: "backup", kind: "setting", nameKey: "backup.scheduleLabel", descKey: "backup.scheduleDesc", targetTestId: "settings-backup-schedule-toggle" },

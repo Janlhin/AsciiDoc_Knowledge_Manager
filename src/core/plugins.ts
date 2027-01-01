@@ -70,6 +70,13 @@ export interface AppHandle {
    * object literals keep satisfying this type.
    */
   requestUrl?: (params: HttpRequestParams) => Promise<HttpResponseData>;
+  /**
+   * Track a composite disposer with this plugin's lifecycle (called on
+   * disable/unload). For contributions that own multiple registrations and
+   * want one teardown entry instead of one per `commands.register` call.
+   * Optional so plain object handles keep satisfying AppHandle.
+   */
+  trackDisposer?: (dispose: () => void) => void;
   ui: {
     /** set (or update) a status bar item; returns a disposer */
     setStatusBarItem(id: string, text: string): void;
@@ -530,6 +537,9 @@ export class PluginManager {
       ...this.app,
       vault,
       services: this.services,
+      trackDisposer: (dispose: () => void) => {
+        track(dispose);
+      },
       requestUrl: async (params) => {
         gate.check("network");
         return httpRequest(params);

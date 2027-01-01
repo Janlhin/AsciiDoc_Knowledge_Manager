@@ -24,6 +24,7 @@ import {
   type PluginSource,
 } from "@core/plugins";
 import { pluginWarningsMuted, setPluginWarningsMuted } from "@core/pluginWarnings";
+import { CommandChainManager } from "./CommandChainsSection";
 
 import { Store, useStore } from "@core/store";
 import { pluginSafeMode, setPluginSafeMode } from "@core/pluginSafeMode";
@@ -1170,6 +1171,8 @@ function CommandPaletteSection() {
           ))}
         </div>
       )}
+
+      <CommandChainManager />
     </section>
   );
 }
