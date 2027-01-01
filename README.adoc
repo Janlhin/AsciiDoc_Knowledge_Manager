@@ -119,7 +119,7 @@ npm run verify       # lint + 样式 lint + typecheck + 脚本 typecheck + 命�
 |界面 |React |19.3.1
 |语言 |TypeScript |7.0.2
 |编辑器 |CodeMirror |6.43.15（`@codemirror/view`）
-|构建 |vite-plus（内含 Vite 8 + Rolldown） |1.9.0
+|构建 |vite-plus（内含 Vite 8 + Rolldown） |1.11.1
 |样式 |Sass（SCSS） |1.108.2
 |AsciiDoc 渲染 |`@asciidoctor/core`（浏览器构建） |4.3.0
 |===
