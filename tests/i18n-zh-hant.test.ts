@@ -256,7 +256,7 @@ describe("locale switching, t() and persistence (#269)", () => {
     expect(options).toEqual([
       ["system", "跟随系统"],
       ["en", "English"],
-      ["zh", "中文"],
+      ["zh", "简体中文"],
       ["zh-Hant", "繁體中文"],
     ]);
 
