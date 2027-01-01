@@ -381,7 +381,7 @@ function AboutSection() {
           {/* ADKM: "Follow system" is the default; option labels are self-named */}
           <option value="system">{t("settings.languageSystem")}</option>
           <option value="en">English</option>
-          <option value="zh">中文</option>
+          <option value="zh">简体中文</option>
           <option value="zh-Hant">繁體中文</option>
         </select>
       </div>
