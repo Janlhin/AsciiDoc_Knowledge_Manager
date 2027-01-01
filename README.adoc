@@ -108,7 +108,7 @@ npm test             # vitest
 npm run verify       # lint + 样式 lint + typecheck + 脚本 typecheck + 命令注册 + 文档链接 + 格式库 + 单测 + 覆盖率 + 生产构建
 ----
 
-样式改动提交前请先 `npm run build`，并确认编译后的 CSS 规则集合没有意外变化。两个文件的正文永远保持纯 CSS 写法（不使用 Sass 专有语法）：`src/compat/obsidian/theme-bridge.scss`、`src/features/export/export.scss`（它们通过 `?raw` 原文注入，绕过编译）。调色板（`:root` 与 `html[data-theme]`）保持 CSS 自定义属性，Obsidian 主题会在运行时覆盖。
+样式改动提交前请先 `npm run build`，并确认编译后的 CSS 规则集合没有意外变化；两条样式硬约束（纯 CSS 文件与调色板自定义属性）见 `AGENTS.md`「项目特有约定」。
 
 == 技术栈
 
@@ -181,7 +181,7 @@ assets/             图标等二进制素材
 
 * 先开 issue 说明问题或想法，再动代码；未讨论的大改动容易被搁置。
 * 直接 fork 仓库提 PR 即可。`main` 受分支保护：需要 PR、至少 1 个批准，禁止强推与删除分支。
-* 提交信息用 Conventional Commits（`feat:` / `fix:` / `docs:` / `refactor:` / `test:` / `chore:`），一个提交只做一件事。
+* 提交信息与提交钩子规范见 xref:docs/CONTRIBUTING.md[`docs/CONTRIBUTING.md`]，一个提交只做一件事。
 * 细节见 xref:docs/CONTRIBUTING.md[`docs/CONTRIBUTING.md`]。
 
 *贡献者*：Janlhin（作者）、link:https://github.com/nqble[nqble]（PR #27：EPUB 生命周期与预览失败上报，5 个提交）。

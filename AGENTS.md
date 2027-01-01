@@ -1,6 +1,6 @@
 # AGENTS.md
 
-工程约束以 `README.adoc`、`docs/CONTRIBUTING.md` 与 `npm run verify` 为准；本文件只放 AI 协作相关约定。
+本文件是仓库工程约束与 AI 协作规则的唯一载体；命令入口与项目事实见 `README.adoc`，贡献流程见 `docs/CONTRIBUTING.md`，这两份文档只引用本文件、不重复定义约束。
 
 **本文件是目录，不是手册。** 不放规范正文，只放命令入口、禁止清单、条款索引与项目特有约定。深层内容一律链接过去。
 

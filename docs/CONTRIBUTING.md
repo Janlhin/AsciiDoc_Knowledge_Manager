@@ -76,5 +76,5 @@ feat(r276): short description
 docs(r276): short description
 ```
 
-For general contributions, a conventional prefix such as `fix:`, `feat:`, `docs:`, or `test:` is fine.
+For general contributions use Conventional Commits with one of the allowed types enforced by `commitlint.config.mjs`: `feat`, `fix`, `docs`, `chore`, `test`, `refactor`, `style`, `perf`, `ci`, `build`, `revert` (optional scope in parentheses, header at most 100 characters). One commit does one thing; non-standard prefixes such as `integrate:` or `merge PR #xxx:` are rejected by the `commit-msg` hook.
 
