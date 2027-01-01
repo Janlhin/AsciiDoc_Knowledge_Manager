@@ -1,2 +1,2 @@
 #!/usr/bin/env sh
-npx commitlint --edit "$1"
+pwsh -NoProfile -File scripts/commit-msg.ps1 "$1"

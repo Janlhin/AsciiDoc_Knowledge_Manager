@@ -78,3 +78,9 @@ docs(r276): short description
 
 For general contributions, a conventional prefix such as `fix:`, `feat:`, `docs:`, or `test:` is fine.
 
+### Local commit gate
+
+`.husky/pre-commit` forwards to `scripts/pre-commit.ps1`, which runs `npx lint-staged`, the Pwsh baseline check (`scripts/check-script-baseline.ps1`), and a staged-churn advisory. When the staged diff exceeds 400 changed lines the gate prints a split hint but still exits 0 — split large changes into atomic commits.
+
+Registered switch: `ADKM_SKIP_COMMIT_SIZE=1` skips only the churn advisory; it never skips lint-staged, the baseline check, or `commit-msg`.
+

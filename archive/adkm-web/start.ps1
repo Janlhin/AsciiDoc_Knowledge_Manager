@@ -1,4 +1,5 @@
-﻿# ============================================================
+#requires -Version 7.4
+# ============================================================
 # ADKM 启动脚本
 # 用法：
 #   1) 右键本文件 →「使用 PowerShell 运行」
@@ -8,6 +9,7 @@ param(
     [string]$Vault = "$env:USERPROFILE\Desktop\Blueprint"
 )
 
+Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $here

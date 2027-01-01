@@ -28,6 +28,7 @@ param(
     [int]$Timeout = 30000
 )
 
+Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $runner = Join-Path $PSScriptRoot 'perf-e2e.mjs'
 if (-not (Test-Path -LiteralPath $runner -PathType Leaf)) {
