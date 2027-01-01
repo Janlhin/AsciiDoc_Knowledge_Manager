@@ -49,6 +49,7 @@
 | [`TASKS.adoc`](TASKS.adoc) | 任务队列与待裁决台账 |
 | [`MANIFEST.adoc`](MANIFEST.adoc) | 第三方来源登记 |
 | [`docs/PROVENANCE.adoc`](docs/PROVENANCE.adoc) | 上游来源、改动清单、许可义务 |
+| [`docs/exemptions.adoc`](docs/exemptions.adoc) | 门禁豁免统一登记：理由 + 引用 + 到期/复核条件 |
 | [`docs/plans/`](docs/plans/) | 各层实施计划（L2 起） |
 | [`docs/product-placeholders.adoc`](docs/product-placeholders.adoc) | 产品身份占位符待填清单、系统默认值、未来 I18N 改造 |
 | [`docs/README.adoc`](docs/README.adoc) | docs/ 目录文档索引：仓内文档与子目录入口（原 PR #5 的 `docs/README.md` 已转 AsciiDoc，见 `DECISIONS.adoc` D-048 补充） |

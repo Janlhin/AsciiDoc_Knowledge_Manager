@@ -31,14 +31,16 @@ import { fileURLToPath } from "node:url";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SRC = join(ROOT, "src");
 
-/** Exact pre-existing cross-feature imports tolerated until extracted to a shared layer. */
+/** Exact pre-existing cross-feature imports tolerated until extracted to a shared layer.
+ *  Exemption reason / ref / deadline: docs/exemptions.adoc (#693). */
 const LEGACY_CROSS_FEATURE_ALLOWLIST = new Set([
   "src/features/editor/EditorPane.tsx -> @features/contextmenu/ContextMenu",
   "src/features/editor/EditorPane.tsx -> @features/readerTts/ReaderTtsBar",
   "src/features/editor/EditorPane.tsx -> @features/readerTts/readerTtsEnabled",
 ]);
 
-/** Upper layers permitted to reference `@compat/obsidian/**`. */
+/** Upper layers permitted to reference `@compat/obsidian/**` (shell assembly only).
+ *  Exemption reason / ref / deadline: docs/exemptions.adoc (#693). */
 const OBSIDIAN_IMPORT_ALLOWLIST = new Set([
   "src/app/App.tsx",
   "src/app/AppContext.tsx",

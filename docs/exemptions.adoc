@@ -1,0 +1,14 @@
+= 门禁豁免登记（理由 + 引用 + 到期）
+
+豁免必须同时满足三项：*理由*、*登记位置 / 引用*、*到期或复核条件*。四条允许名单本身是机械门禁的豁免清单，下表为每一条补齐三条件；到期前须逐条处置（接线、删除或重新批准），只允许缩不增（#693）。
+
+[options="header"]
+|===
+|门禁与位置 |豁免内容 |理由 |引用 |到期 / 复核条件
+|`scripts/verify-import-boundaries.ts` `LEGACY_CROSS_FEATURE_ALLOWLIST` |`EditorPane.tsx` → `@features/contextmenu/ContextMenu`、`@features/readerTts/ReaderTtsBar`、`@features/readerTts/readerTtsEnabled` 共 3 条 |这些都是预览上下文菜单与朗读栏的既有 UI 组合点，抽公共层需改动两处 feature 的接口；先保留精确白名单，不允许新增 |`DECISIONS.adoc` D-058；issue #210 |*2027-06-30*：抽取共享层或删除对应跨 feature 引用后逐条移除
+|`scripts/verify-import-boundaries.ts` `OBSIDIAN_IMPORT_ALLOWLIST` |`src/app/App.tsx`、`src/app/AppContext.tsx`、`src/main.tsx` 可引用 `@compat/obsidian/**` |兼容层只允许在应用壳层装配（与 `features` 不得导入 `@compat` 的分层一致）；这 3 个文件就是唯一装配入口 |`DECISIONS.adoc` D-005；`docs/internal/OBSIDIAN-COMPAT.adoc` |*2027-06-30*：若壳层改为插件化装配则收窄名单；期间新增引用一律拒绝
+|`.stylelintrc.json` `adkm/no-undefined-custom-property` `allow` |`--font-interface`、`--font-text`、`--font-monospace`、`--readable-line-width`、`--outline-depth`、`--slider-fill`、`--font-text-theme`、`--interactive-success`、`--text-success`、`--text-warning` 共 10 个属性 |均由 `:root` / `html[data-theme]` 或 Obsidian 主题运行时注入，规则插件静态扫描看不到运行时定义；属于主题兼容变量而非拼写错误 |`AGENTS.md`「项目特有约定」调色板条款；`src/styles/app.scss` |*2027-06-30*：把可静态定义的变量迁入唯一 `_tokens.scss` 后逐条移出；仅保留运行时注入项
+|`vite.config.ts` `test.coverage.exclude` |排除 `tests/gpu-graph-layout.test.ts` |v8 覆盖率插桩下该 GPU 布局测试触碰 30s 超时，且覆盖率只统计 `src/**`，该测试文件本身不贡献被测源码覆盖 |`DECISIONS.adoc` D-054 |*复核条件*：v8 插桩超时修复后复测回补；或 2027-06-30 前登记永久豁免理由
+|===
+
+*统一格式*：每条门禁豁免在代码注释中给出一句话理由并回链本文件；完整理由、引用与到期统一在本表维护，便于 `git diff` 审查。
