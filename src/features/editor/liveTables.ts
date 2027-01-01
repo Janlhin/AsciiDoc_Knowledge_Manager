@@ -14,9 +14,10 @@ import { type EditorState, type Extension } from "@codemirror/state";
 import { EditorView, WidgetType } from "@codemirror/view";
 import type { GeodeApp } from "@app/AppContext";
 import { renderMarkdownToHtml } from "@core/markdown";
+import { initialAdocBlockState, scanAsciiDocLine } from "./asciidocLanguage";
 import { liveBlockWidgets } from "./liveBlockWidget";
 
-/** Table ranges in `state` (pure — also drives the desktop probe). */
+/** GFM Table ranges in `state` (pure — also drives the desktop probe). */
 export function findTableRanges(state: EditorState): Array<{ from: number; to: number }> {
   const out: Array<{ from: number; to: number }> = [];
   syntaxTree(state).iterate({
@@ -28,6 +29,53 @@ export function findTableRanges(state: EditorState): Array<{ from: number; to: n
       return undefined;
     },
   });
+  return out;
+}
+
+/**
+ * Issue #393 — AsciiDoc `|===` table ranges for structured editing.
+ *
+ * The adoc source language is a StreamLanguage (no Lezer `Table` node), so we
+ * scan lines with the SAME `scanAsciiDocLine` state machine the editor uses to
+ * skip verbatim fences and block comments. The range starts at the first
+ * contiguous `[...]` attribute line above `|===` (so the pure parser can update
+ * `[cols]` and refuse `[options="header"]`) and ends at the closing delimiter.
+ * GFM live-preview widgets keep using `findTableRanges` unchanged.
+ */
+export function findAdocTableRanges(state: EditorState): Array<{ from: number; to: number }> {
+  const doc = state.doc;
+  const out: Array<{ from: number; to: number }> = [];
+  let block = initialAdocBlockState();
+  let n = 1;
+  while (n <= doc.lines) {
+    const line = doc.line(n);
+    block = scanAsciiDocLine(line.text, block).state;
+    if (block.inCode || block.inComment) {
+      n++;
+      continue;
+    }
+    const open = /^([ \t]*)(\|={3,})[ \t]*$/.exec(line.text);
+    if (!open) {
+      n++;
+      continue;
+    }
+    let attrStart = n;
+    while (attrStart > 1 && /^[ \t]*\[[^\]\n]*\][ \t]*$/.test(doc.line(attrStart - 1).text)) {
+      attrStart--;
+    }
+    let close = n + 1;
+    while (close <= doc.lines) {
+      const m = /^([ \t]*)(\|={3,})[ \t]*$/.exec(doc.line(close).text);
+      if (m && m[2] === open[2]) break;
+      close++;
+    }
+    if (close > doc.lines) {
+      n++;
+      continue; // unclosed delimiter — not a table
+    }
+    out.push({ from: doc.line(attrStart).from, to: doc.line(close).to });
+    n = close + 1;
+  }
   return out;
 }
 

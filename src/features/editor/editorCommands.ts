@@ -302,8 +302,8 @@ export function registerEditorCommands(app: EditorCommandsApp): Array<() => void
     ...registerEditorEditCommands(app, getView),
     // R201: follow-link (⌥Enter) / open-link-in-new-leaf (⌘Enter) — need the path too
     ...registerLinkCommands(app, getActive),
-    // R206: GFM table structural edits (insert/delete row & column)
-    ...registerTableCommands(app, getView),
+    // R206 / #393: GFM and flat AsciiDoc `|===` table structural edits
+    ...registerTableCommands(app, getActive),
     // R34 in-editor find/replace commands (Mod+F search; replace = no default key,
     // macOS reserves Cmd+H). Same active-file gating as format commands.
     ...registerSearchCommands(app, getView),
