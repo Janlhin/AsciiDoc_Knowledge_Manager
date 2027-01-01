@@ -280,7 +280,7 @@ export interface TabState {
    *  "attachment" shows a non-md file READ-ONLY (image/binary, never autosaved);
    *  R211/R212 "backlinks"/"outgoinglinks"/"outline" show that panel in the main
    *  area (fileless singletons, like graph — see workspace.isFilelessSingletonView). */
-  viewType: "markdown" | "graph" | "graphgpu" | "attachment" | "backlinks" | "outgoinglinks" | "outline" | "docaudit" | "bilingualalign" | "refcheck";
+  viewType: "markdown" | "graph" | "graphgpu" | "attachment" | "backlinks" | "outgoinglinks" | "outline" | "docaudit" | "bilingualalign" | "refcheck" | "vaulthealth";
   filePath: string | null;
   mode: ViewMode;
   title: string;
@@ -291,7 +291,7 @@ export interface TabState {
 
 /** Built-in panel ids plus dynamic sidebar-panel ids (plugin contributions, R5).
  *  `(string & {})` keeps the literal autocomplete while accepting any string. */
-export type LeftPanelKind = "explorer" | "search" | "bookmarks" | (string & {});
+export type LeftPanelKind = "explorer" | "search" | "bookmarks" | "review" | (string & {});
 export type RightPanelKind =
   | "backlinks"
   | "outline"
@@ -303,6 +303,7 @@ export type RightPanelKind =
   | "ai"
   | "calendar"
   | "syntax-guide"
+  | "recent"
   | (string & {});
 export type ModalKind = "palette" | "switcher" | "quick-capture" | "settings" | "templates" | "workspaces" | "recovery" | "slides" | "vaultswitcher" | null;
 export type ThemeKind = "dark" | "light" | "system";

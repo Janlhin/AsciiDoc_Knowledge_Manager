@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useApp } from "@app/AppContext";
 import { Icon } from "@app/icons";
+import { adocAttributeHeaderAsProperties } from "@core/adocProperties";
 import { useI18n } from "@core/i18n";
 import { useStore } from "@core/store";
 import { basename, stripExtension } from "@core/vault";
@@ -84,6 +85,7 @@ export function AllPropertiesPanel() {
   // re-aggregate on any metadata-index change and on vault-wide type assignments
   const metaRev = useStore(app.metadata.revision);
   useStore(propertyTypes.revision);
+  useStore(adocAttributeHeaderAsProperties);
 
   const [filter, setFilter] = useState("");
   // expanded key set — default collapsed (absence = collapsed; R24 lesson:
@@ -121,7 +123,7 @@ export function AllPropertiesPanel() {
     void metaRev; // dependency marker — re-runs when the index bumps
     const byLower = new Map<string, KeyInfo>();
     for (const meta of app.metadata.getAll()) {
-      const fields = meta.frontmatter?.fields;
+      const fields = app.metadata.getPropertyFields(meta.path);
       if (!fields) continue;
       const seenInFile = new Set<string>();
       for (const k of Object.keys(fields)) {

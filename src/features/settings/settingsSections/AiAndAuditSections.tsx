@@ -8,8 +8,17 @@ import { applyRequireDiff, setApplyRequireDiff } from "@core/llm/applySettings";
 import { AUDIT_CATEGORIES, type AuditCategory } from "@core/audit/docAudit";
 import { useI18n } from "@core/i18n";
 import { useStore } from "@core/store";
+import { aiApplyRequireDiff, setAiApplyRequireDiff } from "@core/settingsBatch3";
+import { auditRequiredAttributesForAdoc, setAuditRequiredAttributesForAdoc } from "@core/issue388Settings";
 import { testProvider } from "@core/llm/client";
-import { listSecretNames, secretDelete, secretExists, secretSet } from "@core/llm/secrets";
+import {
+  listSecretNames,
+  secretDelete,
+  secretExists,
+  secretIdleTimeoutMinutes,
+  secretSet,
+  setSecretIdleTimeoutMinutes,
+} from "@core/llm/secrets";
 import {
   addProvider,
   activeLlmProviderId,
@@ -34,6 +43,7 @@ export { KeychainSection, AiSection, DocAuditSection, ProviderEditor };
 function KeychainSection() {
   const t = useI18n();
   const [names, setNames] = useState<string[]>(() => listSecretNames());
+  const idleTimeout = useStore(secretIdleTimeoutMinutes);
 
   const remove = async (name: string) => {
     const ok = await confirmAction(
@@ -48,6 +58,27 @@ function KeychainSection() {
   return (
     <section>
       <h2 className="settings-heading">{t("settings.section.keychain")}</h2>
+      {/* Issue #405 (settings batch 2): idle auto-relock minutes (1–120) */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.secretIdleTimeout")}</div>
+          <div className="setting-desc">{t("settings.secretIdleTimeoutDesc")}</div>
+        </div>
+        <input
+          type="number"
+          min={1}
+          max={120}
+          step={1}
+          className="settings-text-input"
+          value={idleTimeout}
+          aria-label={t("settings.secretIdleTimeout")}
+          data-testid="settings-secret-idle-timeout"
+          onChange={(e) => {
+            const minutes = Number(e.target.value);
+            if (Number.isFinite(minutes)) setSecretIdleTimeoutMinutes(minutes);
+          }}
+        />
+      </div>
       {names.length === 0 ? (
         <div className="setting-item" data-testid="settings-keychain-empty">
           <div className="setting-info">
@@ -88,6 +119,8 @@ function AiSection() {
   const providers = useStore(llmProviders);
   const activeId = useStore(activeLlmProviderId);
   const requireDiff = useStore(applyRequireDiff);
+  /* Issue #482: require a line-level diff before AI suggestions are applied (default ON) */
+  const applyDiff = useStore(aiApplyRequireDiff);
   const [presetId, setPresetId] = useState<string>(PROVIDER_PRESETS[0]?.id ?? "custom");
   const [selectedId, setSelectedId] = useState<string>(activeId);
   const selected = providers.find((p) => p.id === selectedId) ?? providers[0] ?? null;
@@ -129,6 +162,24 @@ function AiSection() {
               {t("settings.aiAdd")}
             </button>
           </div>
+        </div>
+
+        {/* Issue #482: gate AI suggestion apply behind a line-level diff */}
+        <div className="setting-item">
+          <div className="setting-info">
+            <div className="setting-name">{t("settings.aiApplyRequireDiff")}</div>
+            <div className="setting-desc">{t("settings.aiApplyRequireDiffDesc")}</div>
+          </div>
+          <button
+            className={`settings-toggle${applyDiff ? " is-on" : ""}`}
+            role="switch"
+            aria-checked={applyDiff}
+            aria-label={t("settings.aiApplyRequireDiff")}
+            data-testid="settings-ai-apply-require-diff-toggle"
+            onClick={() => setAiApplyRequireDiff(!applyDiff)}
+          >
+            <span className="settings-toggle-thumb" />
+          </button>
         </div>
       </div>
 
@@ -182,6 +233,7 @@ function AiSection() {
 function DocAuditSection() {
   const t = useI18n();
   const cfg = useStore(auditConfigStore);
+  const requiredAttrsForAdoc = useStore(auditRequiredAttributesForAdoc);
 
   const toggleRow = (category: AuditCategory, enabled: boolean) => (
     <div className="setting-item" key={category}>
@@ -280,6 +332,30 @@ function DocAuditSection() {
           })}
         />
       </div>
+
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.auditRequiredAttributesForAdoc")}</div>
+          <div className="setting-desc">{t("settings.auditRequiredAttributesForAdocDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${cfg.auditRequiredAttributesForAdoc ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={cfg.auditRequiredAttributesForAdoc}
+          aria-label={t("settings.auditRequiredAttributesForAdoc")}
+          data-testid="settings-audit-adoc-attributes"
+          onClick={() => updateAuditConfig({
+            auditRequiredAttributesForAdoc: !cfg.auditRequiredAttributesForAdoc,
+          })}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+      {/* #388: required fields check reads AsciiDoc header attributes */}
+          className={`settings-toggle${requiredAttrsForAdoc ? " is-on" : ""}`}
+          aria-checked={requiredAttrsForAdoc}
+          data-testid="settings-audit-required-attributes-for-adoc"
+          onClick={() => setAuditRequiredAttributesForAdoc(!requiredAttrsForAdoc)}
     </section>
   );
 }

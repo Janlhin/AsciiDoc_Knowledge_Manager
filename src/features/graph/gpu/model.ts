@@ -10,6 +10,7 @@ import type { GraphData, GraphNode } from "@core/types";
 import {
   applyGraphFilters,
   ATTACHMENT_PREFIX,
+  edgeKey,
   buildAttachmentGraph,
   buildTagGraph,
   localEdges,
@@ -33,6 +34,8 @@ export interface GpuGraphInput {
   prefs: GraphPrefs;
   /** local-mode anchor id; ignored in global mode */
   anchorId: string | null;
+  /** #387: resolved `include::` assembly edges (`app.metadata.getIncludeEdges()`). */
+  includeEdges?: ReadonlyArray<{ source: string; target: string }>;
 }
 
 export interface GpuCounts {
@@ -145,12 +148,21 @@ export function buildGpuGraph(input: GpuGraphInput): GpuGraph {
     return node;
   });
 
+  // #387: only when the pref is ON do matching pairs leave the ordinary link
+  // bucket for the dotted assembly bucket (zero regression when OFF).
+  const includeKeys = new Set(
+    prefs.includeEdges && input.includeEdges
+      ? input.includeEdges.map((e) => edgeKey(e.source, e.target))
+      : [],
+  );
   const gpuEdges: GpuEdge[] = [];
   for (const e of renderedEdges) {
     const source = indexById.get(e.source);
     const target = indexById.get(e.target);
     if (source === undefined || target === undefined) continue;
-    gpuEdges.push({ source, target, broken: e.kind === "broken" });
+    const edge: GpuEdge = { source, target, broken: e.kind === "broken" };
+    if (includeKeys.has(edgeKey(e.source, e.target))) edge.include = true;
+    gpuEdges.push(edge);
   }
 
   return { nodes: gpuNodes, edges: gpuEdges };
@@ -177,7 +189,7 @@ export function fingerprintOf(graph: GpuGraph): string {
     )
     .join(";");
   const edgePart = graph.edges
-    .map((e) => `${e.source}>${e.target}${e.broken ? "!" : ""}`)
+    .map((e) => `${e.source}>${e.target}${e.broken ? "!" : ""}${e.include ? "#" : ""}`)
     .join(";");
   return `n=${nodePart}#e=${edgePart}`;
 }

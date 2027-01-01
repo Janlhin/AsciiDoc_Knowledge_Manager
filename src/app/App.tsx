@@ -34,7 +34,11 @@ import { resolveRightPanel, isPanelAvailable } from "./rightPanelRegistry";
 import { Explorer } from "@features/explorer/Explorer";
 import { resolveLeftPanel } from "@features/explorer/explorerPanel";
 import { SearchPanel } from "@features/search/SearchPanel";
+import { TasksPanel } from "@features/tasks/TasksPanel";
+import { registerTaskCommands } from "@features/tasks/taskCommands";
 import { EditorPane } from "@features/editor/EditorPane";
+import { LargeNoteGuard } from "@features/editor/LargeNoteGuard";
+import { IndexProgressStatus } from "./components/IndexProgressStatus";
 import { EditorDisabledPlaceholder } from "@features/editor/EditorDisabledPlaceholder";
 import { isEditorEnabled } from "@features/editor/editorEnabled";
 import { GraphView } from "@features/graph/GraphView";
@@ -57,6 +61,8 @@ import { BacklinksPanel } from "@features/backlinks/BacklinksPanel";
 import { DocAuditView } from "@features/docaudit/DocAuditView";
 import { BilingualAlignView } from "@features/bilingualalign/BilingualAlignView";
 import { RefCheckView } from "@features/refcheck/RefCheckView";
+import { VaultHealthView } from "@features/vaulthealth/VaultHealthView";
+import { registerVaultHealthCommands } from "@features/vaulthealth/vaultHealthCommands";
 import { BookmarksPanel } from "@features/bookmarks/BookmarksPanel";
 import { OutlinePanel } from "@features/outline/OutlinePanel";
 import { AiPanel } from "@features/ai/AiPanel";
@@ -66,6 +72,8 @@ import { FilePropertiesPanel } from "@features/editor/FilePropertiesPanel";
 import { TagsPanel } from "@features/tags";
 import { SyntaxGuidePanel } from "@features/syntaxGuide/SyntaxGuidePanel";
 import { DailyCalendarPanel } from "@features/dailyNotes/DailyCalendarPanel";
+import { ReviewPanel } from "@features/review/ReviewPanel";
+import { RecentFilesPanel } from "@features/recentFiles/RecentFilesPanel";
 import { ReaderTtsPanel } from "@features/readerTts/ReaderTtsPanel";
 import { READER_TTS_PLUGIN_ID } from "@features/readerTts/readerTtsEnabled";
 import { readerTtsSession } from "@core/tts/readerTtsSession";
@@ -79,6 +87,7 @@ import { buildDebugInfo } from "@core/debugInfo";
 import { WorkspacesModal } from "@features/workspaces";
 import { RecoveryModal } from "@features/recovery";
 import { ConflictHost } from "@features/conflict";
+import { ExportSiteDialog } from "@features/export/ExportSiteDialog";
 import { CloudGuardBanner } from "@features/cloud-guard/CloudGuardBanner";
 import { SlidesOverlay } from "@features/slides";
 import { HoverPreview } from "@features/hover/HoverPreview";
@@ -98,6 +107,7 @@ import {
 } from "@core/backup";
 import { gitBackupSettings, REMOTE_KINDS } from "@core/backup/gitBackup";
 import { requestBackupRunAll, requestSettingsSection } from "@core/settingsNav";
+import { maybeShowStartupDigestHint, vaultHealthStartupHint } from "@core/vaultHealth";
 import { decideReapproveNotice, evaluateSchedule, type ReapproveNotice } from "@core/backup/backupSchedule";
 import { useI18n, locale } from "@core/i18n";
 import { PRODUCT } from "@core/product";
@@ -194,9 +204,11 @@ export function App() {
   const explorerEnabled = app.plugins.isEnabled("file-explorer");
   const searchEnabled = app.plugins.isEnabled("search");
   const bookmarksEnabled = app.plugins.isEnabled("bookmarks");
+  const reviewEnabled = app.plugins.isEnabled("review");
   // #221: a disabled bookmarks plugin must not mount the Bookmarks panel;
-  // degrade its persisted id before the shared left-panel resolver runs.
-  const persistedLeft = ws.leftPanel === "bookmarks" && !bookmarksEnabled ? "search" : ws.leftPanel;
+  // #470: likewise for the review queue panel — degrade the persisted id
+  // before the shared left-panel resolver runs.
+  const persistedLeft = ws.leftPanel === "bookmarks" && !bookmarksEnabled ? "search" : ws.leftPanel === "review" && !reviewEnabled ? "search" : ws.leftPanel;
   const resolvedLeft = resolveLeftPanel(
     persistedLeft,
     activeLeftPanel?.id ?? null,
@@ -262,6 +274,11 @@ export function App() {
   /* first frame mounted: tell the backend it may reveal the hidden window */
   useEffect(() => {
     void reportWindowReady();
+  }, []);
+
+  /* #384: optional startup status-bar hint when > N days since last digest */
+  useEffect(() => {
+    maybeShowStartupDigestHint();
   }, []);
 
   /* ---- keep the derived search index in step with the vault (T-039) ---- */
@@ -838,7 +855,9 @@ export function App() {
       }),
       // Issue #397: global Quick Capture to `00 Inbox/YYYYMMDD-HHmmss.adoc`
       ...registerQuickCaptureCommands(app),
+      ...registerVaultHealthCommands(app),
     );
+    disposers.push(...registerTaskCommands(app));
     if (isTauri()) {
       disposers.push(
         commands.register({
@@ -999,6 +1018,8 @@ export function App() {
               <SidebarPanelHost key={activeLeftPanel.id} panel={activeLeftPanel} />
             ) : resolvedLeft === "bookmarks" ? (
               <BookmarksPanel />
+            ) : resolvedLeft === "review" ? (
+              <ReviewPanel />
             ) : resolvedLeft === "explorer" ? (
               <Explorer />
             ) : resolvedLeft === "search" ? (
@@ -1160,6 +1181,25 @@ export function App() {
                   <Icon name="help-circle" size={15} />
                 </button>
               )}
+              {rightPanelAvailable("recent") && (
+                <button
+                  role="tab"
+                  aria-selected={effectiveRight === "recent"}
+                  className={`right-tab${effectiveRight === "recent" ? " is-active" : ""}`}
+                  title={t("app.tabRecentFiles")}
+                  data-testid="right-tab-recent"
+                  onClick={() => app.workspace.setRightPanel("recent")}
+                >
+                  <Icon name="calendar" size={15} />
+                </button>
+              )}
+              {rightPanelAvailable("tasks") && (
+                  aria-selected={effectiveRight === "tasks"}
+                  className={`right-tab${effectiveRight === "tasks" ? " is-active" : ""}`}
+                  title={t("app.tabTasks")}
+                  data-testid="right-tab-tasks"
+                  onClick={() => app.workspace.setRightPanel("tasks")}
+                  <Icon name="check" size={15} />
               {/* plugin-contributed sidebar panels (compat registerView): one tab each */}
               {rightPanels.map((p) => (
                 <button
@@ -1200,6 +1240,10 @@ export function App() {
                 <SyntaxGuidePanel />
               ) : effectiveRight === "calendar" ? (
                 <DailyCalendarPanel />
+              ) : effectiveRight === "recent" ? (
+                <RecentFilesPanel />
+              ) : effectiveRight === "tasks" ? (
+                <TasksPanel />
               ) : (
                 <div className="right-panel-disabled" data-testid="right-panel-disabled">
                   {t("app.rightPanelDisabled")}
@@ -1246,6 +1290,19 @@ export function App() {
         >
           {app.vault.vaultName}
         </button>
+        {/* Issue #404: throttled search-index backfill progress + cancel */}
+        <IndexProgressStatus />
+        {vaultHealthHint !== null && (
+          <button
+            type="button"
+            className="status-item status-vault"
+            data-testid="status-vault-health-hint"
+            title={t("cmd.vaultHealthDigest")}
+            onClick={() => app.commands.execute("tools:vault-health-digest")}
+          >
+            {vaultHealthHint}
+          </button>
+        )}
         <span className="status-spacer" />
         {[...statusItems.entries()].map(([id, text]) => (
           <span key={id} className="status-item">
@@ -1280,6 +1337,9 @@ export function App() {
 
       {/* A3: blocked save-conflict resolution dialog (event-driven, one per path) */}
       <ConflictHost />
+
+      {/* #400: batch HTML site export options dialog (event-driven one-shot) */}
+      <ExportSiteDialog />
     </div>
   );
 }
@@ -1623,6 +1683,8 @@ function PaneLeafView({ leaf }: { leaf: PaneLeaf }) {
           testId="ref-check-disabled-placeholder"
         />
       )
+    ) : tab.viewType === "vaulthealth" ? (
+      <VaultHealthView />
     ) : tab.viewType === "attachment" ? (
       attachmentAvailable ? (
         <AttachmentView key={tab.id} tab={tab} />
@@ -1637,7 +1699,11 @@ function PaneLeafView({ leaf }: { leaf: PaneLeaf }) {
         <AttachmentDisabledPlaceholder />
       )
     ) : editorAvailable ? (
-      <EditorPane key={tab.id} tab={tab} autoFocus={autoFocus} />
+      // Issue #404: oversized text notes ask (read-only preview / edit anyway)
+      // before the full editor mounts; attachments never reach this branch.
+      <LargeNoteGuard key={tab.id} tab={tab}>
+        <EditorPane key={tab.id} tab={tab} autoFocus={autoFocus} />
+      </LargeNoteGuard>
     ) : (
       <EditorDisabledPlaceholder />
     );
@@ -1867,6 +1933,7 @@ export function TabBar({ leaf }: { leaf: PaneLeaf }) {
           : tab.viewType === "docaudit" ? t("app.docAuditTab")
           : tab.viewType === "bilingualalign" ? t("app.bilingualAlignTab")
           : tab.viewType === "refcheck" ? t("app.refcheckTab")
+          : tab.viewType === "vaulthealth" ? t("app.vaultHealthTab")
           : tab.title;
         return (
         <div
@@ -1904,6 +1971,7 @@ export function TabBar({ leaf }: { leaf: PaneLeaf }) {
           {tab.viewType === "docaudit" && <Icon name="file-text" size={14} />}
           {tab.viewType === "bilingualalign" && <Icon name="list-tree" size={14} />}
           {tab.viewType === "refcheck" && <Icon name="list" size={14} />}
+          {tab.viewType === "vaulthealth" && <Icon name="list" size={14} />}
           {tab.viewType === "attachment" && <Icon name="file-text" size={14} />}
           {tab.pinned && (
             <span className="tab-pin" aria-label={t("app.pinnedTab")} title={t("app.pinnedTab")}>

@@ -166,6 +166,12 @@ export interface SandboxHostOptions {
   pluginId: string;
   /** Declared manifest permissions; normalized by `parsePluginPermissions`. */
   declaredPermissions: readonly PluginPermission[] | undefined;
+  /**
+   * #403: user-revoked capabilities for this plugin (runtime downgrade layer).
+   * Read lazily on every gate check so a Settings change denies the next call
+   * without restarting the host.
+   */
+  getRevokedPermissions?: () => readonly PluginPermission[];
   /** Only these narrow functions cross the boundary. */
   services: SandboxCoreServices;
   /** Optional plugin source embedded as an inline script in the frame document. */
@@ -646,7 +652,6 @@ interface RegisteredCommand {
 export class SandboxHost {
   readonly iframe: HTMLIFrameElement;
   readonly channel: string;
-  readonly effective: ReadonlySet<PluginPermission>;
   readonly idPrefix: string;
   readonly methodCapabilities: Readonly<Record<string, PluginPermission | null>>;
 
@@ -681,10 +686,14 @@ export class SandboxHost {
     this.onDenied = options.onDenied;
     this.onRejected = options.onRejected;
     this.gate = createCapabilityGate(
-      { id: options.pluginId, source: "external", permissions: options.declaredPermissions ?? [] },
+      {
+        id: options.pluginId,
+        source: "external",
+        permissions: options.declaredPermissions ?? [],
+        revoked: () => options.getRevokedPermissions?.() ?? [],
+      },
       (err) => this.onDenied?.(err),
     );
-    this.effective = this.gate.effective;
     this.methodCapabilities = mergeMethodCapabilities(options.methodCapabilities);
 
     const iframe = globalThis.document.createElement("iframe");
@@ -703,6 +712,11 @@ export class SandboxHost {
     this.listener = (event: MessageEvent) => {
       void this.handleMessage(event);
     };
+  }
+
+  /** Current effective capabilities (re-derived per read so #403 live revocations apply). */
+  get effective(): ReadonlySet<PluginPermission> {
+    return this.gate.effective;
   }
 
   /** Attach the iframe and begin accepting messages from it. */

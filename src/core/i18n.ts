@@ -7,6 +7,7 @@ import * as dictBookmarks from "./i18n/dict.bookmarks";
 import * as dictPanels from "./i18n/dict.panels";
 import * as dictQuery from "./i18n/dict.query";
 import * as dictReaderTts from "./i18n/dict.readerTts";
+import * as dictReview from "./i18n/dict.review";
 import * as dictSlides from "./i18n/dict.slides";
 import * as dictSyntaxGuide from "./i18n/dict.syntaxGuide";
 import * as dictViews from "./i18n/dict.views";
@@ -41,6 +42,7 @@ const en = {
   ...dictSlides.en,
   ...dictQuery.en,
   ...dictReaderTts.en,
+  ...dictReview.en,
   ...dictBlockRef.en,
   ...dictSyntaxGuide.en,
   ...dictRstDjot.en,
@@ -54,6 +56,7 @@ const zh: Record<string, string> = {
   ...dictSlides.zh,
   ...dictQuery.zh,
   ...dictReaderTts.zh,
+  ...dictReview.zh,
   ...dictBlockRef.zh,
   ...dictSyntaxGuide.zh,
   ...dictRstDjot.zh,

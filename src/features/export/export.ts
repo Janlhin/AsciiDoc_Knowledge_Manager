@@ -6,6 +6,10 @@
  * The exported document is fully self-contained: inline <style> from
  * export.scss (light, print-friendly, theme-independent), no scripts —
  * wikilinks become non-navigating styled text (href="#").
+ *
+ * #400: `renderNoteBody` is the shared rendering pipeline for the single-note
+ * export, print/PDF and the batch HTML site package (`./exportSite`), which may
+ * additionally rewrite internal links to relative `./<page>.html` targets.
  */
 import type { DocumentManager } from "@core/documents";
 import type { MetadataIndex } from "@core/metadata";
@@ -26,7 +30,7 @@ import "./notice.scss";
  *  never fires (stubbed print in browser E2E, odd WebView behavior). */
 const PRINT_CLEANUP_TIMEOUT_MS = 120_000;
 
-function escapeHtml(s: string): string {
+export function escapeHtml(s: string): string {
   return s
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
@@ -75,13 +79,23 @@ function bytesToBase64(bytes: Uint8Array): string {
  * live DOM never sees intermediate states. Core hydrateEmbeds never throws;
  * a single readBinary failure only marks that img `.geode-embed-failed`.
  */
-async function inlineEmbeds(app: ExportDeps, notePath: string, bodyHtml: string): Promise<string> {
+async function inlineEmbeds(
+  app: ExportDeps,
+  notePath: string,
+  bodyHtml: string,
+  includeImages: boolean,
+): Promise<string> {
   const container = document.createElement("div");
   container.innerHTML = bodyHtml;
   await hydrateEmbeds(container, {
     vault: app.vault,
     metadata: app.metadata,
     imageSrc: async (p: string) => {
+      // #400: batch "external-link images" mode — local image/media bytes are
+      // not read at all. hydrateEmbeds degrades each element to the dimmed
+      // `.geode-embed-failed` placeholder (alt text kept), so no attachment
+      // ends up in the ZIP. Note transclusions still expand.
+      if (!includeImages) throw new Error("images excluded from this export");
       // R26: shared core MIME map (covers image + audio + video + pdf). Media
       // embeds inline as data: URIs too — self-contained but bulky (gap noted).
       const bytes = await app.vault.readBinary(p);
@@ -126,7 +140,19 @@ function markImageFailed(img: HTMLImageElement): void {
  * local image keeps its alt text and gets a failed-placeholder class instead of
  * vanishing. Runs on a detached container.
  */
-export async function inlineAdocImages(app: ExportDeps, notePath: string, bodyHtml: string): Promise<string> {
+export interface InlineAdocImagesOptions {
+  /** #400: false → leave local `image::` references as external relative
+   *  references (dimmed placeholder) instead of reading their bytes. */
+  inline?: boolean;
+}
+
+export async function inlineAdocImages(
+  app: ExportDeps,
+  notePath: string,
+  bodyHtml: string,
+  opts: InlineAdocImagesOptions = {},
+): Promise<string> {
+  const inline = opts.inline !== false;
   const container = document.createElement("div");
   container.innerHTML = bodyHtml;
   const baseDir = notePath.includes("/") ? notePath.slice(0, notePath.lastIndexOf("/")) : "";
@@ -139,6 +165,12 @@ export async function inlineAdocImages(app: ExportDeps, notePath: string, bodyHt
       app.metadata.resolveAttachment(rel, notePath) ??
       (app.vault.fileExists(joined) ? joined : null);
     if (resolved === null) {
+      markImageFailed(img);
+      continue;
+    }
+    if (!inline) {
+      // #400 external-link mode: keep the original relative src untouched and
+      // flag the image so the export stylesheet renders it as a placeholder.
       markImageFailed(img);
       continue;
     }
@@ -202,27 +234,101 @@ ${disableTaskCheckboxes(bodyHtml)}
 `;
 }
 
-/** Render the active note for export. Returns null when no file is active
- *  (commands are `available`-guarded, but a race is still possible). */
-export async function renderActiveNote(
+/**
+ * #400: resolve an internal-link `data-target` from `fromPath` to a vault path.
+ * Markdown links carry the already-resolved path, wikilinks the raw target and
+ * AsciiDoc xrefs the (possibly relative) document path — try each resolver so
+ * every format's links can be remapped onto site pages.
+ */
+function resolveInternalTarget(metadata: MetadataIndex, target: string, fromPath: string): string | null {
+  return (
+    metadata.resolveLink(target, fromPath) ??
+    metadata.resolveMarkdownLink(target, fromPath) ??
+    metadata.resolveAttachment(target, fromPath)
+  );
+}
+
+/**
+ * #400: the batch site-package variant of `stripAppLinks`. Internal links whose
+ * resolved target has a page inside the package become clickable relative
+ * `./<page>.html` links; everything else (targets outside the package,
+ * unresolved links, cross-format links that do not resolve) stays inert
+ * exactly like the single-note export — the `index.html` directory page is the
+ * fallback way in. `pageFor` receives the resolved vault path and returns the
+ * page file name, or null when the target is not part of the package.
+ */
+export function rewriteSiteLinks(
+  metadata: MetadataIndex,
+  fromPath: string,
+  bodyHtml: string,
+  pageFor: (resolvedPath: string) => string | null,
+): string {
+  const container = document.createElement("div");
+  container.innerHTML = bodyHtml;
+  for (const anchor of Array.from(container.querySelectorAll<HTMLAnchorElement>("a.internal-link"))) {
+    const target = anchor.getAttribute("data-target") ?? "";
+    const resolved = target === "" ? null : resolveInternalTarget(metadata, target, fromPath);
+    const page = resolved === null ? null : pageFor(resolved);
+    anchor.removeAttribute("data-target");
+    anchor.removeAttribute("data-subpath");
+    if (page !== null) {
+      anchor.setAttribute("href", `./${encodeURIComponent(page)}`);
+      anchor.classList.remove("geode-export-inert");
+      anchor.classList.add("geode-export-site-link");
+    } else {
+      anchor.setAttribute("href", "#");
+      anchor.classList.remove("geode-export-site-link");
+      anchor.classList.add("geode-export-inert");
+    }
+  }
+  return container.innerHTML;
+}
+
+/**
+ * #400 link handling for the batch site package:
+ *  - function: rewrite internal links whose resolved target maps to a page of
+ *    the package to relative `./<page>.html`; everything else stays inert;
+ *  - `"inert"`: every internal link stays inert (like the single-note export),
+ *    including markdown links — the index page is the way in.
+ */
+export type ExportLinkPolicy = ((resolvedPath: string) => string | null) | "inert";
+
+export interface RenderNoteOptions {
+  /** #400: false → local images/media are NOT inlined as data: URIs (keeps big
+   *  attachment folders out of a batch ZIP). Default true = self-contained. */
+  includeImages?: boolean;
+  /** #400: batch site link policy. Omitted = the single-note export behavior. */
+  siteLinks?: ExportLinkPolicy;
+}
+
+/**
+ * Render one note to its export body HTML — the single rendering pipeline
+ * shared by the single-note HTML export, print/PDF and the #400 batch site
+ * package. Returns the body fragment only (no wrapper).
+ */
+export async function renderNoteBody(
   app: ExportDeps,
-): Promise<{ title: string; bodyHtml: string } | null> {
-  const path = app.workspace.getActiveFile();
-  if (path === null) return null;
+  path: string,
+  options: RenderNoteOptions = {},
+): Promise<string> {
+  const includeImages = options.includeImages !== false;
+  const linkPolicy = options.siteLinks;
+  const pageFor = typeof linkPolicy === "function" ? linkPolicy : null;
   // the live document buffer first: vault.read returns the last SAVED content,
   // and the 600ms save debounce means an export right after typing would
   // silently miss the latest edits
   const content = app.documents.get(path)?.getText() ?? (await app.vault.read(path));
-  let bodyHtml: string;
   if (isRstDjotPath(path)) {
     // Optional formats share their parser with the reading view, then go
     // through the same read-only link neutralization as the other exports.
-    bodyHtml = stripAppLinks(
-      renderRstDjotPreview(content, path, (target) =>
-        app.metadata.resolveMarkdownLink(target, path),
-      ),
+    const html = renderRstDjotPreview(content, path, (target) =>
+      app.metadata.resolveMarkdownLink(target, path),
     );
-  } else if (isAsciiDocPath(path)) {
+    return pageFor
+      ? rewriteSiteLinks(app.metadata, path, html, pageFor)
+      : stripAppLinks(html);
+  }
+  if (isAsciiDocPath(path)) {
     // A1: `.adoc` renders through the AsciiDoc pipeline (shared with the preview,
     // bypassing its cache), then local images are inlined and in-app links are
     // neutralized for the read-only exported document.
@@ -248,12 +354,44 @@ export async function renderActiveNote(
     );
     bodyHtml = await inlineEmbeds(app, path, rendered);
   }
+  // image embeds render as src-less <img class="geode-embed"> placeholders and
+  // ![[note]] as empty spans (noteEmbeds) — both filled by inlineEmbeds below,
+  // BEFORE the document is assembled/printed
+  const rendered = renderMarkdownToHtml(
+    content,
+    (target) => app.metadata.resolveLink(target, path),
+    {
+      resolveEmbed: (target) => app.metadata.resolveAttachment(target, path),
+      noteEmbeds: true,
+      strictLineBreaks: strictLineBreaks.get(),
+      // #400: only the site package turns plain markdown links into
+      // internal-link anchors; the single-note export keeps its byte-stable
+      // legacy output.
+      ...(linkPolicy !== undefined
+        ? { resolveMdLink: (href: string) => app.metadata.resolveMarkdownLink(href, path) }
+        : {}),
+    },
+  );
+  const withEmbeds = await inlineEmbeds(app, path, rendered, includeImages);
+  if (pageFor) return rewriteSiteLinks(app.metadata, path, withEmbeds, pageFor);
+  // #400 external-link/inert site mode: neutralise markdown internal links too
+  return linkPolicy === "inert" ? stripAppLinks(withEmbeds) : withEmbeds;
+}
+
+/** Render the active note for export. Returns null when no file is active
+ *  (commands are `available`-guarded, but a race is still possible). */
+export async function renderActiveNote(
+  app: ExportDeps,
+): Promise<{ title: string; bodyHtml: string } | null> {
+  const path = app.workspace.getActiveFile();
+  if (path === null) return null;
+  const bodyHtml = await renderNoteBody(app, path);
   return { title: noteTitle(path), bodyHtml };
 }
 
 /** Transient feedback toast — export results must be visible to the user
  *  (a failed disk write would otherwise die as an unhandled rejection). */
-function showExportNotice(message: string, isError = false): void {
+export function showExportNotice(message: string, isError = false): void {
   document.querySelector(".export-notice")?.remove();
   const el = document.createElement("div");
   el.className = isError ? "export-notice is-error" : "export-notice";

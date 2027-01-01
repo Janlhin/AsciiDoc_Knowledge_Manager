@@ -32,6 +32,7 @@ export const SECTION_IDS = [
   "daily-notes",
   "unique-notes",
   "page-preview",
+  "review",
 ] as const;
 
 export type SectionId = (typeof SECTION_IDS)[number];
@@ -78,6 +79,7 @@ export const NAV_GROUPS: readonly SettingsNavGroup[] = [
       { id: "daily-notes", labelKey: "settings.dailyNotes", icon: "file-text" },
       { id: "unique-notes", labelKey: "settings.uniqueNotes", icon: "file-text" },
       { id: "page-preview", labelKey: "settings.pagePreviewHeading", icon: "file-text" },
+      { id: "review", labelKey: "settings.section.review", icon: "calendar" },
     ],
   },
   {
@@ -155,6 +157,7 @@ export const DISPLAY_SETTING_TESTIDS = [
 export const SIDEBAR_SETTING_TESTIDS = [
   "settings-right-sidebar-toggle",
   "settings-default-right-panel",
+  "settings-recent-files-window-days",
   "settings-sidebar-panel-list",
 ] as const;
 

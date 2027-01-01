@@ -43,6 +43,10 @@ const app = {
   metadata: {
     revision: new Store(0),
     getAll: () => [{ path: "a.md", frontmatter: { fields: { status: "draft" } } }],
+    /* Issue #379: AllPropertiesPanel aggregates via getPropertyFields(path)
+       (YAML frontmatter fields for `.md`, `:attr:` header fields for `.adoc`). */
+    getPropertyFields: (path: string) =>
+      path === "a.md" ? { status: "draft" } : undefined,
     getTagMap: () => new Map([["alpha", new Set(["a.md"])]]),
     getMetadata: () => undefined,
   },

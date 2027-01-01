@@ -945,6 +945,104 @@
   font-weight: 500;
 }
 
+/* ---------- #403: plugin permission panel + capability denial log ---------- */
+.plugin-permissions-expand {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px 8px;
+  flex-shrink: 0;
+.plugin-permissions-expand:hover {
+  background: var(--bg-hover);
+.plugin-permissions-badge {
+  min-width: 16px;
+  padding: 0 4px;
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+.plugin-permissions-badge.has-revoked {
+  color: var(--danger);
+.plugin-permissions-panel {
+  margin: -1px 0 8px;
+  padding: 10px 12px 12px;
+.plugin-permissions-head {
+  align-items: baseline;
+.plugin-permissions-hint {
+  line-height: 1.45;
+.plugin-permissions-denials {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--text-faint);
+.plugin-permissions-declared {
+  margin-top: 6px;
+  color: var(--text-faint);
+.plugin-permission-warning {
+  margin-top: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--danger);
+  line-height: 1.45;
+  color: var(--danger);
+.plugin-permissions-list {
+  margin-top: 8px;
+.plugin-permission-row {
+  gap: 16px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+.plugin-permission-row:last-child {
+  border-bottom: none;
+.plugin-permission-info {
+  min-width: 0;
+.plugin-permission-name {
+  gap: 8px;
+.plugin-permission-code {
+  font-size: 11px;
+  color: var(--text-faint);
+.plugin-permission-note {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--text-faint);
+.plugin-permission-note.is-revoked {
+  color: var(--danger);
+.plugin-permissions-footer {
+  justify-content: flex-end;
+  margin-top: 8px;
+.plugin-denial-log {
+  margin-top: 14px;
+  padding: 12px;
+.plugin-denial-head {
+  align-items: baseline;
+.plugin-denial-count {
+  flex-shrink: 0;
+  color: var(--text-faint);
+.plugin-denial-max-row {
+  margin-top: 10px;
+.plugin-denial-max-input {
+  width: 88px;
+  flex-shrink: 0;
+.plugin-denial-actions {
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+.plugin-denial-list {
+  max-height: 260px;
+  margin-top: 10px;
+  overflow-y: auto;
+.plugin-denial-entry {
+  flex-wrap: wrap;
+  align-items: baseline;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+.plugin-denial-entry:last-child {
+  border-bottom: none;
+.plugin-denial-time {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-faint);
+.plugin-denial-plugin {
+.plugin-denial-permission {
+  font-size: 11px;
+  color: var(--accent);
+.plugin-denial-reason {
+  color: var(--text-faint);
 /* ---------- plugin settings sections (compat PluginSettingTab) ---------- */
 
 .plugin-settings-body {
@@ -1708,6 +1806,54 @@
   color: var(--text-muted);
 }
 
+/* ---- issue #476: read-only .obsidian config migration checker ---- */
+.obsidian-config-check .setting-item {
+  align-items: flex-start;
+.obsidian-config-actions {
+  flex-wrap: wrap;
+  flex-shrink: 0;
+.obsidian-config-report {
+  padding: 4px 0 8px;
+  border-top: 1px solid var(--border);
+.obsidian-config-group {
+  margin-top: 14px;
+.obsidian-config-group-title {
+  font-weight: 600;
+.obsidian-config-count {
+  padding: 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-faint);
+.obsidian-config-group-hint {
+  margin: 2px 0 4px;
+  line-height: 1.45;
+.obsidian-config-entry {
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+.obsidian-config-entry:last-child {
+  border-bottom: none;
+.obsidian-config-path {
+  font-family: var(--font-monospace, ui-monospace, "Cascadia Code", Consolas, "SF Mono", Menlo, monospace);
+  word-break: break-all;
+.obsidian-config-owner {
+  color: var(--text-faint);
+.obsidian-config-keys {
+.obsidian-config-issue {
+  line-height: 1.45;
+.obsidian-config-summary {
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 14px;
+.obsidian-config-summary-label {
+  font-weight: 600;
+.obsidian-config-key {
+  font-family: var(--font-monospace, ui-monospace, "Cascadia Code", Consolas, "SF Mono", Menlo, monospace);
+  background: var(--code-bg);
+  padding: 1px 5px;
+  border-radius: 4px;
 @media (prefers-reduced-motion: no-preference) {
   .settings-nav-item {
     transition:

@@ -687,6 +687,35 @@ export class DocumentManager {
     return [...this.handles.keys()];
   }
 
+  /**
+   * Issue #381: apply a single verified line-local edit (e.g. a task checkbox
+   * toggle from the vault-wide task panel) against the OPEN document buffer.
+   *
+   * `acquire()` returns the live handle when the file is already open — with
+   * every unsaved editor change intact — and only reads from disk otherwise.
+   * `plan()` runs on that live text, and `expectedSourceText` guards against a
+   * stale panel snapshot: if the 0-based line drifted or changed, nothing is
+   * written. Returns false on any rejection; true once the edit is applied.
+   */
+  async applyVerifiedLineEdit(
+    path: string,
+    line: number,
+    expectedSourceText: string,
+    plan: (source: string, line: number) => Array<{ from: number; to: number; insert: string }> | null,
+  ): Promise<boolean> {
+    const handle = await this.acquire(path);
+    try {
+      const source = handle.getText();
+      if (source.split("\n")[line] !== expectedSourceText) return false;
+      const edits = plan(source, line);
+      if (edits === null || edits.length === 0) return false;
+      handle.applyExternalEdits(edits);
+      return true;
+    } finally {
+      handle.release();
+    }
+  }
+
   /** Editor panes report the focused CM view (active markdown tab). */
   setActiveView(view: EditorView | null, path: string | null): void {
     this.active = view && path ? { view, path } : null;

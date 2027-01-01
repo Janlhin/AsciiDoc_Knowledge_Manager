@@ -125,6 +125,7 @@ const PATHS: Record<string, string[]> = {
   "chevrons-down-up": ["m7 20 5-5 5 5", "m7 4 5 5 5-5"],
   filter: ["M22 3H2l8 9.46V19l4 2v-8.54L22 3z"],
   copy: ["M9 9h10v10H9z", "M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"],
+  download: ["M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4", "M7 10l5 5 5-5", "M12 15V3"],
   check: ["M20 6L9 17l-5-5"],
   "more-vertical": [
     "M12 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2z",

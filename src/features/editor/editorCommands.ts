@@ -255,9 +255,10 @@ export function registerEditorCommands(app: EditorCommandsApp): Array<() => void
       name: () => t("cmd.clearProperties"),
       available: () => activeFileEditorView(app) !== null,
       callback: () => {
-        const view = activeFileEditorView(app)?.view;
+        const active = activeFileEditorView(app);
+        const view = active?.view;
         if (!view) return;
-        const edit = buildClearProperties(view.state.doc.toString());
+        const edit = buildClearProperties(view.state.doc.toString(), active.path);
         if (!edit) return;
         view.dispatch({ changes: { from: edit.from, to: edit.to, insert: edit.insert }, userEvent: "input" });
         view.focus();

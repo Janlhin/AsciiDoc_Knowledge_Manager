@@ -134,6 +134,11 @@ export class WorkspaceBase {
    *  startup template) via `isComparePresetLayout`. EditorPane registers its scroll
    *  container with features/editor/scrollSync.ts while this is armed. */
   readonly syncScrollActive = new Store<boolean>(false);
+  /** #400: one-shot "export these notes as an HTML site package" request — the
+   *  Explorer folder menu and the SearchPanel "export results" action set it;
+   *  the export feature's options dialog consumes it (confirm/cancel clears it).
+   *  `title` names the index page and the suggested ZIP archive. Session-only. */
+  readonly exportSiteRequest = new Store<{ title: string; paths: string[] } | null>(null);
   /** R240: one-shot "switch the graph to local mode" request — the graph:open-local command
    *  sets it (after openGraph); GraphView flips its prefs.mode to "local" then clears.
    *  Session-only. */

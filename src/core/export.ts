@@ -3,10 +3,13 @@
  * Desktop: the backend opens the native save dialog and writes the file
  * (`export_save_text`); the renderer only passes a suggested name and content.
  * Browser: Blob + anchor download (no dialog — always resolves "saved").
+ * #400 adds the binary counterpart `saveBinaryFile` (`export_save_binary`,
+ * base64 payload) for the batch HTML site ZIP.
  *
  * Mirrors core/net.ts's dual-end pattern: Tauri modules are loaded via dynamic
  * import so the browser build never pulls them in.
  */
+import { Store } from "./store";
 import { isTauri } from "./vault";
 
 export interface SaveTextFileOptions {
@@ -45,10 +48,16 @@ export async function saveTextFile(
   }
 
   const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+  downloadBlob(blob, opts.suggestedName);
+  return "saved";
+}
+
+/** Trigger a browser download for `blob` through a temporary anchor. */
+function downloadBlob(blob: Blob, suggestedName: string): void {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;
-  anchor.download = opts.suggestedName;
+  anchor.download = suggestedName;
   anchor.setAttribute("data-testid", "export-download");
   anchor.style.display = "none";
   document.body.appendChild(anchor);
@@ -57,5 +66,77 @@ export async function saveTextFile(
     anchor.remove();
     URL.revokeObjectURL(url);
   }, DOWNLOAD_ANCHOR_TTL_MS);
+}
+
+/** Per-chunk size for byte → base64: spreading a whole archive into
+ *  `String.fromCharCode` would blow the argument limit on large ZIPs. */
+const BASE64_CHUNK = 0x8000;
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += BASE64_CHUNK) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + BASE64_CHUNK));
+  }
+  return btoa(binary);
+}
+
+export interface SaveBinaryFileOptions extends SaveTextFileOptions {
+  /** Blob MIME type for the browser download (default application/octet-stream). */
+  mime?: string;
+}
+
+/**
+ * #400: save binary `bytes` (the batch HTML site ZIP).
+ * Desktop: the backend opens the native save dialog and writes the decoded
+ * bytes (`export_save_binary`, base64 over the JSON IPC bridge) — the renderer
+ * never supplies a target path. Browser: Blob download (always "saved").
+ */
+export async function saveBinaryFile(
+  bytes: Uint8Array,
+  opts: SaveBinaryFileOptions,
+): Promise<"saved" | "cancelled"> {
+  if (isTauri()) {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const saved = await invoke<string | null | false>("export_save_binary", {
+      suggestedName: opts.suggestedName,
+      filterName: opts.filterName,
+      extensions: opts.extensions,
+      data: bytesToBase64(bytes),
+    });
+    return !saved ? "cancelled" : "saved";
+  }
+
+  // copy into a plain ArrayBuffer-backed view so the Blob owns exact bytes
+  const buffer = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(buffer).set(bytes);
+  downloadBlob(new Blob([buffer], { type: opts.mime ?? "application/octet-stream" }), opts.suggestedName);
   return "saved";
+}
+
+/** Issue #405 (settings batch 2): in batch HTML exports, rewrite internal links
+ *  to relative `.html` paths inside the exported package. Default OFF = the
+ *  prior behaviour (links are left as-is). The rewrite itself is tracked by the
+ *  batch-export feature issue; this store is the setting skeleton. */
+const EXPORT_PRESERVE_INTERNAL_LINKS_KEY = "geode.exportPreserveInternalLinks";
+
+function readExportBool(key: string, fallback: boolean): boolean {
+  try {
+    const v = localStorage.getItem(key);
+    return v === null ? fallback : v === "true";
+  } catch {
+    return fallback;
+  }
+}
+
+export const exportPreserveInternalLinks = new Store<boolean>(
+  readExportBool(EXPORT_PRESERVE_INTERNAL_LINKS_KEY, false),
+);
+
+export function setExportPreserveInternalLinks(on: boolean): void {
+  exportPreserveInternalLinks.set(on);
+  try {
+    localStorage.setItem(EXPORT_PRESERVE_INTERNAL_LINKS_KEY, String(on));
+  } catch {
+    /* storage unavailable — session-only */
+  }
 }

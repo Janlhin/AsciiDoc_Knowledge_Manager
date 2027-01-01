@@ -101,6 +101,83 @@ export function getWorkspaceLayout(name: string): unknown | null {
   return workspacesStore.get()[name] ?? null;
 }
 
+/* ---------------- Issue #482: layout diff before loading ---------------- */
+
+/** Stable identity of a tab for layout diffs: the file it shows, or the
+ *  fileless view type (graph / outline / …). */
+function layoutTabKey(tab: { filePath?: unknown; viewType?: unknown }): string {
+  if (typeof tab.filePath === "string" && tab.filePath !== "") return `file:${tab.filePath}`;
+  return `view:${typeof tab.viewType === "string" ? tab.viewType : "unknown"}`;
+}
+
+/** Tab keys of any captured workspace snapshot / live WorkspaceState, in pane
+ *  order. Malformed or missing layouts yield an empty list (never throws). */
+function collectLayoutTabKeys(layout: unknown): string[] {
+  if (typeof layout !== "object" || layout === null) return [];
+  const root = (layout as { root?: unknown }).root;
+  const keys: string[] = [];
+  const walk = (node: unknown): void => {
+    if (typeof node !== "object" || node === null) return;
+    const n = node as { kind?: unknown; tabs?: unknown; children?: unknown };
+    if (n.kind === "leaf" && Array.isArray(n.tabs)) {
+      for (const tab of n.tabs) {
+        if (typeof tab === "object" && tab !== null) {
+          keys.push(layoutTabKey(tab as { filePath?: unknown; viewType?: unknown }));
+        }
+      }
+      return;
+    }
+    if (Array.isArray(n.children)) {
+      for (const child of n.children) walk(child);
+    }
+  };
+  walk(root);
+  return keys;
+}
+
+/** What applying one layout over another would change, tab by tab. */
+export interface LayoutLoadImpact {
+  /** Tabs open in the current layout. */
+  currentTabs: number;
+  /** Tabs the incoming layout opens. */
+  incomingTabs: number;
+  /** Current tabs the incoming layout does not keep — these would be closed. */
+  closingTabs: number;
+  /** Incoming tabs that are not open right now. */
+  openingTabs: number;
+  /** Identities (`file:<path>` / `view:<viewType>`) of the tabs that close. */
+  closingKeys: string[];
+}
+
+/**
+ * Diff the current layout against an incoming one before loading it.
+ *
+ * Tabs are matched as a multiset by identity (`filePath`, or `viewType` for
+ * fileless views), so the same file open twice in two panes counts twice.
+ * `closingTabs` is the N in "will close your current N tabs".
+ */
+export function layoutLoadImpact(currentLayout: unknown, incomingLayout: unknown): LayoutLoadImpact {
+  const current = collectLayoutTabKeys(currentLayout);
+  const incoming = collectLayoutTabKeys(incomingLayout);
+  const remaining = new Map<string, number>();
+  for (const key of incoming) remaining.set(key, (remaining.get(key) ?? 0) + 1);
+  const closingKeys: string[] = [];
+  for (const key of current) {
+    const left = remaining.get(key) ?? 0;
+    if (left > 0) remaining.set(key, left - 1);
+    else closingKeys.push(key);
+  }
+  let openingTabs = 0;
+  for (const left of remaining.values()) openingTabs += left;
+  return {
+    currentTabs: current.length,
+    incomingTabs: incoming.length,
+    closingTabs: closingKeys.length,
+    openingTabs,
+    closingKeys,
+  };
+}
+
 /** Save (create or overwrite) the layout for `name`, then persist. */
 export function saveWorkspaceLayout(
   vault: Vault,

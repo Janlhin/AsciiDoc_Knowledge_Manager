@@ -1,9 +1,20 @@
 import { useApp } from "@app/AppContext";
 import { setStartupMode, startupMode, type StartupMode } from "@core/startup";
-import { heavyLoadMode, setHeavyLoadMode, type HeavyLoadMode } from "@core/heavyLoad";
 import {
+  indexProgressInStatusBar,
+  largeNoteEditorWarnKb,
+  setIndexProgressInStatusBar,
+  setLargeNoteEditorWarnKb,
+} from "@core/startup";
+import { heavyLoadMode, setHeavyLoadMode, type HeavyLoadMode } from "@core/heavyLoad";
+import { setVaultHealthDigestOnStartup, vaultHealthDigestOnStartup } from "@core/vaultHealth";
+import {
+  EDITOR_LINE_HEIGHT_MAX,
+  EDITOR_LINE_HEIGHT_MIN,
   READABLE_LINE_WIDTH_MAX,
   READABLE_LINE_WIDTH_MIN,
+  editorLineHeight,
+  setEditorLineHeight,
   readableLineLength,
   readableLineWidth,
   setReadableLineLength,
@@ -24,6 +35,8 @@ import {
   setShowStatusBar,
   focusAutoHideSidebars,
   setFocusAutoHideSidebars,
+  indexProgressInStatusBar,
+  setIndexProgressInStatusBar,
   accentColor,
   setAccentColor,
   interfaceFont,
@@ -43,6 +56,7 @@ import {
 } from "@core/workspaceStartup";
 import { WORKSPACE_PRESETS } from "@core/workspacePresets";
 import { useI18n } from "@core/i18n";
+import { vaultHealthDigestOnStartup, setVaultHealthDigestOnStartup } from "@core/issue388Settings";
 import type { ThemeKind } from "@core/types";
 import { useStore } from "@core/store";
 import {
@@ -52,6 +66,12 @@ import {
   setMotionIntensity,
   type MotionIntensity,
 } from "@core/motion";
+import {
+  workspaceStartupTemplate,
+  setWorkspaceStartupTemplate,
+  focusAutoHideSidebars,
+  setFocusAutoHideSidebars,
+} from "@core/settingsBatch3";
 
 export { StartupSection, AppearanceSection };
 
@@ -68,6 +88,12 @@ function StartupSection() {
      applies that preset when a vault opens, gated by the apply mode below. */
   const template = useStore(startupTemplate);
   const templateMode = useStore(startupTemplateMode);
+  /* Issue #482: workspace template applied at launch ("" = restore last layout) */
+  const startupTemplate = useStore(workspaceStartupTemplate);
+  const warnKb = useStore(largeNoteEditorWarnKb);
+  const indexProgress = useStore(indexProgressInStatusBar);
+  const digestHint = useStore(vaultHealthDigestOnStartup);
+  const healthDigest = useStore(vaultHealthDigestOnStartup);
   const options: Array<{ value: StartupMode; label: string; desc: string }> = [
     { value: "restore", label: t("settings.startup.restore"), desc: t("settings.startup.restoreDesc") },
     { value: "fresh", label: t("settings.startup.fresh"), desc: t("settings.startup.freshDesc") },
@@ -176,6 +202,63 @@ function StartupSection() {
           </label>
         ))}
       </div>
+
+      {/* Issue #482: workspace template applied on launch (empty = restore last layout) */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.workspaceStartupTemplate")}</div>
+          <div className="setting-desc">{t("settings.workspaceStartupTemplateDesc")}</div>
+        </div>
+        <input
+          className="settings-text-input"
+          type="text"
+          value={startupTemplate}
+          spellCheck={false}
+          aria-label={t("settings.workspaceStartupTemplate")}
+          data-testid="settings-startup-template"
+          onChange={(e) => setWorkspaceStartupTemplate(e.target.value)}
+        />
+      </div>
+      {/* Issue #405 (settings batch 2): large-note warning threshold + index progress */}
+      <h3 className="settings-subheader" data-testid="settings-subheader-large-notes">
+        {t("settings.subheaderLargeNotes")}
+      </h3>
+      <div className="settings-card">
+            <div className="setting-name">{t("settings.largeNoteEditorWarnKb")}</div>
+            <div className="setting-desc">{t("settings.largeNoteEditorWarnKbDesc")}</div>
+            type="number"
+            min={1}
+            step={1}
+            value={warnKb}
+            aria-label={t("settings.largeNoteEditorWarnKb")}
+            data-testid="settings-large-note-editor-warn-kb"
+            onChange={(e) => {
+              const kb = Number(e.target.value);
+              if (Number.isFinite(kb)) setLargeNoteEditorWarnKb(kb);
+            }}
+            <div className="setting-name">{t("settings.indexProgressInStatusBar")}</div>
+            <div className="setting-desc">{t("settings.indexProgressInStatusBarDesc")}</div>
+          <button
+            className={`settings-toggle${indexProgress ? " is-on" : ""}`}
+            role="switch"
+            aria-checked={indexProgress}
+            aria-label={t("settings.indexProgressInStatusBar")}
+            data-testid="settings-index-progress-status-bar-toggle"
+            onClick={() => setIndexProgressInStatusBar(!indexProgress)}
+          >
+            <span className="settings-toggle-thumb" />
+          </button>
+          <div className="setting-name">{t("settings.vaultHealthDigestOnStartup")}</div>
+          <div className="setting-desc">{t("settings.vaultHealthDigestOnStartupDesc")}</div>
+          className={`settings-toggle${digestHint ? " is-on" : ""}`}
+          aria-checked={digestHint}
+          aria-label={t("settings.vaultHealthDigestOnStartup")}
+          data-testid="settings-vault-health-digest-toggle"
+          onClick={() => setVaultHealthDigestOnStartup(!digestHint)}
+            className={`settings-toggle${healthDigest ? " is-on" : ""}`}
+            aria-checked={healthDigest}
+            data-testid="settings-vault-health-digest-on-startup"
+            onClick={() => setVaultHealthDigestOnStartup(!healthDigest)}
     </>
   );
 }
@@ -201,6 +284,8 @@ function AppearanceSection() {
   const t = useI18n();
   const ws = useStore(app.workspace.state);
   const quickZoom = useStore(quickFontZoom);
+  /* Issue #482: focus mode also hides sidebars / ribbon / status bar (default ON) */
+  const focusAutoHide = useStore(focusAutoHideSidebars);
   /* R94: interface — show inline title + show ribbon */
   const inlineTitle = useStore(showInlineTitle);
   const ribbon = useStore(showRibbon);
@@ -209,6 +294,8 @@ function AppearanceSection() {
   const statusBar = useStore(showStatusBar);
   /* #475: focus writing mode — also hide both sidebars while focused (default ON) */
   const focusAutoHide = useStore(focusAutoHideSidebars);
+  /* Issue #404: show search-index backfill progress in the status bar */
+  const indexProgressOn = useStore(indexProgressInStatusBar);
   const accent = useStore(accentColor);
   // the <input type=color> needs a literal hex; with no override, reflect the
   // theme's actual --accent (read live) rather than hardcoding a color value.
@@ -223,6 +310,7 @@ function AppearanceSection() {
   /* Issue #261: display controls consolidated here from Editor / Files & links */
   const readable = useStore(readableLineLength);
   const lineWidth = useStore(readableLineWidth);
+  const lineHeight = useStore(editorLineHeight);
   const lineNo = useStore(showLineNumbers);
   const detectExt = useStore(detectAllExtensions);
   const activeThemeListed =
@@ -404,6 +492,15 @@ function AppearanceSection() {
           <span className="settings-toggle-thumb" />
         </button>
       </div>
+      {/* Issue #404: search-index backfill progress in the status bar (default ON) */}
+          <div className="setting-name">{t("settings.indexProgressInStatusBar")}</div>
+          <div className="setting-desc">{t("settings.indexProgressInStatusBarDesc")}</div>
+          className={`settings-toggle${indexProgressOn ? " is-on" : ""}`}
+          aria-checked={indexProgressOn}
+          aria-label={t("settings.indexProgressInStatusBar")}
+          data-testid="settings-index-progress-toggle"
+          onClick={() => setIndexProgressInStatusBar(!indexProgressOn)}
+      {/* Issue #482: focus writing mode auto-hides sidebars / ribbon / status bar (default ON) */}
       </div>
 
       <h3 className="settings-subheader" data-testid="settings-subheader-display">{t("settings.subheaderDisplay")}</h3>
@@ -466,6 +563,32 @@ function AppearanceSection() {
             data-testid="settings-readable-width-value"
           >
             {lineWidth}em
+          </span>
+        </div>
+      </div>
+
+      {/* Issue #405 (settings batch 2): body line height (default matches the old 1.65) */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.editorLineHeight")}</div>
+          <div className="setting-desc">{t("settings.editorLineHeightDesc")}</div>
+        </div>
+        <div className="settings-slider">
+          <input
+            type="range"
+            min={EDITOR_LINE_HEIGHT_MIN}
+            max={EDITOR_LINE_HEIGHT_MAX}
+            step={0.05}
+            value={lineHeight}
+            aria-label={t("settings.editorLineHeight")}
+            data-testid="settings-editor-line-height"
+            onChange={(e) => setEditorLineHeight(Number(e.target.value))}
+          />
+          <span
+            className="settings-slider-value"
+            data-testid="settings-editor-line-height-value"
+          >
+            {lineHeight.toFixed(2)}
           </span>
         </div>
       </div>

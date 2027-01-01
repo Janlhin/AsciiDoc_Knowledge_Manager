@@ -15,8 +15,16 @@ import type { FileNode, FolderNode } from "@core/types";
 import { defaultState } from "@core/workspace/layout";
 
 const mock = vi.hoisted(() => ({ app: null as unknown }));
+const IDLE_INDEX_PROGRESS = { active: false, processed: 0, total: 0, written: 0 };
 vi.mock("@app/AppContext", () => ({ useApp: () => mock.app }));
-vi.mock("@core/indexer", () => ({ startSearchIndex: () => {} }));
+vi.mock("@core/indexer", () => ({
+  startSearchIndex: () => {},
+  cancelSearchIndex: () => {},
+  indexProgress: {
+    subscribe: () => () => {},
+    get: () => IDLE_INDEX_PROGRESS,
+  },
+}));
 vi.mock("@features/backlinks/BacklinksPanel", () => ({ BacklinksPanel: () => null }));
 import { App } from "../src/app/App";
 import { Explorer } from "../src/features/explorer/Explorer";

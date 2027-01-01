@@ -17,7 +17,7 @@
  * Note: the bookmarks pluginification (parallel PR #221) also edits this
  * function; see the PR body for the merge order / conflict notes.
  */
-export type ResolvedLeftPanel = "compat" | "bookmarks" | "search" | "explorer" | null;
+export type ResolvedLeftPanel = "compat" | "bookmarks" | "review" | "search" | "explorer" | null;
 
 /**
  * Resolve which left panel the shell should actually mount.
@@ -35,6 +35,10 @@ export function resolveLeftPanel(
 ): ResolvedLeftPanel {
   if (compatPanelId !== null) return "compat";
   if (persisted === "bookmarks") return "bookmarks";
+  // Issue #470: the review queue panel. Like bookmarks, App degrades the
+  // persisted id to "search" when the `review` plugin is disabled, so this
+  // branch only answers for a still-enabled panel and ignores search/explorer.
+  if (persisted === "review") return "review";
   if (persisted === "search" && searchEnabled) return "search";
   if (persisted === "explorer" && explorerEnabled) return "explorer";
   // Persisted a disabled panel, or a stale/unknown id: degrade in the fixed

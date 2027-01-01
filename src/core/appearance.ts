@@ -196,6 +196,63 @@ export function setAutoPairMarkdown(on: boolean): void {
   persistBool(AUTO_PAIR_MD_KEY, on);
 }
 
+/* ---------------- Issue #380: AsciiDoc xref completion ---------------- */
+
+/** Independent toggle for AsciiDoc completion (decoupled from autoPairMarkdown). */
+const ADOC_COMPLETION_ENABLED_KEY = "geode.adocCompletionEnabled";
+const ADOC_COMPLETION_MAX_ITEMS_KEY = "geode.adocCompletionMaxItems";
+const ADOC_COMPLETION_RANK_BY_RECENT_KEY = "geode.adocCompletionRankByRecent";
+
+export const ADOC_COMPLETION_MAX_ITEMS_DEFAULT = 40;
+export const ADOC_COMPLETION_MAX_ITEMS_MIN = 10;
+export const ADOC_COMPLETION_MAX_ITEMS_MAX = 200;
+
+/** Clamp the completion popup size to 10–200 (junk → 40). */
+export function clampAdocCompletionMaxItems(n: number): number {
+  if (!Number.isFinite(n)) return ADOC_COMPLETION_MAX_ITEMS_DEFAULT;
+  return Math.min(
+    ADOC_COMPLETION_MAX_ITEMS_MAX,
+    Math.max(ADOC_COMPLETION_MAX_ITEMS_MIN, Math.round(n)),
+  );
+}
+
+function readAdocCompletionMaxItems(): number {
+  try {
+    const raw = localStorage.getItem(ADOC_COMPLETION_MAX_ITEMS_KEY);
+    return raw === null
+      ? ADOC_COMPLETION_MAX_ITEMS_DEFAULT
+      : clampAdocCompletionMaxItems(Number(raw));
+  } catch {
+    return ADOC_COMPLETION_MAX_ITEMS_DEFAULT;
+  }
+}
+
+export const adocCompletionEnabled = new Store<boolean>(readBool(ADOC_COMPLETION_ENABLED_KEY, true));
+export const adocCompletionMaxItems = new Store<number>(readAdocCompletionMaxItems());
+export const adocCompletionRankByRecent = new Store<boolean>(
+  readBool(ADOC_COMPLETION_RANK_BY_RECENT_KEY, true),
+);
+
+export function setAdocCompletionEnabled(on: boolean): void {
+  adocCompletionEnabled.set(on);
+  persistBool(ADOC_COMPLETION_ENABLED_KEY, on);
+}
+
+export function setAdocCompletionMaxItems(n: number): void {
+  const clamped = clampAdocCompletionMaxItems(n);
+  adocCompletionMaxItems.set(clamped);
+  try {
+    localStorage.setItem(ADOC_COMPLETION_MAX_ITEMS_KEY, String(clamped));
+  } catch {
+    /* storage unavailable — session-only */
+  }
+}
+
+export function setAdocCompletionRankByRecent(on: boolean): void {
+  adocCompletionRankByRecent.set(on);
+  persistBool(ADOC_COMPLETION_RANK_BY_RECENT_KEY, on);
+}
+
 /** R232: Obsidian's "Smart lists" (智能列表) — auto-continue/renumber/outdent list markup
  *  (and the bundled blockquote-continuation + backspace-dedent) as you type. Default ON
  *  (Obsidian default + zero-regression — Geode's markdownKeymap was always on, bundled inside
@@ -668,6 +725,14 @@ export function exitFocusMode(): void {
   setFocusMode(false);
 }
 
+/** Issue #404: show search-index backfill progress ("索引 420/647" + cancel)
+ *  in the status bar. Default ON; OFF keeps indexing silent. Consumed
+ *  reactively by IndexProgressStatus. */
+const INDEX_PROGRESS_KEY = "geode.indexProgressInStatusBar";
+export const indexProgressInStatusBar = new Store<boolean>(readBool(INDEX_PROGRESS_KEY, true));
+export function setIndexProgressInStatusBar(on: boolean): void {
+  indexProgressInStatusBar.set(on);
+  persistBool(INDEX_PROGRESS_KEY, on);
 /** R87 (㊶): strict line breaks in the READING view. OFF (default) = a single
  *  newline renders as `<br>` (Obsidian's default reading behaviour); ON = strict
  *  CommonMark (single newline joins; needs two trailing spaces / a blank line).
@@ -808,6 +873,62 @@ export function setMonospaceFont(raw: string): void {
   monospaceFont.set(raw);
   persistString(MONOSPACE_FONT_KEY, sanitizeFontFamily(raw));
   applyFont("--font-monospace", raw, STACK_MONOSPACE);
+}
+
+/** Issue #405 (settings batch 2): paste rich HTML as editor markup instead of
+ *  raw HTML. Default OFF = the prior behaviour (HTML is pasted verbatim). The
+ *  HTML-to-adoc/md conversion is tracked by the smart-paste feature issue. */
+const PASTE_HTML_AS_SYNTAX_KEY = "geode.pasteHtmlAsSyntax";
+export const pasteHtmlAsSyntax = new Store<boolean>(readBool(PASTE_HTML_AS_SYNTAX_KEY, false));
+
+export function setPasteHtmlAsSyntax(on: boolean): void {
+  pasteHtmlAsSyntax.set(on);
+  persistBool(PASTE_HTML_AS_SYNTAX_KEY, on);
+}
+
+/** Issue #405 (settings batch 2): reopen a note at its last cursor line and
+ *  scroll position. Default ON = the intended reading-breakpoint behaviour once
+ *  the feature issue wires it; the store is the single setting skeleton. */
+const REMEMBER_CURSOR_PER_FILE_KEY = "geode.rememberCursorPerFile";
+export const rememberCursorPerFile = new Store<boolean>(
+  readBool(REMEMBER_CURSOR_PER_FILE_KEY, true),
+);
+
+export function setRememberCursorPerFile(on: boolean): void {
+  rememberCursorPerFile.set(on);
+  persistBool(REMEMBER_CURSOR_PER_FILE_KEY, on);
+}
+
+/** Issue #405: editor/preview body line height (was hard-coded as 1.65 in
+ *  `cmExtensions.ts`). Bounds 1.3–2.2; anything unreadable/out of range falls
+ *  back to the historical 1.65. Wiring into the editor theme is tracked by the
+ *  feature issue — the default keeps the current rendering identical. */
+export const EDITOR_LINE_HEIGHT_MIN = 1.3;
+export const EDITOR_LINE_HEIGHT_MAX = 2.2;
+export const EDITOR_LINE_HEIGHT_DEFAULT = 1.65;
+const EDITOR_LINE_HEIGHT_KEY = "geode.editorLineHeight";
+
+export function clampEditorLineHeight(value: number): number {
+  if (!Number.isFinite(value)) return EDITOR_LINE_HEIGHT_DEFAULT;
+  const clamped = Math.min(EDITOR_LINE_HEIGHT_MAX, Math.max(EDITOR_LINE_HEIGHT_MIN, value));
+  return Math.round(clamped * 100) / 100;
+}
+
+function readEditorLineHeight(): number {
+  try {
+    const raw = localStorage.getItem(EDITOR_LINE_HEIGHT_KEY);
+    return raw === null ? EDITOR_LINE_HEIGHT_DEFAULT : clampEditorLineHeight(Number(raw));
+  } catch {
+    return EDITOR_LINE_HEIGHT_DEFAULT;
+  }
+}
+
+export const editorLineHeight = new Store<number>(readEditorLineHeight());
+
+export function setEditorLineHeight(value: number): void {
+  const next = clampEditorLineHeight(value);
+  editorLineHeight.set(next);
+  persistString(EDITOR_LINE_HEIGHT_KEY, String(next));
 }
 
 /** Apply DOM-affecting appearance settings on boot (call once the document exists). */

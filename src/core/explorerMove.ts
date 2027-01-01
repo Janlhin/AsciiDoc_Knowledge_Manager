@@ -81,6 +81,21 @@ export function moveTargets(tree: FolderNode, fromPath: string): string[] {
   return out;
 }
 
+/** Every vault folder path (depth-first tree order), excluding the root ("")
+ *  — candidates for the search-results bulk "move to folder" picker (#472). */
+export function listFolderPaths(root: FolderNode): string[] {
+  const out: string[] = [];
+  const walk = (folder: FolderNode) => {
+    for (const child of folder.children) {
+      if (child.kind !== "folder") continue;
+      out.push(child.path);
+      walk(child);
+    }
+  };
+  walk(root);
+  return out;
+}
+
 /** Does `targetFolder` already hold a child with the dragged item's name?
  *  (case-insensitive, mirrors `validateName`). Checked at drop → notice, never
  *  blind-overwrite. */

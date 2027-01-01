@@ -1,0 +1,85 @@
+/* #400 — batch HTML site export options dialog (in-app chrome only; never
+   part of the exported package). Reuses the shared .modal-overlay /
+   .modal-panel shell. */
+
+.export-site-dialog {
+  width: min(460px, 92vw);
+  padding: 16px 18px;
+}
+
+.export-site-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-normal);
+}
+
+.export-site-desc {
+  margin-top: 4px;
+  margin-bottom: 14px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.export-site-options {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.export-site-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.export-site-option input {
+  margin-top: 2px;
+}
+
+.export-site-option-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.export-site-option-name {
+  font-size: 13px;
+  color: var(--text-normal);
+}
+
+.export-site-option-desc {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.export-site-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.export-site-actions button {
+  padding: 6px 12px;
+  font-size: 13px;
+  color: var(--text-normal);
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.export-site-actions button:hover {
+  background: var(--bg-hover);
+}
+
+.export-site-actions button.is-primary {
+  color: var(--text-on-accent);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.export-site-actions button.is-primary:hover {
+  background: var(--accent-hover);
+}

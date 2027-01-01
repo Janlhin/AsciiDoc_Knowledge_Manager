@@ -42,7 +42,18 @@ import {
   setPagePreviewRequireModifier,
 } from "@core/hover";
 import { useI18n } from "@core/i18n";
+import {
+  SWITCHER_MAX_RESULTS_RANGE,
+  switcherAnchorModeEnabled,
+  setSwitcherAnchorModeEnabled,
+  switcherMaxResults,
+  setSwitcherMaxResults,
+} from "@core/issue388Settings";
 import { useStore } from "@core/store";
+import {
+  asciidoctorRespectHeaderAttributes,
+  setAsciidoctorRespectHeaderAttributes,
+} from "@core/settingsBatch3";
 import {
   setTemplateDateFormat,
   setTemplateFolder,
@@ -147,6 +158,7 @@ function DailyNotesSection() {
   const dailyFormat = useStore(dailyNoteFormat);
   const dailyTemplate = useStore(dailyNoteTemplate);
   const dailyExt = useStore(dailyNoteExtension);
+  const dailyExtension = useStore(dailyNoteExtension);
 
   return (
     <section>
@@ -182,6 +194,24 @@ function DailyNotesSection() {
           data-testid="settings-daily-format"
           onChange={(e) => setDailyNoteFormat(e.target.value)}
         />
+      </div>
+
+      {/* Issue #405 (settings batch 2): daily-note file extension (.md default) */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.dailyNoteExtension")}</div>
+          <div className="setting-desc">{t("settings.dailyNoteExtensionDesc")}</div>
+        </div>
+        <select
+          className="settings-select"
+          value={dailyExtension}
+          aria-label={t("settings.dailyNoteExtension")}
+          data-testid="settings-daily-extension"
+          onChange={(e) => setDailyNoteExtension(e.target.value)}
+        >
+          <option value=".md">.md</option>
+          <option value=".adoc">.adoc</option>
+        </select>
       </div>
 
       <div className="setting-item">
@@ -294,6 +324,7 @@ function QuickSwitcherSection() {
   const showAllTypes = useStore(switcherShowAllTypes);
   const anchorModeEnabled = useStore(switcherAnchorModeEnabled);
   const maxResults = useStore(switcherMaxResults);
+  const anchorMode = useStore(switcherAnchorModeEnabled);
   return (
     <section>
       <h2 className="settings-heading">{t("settings.section.quickSwitcher")}</h2>
@@ -386,6 +417,14 @@ function QuickSwitcherSection() {
           }}
         />
       </div>
+      {/* #388: @ anchor mode + result cap */}
+          className={`settings-toggle${anchorMode ? " is-on" : ""}`}
+          aria-checked={anchorMode}
+          onClick={() => setSwitcherAnchorModeEnabled(!anchorMode)}
+          min={SWITCHER_MAX_RESULTS_RANGE.min}
+          max={SWITCHER_MAX_RESULTS_RANGE.max}
+            const n = Number.parseInt(e.target.value, 10);
+            if (Number.isFinite(n)) setSwitcherMaxResults(n);
     </section>
   );
 }
@@ -467,6 +506,8 @@ function PagePreviewSection() {
   const pagePreview = useStore(pagePreviewEnabled);
   useStore(app.plugins.revision); // mirror Core-plugins toggle changes
   const pagePreviewModifier = useStore(pagePreviewRequireModifier);
+  /* Issue #482: AsciiDoc preview/export honors :toc: / :sectnums: / :icons: (default OFF) */
+  const respectHeaders = useStore(asciidoctorRespectHeaderAttributes);
 
   return (
     <section>
@@ -504,6 +545,24 @@ function PagePreviewSection() {
           aria-label={t("settings.pagePreviewModifier")}
           data-testid="settings-page-preview-modifier"
           onClick={() => setPagePreviewRequireModifier(!pagePreviewModifier)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+
+      {/* Issue #482: respect document header attributes when rendering / exporting AsciiDoc */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.asciidoctorRespectHeaderAttributes")}</div>
+          <div className="setting-desc">{t("settings.asciidoctorRespectHeaderAttributesDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${respectHeaders ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={respectHeaders}
+          aria-label={t("settings.asciidoctorRespectHeaderAttributes")}
+          data-testid="settings-asciidoctor-respect-header-toggle"
+          onClick={() => setAsciidoctorRespectHeaderAttributes(!respectHeaders)}
         >
           <span className="settings-toggle-thumb" />
         </button>

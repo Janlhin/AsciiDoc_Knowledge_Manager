@@ -53,6 +53,9 @@ export const KNOWN_BUILTIN_PANELS: ReadonlySet<string> = new Set([
   "calendar",
   "syntax-guide",
   "tts",
+  // Shell-owned panels (no plugin toggle); not in the fallback order so a
+  // stale/unknown persisted id never auto-selects them.
+  "recent",
 ]);
 
 /** Is this panel owned by one of the #70 right-panel plugins? */
@@ -101,11 +104,16 @@ export function resolveRightPanel(
 }
 
 /** Panels that can be selected as the default right-sidebar panel right now:
- *  every known builtin panel whose owning plugin is enabled. */
+ *  every known builtin panel whose owning plugin is enabled. Shell-owned panels
+ *  that are not in the fallback order (e.g. `recent`) are appended last. */
 export function selectableRightPanels(
   isEnabled: (pluginId: string) => boolean,
 ): readonly string[] {
-  return RIGHT_PANEL_FALLBACK_ORDER.filter((id) => isPanelAvailable(id, isEnabled));
+  const ordered = RIGHT_PANEL_FALLBACK_ORDER.filter((id) => isPanelAvailable(id, isEnabled));
+  const extras = [...KNOWN_BUILTIN_PANELS].filter(
+    (id) => !RIGHT_PANEL_FALLBACK_ORDER.includes(id),
+  );
+  return [...ordered, ...extras];
 }
 
 /** Unique plugin ids that own right-sidebar panels, in display order.
