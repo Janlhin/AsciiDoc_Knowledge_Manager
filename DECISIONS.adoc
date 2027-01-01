@@ -1089,3 +1089,11 @@
 ** *保留项*：`components/ShellChrome.tsx` 仍被 `tests/sidebar-panel-icon-svg.test.tsx`（#408 图标净化）直接导入，`components/SidebarPanelIcon.tsx` 被 `App.tsx` / `Ribbon.tsx` / `ShellChrome.tsx` 引用，均不删除。
 * *验证方式*：`tests/verify-orphan-modules.test.ts` 先 RED——真实仓库断言列出 3 个孤儿 `src/app/components/PaneTree.tsx` / `VaultFlow.tsx` / `tabDrag.ts`，`node scripts/verify-orphan-modules.ts` 退出码 1；删除后 GREEN（438 个模块、429 可达、9 允许、0 孤儿、退出码 0）。测试另覆盖规格解析、动态导入与 worker 可达性、循环 / 类型边、允许名单命中与过期提示、悬空导入；`tests/verify-import-boundaries.test.ts`、`tests/sidebar-panel-icon-svg.test.tsx` 通过；`npm run typecheck`、`npm run lint`、`npm run verify` 退出码 0。
 * *复审条件*：允许名单只缩不增（`Ribbon.tsx` / `ShellChrome.tsx` / `probeGate.ts` 待并入或删除，四个 barrel 与 `usePrefersReducedMotion.ts` 待确认消费者）；后续拆分 App 壳层的 PR 若确有生产引用，必须先在 `App.tsx` 接线再新增模块，不得把新拆分文件加入允许名单。
+
+== D-070 《传统软件工程质量补全规范》：显式声明不适用（#694）
+
+* *日期*：2027-01-02
+* *背景*：落地清单 C19 与规则可达性条款要求对每份规范明确「启用则加链接，不启用则写明不适用及理由」，不得沉默略过；此前项目文档零提及。
+* *决策*：**不适用**，不引入该规范作为第二套约束载体。理由：本项目已以 `AGENTS.md` 为唯一规则载体（#675），命令入口、禁止事项、协作协议（#700）与 `npm run verify` 门禁链已覆盖质量补全的核心关注点；再叠一套平行规范会造成规则载体分叉与条款冲突，执行成本大于收益。
+* *影响范围*：规则可达性声明；不改变现有门禁与验收命令。
+* *复审条件*：若后续决定启用，须在 `AGENTS.md` 增加指向该规范的链接，并逐条对照现有门禁登记新增/冲突条款后重开本决策。
