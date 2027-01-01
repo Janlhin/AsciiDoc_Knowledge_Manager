@@ -1223,12 +1223,14 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
      edits show up immediately; other notes come from the cached metadata. */
   const includeRelations = useMemo<IncludeRelations | null>(() => {
     if (!handle || !isAsciiDocPath(handle.path)) return null;
-    const files = app.vault.getIndexableFiles();
+    // Compat adapters / test mocks may not expose getIndexableFiles or getMetadata;
+    // degrade to an empty relation set instead of crashing the render.
+    const files = typeof app.vault?.getIndexableFiles === "function" ? app.vault.getIndexableFiles() : [];
     const index = buildDocIndex(files.map((f) => f.path));
     const notes: Array<{ path: string; links?: ReturnType<typeof parseAsciiDoc>["links"] }> = [];
     for (const f of files) {
-      const meta = app.metadata.getMetadata(f.path);
-      if (meta?.links.length) notes.push({ path: f.path, links: meta.links });
+      const meta = typeof app.metadata?.getMetadata === "function" ? app.metadata.getMetadata(f.path) : undefined;
+      if (meta?.links?.length) notes.push({ path: f.path, links: meta.links });
     }
     notes.push({ path: handle.path, links: parseAsciiDoc(handle.path, handle.getText()).links });
     return includeRelationsFor(handle.path, notes, index);
