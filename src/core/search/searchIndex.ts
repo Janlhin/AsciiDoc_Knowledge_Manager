@@ -8,6 +8,7 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 import { isTauri } from "../vault";
+import { parseSearchQuery, usesLinkOperators } from "./search";
 
 /** One note as the frontend understands it; Rust never re-parses Markdown. */
 export interface IndexedNote {
@@ -97,6 +98,16 @@ export function indexRename(from: string, to: string): Promise<void> {
 
 export function indexRenamePrefix(from: string, to: string): Promise<number> {
   return call<number>("index_rename_prefix", { from, to }, 0);
+}
+
+/** #473: can the Rust FTS index answer `query`? The index only understands
+ *  plain FTS terms — link-aware operators (xref: / backlink: / orphan:) are
+ *  evaluated by the substring engine, so callers must fall back to substring
+ *  mode when this returns false. A query that fails to parse keeps the legacy
+ *  index behavior (returns true; the substring panel surfaces the parse error
+ *  only in substring mode). */
+export function indexSupportsQuery(query: string): boolean {
+  return !usesLinkOperators(parseSearchQuery(query).expr);
 }
 
 export function indexSearch(query: string, limit = 50): Promise<IndexSearchHit[]> {

@@ -92,7 +92,11 @@ export const en = {
   "search.showingTop": "showing top {count}",
   "search.lineTooltip": "Line {line}",
   // rendered as a plain text line under the type-to-search hint
-  "search.hintOperators": 'Operators: path:, tag:, file:, "...", OR, - (exclude), /regex/',
+  "search.hintOperators":
+    'Operators: path:, tag:, file:, xref:, backlink:, orphan:, "...", OR, - (exclude), /regex/',
+  "search.indexLinkFallback":
+    "Full-text index mode cannot evaluate xref: / backlink: / orphan: — switched to substring mode.",
+  "search.linkContextTooltip": "Reference context — click to jump to the reference line",
   "search.errorBadRegex": "Invalid regular expression",
   "search.errorUnclosedQuote": "Unclosed quote in query",
   "search.errorUnclosedParen": "Unclosed parenthesis in query",
@@ -348,7 +352,9 @@ export const zh: Record<keyof typeof en, string> = {
   "search.meta": "在 {notes} 中找到 {results}",
   "search.showingTop": "仅显示前 {count} 项",
   "search.lineTooltip": "第 {line} 行",
-  "search.hintOperators": "支持运算符：path:、tag:、file:、\"...\"、OR、-（排除）、/正则/",
+  "search.hintOperators": "支持运算符：path:、tag:、file:、xref:、backlink:、orphan:、\"...\"、OR、-（排除）、/正则/",
+  "search.indexLinkFallback": "全文索引模式不支持 xref: / backlink: / orphan: 运算符，已自动降级为子串模式。",
+  "search.linkContextTooltip": "引用上下文 · 点击直达引用行",
   "search.errorBadRegex": "正则表达式无效",
   "search.errorUnclosedQuote": "查询中的引号未闭合",
   "search.errorUnclosedParen": "查询中的括号未闭合",

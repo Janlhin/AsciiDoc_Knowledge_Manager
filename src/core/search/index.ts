@@ -6,6 +6,7 @@
  * `@core/search/<module>` for narrow imports.
  */
 export * from "./fuzzy";
+export * from "./linkInput";
 export * from "./queryEmbed";
 export * from "./search";
 export * from "./searchIndex";
