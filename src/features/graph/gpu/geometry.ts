@@ -121,6 +121,8 @@ export interface NodePack {
   normalEdges: Uint32Array;
   /** broken edges, drawn in a separate call with the broken palette colour. */
   brokenEdges: Uint32Array;
+  /** #387: include:: assembly edges, drawn as an independent dotted bucket. */
+  includeEdges: Uint32Array;
 }
 
 /** Packing options: an optional original→packed permutation remaps edge ends. */
@@ -131,7 +133,7 @@ export interface PackOptions {
    * rewrites the index buffers so each culling block owns one contiguous
    * `drawElements` range; without it edges keep their graph order.
    */
-  edgeOrder?: { normal?: Int32Array; broken?: Int32Array };
+  edgeOrder?: { normal?: Int32Array; broken?: Int32Array; include?: Int32Array };
 }
 
 /**
@@ -153,6 +155,7 @@ export function packNodeInstances(graph: GpuGraph, opts?: PackOptions): NodePack
 
   const normal: number[] = [];
   const broken: number[] = [];
+  const include: number[] = [];
   const pushEdge = (edge: GpuEdge, bucket: number[]) => {
     const s = remap(edge.source);
     const t = remap(edge.target);
@@ -161,7 +164,7 @@ export function packNodeInstances(graph: GpuGraph, opts?: PackOptions): NodePack
   };
 
   for (const edge of graph.edges) {
-    pushEdge(edge, edge.broken ? broken : normal);
+    pushEdge(edge, edge.include ? include : edge.broken ? broken : normal);
   }
 
   const normalEdges = opts?.edgeOrder?.normal
@@ -170,6 +173,9 @@ export function packNodeInstances(graph: GpuGraph, opts?: PackOptions): NodePack
   const brokenEdges = opts?.edgeOrder?.broken
     ? reorderEdges(graph, broken, opts.edgeOrder.broken, remap)
     : new Uint32Array(broken);
+  const includeEdges = opts?.edgeOrder?.include
+    ? reorderEdges(graph, include, opts.edgeOrder.include, remap)
+    : new Uint32Array(include);
 
   for (let i = 0; i < nodeCount; i++) {
     const metaOffset = i * META_STRIDE;
@@ -184,6 +190,7 @@ export function packNodeInstances(graph: GpuGraph, opts?: PackOptions): NodePack
     meta,
     normalEdges,
     brokenEdges,
+    includeEdges,
   };
 }
 
@@ -241,7 +248,7 @@ export function boundsOf(x: Float32Array, y: Float32Array): WorldBounds {
 export function estimateBytes(pack: NodePack): number {
   const pos = pack.positions.byteLength;
   const meta = pack.meta.byteLength;
-  const edges = pack.normalEdges.byteLength + pack.brokenEdges.byteLength;
+  const edges = pack.normalEdges.byteLength + pack.brokenEdges.byteLength + pack.includeEdges.byteLength;
   const overhead = 64 * 1024; // VAOs, quad, pick FBO texture headroom
   return pos + meta + edges + overhead;
 }

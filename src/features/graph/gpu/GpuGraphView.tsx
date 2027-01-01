@@ -475,6 +475,9 @@ export function GpuGraphView() {
         attachmentMap: app.metadata.getAttachmentMap(),
         prefs: current,
         anchorId: null,
+        includeEdges: current.includeEdges && typeof app.metadata.getIncludeEdges === "function"
+          ? app.metadata.getIncludeEdges().map((e) => ({ source: e.from, target: e.to }))
+          : [],
       });
       const notes = base.nodes
         .filter((n) => n.resolved && isNoteNodeId(n.id))
@@ -505,6 +508,9 @@ export function GpuGraphView() {
         attachmentMap: app.metadata.getAttachmentMap(),
         prefs: current,
         anchorId: current.mode === "local" ? lastActiveFile : null,
+        includeEdges: current.includeEdges && typeof app.metadata.getIncludeEdges === "function"
+          ? app.metadata.getIncludeEdges().map((e) => ({ source: e.from, target: e.to }))
+          : [],
       });
     }
     setGraph(built);
@@ -1411,6 +1417,7 @@ export function GpuGraphView() {
             ? {
                 normal: visibleEdgeBlocks(blockLayout.edgeBlocks.normal, cameraRef.current, sizeRef.current),
                 broken: visibleEdgeBlocks(blockLayout.edgeBlocks.broken, cameraRef.current, sizeRef.current),
+                include: visibleEdgeBlocks(blockLayout.edgeBlocks.include, cameraRef.current, sizeRef.current),
               }
             : null;
           renderer.setVisibleBlocks?.(visible);
@@ -1879,6 +1886,10 @@ export function GpuGraphView() {
                 <label className="gpu-toggle">
                   <input type="checkbox" data-testid="gpu-attachments" checked={prefs.display.attachments} onChange={(e) => setDisplay("attachments", e.target.checked)} />
                   <span>{t("graph.showAttachments")}</span>
+                </label>
+                <label className="gpu-toggle">
+                  <input type="checkbox" data-testid="gpu-include-edges" checked={prefs.includeEdges} onChange={(e) => setPrefs((p) => ({ ...p, includeEdges: e.target.checked }))} />
+                  <span>{t("graph.showIncludeEdges")}</span>
                 </label>
               </div>
               {prefs.mode === "local" && (

@@ -6,6 +6,7 @@
  * readable line ON with a 70em cap, spellcheck OFF.
  */
 import { Store } from "./store";
+import { focusMode } from "./focusMode";
 import {
   READABLE_LINE_WIDTH_DEFAULT,
   clampReadableLineWidth,
@@ -66,9 +67,11 @@ export const readableLineWidth = new Store<number>(
 
 function applyReadableLineLength(on: boolean): void {
   try {
+    // #475: focus writing mode enforces the readable column even when the
+    // user's own toggle is OFF; exiting re-applies `on` and restores it.
     document.documentElement.style.setProperty(
       "--readable-line-width",
-      on ? `${readableLineWidth.get()}em` : "none",
+      on || focusMode.get() ? `${readableLineWidth.get()}em` : "none",
     );
   } catch {
     /* no DOM (non-browser test context) */
@@ -85,7 +88,9 @@ export function setReadableLineWidth(em: number): void {
   } catch {
     /* storage unavailable — session-only */
   }
-  if (readableLineLength.get()) applyReadableLineLength(true);
+  // #475: while focus mode is on, the enforced column must follow width changes
+  // even if the user's own readable-line toggle is OFF.
+  if (readableLineLength.get() || focusMode.get()) applyReadableLineLength(true);
 }
 
 export function setReadableLineLength(on: boolean): void {
@@ -191,6 +196,63 @@ export function setAutoPairMarkdown(on: boolean): void {
   persistBool(AUTO_PAIR_MD_KEY, on);
 }
 
+/* ---------------- Issue #380: AsciiDoc xref completion ---------------- */
+
+/** Independent toggle for AsciiDoc completion (decoupled from autoPairMarkdown). */
+const ADOC_COMPLETION_ENABLED_KEY = "geode.adocCompletionEnabled";
+const ADOC_COMPLETION_MAX_ITEMS_KEY = "geode.adocCompletionMaxItems";
+const ADOC_COMPLETION_RANK_BY_RECENT_KEY = "geode.adocCompletionRankByRecent";
+
+export const ADOC_COMPLETION_MAX_ITEMS_DEFAULT = 40;
+export const ADOC_COMPLETION_MAX_ITEMS_MIN = 10;
+export const ADOC_COMPLETION_MAX_ITEMS_MAX = 200;
+
+/** Clamp the completion popup size to 10–200 (junk → 40). */
+export function clampAdocCompletionMaxItems(n: number): number {
+  if (!Number.isFinite(n)) return ADOC_COMPLETION_MAX_ITEMS_DEFAULT;
+  return Math.min(
+    ADOC_COMPLETION_MAX_ITEMS_MAX,
+    Math.max(ADOC_COMPLETION_MAX_ITEMS_MIN, Math.round(n)),
+  );
+}
+
+function readAdocCompletionMaxItems(): number {
+  try {
+    const raw = localStorage.getItem(ADOC_COMPLETION_MAX_ITEMS_KEY);
+    return raw === null
+      ? ADOC_COMPLETION_MAX_ITEMS_DEFAULT
+      : clampAdocCompletionMaxItems(Number(raw));
+  } catch {
+    return ADOC_COMPLETION_MAX_ITEMS_DEFAULT;
+  }
+}
+
+export const adocCompletionEnabled = new Store<boolean>(readBool(ADOC_COMPLETION_ENABLED_KEY, true));
+export const adocCompletionMaxItems = new Store<number>(readAdocCompletionMaxItems());
+export const adocCompletionRankByRecent = new Store<boolean>(
+  readBool(ADOC_COMPLETION_RANK_BY_RECENT_KEY, true),
+);
+
+export function setAdocCompletionEnabled(on: boolean): void {
+  adocCompletionEnabled.set(on);
+  persistBool(ADOC_COMPLETION_ENABLED_KEY, on);
+}
+
+export function setAdocCompletionMaxItems(n: number): void {
+  const clamped = clampAdocCompletionMaxItems(n);
+  adocCompletionMaxItems.set(clamped);
+  try {
+    localStorage.setItem(ADOC_COMPLETION_MAX_ITEMS_KEY, String(clamped));
+  } catch {
+    /* storage unavailable — session-only */
+  }
+}
+
+export function setAdocCompletionRankByRecent(on: boolean): void {
+  adocCompletionRankByRecent.set(on);
+  persistBool(ADOC_COMPLETION_RANK_BY_RECENT_KEY, on);
+}
+
 /** R232: Obsidian's "Smart lists" (智能列表) — auto-continue/renumber/outdent list markup
  *  (and the bundled blockquote-continuation + backspace-dedent) as you type. Default ON
  *  (Obsidian default + zero-regression — Geode's markdownKeymap was always on, bundled inside
@@ -215,6 +277,18 @@ export const vimMode = new Store<boolean>(readBool(VIM_MODE_KEY, false));
 export function setVimMode(on: boolean): void {
   vimMode.set(on);
   persistBool(VIM_MODE_KEY, on);
+}
+
+/** Issue #394: "Smart HTML paste as syntax" — on Ctrl+V with `text/html`,
+ *  convert to the current file's AsciiDoc / Markdown syntax and show a
+ *  preview before inserting in one undoable transaction. Default OFF so
+ *  plain-text paste and CM's default behaviour have zero regression. */
+const PASTE_HTML_AS_SYNTAX_KEY = "geode.pasteHtmlAsSyntax";
+export const pasteHtmlAsSyntax = new Store<boolean>(readBool(PASTE_HTML_AS_SYNTAX_KEY, false));
+
+export function setPasteHtmlAsSyntax(on: boolean): void {
+  pasteHtmlAsSyntax.set(on);
+  persistBool(PASTE_HTML_AS_SYNTAX_KEY, on);
 }
 
 /** R154 (㊷): Obsidian's "Backlink in document" — show the note's linked mentions at
@@ -257,6 +331,19 @@ export const foldHeading = new Store<boolean>(readBool(FOLD_HEADING_KEY, true));
 export function setFoldHeading(on: boolean): void {
   foldHeading.set(on);
   persistBool(FOLD_HEADING_KEY, on);
+}
+
+/** Issue #396: remember the per-file reading breakpoint (line + inline offset +
+ *  scrollTop) in `geode.cursor.<path>` localStorage. Default ON so reopening a
+ *  long note resumes where you left off (mirrors per-file fold persistence). */
+const REMEMBER_CURSOR_PER_FILE_KEY = "geode.rememberCursorPerFile";
+export const rememberCursorPerFile = new Store<boolean>(
+  readBool(REMEMBER_CURSOR_PER_FILE_KEY, true),
+);
+
+export function setRememberCursorPerFile(on: boolean): void {
+  rememberCursorPerFile.set(on);
+  persistBool(REMEMBER_CURSOR_PER_FILE_KEY, on);
 }
 
 /** The combined mode a NEW tab opens in: reading view ("preview") or editing
@@ -572,6 +659,32 @@ export function setSwitcherShowAllTypes(on: boolean): void {
   persistBool(SWITCHER_ALL_TYPES_KEY, on);
 }
 
+/** Issue #383: `@` / `anchor:` AsciiDoc anchor jump mode in the Quick Switcher. */
+const SWITCHER_ANCHOR_MODE_KEY = "geode.switcherAnchorModeEnabled";
+export const switcherAnchorModeEnabled = new Store<boolean>(readBool(SWITCHER_ANCHOR_MODE_KEY, true));
+export function setSwitcherAnchorModeEnabled(on: boolean): void {
+  switcherAnchorModeEnabled.set(on);
+  persistBool(SWITCHER_ANCHOR_MODE_KEY, on);
+}
+
+/** Issue #383: max rendered rows in the Quick Switcher (replaces the hardcoded
+ *  CAP of 100). Clamped to 1–1000; junk values fall back to the default. */
+export const SWITCHER_MAX_RESULTS_DEFAULT = 100;
+const SWITCHER_MAX_RESULTS_KEY = "geode.switcherMaxResults";
+export function clampSwitcherMaxResults(n: number): number {
+  return Number.isFinite(n)
+    ? Math.min(1000, Math.max(1, Math.round(n)))
+    : SWITCHER_MAX_RESULTS_DEFAULT;
+}
+export const switcherMaxResults = new Store<number>(
+  clampSwitcherMaxResults(readNumber(SWITCHER_MAX_RESULTS_KEY, SWITCHER_MAX_RESULTS_DEFAULT)),
+);
+export function setSwitcherMaxResults(n: number): void {
+  const value = clampSwitcherMaxResults(n);
+  switcherMaxResults.set(value);
+  persistString(SWITCHER_MAX_RESULTS_KEY, String(value));
+}
+
 /** R100 (㊺ 续续续): show the bottom status bar. Default ON. OFF hides it (status-bar
  *  plugin items like word count keep working — only the display is hidden). */
 const STATUS_BAR_KEY = "geode.showStatusBar";
@@ -580,6 +693,46 @@ export const showStatusBar = new Store<boolean>(readBool(STATUS_BAR_KEY, true));
 export function setShowStatusBar(on: boolean): void {
   showStatusBar.set(on);
   persistBool(STATUS_BAR_KEY, on);
+}
+
+/* ---------------- Issue #475: focus writing mode (in-memory overlay) ----------------
+ * The overlay state + the `adkm.focus.autoHideSidebars` preference live in
+ * ./focusMode (DOM-free). These wrappers add the one DOM side effect: focus
+ * mode enforces the readable column (`--readable-line-width`) and exiting
+ * restores whatever the user's own toggle says. The showRibbon / showStatusBar
+ * / showTabTitleBar stores and the workspace's sidebar flags are NEVER touched. */
+
+export {
+  FOCUS_AUTO_HIDE_SIDEBARS_KEY,
+  focusAutoHideSidebars,
+  focusMode,
+  setFocusAutoHideSidebars,
+} from "./focusMode";
+
+/** Enter / leave focus mode. Memory only: nothing is persisted, so the
+ *  underlying chrome preferences stay intact for the exit restore. */
+export function setFocusMode(on: boolean): void {
+  if (focusMode.get() === on) return;
+  focusMode.set(on);
+  applyReadableLineLength(readableLineLength.get());
+}
+
+export function toggleFocusMode(): void {
+  setFocusMode(!focusMode.get());
+}
+
+export function exitFocusMode(): void {
+  setFocusMode(false);
+}
+
+/** Issue #404: show search-index backfill progress ("索引 420/647" + cancel)
+ *  in the status bar. Default ON; OFF keeps indexing silent. Consumed
+ *  reactively by IndexProgressStatus. */
+const INDEX_PROGRESS_KEY = "geode.indexProgressInStatusBar";
+export const indexProgressInStatusBar = new Store<boolean>(readBool(INDEX_PROGRESS_KEY, true));
+export function setIndexProgressInStatusBar(on: boolean): void {
+  indexProgressInStatusBar.set(on);
+  persistBool(INDEX_PROGRESS_KEY, on);
 }
 
 /** R87 (㊶): strict line breaks in the READING view. OFF (default) = a single
@@ -722,6 +875,38 @@ export function setMonospaceFont(raw: string): void {
   monospaceFont.set(raw);
   persistString(MONOSPACE_FONT_KEY, sanitizeFontFamily(raw));
   applyFont("--font-monospace", raw, STACK_MONOSPACE);
+}
+
+/** Issue #405: editor/preview body line height (was hard-coded as 1.65 in
+ *  `cmExtensions.ts`). Bounds 1.3–2.2; anything unreadable/out of range falls
+ *  back to the historical 1.65. Wiring into the editor theme is tracked by the
+ *  feature issue — the default keeps the current rendering identical. */
+export const EDITOR_LINE_HEIGHT_MIN = 1.3;
+export const EDITOR_LINE_HEIGHT_MAX = 2.2;
+export const EDITOR_LINE_HEIGHT_DEFAULT = 1.65;
+const EDITOR_LINE_HEIGHT_KEY = "geode.editorLineHeight";
+
+export function clampEditorLineHeight(value: number): number {
+  if (!Number.isFinite(value)) return EDITOR_LINE_HEIGHT_DEFAULT;
+  const clamped = Math.min(EDITOR_LINE_HEIGHT_MAX, Math.max(EDITOR_LINE_HEIGHT_MIN, value));
+  return Math.round(clamped * 100) / 100;
+}
+
+function readEditorLineHeight(): number {
+  try {
+    const raw = localStorage.getItem(EDITOR_LINE_HEIGHT_KEY);
+    return raw === null ? EDITOR_LINE_HEIGHT_DEFAULT : clampEditorLineHeight(Number(raw));
+  } catch {
+    return EDITOR_LINE_HEIGHT_DEFAULT;
+  }
+}
+
+export const editorLineHeight = new Store<number>(readEditorLineHeight());
+
+export function setEditorLineHeight(value: number): void {
+  const next = clampEditorLineHeight(value);
+  editorLineHeight.set(next);
+  persistString(EDITOR_LINE_HEIGHT_KEY, String(next));
 }
 
 /** Apply DOM-affecting appearance settings on boot (call once the document exists). */

@@ -271,6 +271,16 @@ export const CORE_PLUGIN_ROWS: CorePluginRowDef[] = [
     pluginId: "editor",
   },
   {
+    // #470: spaced-repetition review queue — default-OFF so a vault that does
+    // not use review attributes never gets the command, panel or ribbon entry.
+    id: "review",
+    nameKey: "settings.corePlugin.review",
+    descKey: "settings.corePlugin.reviewDesc",
+    defaultEnabled: false,
+    pluginId: "review",
+    settingsSection: "review",
+  },
+  {
     // #265: plugin enabled by default so the ribbon/command entry is available,
     // while the panel itself is opt-in (not selected or auto-opened at startup).
     id: "syntax-guide",

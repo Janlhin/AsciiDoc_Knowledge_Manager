@@ -24,6 +24,9 @@
 import { buildDocIndex, findIncludeCycles, includeEdges, resolveInclude, resolveXref, type DocIndex } from "@core/docsAsCode";
 import type { AntoraIndex, AntoraVersionInfo } from "@core/antora";
 import { maskCodeRegions, parseFrontmatter } from "@core/metadata";
+import { findDuplicateAnchorsInNote } from "@core/duplicateAnchors";
+import { adocHeaderAttributeNames } from "@core/adocProperties";
+import { isAsciiDoc } from "@core/parsers/asciidoc";
 import type { NoteMetadata } from "@core/types";
 
 export type AuditCategory =
@@ -34,16 +37,22 @@ export type AuditCategory =
   | "heading-skip"
   | "frontmatter-missing"
   | "structure"
-  | "punctuation";
+  | "punctuation"
+  | "duplicate-anchor";
 
 export type AuditSeverity = "error" | "warning" | "info";
 
 export const AUDIT_CATEGORIES: readonly AuditCategory[] = [
   "terminology", "broken-link", "broken-xref", "broken-include", "heading-skip",
-  "frontmatter-missing", "structure", "punctuation",
+  "frontmatter-missing", "structure", "punctuation", "duplicate-anchor",
 ];
 
 export const SEVERITY_ORDER: Record<AuditSeverity, number> = { error: 0, warning: 1, info: 2 };
+
+/** Prefix of the issue message emitted for an include cycle. Shared with the
+ *  vault health digest so cycle-only counting does not depend on a second copy
+ *  of the wording. */
+export const INCLUDE_CYCLE_MESSAGE_PREFIX = "include 循环引用：";
 
 /** A glossary entry: seeing any `variants` spelling should suggest `canonical`. */
 export interface TermRule {
@@ -56,6 +65,8 @@ export interface AuditConfig {
   terms: TermRule[];
   /** Frontmatter fields every audited note must carry. */
   requiredFrontmatter: string[];
+  /** Issue #379: check required fields against `:attr:` header lines in `.adoc` notes. */
+  auditRequiredAttributesForAdoc: boolean;
   /** Maximum allowed increase between adjacent heading levels (1 = no skips). */
   maxHeadingLevelJump: number;
   /** Require exactly one level-1 heading. */
@@ -85,6 +96,7 @@ export const DEFAULT_AUDIT_CONFIG: AuditConfig = {
     { canonical: "backlink", variants: ["back-link", "back link"] },
   ],
   requiredFrontmatter: ["title"],
+  auditRequiredAttributesForAdoc: true,
   maxHeadingLevelJump: 1,
   requireSingleH1: true,
   punctuationEnabled: true,
@@ -128,7 +140,7 @@ export interface AuditIssue {
 export interface AuditNoteInput {
   path: string;
   content: string;
-  meta: Pick<NoteMetadata, "headings" | "links" | "frontmatter">;
+  meta: Pick<NoteMetadata, "headings" | "links" | "frontmatter" | "anchors">;
 }
 
 export interface AuditEnv {
@@ -205,8 +217,8 @@ export const AUDIT_RULE_DOCS: ReadonlyArray<{
   },
   {
     category: "frontmatter-missing", title: "必填元数据缺失",
-    criteria: "笔记 frontmatter 必须包含配置中列出的必填字段（默认 title）。",
-    criteriaEn: "The note frontmatter must carry every required field from the configuration (default: title).",
+    criteria: "笔记 frontmatter 必须包含配置中列出的必填字段（默认 title）；纯 .adoc 改查文档头 :attr: 属性（如 :title:）。",
+    criteriaEn: "A note's frontmatter must carry every required field from the configuration (default: title); pure .adoc notes are checked against :attr: document header attributes (e.g. :title:).",
   },
   {
     category: "structure", title: "章节结构偏差",
@@ -217,6 +229,11 @@ export const AUDIT_RULE_DOCS: ReadonlyArray<{
     category: "punctuation", title: "中文标点混用",
     criteria: "中文语境使用全角标点；中文后紧跟半角逗号/分号、中文之间的半角句点视为混用。",
     criteriaEn: "Chinese prose uses fullwidth punctuation; a halfwidth comma/semicolon after a CJK character, or a halfwidth full stop between CJK characters, counts as mixed punctuation.",
+  },
+  {
+    category: "duplicate-anchor", title: "重复锚点",
+    criteria: "同一文件内的锚点 ID（[[id]] / 块 ID / anchor:id[]）不得重复；重复时 xref 只会指向第一处，其余位置在审计中标记为警告。条件块内未确认生效的锚点不计入。",
+    criteriaEn: "Anchor ids within one file ([[id]] / block id / anchor:id[]) must be unique; a duplicate makes xref resolve to the first occurrence only, so every later occurrence is flagged as a warning. Anchors inside an unconfirmed conditional block are not counted.",
   },
 ];
 
@@ -350,13 +367,28 @@ export function auditNote(note: AuditNoteInput, env: AuditEnv): AuditIssue[] {
     }
   }
 
-  // 4. required frontmatter -------------------------------------------------
+  // 4. required frontmatter / adoc header attributes -----------------------
   if (ruleOn("frontmatter-missing")) {
-    const fields = meta.frontmatter?.fields;
-    for (const field of cfg.requiredFrontmatter) {
-      if (!fields || !Object.hasOwn(fields, field)) {
-        out.push(issue(path, content, 0, "frontmatter-missing", "warning",
-          `缺少必填元数据字段「${field}」`));
+    const adoc = isAsciiDoc(path);
+    if (!adoc || cfg.auditRequiredAttributesForAdoc) {
+      // AsciiDoc attribute names are case-insensitive; YAML keys are exact.
+      const present = adoc
+        ? adocHeaderAttributeNames(content)
+        : null;
+      // For a hybrid YAML-frontmatter `.adoc` file the header parser yields
+      // null (`present === null`), so fall back to the YAML fields parsed from
+      // the content itself — `meta.frontmatter` is never set for `.adoc`.
+      const fields = adoc && present === null
+        ? parseFrontmatter(content)?.fields
+        : meta.frontmatter?.fields;
+      for (const field of cfg.requiredFrontmatter) {
+        const ok = present !== null
+          ? present.has(field.toLowerCase())
+          : Boolean(fields && Object.hasOwn(fields, field));
+        if (!ok) {
+          out.push(issue(path, content, 0, "frontmatter-missing", "warning",
+            `缺少必填元数据字段「${field}」`));
+        }
       }
     }
   }
@@ -393,6 +425,18 @@ export function auditNote(note: AuditNoteInput, env: AuditEnv): AuditIssue[] {
     }
   }
 
+  // 9. duplicate anchors (#482) ---------------------------------------------
+  // A repeated id inside one file makes `xref:file#id[]` resolve to the first
+  // occurrence silently; flag every occurrence after the first.
+  if (ruleOn("duplicate-anchor")) {
+    for (const dup of findDuplicateAnchorsInNote(path, meta.anchors)) {
+      for (const occurrence of dup.occurrences.slice(1)) {
+        out.push(issue(path, content, occurrence.from, "duplicate-anchor", "warning",
+          `重复的锚点 ID「${dup.id}」：首次出现在第 ${dup.firstLine} 行，xref 只会指向第一处`));
+      }
+    }
+  }
+
   out.sort((a, b) => a.from - b.from || SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]);
   return out;
 }
@@ -416,7 +460,7 @@ export function auditVault(notes: readonly AuditNoteInput[], env: AuditEnv): Aud
       const note = byPath.get(cycle[0]);
       if (edge === undefined || note === undefined) continue;
       issues.push(issue(note.path, note.content, edge.at, "broken-include", "error",
-        `include 循环引用：${[...cycle, cycle[0]].join(" → ")}`));
+        `${INCLUDE_CYCLE_MESSAGE_PREFIX}${[...cycle, cycle[0]].join(" → ")}`));
     }
   }
 

@@ -529,15 +529,24 @@ export interface SandboxWriteDispatcher {
 export function createSandboxWriteDispatcher(options: {
   pluginId: string;
   declaredPermissions: readonly PluginPermission[] | undefined;
+  /** #403: lazily-read user revocations (runtime downgrade); none when omitted. */
+  getRevokedPermissions?: () => readonly PluginPermission[];
   services: SandboxWriteServices;
   onDenied?: (err: Error) => void;
 }): SandboxWriteDispatcher {
   const gate = createCapabilityGate(
-    { id: options.pluginId, source: "external", permissions: options.declaredPermissions ?? [] },
+    {
+      id: options.pluginId,
+      source: "external",
+      permissions: options.declaredPermissions ?? [],
+      revoked: () => options.getRevokedPermissions?.() ?? [],
+    },
     (err) => options.onDenied?.(err),
   );
   return {
-    effective: gate.effective,
+    get effective() {
+      return gate.effective;
+    },
     async handle(method, params) {
       if (!Object.hasOwn(SANDBOX_WRITE_METHOD_CAPABILITIES, method)) {
         return failure("UNKNOWN_METHOD", `unknown sandbox write method "${method}"`);

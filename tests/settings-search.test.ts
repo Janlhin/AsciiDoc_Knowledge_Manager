@@ -34,14 +34,17 @@ const read = (p: string) => {
 
 const settingsUiSource = () => {
   const dir = fileURLToPath(new URL("../src/features/settings", import.meta.url));
-  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+  const parts = readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
     if (e.isFile() && e.name.endsWith(".tsx")) return [readFileSync(join(dir, e.name), "utf8")];
     if (e.isDirectory() && e.name === "settingsSections") {
       const sub = join(dir, e.name);
       return readdirSync(sub).filter((f) => f.endsWith(".tsx")).map((f) => readFileSync(join(sub, f), "utf8"));
     }
     return [];
-  }).join("\n");
+  });
+  // #388: the `graphPrefs` row's control lives in the graph settings panel.
+  parts.push(readFileSync(fileURLToPath(new URL("../src/features/graph/GraphView.tsx", import.meta.url)), "utf8"));
+  return parts.join("\n");
 };
 
 const pluginTabs: PluginTabSearchInput[] = [
@@ -114,6 +117,8 @@ describe("settings search index coverage (#275)", () => {
 
     const entries = buildSettingsSearchIndex();
     for (const [query, testid] of [
+      ["最近修改窗口", "settings-recent-files-window-days"],
+      ["recent files window", "settings-recent-files-window-days"],
       ["新笔记默认格式", "settings-newnote-format"],
       ["Default format for new notes", "settings-newnote-format"],
       ["xref 打开", "settings-adoc-xref-open-mode"],

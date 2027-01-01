@@ -7,7 +7,7 @@ import { registerBookmarksCommands } from "@features/bookmarks/bookmarksCommands
  *
  * The BookmarksPanel remains shell-hosted; the plugin owns the bookmark command
  * set (file / heading / block / unbookmark / all-tabs / bookmark-search /
- * show panel). onload receives the PluginManager AppHandle, whose `commands.register`
+ * read-later / show panel). onload receives the PluginManager AppHandle, whose `commands.register`
  * Proxy tracks the disposer, so disable() unregisters the commands and a
  * repeated enable() cannot duplicate an id. The core bookmarks store
  * (`@core/bookmarks`) keeps living at boot; this plugin only owns the UI surface.

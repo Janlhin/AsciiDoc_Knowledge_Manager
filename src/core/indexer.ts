@@ -13,6 +13,7 @@
 import type { EventBus } from "./events";
 import type { MetadataIndex } from "./metadata";
 import { isIndexable } from "./parsers/indexable";
+import { Store } from "./store";
 import type { FileNode, NoteMetadata } from "./types";
 import type { Vault } from "./vault";
 import {
@@ -42,8 +43,37 @@ const MAX_BODY_CHARS = 400_000;
 /** Files handled per animation frame during backfill. */
 const BACKFILL_CHUNK = 8;
 
+/**
+ * Issue #404: observable backfill progress. `processed` counts indexable notes
+ * examined so far (unchanged-skipped ones included) out of `total`; `written`
+ * counts notes actually upserted.
+ */
+export interface IndexProgressState {
+  active: boolean;
+  processed: number;
+  total: number;
+  written: number;
+}
+
+export const IDLE_INDEX_PROGRESS: IndexProgressState = {
+  active: false,
+  processed: 0,
+  total: 0,
+  written: 0,
+};
+
+/** Status-bar progress snapshot. Published at most once per
+ *  `INDEX_PROGRESS_THROTTLE_MS` (plus the forced start/finish frames) so a
+ *  647-note backfill never re-renders the UI at every 8-note chunk. */
+export const indexProgress = new Store<IndexProgressState>({ ...IDLE_INDEX_PROGRESS });
+
+export const INDEX_PROGRESS_THROTTLE_MS = 250;
+
 let started = false;
 let activeVault: string | null = null;
+/** Monotonic run id: a superseded sync must not publish or clear progress. */
+let progressRun = 0;
+let lastProgressPublishAt = Number.NEGATIVE_INFINITY;
 
 /** §9.2: cooperative cancel for a running backfill/rebuild. Raised on vault
  *  switch (and available to the host for window teardown / a future cancel
@@ -52,9 +82,13 @@ let activeVault: string | null = null;
  *  the next sync resumes from where it stopped and converges. */
 let cancelRequested = false;
 
-/** Request any running `syncSearchIndex` to stop after the current note. */
+/** Request any running `syncSearchIndex` to stop after the current note.
+ *  Also clears the status-bar progress right away so the cancel affordance
+ *  reacts immediately; the loop's final publish keeps it hidden. */
 export function cancelSearchIndex(): void {
   cancelRequested = true;
+  const current = indexProgress.get();
+  if (current.active) indexProgress.set({ ...current, active: false });
 }
 
 /** Clear the cancel flag before starting a fresh sync (new vault / manual rebuild). */
@@ -173,10 +207,30 @@ export async function syncSearchIndex(host: IndexHost): Promise<number> {
   const vanished = [...known.keys()].filter((path) => !present.has(path));
   if (vanished.length > 0) await indexRemove(vanished);
 
+  const total = files.length;
+  const run = ++progressRun;
+  let processed = 0;
   let written = 0;
+  lastProgressPublishAt = Date.now();
+  if (total > 0 && !cancelRequested) {
+    indexProgress.set({ active: true, processed: 0, total, written: 0 });
+  } else {
+    indexProgress.set({ ...IDLE_INDEX_PROGRESS });
+  }
+  /** Throttled publish: at most one snapshot per interval while running. */
+  const publish = (): void => {
+    if (run !== progressRun) return; // superseded by a newer sync
+    if (cancelRequested) return; // cancelling: never re-light the bar
+    const now = Date.now();
+    if (now - lastProgressPublishAt < INDEX_PROGRESS_THROTTLE_MS) return;
+    lastProgressPublishAt = now;
+    indexProgress.set({ active: true, processed, total, written });
+  };
+
   let sinceYield = 0;
   for (const file of files) {
     if (cancelRequested) break; // §9.2: stop cooperatively; rows so far are committed
+    processed += 1;
     const prev = known.get(file.path);
     // 1s slack: FAT/exFAT timestamps are coarse, and a false "unchanged" only
     // costs a stale excerpt, while a false "changed" costs a full re-parse.
@@ -186,14 +240,19 @@ export async function syncSearchIndex(host: IndexHost): Promise<number> {
       Math.abs(prev.mtime - file.mtime) < 1000 &&
       (file.size === undefined || prev.size === file.size)
     ) {
+      publish();
       continue;
     }
     await indexOne(host, file);
     written += 1;
+    publish();
     if (++sinceYield >= BACKFILL_CHUNK) {
       sinceYield = 0;
       await yieldToUi();
     }
+  }
+  if (run === progressRun) {
+    indexProgress.set({ active: false, processed, total, written });
   }
   return written;
 }

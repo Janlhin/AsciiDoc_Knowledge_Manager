@@ -6,15 +6,29 @@ import { MetadataIndex } from "./metadata";
 import { Store } from "./store";
 import { isTauri, Vault } from "./vault";
 import { Workspace } from "./workspace";
-import { parsePluginPermissions, type PluginPermission } from "./pluginPermissions";
+import {
+  isRevocablePermission,
+  normalizeRevokedPermissions,
+  parsePluginPermissions,
+  PLUGIN_PERMISSIONS,
+  type PluginPermission,
+  type RevocablePluginPermission,
+} from "./pluginPermissions";
 import { pluginSafeMode } from "./pluginSafeMode";
 import { sha256Hex } from "./hash";
 import { ServiceRegistry, type ServiceName } from "./pluginServices";
 import {
   CapabilityDeniedError,
   createCapabilityGate,
+  deriveEffectivePermissions,
   type CapabilityGate,
 } from "./pluginCapabilities";
+import {
+  getConsentRecord,
+  rememberConsentRecord,
+  setConsentRevokedPermissions,
+} from "./pluginConsent";
+import { recordPluginDenial } from "./pluginDenialLog";
 import {
   httpRequest,
   type HttpResponseData,
@@ -70,6 +84,16 @@ export interface AppHandle {
    * object literals keep satisfying this type.
    */
   requestUrl?: (params: HttpRequestParams) => Promise<HttpResponseData>;
+  /**
+   * #403: gated clipboard facade delegating to `navigator.clipboard`, mirroring
+   * `requestUrl`. External plugins must declare the `clipboard` capability; a
+   * user revocation is refused at call time and recorded in the denial log.
+   * Legacy sources pass through. Optional so existing object literals keep
+   * satisfying this type; the manager always attaches it.
+   */
+  clipboard?: {
+    writeText(text: string): Promise<void>;
+  };
   ui: {
     /** set (or update) a status bar item; returns a disposer */
     setStatusBarItem(id: string, text: string): void;
@@ -148,6 +172,12 @@ export interface RegisterOptions {
    * warns when it does), so uninstall MUST delete this dir, not the id.
    */
   installDir?: string;
+  /**
+   * #403: content-pinned trust / consent identity (`name@hash`) whose consent
+   * record carries this plugin's permission overrides (`revokedPermissions`).
+   * External records without one fall back to a stable `plugin:<id>` record.
+   */
+  consentId?: string;
 }
 
 /** A sidebar panel contributed by a plugin (compat registerView); App shell hosts it. */
@@ -304,6 +334,8 @@ interface PluginRecord {
   sandbox?: SandboxRecord;
   /** Active isolated host attached by a compat loader; drives the `sandboxed` derivation. */
   sandboxHost?: SandboxHost;
+  /** #403: consent-record identity that stores this external plugin's permission overrides. */
+  consentId?: string;
 }
 
 /** Options forwarded from a bridge composer to `SandboxHost`. */
@@ -319,6 +351,7 @@ export type SandboxHostBridgeOptions = Pick<
   | "disposeHooks"
   | "guestBridgeBootstrap"
   | "channel"
+  | "getRevokedPermissions"
 > & {
   services?: Partial<SandboxCoreServices>;
   /** Optional hook invoked once the isolated host is constructed. */
@@ -418,8 +451,12 @@ function wrapVaultWithCapabilityGate(vault: Vault, gate: CapabilityGate): Vault 
 }
 
 const ENABLED_KEY = "geode.plugins.enabled.v1";
-/** #40: per-vault, per-file trust. Values are `name@hash` strings. */
-const TRUST_KEY = "geode.plugins.trusted.v1";
+
+/** #403: consent-record identity for external plugins registered without a
+ *  content-pinned `name@hash` identity (e.g. direct registrations). */
+function pluginConsentFallbackId(pluginId: string): string {
+  return `plugin:${pluginId}`;
+}
 
 export interface PendingExternalPlugin {
   name: string;
@@ -441,16 +478,6 @@ function externalTrustId(name: string, hash: string): string {
 
 /** Matches the backend's native confirmation batch size so partial approvals stay aligned. */
 const TRUST_PROMPT_BATCH_SIZE = 5;
-
-function readTrustMap(): Record<string, string[]> {
-  try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(TRUST_KEY) ?? "{}");
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
-    return parsed as Record<string, string[]>;
-  } catch {
-    return {};
-  }
-}
 
 export class PluginManager {
   /** plugin list + enabled flags; bump-driven */
@@ -511,14 +538,17 @@ export class PluginManager {
       return d;
     };
     // ADR-0008: per-plugin capability gate. Legacy sources pass every check;
-    // external sources are restricted to their declared permissions. The vault
-    // wrapper is only installed for external records, so the legacy handle
-    // keeps handing over the same Vault object identity.
+    // external sources are restricted to their declared permissions, minus the
+    // user-revoked override layer (#403), read lazily so a runtime revocation
+    // applies to the next call without reloading the plugin. The vault wrapper
+    // is only installed for external records, so the legacy handle keeps
+    // handing over the same Vault object identity.
     const gate = createCapabilityGate(
       {
         id: record.plugin.id,
         source: record.source,
         permissions: record.normalizedPermissions ?? record.plugin.permissions,
+        revoked: () => this.getRevokedPermissions(record.plugin.id),
       },
       (err) => this.recordCapabilityDenied(record, err),
     );
@@ -533,6 +563,16 @@ export class PluginManager {
       requestUrl: async (params) => {
         gate.check("network");
         return httpRequest(params);
+      },
+      clipboard: {
+        writeText: async (text: string) => {
+          gate.check("clipboard");
+          const clipboard = globalThis.navigator?.clipboard;
+          if (!clipboard?.writeText) {
+            throw new Error("[plugins] clipboard is unavailable in this context");
+          }
+          await clipboard.writeText(text);
+        },
       },
       commands: new Proxy(commands, {
         get: (target, prop) => {
@@ -598,6 +638,9 @@ export class PluginManager {
       source,
       options: opts,
       disposers: [],
+      consentId:
+        opts?.consentId ??
+        (source === "external" ? pluginConsentFallbackId(plugin.id) : undefined),
       ...(opts?.sandbox ? { sandbox: { file: opts.sandbox.file } } : {}),
     };
     this.records.set(plugin.id, record);
@@ -792,13 +835,21 @@ export class PluginManager {
 
   /**
    * ADR-0008: record a capability denial as an observable issue on the reused
-   * `lastError` / `getIssues()` surface. The gate still throws so the plugin's
-   * own callback sees the failure; this only makes the denial surface under
-   * Settings → Plugins instead of being swallowed.
+   * `lastError` / `getIssues()` surface, and append a timestamped entry to the
+   * #403 denial audit log. The gate still throws so the plugin's own callback
+   * sees the failure; this only makes the denial surface under Settings →
+   * Plugins instead of being swallowed.
    */
   private recordCapabilityDenied(record: PluginRecord, err: CapabilityDeniedError): void {
     record.lastError = err.message;
     console.error(`[plugins] capability denied: ${err.message}`);
+    recordPluginDenial({
+      pluginId: record.plugin.id,
+      pluginName: getPluginName(record.plugin),
+      source: record.source,
+      permission: err.permission,
+      reason: err.reason,
+    });
     this.revision.update((n) => n + 1);
   }
 
@@ -939,6 +990,7 @@ export class PluginManager {
           bridgeHostOptions.onRejected?.(reason);
           this.recordSandboxRejected(record, reason);
         },
+        getRevokedPermissions: () => this.getRevokedPermissions(record.plugin.id),
       },
     );
     attachHost?.(host);
@@ -1073,6 +1125,94 @@ export class PluginManager {
     return [...this.records.values()]
       .filter((r) => r.undeclaredPermissions)
       .map((r) => r.plugin.id);
+  }
+
+  /* ---------- #403: runtime permission downgrade (user override layer) ---------- */
+
+  /** Vault root used as the consent-store bucket for permission overrides. */
+  private consentRoot(): string {
+    try {
+      const adapter = this.app.vault?.adapter as { getVaultPath?: () => string | null } | undefined;
+      return adapter?.getVaultPath?.() ?? "";
+    } catch {
+      return "";
+    }
+  }
+
+  /**
+   * #403: capabilities the user revoked for this plugin. Only external plugins
+   * have an override layer; everything else reports an empty list.
+   */
+  getRevokedPermissions(id: string): RevocablePluginPermission[] {
+    const record = this.records.get(id);
+    if (!record || record.source !== "external") return [];
+    const consentId = record.consentId ?? pluginConsentFallbackId(id);
+    const stored = getConsentRecord(this.consentRoot(), consentId)?.revokedPermissions;
+    return stored ? [...stored] : [];
+  }
+
+  /** #403: declared / effective / revoked capabilities for the settings panel. */
+  getPermissionState(id: string): {
+    declared: PluginPermission[];
+    effective: PluginPermission[];
+    revoked: RevocablePluginPermission[];
+  } {
+    const record = this.records.get(id);
+    if (!record) return { declared: [], effective: [], revoked: [] };
+    const declared: PluginPermission[] =
+      record.source === "external"
+        ? [
+            ...(record.normalizedPermissions ??
+              parsePluginPermissions({ permissions: record.plugin.permissions }).permissions),
+          ]
+        : [...PLUGIN_PERMISSIONS];
+    const revoked = this.getRevokedPermissions(id);
+    const effective = [...deriveEffectivePermissions(record.source, declared, revoked)];
+    return { declared, effective, revoked };
+  }
+
+  /**
+   * #403: revoke one declared capability at runtime. The plugin stays enabled;
+   * its next call to the revoked capability is refused at the seam and
+   * recorded in the denial log. Only revocable capabilities are accepted, and
+   * only external plugins have an override layer.
+   */
+  revokePluginPermission(id: string, permission: RevocablePluginPermission): void {
+    if (!isRevocablePermission(permission)) return;
+    this.updateRevokedPermissions(id, (current) =>
+      current.includes(permission) ? current : [...current, permission],
+    );
+  }
+
+  /** #403: undo one revocation (the capability is available again if declared). */
+  restorePluginPermission(id: string, permission: RevocablePluginPermission): void {
+    if (!isRevocablePermission(permission)) return;
+    this.updateRevokedPermissions(id, (current) => current.filter((item) => item !== permission));
+  }
+
+  /** #403: single-plugin reset — clear every revocation for this plugin. */
+  resetPluginPermissions(id: string): void {
+    this.updateRevokedPermissions(id, () => []);
+  }
+
+  private updateRevokedPermissions(
+    id: string,
+    transform: (current: RevocablePluginPermission[]) => readonly RevocablePluginPermission[],
+  ): void {
+    const record = this.records.get(id);
+    if (!record || record.source !== "external") return;
+    const consentId = record.consentId ?? pluginConsentFallbackId(id);
+    const root = this.consentRoot();
+    // CR-003: a permission override must never create a consent / trust record.
+    // Double-guarded together with setConsentRevokedPermissions().
+    if (!this.hasConsent(root, consentId)) return;
+    const current = getConsentRecord(root, consentId)?.revokedPermissions ?? [];
+    const next = normalizeRevokedPermissions(transform([...current]));
+    const unchanged =
+      next.length === current.length && next.every((permission, index) => permission === current[index]);
+    if (unchanged) return;
+    setConsentRevokedPermissions(root, consentId, next);
+    this.revision.update((n) => n + 1);
   }
 
   /** Persist one record's enabled flag — external hook wins over localStorage. */
@@ -1274,7 +1414,7 @@ export class PluginManager {
   }
 
   private hasTrustRecord(root: string, key: string): boolean {
-    return (readTrustMap()[root] ?? []).includes(key);
+    return getConsentRecord(root, key) !== undefined;
   }
 
   private isTrusted(root: string, name: string, hash: string): boolean {
@@ -1283,9 +1423,7 @@ export class PluginManager {
 
   private rememberTrust(root: string, key: string): void {
     try {
-      const map = readTrustMap();
-      map[root] = [...new Set([...(map[root] ?? []), key])];
-      localStorage.setItem(TRUST_KEY, JSON.stringify(map));
+      rememberConsentRecord(root, key);
     } catch {
       /* localStorage unavailable — trust lasts for this session only */
     }
@@ -1296,16 +1434,34 @@ export class PluginManager {
   }
 
   /**
-   * A10: whether a consent record was remembered for this vault. Reuses the
-   * existing external-plugin trust table (`geode.plugins.trusted.v1`) — no second
-   * consent store. `record` is a caller-formed identity string (e.g.
+   * A10: whether a consent record was remembered for this vault. Backed by the
+   * versioned consent store (`src/core/pluginConsent.ts`): legacy
+   * `geode.plugins.trusted.v1` string entries stay readable and current
+   * `geode.plugins.trusted.v2` records add the #403 permission-override field
+   * (`revokedPermissions`). `record` is a caller-formed identity string (e.g.
    * `obsidian:<dir>:<id>@<content-hash>`).
    */
   hasConsent(root: string, record: string): boolean {
     return this.hasTrustRecord(root, record);
   }
 
-  /** A10: persist a remembered consent decision (see `hasConsent`). */
+  /**
+   * CR-003: read-only trust check for a registered external plugin, resolved
+   * through its own consent identity (`consentId` or `plugin:<id>`). Never
+   * creates trust; the settings UI uses it to gate the permission panel so an
+   * untrusted plugin cannot be given a consent record via "revoke permissions".
+   */
+  hasPluginConsent(id: string): boolean {
+    const record = this.records.get(id);
+    if (!record || record.source !== "external") return false;
+    const consentId = record.consentId ?? pluginConsentFallbackId(id);
+    return this.hasConsent(this.consentRoot(), consentId);
+  }
+
+  /**
+   * A10: persist a remembered consent decision (see `hasConsent`). Writes the
+   * current v2 store without clobbering existing permission overrides.
+   */
   recordConsent(root: string, record: string): void {
     this.rememberTrust(root, record);
   }
@@ -1345,6 +1501,9 @@ export class PluginManager {
       );
       return;
     }
+    // #403: permission overrides live on the content-pinned consent record so
+    // they survive reloads and follow the trusted file identity.
+    const consentId = externalTrustId(file.name, pluginHash(file.content));
     for (const candidate of collected) {
       if (!isGeodePlugin(candidate)) {
         console.error(
@@ -1360,7 +1519,7 @@ export class PluginManager {
       }
       // A user who disabled a trusted plugin stays disabled on later opens.
       const enabled = this.loadEnabledSet()[candidate.id] !== false;
-      await this.register(candidate, "external", { enabled });
+      await this.register(candidate, "external", { enabled, consentId });
       this.externalIds.add(candidate.id);
       if (userAction) this.enable(candidate.id, { userAction: true });
     }
@@ -1403,6 +1562,7 @@ export class PluginManager {
     const enabled = this.loadEnabledSet()[id] !== false;
     await this.register(plugin, "external", {
       enabled,
+      consentId: externalTrustId(file.name, pluginHash(file.content)),
       sandbox: {
         file: {
           name: file.name,

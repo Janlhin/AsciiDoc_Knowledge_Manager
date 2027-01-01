@@ -5,13 +5,34 @@ import { Icon } from "@app/icons";
 import { useStore } from "@core/store";
 import { useI18n } from "@core/i18n";
 import type { I18nKey } from "@core/i18n";
-import { parseSearchQuery, evaluateSearch } from "@core/search";
+import {
+  parseSearchQuery,
+  evaluateSearch,
+  usesLinkOperators,
+  indexSupportsQuery,
+  linkFieldsFor,
+} from "@core/search";
 import { excludedRaw, isExcluded } from "@core/excludedFiles";
 import type { SearchInput, SearchMatchRange, SearchParseErrorCode } from "@core/search";
 import "./search.scss";
 import { searchIndexed } from "@core/indexer";
 import type { IndexSearchHit } from "@core/search/searchIndex";
 import { orderIndexHits, parseSnippetParts } from "./indexResults";
+import { confirmAction } from "@core/confirm";
+import { listFolderPaths } from "@core/explorerMove";
+import {
+  bulkAddTags,
+  bulkExportNotes,
+  bulkMoveFiles,
+  bulkSetProperty,
+  type BulkDeps,
+  type BulkErrorCode,
+  type BulkReason,
+  type BulkResult,
+} from "@core/searchBulk";
+import { needsBatchConfirm, searchConfirmBatchSize } from "@core/searchBulkSettings";
+import { isValidTagName } from "@core/tagRewrite";
+import { rangeSelection, toggleSelection } from "./selection";
 
 interface LineHit {
   lineNo: number;
@@ -21,6 +42,9 @@ interface LineHit {
   /** R80: the full (untrimmed-window) line + its marks, for "more context" */
   fullText: string;
   fullMarks: SearchMatchRange[];
+  /** #473: reference-context line from `xref:` / `backlink:` — clicking opens
+   *  `jump.path` and reveals the link span there (not the result file's row). */
+  jump?: { path: string; from: number; to: number };
 }
 
 /** R80: result sort orders. "relevance" is the prior default (name match → count
@@ -105,6 +129,36 @@ const PARSE_ERROR_KEYS: Record<SearchParseErrorCode, I18nKey> = {
   "unclosed-quote": "search.errorUnclosedQuote",
   "unclosed-paren": "search.errorUnclosedParen",
   "empty-query-group": "search.errorEmptyGroup",
+};
+
+/* ---------- #472: search-result multi-select bulk actions ---------- */
+
+type BatchKind = "tag" | "property" | "move" | "export";
+
+const BATCH_ACTION_KEY: Record<BatchKind, I18nKey> = {
+  tag: "search.batchTag",
+  property: "search.batchProperty",
+  move: "search.batchMove",
+  export: "search.batchExport",
+};
+
+const BATCH_ORDER: readonly BatchKind[] = ["tag", "property", "move", "export"];
+
+const BATCH_ERROR_KEY: Record<BulkErrorCode, I18nKey> = {
+  "invalid-tag": "search.batchInvalidTag",
+  "invalid-key": "search.batchInvalidKey",
+  "invalid-target": "search.batchInvalidTarget",
+};
+
+const BATCH_REASON_KEY: Record<BulkReason, I18nKey> = {
+  unchanged: "search.batchReasonUnchanged",
+  missing: "search.batchReasonMissing",
+  "read-failed": "search.batchReasonReadFailed",
+  collision: "search.batchReasonCollision",
+  "target-missing": "search.batchReasonTargetMissing",
+  unwritable: "search.batchReasonUnwritable",
+  "verify-failed": "search.batchReasonVerifyFailed",
+  "write-failed": "search.batchReasonWriteFailed",
 };
 
 /** Stash a perf number on window.__geodePerf (dev/bench inspection only). */
@@ -231,6 +285,23 @@ export function SearchPanel() {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [copied, setCopied] = useState(false); // transient "copied" feedback on the copy button
 
+  /* ---------- #472: multi-select + batch actions ---------- */
+  const confirmLimit = useStore(searchConfirmBatchSize);
+  const vaultTree = useStore(app.vault.tree);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [selectAnchor, setSelectAnchor] = useState<string | null>(null);
+  const [batchKind, setBatchKind] = useState<BatchKind | null>(null);
+  const [batchTag, setBatchTag] = useState("");
+  const [batchKey, setBatchKey] = useState("");
+  const [batchValue, setBatchValue] = useState("");
+  const [batchTarget, setBatchTarget] = useState("");
+  const [batchRunning, setBatchRunning] = useState(false);
+  const [batchSummary, setBatchSummary] = useState<{
+    kind: BatchKind;
+    result: BulkResult;
+    note?: string;
+  } | null>(null);
+
   useEffect(() => {
     const t = window.setTimeout(() => setDebounced(query), 250);
     return () => window.clearTimeout(t);
@@ -271,6 +342,15 @@ export function SearchPanel() {
     () => (!trimmed || tagMode ? null : parseSearchQuery(trimmed)),
     [trimmed, tagMode],
   );
+  // #473: xref:/backlink:/orphan: need metadata link sets, which the substring
+  // engine evaluates. While such a query is active in "Full text" mode the
+  // panel automatically degrades to substring results and shows a notice.
+  const linkAware = useMemo(
+    () => (parsed && !parsed.error ? usesLinkOperators(parsed.expr) : false),
+    [parsed],
+  );
+  const indexFallback =
+    searchMode === "index" && trimmed.length > 0 && !indexSupportsQuery(trimmed);
 
   /* ---------- tag mode ---------- */
 
@@ -286,7 +366,9 @@ export function SearchPanel() {
   /* ---------- full-text mode ---------- */
 
   useEffect(() => {
-    if (searchMode === "index") return; // T-041: the index mode owns its own effect
+    // T-041: the index mode owns its own effect — except for link-aware
+    // operators, which it cannot evaluate (#473): those fall back to substring.
+    if (searchMode === "index" && !indexFallback) return;
     const expr = parsed && !parsed.error ? parsed.expr : null;
     if (!expr) {
       setAllResults([]);
@@ -299,6 +381,9 @@ export function SearchPanel() {
     void (async () => {
       const t0 = performance.now();
       const files = app.vault.getIndexableFiles();
+      // #473: one cached reverse-map lookup per note instead of a vault scan;
+      // outgoing links come from the note's own metadata entries.
+      const backlinkMap = linkAware ? app.metadata.getBacklinkMap() : null;
       const out: FileResult[] = [];
       for (const f of files) {
         if (isExcluded(f.path)) continue; // R96: excluded files don't appear in search
@@ -319,17 +404,34 @@ export function SearchPanel() {
           tags: meta?.tags.map((tag) => tag.tag) ?? [],
           // R68: frontmatter fields drive the `[property]` operator
           frontmatter: meta?.frontmatter?.fields,
+          ...(backlinkMap ? linkFieldsFor(app.metadata, f.path, meta, backlinkMap) : {}),
         };
         const outcome = evaluateSearch(expr, input, matchCase);
         if (!outcome.matched) continue;
         const nameMatch = outcome.nameRanges.length > 0;
+        const linkCount = outcome.linkMatches.length;
+        const baseTotal = outcome.ranges.length + linkCount + (nameMatch ? 1 : 0);
+        // #473: a link-only match with no reference lines (orphan:) still
+        // contributes one result for the note itself.
+        const total = baseTotal + (linkAware && baseTotal === 0 ? 1 : 0);
+        const lines: LineHit[] =
+          linkCount > 0
+            ? outcome.linkMatches.map((m, i) => ({
+                lineNo: i + 1,
+                text: m.context || m.path,
+                marks: [],
+                fullText: m.context || m.path,
+                fullMarks: [],
+                jump: { path: m.path, from: m.from, to: m.to },
+              }))
+            : deriveLineHits(content, outcome.ranges);
         out.push({
           path: f.path,
           basename: f.basename,
           nameMatch,
           nameMarks: outcome.nameRanges,
-          total: outcome.ranges.length + (nameMatch ? 1 : 0),
-          lines: deriveLineHits(content, outcome.ranges),
+          total,
+          lines,
         });
       }
       if (!cancelled) {
@@ -343,11 +445,12 @@ export function SearchPanel() {
     return () => {
       cancelled = true;
     };
-  }, [app.vault, app.metadata, parsed, rev, excluded, matchCase, searchMode]);
+  }, [app.vault, app.metadata, parsed, rev, excluded, matchCase, searchMode, indexFallback, linkAware]);
 
   /* ---------- T-041: index-backed full-text mode ---------- */
   useEffect(() => {
-    if (searchMode !== "index") return;
+    // #473: link-aware queries fall back to the substring effect instead.
+    if (searchMode !== "index" || indexFallback) return;
     const q = debounced.trim();
     if (!q) {
       setIndexHits([]);
@@ -374,7 +477,7 @@ export function SearchPanel() {
     return () => {
       cancelled = true;
     };
-  }, [searchMode, debounced]);
+  }, [searchMode, debounced, indexFallback]);
 
   // R80: sort + truncate derived from allResults (re-sort never re-scans).
   const results = useMemo(
@@ -385,6 +488,124 @@ export function SearchPanel() {
   const totalFiles = allResults.length;
   const hiddenFiles = Math.max(0, allResults.length - results.length);
 
+  /* ---------- #472: ordered visible result paths + selection ---------- */
+  const orderedIndexHits = useMemo(() => orderIndexHits(indexHits), [indexHits]);
+  const orderedPaths = useMemo(
+    () =>
+      searchMode === "index"
+        ? orderedIndexHits.map((h) => h.path)
+        : results.map((r) => r.path),
+    [searchMode, orderedIndexHits, results],
+  );
+  const selectedPaths = useMemo(
+    () => orderedPaths.filter((p) => selected.has(p)),
+    [orderedPaths, selected],
+  );
+  const moveFolders = useMemo(
+    () => (vaultTree !== null ? listFolderPaths(vaultTree) : []),
+    [vaultTree],
+  );
+
+  // drop selection entries (and a stale Shift anchor) that left the result list
+  useEffect(() => {
+    const visible = new Set(orderedPaths);
+    setSelected((prev) => {
+      if (prev.size === 0) return prev;
+      const next = new Set([...prev].filter((p) => visible.has(p)));
+      return next.size === prev.size ? prev : next;
+    });
+    setSelectAnchor((prev) => (prev !== null && visible.has(prev) ? prev : null));
+  }, [orderedPaths]);
+
+  const handleSelectClick = (path: string, shiftKey: boolean) => {
+    if (shiftKey) {
+      const range = rangeSelection(orderedPaths, selectAnchor, path);
+      setSelected(range);
+      // keep the anchor fixed across successive Shift-clicks; no anchor → it becomes clicked
+      if (selectAnchor === null || !orderedPaths.includes(selectAnchor)) setSelectAnchor(path);
+      return;
+    }
+    setSelected((prev) => toggleSelection(prev, path));
+    setSelectAnchor(path);
+  };
+  const clearSelection = () => {
+    setSelected(new Set());
+    setSelectAnchor(null);
+    setBatchKind(null);
+  };
+
+  const batchDeps: BulkDeps = {
+    vault: app.vault,
+    metadata: app.metadata,
+    documents: app.documents,
+  };
+  const batchReady =
+    batchKind === "tag"
+      ? isValidTagName(batchTag)
+      : batchKind === "property"
+        ? batchKey.trim() !== ""
+        : true;
+
+  /** Confirm (twice above `adkm.search.confirmBatchSize`) then run one batch
+   *  action over the current selection and surface the per-file summary. */
+  const runBatch = async (kind: BatchKind) => {
+    const paths = selectedPaths;
+    if (paths.length === 0 || batchRunning) return;
+    if (kind === "tag" && !isValidTagName(batchTag)) return;
+    if (kind === "property" && batchKey.trim() === "") return;
+    const actionLabel = t(BATCH_ACTION_KEY[kind]);
+    const first = await confirmAction(
+      t("search.batchConfirm", { action: actionLabel, count: paths.length }),
+      actionLabel,
+    );
+    if (!first) return;
+    if (needsBatchConfirm(paths.length, confirmLimit)) {
+      const second = await confirmAction(
+        t("search.batchConfirmLarge", { count: paths.length, limit: confirmLimit }),
+        actionLabel,
+      );
+      if (!second) return;
+    }
+    setBatchRunning(true);
+    try {
+      let result: BulkResult;
+      let note: string | undefined;
+      if (kind === "tag") {
+        result = await bulkAddTags(batchDeps, paths, batchTag);
+      } else if (kind === "property") {
+        result = await bulkSetProperty(batchDeps, paths, batchKey, batchValue);
+      } else if (kind === "move") {
+        result = await bulkMoveFiles(batchDeps, paths, batchTarget);
+      } else {
+        const exported = await bulkExportNotes(batchDeps, paths);
+        result = exported;
+        note =
+          exported.saved === "saved"
+            ? t("search.batchExportSaved", { name: exported.fileName })
+            : exported.saved === "cancelled"
+              ? t("search.batchExportCancelled")
+              : t("search.batchExportFailed");
+      }
+      if (result.error !== undefined) note = t(BATCH_ERROR_KEY[result.error]);
+      setBatchSummary({ kind, result, note });
+      setBatchKind(null);
+    } catch (err) {
+      // the core engine reports per-file failures; reaching here is unexpected
+      console.error("[search] batch action failed", err);
+    } finally {
+      setBatchRunning(false);
+    }
+  };
+
+  const openBatch = (kind: BatchKind) => {
+    if (batchRunning) return;
+    if (kind === "export") {
+      void runBatch("export"); // no parameters — confirm + export directly
+      return;
+    }
+    setBatchKind((prev) => (prev === kind ? null : kind));
+  };
+
   const clear = () => {
     setQuery("");
     setDebounced("");
@@ -392,6 +613,11 @@ export function SearchPanel() {
   };
 
   const openFile = (path: string) => app.workspace.openFile(path);
+  /** #473: open the file that owns a reference and reveal the link span. */
+  const openAt = (jump: { path: string; from: number; to: number }) => {
+    app.workspace.openFile(jump.path);
+    app.workspace.requestReveal(jump.path, jump.from, jump.to);
+  };
 
   /* ---------- R80: toolbar handlers ---------- */
   const changeSort = (key: SortKey) => {
@@ -433,6 +659,18 @@ export function SearchPanel() {
     } catch {
       /* clipboard unavailable (insecure context) — no feedback */
     }
+  };
+  /** #400: batch-export the current result set as an HTML site package — the
+   *  full untruncated match list (substring mode) or the index hits. Read-only:
+   *  the export feature's options dialog consumes the one-shot request. */
+  const exportSite = () => {
+    const paths =
+      searchMode === "index" ? indexHits.map((hit) => hit.path) : allResults.map((r) => r.path);
+    if (paths.length === 0) return;
+    app.workspace.exportSiteRequest.set({
+      title: t("export.siteTitleSearch", { query: trimmed }),
+      paths,
+    });
   };
   const allCollapsed = results.length > 0 && results.every((r) => collapsed.has(r.path));
 
@@ -542,7 +780,23 @@ export function SearchPanel() {
           const isCollapsed = collapsed.has(r.path);
           return (
             <div className="search-file" key={r.path} data-testid="search-result">
-              <div className="search-file-header" title={r.path}>
+              <div
+                className={"search-file-header" + (selected.has(r.path) ? " is-selected" : "")}
+                title={r.path}
+              >
+                <input
+                  type="checkbox"
+                  className="search-select-box"
+                  data-testid="search-select-box"
+                  aria-label={t("search.selectFile", { name: r.basename })}
+                  checked={selected.has(r.path)}
+                  onChange={(e) =>
+                    handleSelectClick(
+                      r.path,
+                      e.nativeEvent instanceof MouseEvent && e.nativeEvent.shiftKey,
+                    )
+                  }
+                />
                 <button
                   className="search-file-chevron"
                   data-testid="search-file-chevron"
@@ -558,12 +812,17 @@ export function SearchPanel() {
                 {r.total > 0 && <span className="search-tag-count">{r.total}</span>}
               </div>
               {!isCollapsed &&
-                r.lines.map((line) => (
+                r.lines.map((line, i) => (
                   <div
-                    key={line.lineNo}
-                    className="search-line"
-                    onClick={() => openFile(r.path)}
-                    title={t("search.lineTooltip", { line: line.lineNo })}
+                    key={i}
+                    className={"search-line" + (line.jump ? " search-line-ref" : "")}
+                    data-testid={line.jump ? "search-link-context" : undefined}
+                    onClick={() => (line.jump ? openAt(line.jump) : openFile(r.path))}
+                    title={
+                      line.jump
+                        ? t("search.linkContextTooltip")
+                        : t("search.lineTooltip", { line: line.lineNo })
+                    }
                   >
                     {highlightRanges(
                       moreContext ? line.fullText : line.text,
@@ -596,11 +855,27 @@ export function SearchPanel() {
     return (
       <>
         <div className="search-meta">{t("search.indexMeta", { count: indexHits.length })}</div>
-        {orderIndexHits(indexHits).map((hit) => {
+        {orderedIndexHits.map((hit) => {
           const base = (hit.path.split("/").pop() ?? hit.path).replace(/\.(md|adoc)$/i, "");
           return (
             <div className="search-file" key={hit.path} data-testid="search-result">
-              <div className="search-file-header" title={hit.path}>
+              <div
+                className={"search-file-header" + (selected.has(hit.path) ? " is-selected" : "")}
+                title={hit.path}
+              >
+                <input
+                  type="checkbox"
+                  className="search-select-box"
+                  data-testid="search-select-box"
+                  aria-label={t("search.selectFile", { name: base })}
+                  checked={selected.has(hit.path)}
+                  onChange={(e) =>
+                    handleSelectClick(
+                      hit.path,
+                      e.nativeEvent instanceof MouseEvent && e.nativeEvent.shiftKey,
+                    )
+                  }
+                />
                 <span className="search-file-name" onClick={() => openFile(hit.path)}>
                   {base}
                 </span>
@@ -617,6 +892,166 @@ export function SearchPanel() {
       </>
     );
   })();
+
+  const batchBar: ReactNode =
+    selectedPaths.length > 0 ? (
+      <div className="search-batch-bar" data-testid="search-batch-bar">
+        <div className="search-batch-head">
+          <span className="search-batch-count" data-testid="search-batch-count">
+            {t("search.batchSelected", { count: selectedPaths.length })}
+          </span>
+          <button
+            className="search-batch-clear"
+            data-testid="search-batch-clear"
+            onClick={clearSelection}
+          >
+            {t("search.batchClear")}
+          </button>
+        </div>
+        <div className="search-batch-actions">
+          {BATCH_ORDER.map((kind) => (
+            <button
+              key={kind}
+              className={"search-batch-btn" + (batchKind === kind ? " is-active" : "")}
+              data-testid={`search-batch-${kind}`}
+              aria-pressed={batchKind === kind}
+              disabled={batchRunning}
+              onClick={() => openBatch(kind)}
+            >
+              {t(BATCH_ACTION_KEY[kind])}
+            </button>
+          ))}
+        </div>
+        {batchKind !== null && (
+          <form
+            className="search-batch-form"
+            data-testid="search-batch-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void runBatch(batchKind);
+            }}
+          >
+            {batchKind === "tag" && (
+              <input
+                className="search-batch-input"
+                data-testid="search-batch-tag-input"
+                value={batchTag}
+                onChange={(e) => setBatchTag(e.target.value)}
+                placeholder={t("search.batchTagPlaceholder")}
+                aria-label={t("search.batchTag")}
+                spellCheck={false}
+              />
+            )}
+            {batchKind === "property" && (
+              <>
+                <input
+                  className="search-batch-input"
+                  data-testid="search-batch-property-key"
+                  value={batchKey}
+                  onChange={(e) => setBatchKey(e.target.value)}
+                  placeholder={t("search.batchKeyPlaceholder")}
+                  aria-label={t("search.batchKeyPlaceholder")}
+                  spellCheck={false}
+                />
+                <input
+                  className="search-batch-input"
+                  data-testid="search-batch-property-value"
+                  value={batchValue}
+                  onChange={(e) => setBatchValue(e.target.value)}
+                  placeholder={t("search.batchValuePlaceholder")}
+                  aria-label={t("search.batchValuePlaceholder")}
+                  spellCheck={false}
+                />
+              </>
+            )}
+            {batchKind === "move" && (
+              <select
+                className="search-batch-input"
+                data-testid="search-batch-move-target"
+                value={batchTarget}
+                onChange={(e) => setBatchTarget(e.target.value)}
+                aria-label={t("search.batchMove")}
+              >
+                <option value="">{t("search.batchMoveRoot")}</option>
+                {moveFolders.map((folder) => (
+                  <option key={folder} value={folder}>
+                    {folder}
+                  </option>
+                ))}
+              </select>
+            )}
+            <button
+              type="submit"
+              className="search-batch-apply"
+              data-testid="search-batch-apply"
+              disabled={batchRunning || !batchReady}
+            >
+              {batchRunning ? t("search.batchRunning") : t("search.batchApply")}
+            </button>
+            <button
+              type="button"
+              className="search-batch-cancel"
+              data-testid="search-batch-cancel"
+              onClick={() => setBatchKind(null)}
+            >
+              {t("search.batchCancel")}
+            </button>
+          </form>
+        )}
+      </div>
+    ) : null;
+
+  const batchSummaryPane: ReactNode =
+    batchSummary !== null ? (
+      <div
+        className="search-batch-summary"
+        data-testid="search-batch-summary"
+        data-action={batchSummary.kind}
+      >
+        <div className="search-batch-summary-head">
+          <span className="search-batch-summary-title" data-testid="search-batch-summary-title">
+            {t("search.batchSummary", {
+              ok: batchSummary.result.results.filter((r) => r.ok).length,
+              failed: batchSummary.result.results.filter((r) => !r.ok).length,
+            })}
+          </span>
+          {batchSummary.note !== undefined && (
+            <span className="search-batch-note" data-testid="search-batch-note">
+              {batchSummary.note}
+            </span>
+          )}
+          <button
+            className="search-batch-dismiss"
+            data-testid="search-batch-dismiss"
+            aria-label={t("search.batchDismiss")}
+            onClick={() => setBatchSummary(null)}
+          >
+            <Icon name="x" size={12} />
+          </button>
+        </div>
+        {batchSummary.result.error !== undefined ? (
+          <div className="search-batch-row is-failed" data-testid="search-batch-result" data-ok="0">
+            {t(BATCH_ERROR_KEY[batchSummary.result.error])}
+          </div>
+        ) : (
+          batchSummary.result.results.map((r) => (
+            <div
+              key={r.path}
+              className={"search-batch-row" + (r.ok ? "" : " is-failed")}
+              data-testid="search-batch-result"
+              data-ok={r.ok ? "1" : "0"}
+              title={r.detail ?? r.path}
+            >
+              <span className="search-batch-mark">{r.ok ? "✓" : "✗"}</span>
+              <span className="search-batch-path">{r.path}</span>
+              {r.reason !== undefined && (
+                <span className="search-batch-reason">{t(BATCH_REASON_KEY[r.reason])}</span>
+              )}
+            </div>
+          ))
+        )}
+      </div>
+    ) : null;
 
   return (
     <div className="search-panel" data-testid="search-panel">
@@ -717,9 +1152,40 @@ export function SearchPanel() {
           >
             <Icon name={copied ? "check" : "copy"} size={14} />
           </button>
+          <button
+            className="search-tool-btn"
+            data-testid="search-export"
+            onClick={exportSite}
+            aria-label={t("search.exportResults")}
+            title={t("search.exportResults")}
+          >
+            <Icon name="download" size={14} />
+          </button>
         </div>
       )}
-      <div className="search-results">{searchMode === "index" ? indexBody : body}</div>
+      {searchMode === "index" && indexHits.length > 0 && (
+        <div className="search-toolbar" data-testid="search-toolbar">
+          <button
+            className="search-tool-btn"
+            data-testid="search-export"
+            onClick={exportSite}
+            aria-label={t("search.exportResults")}
+            title={t("search.exportResults")}
+          >
+            <Icon name="download" size={14} />
+          </button>
+        </div>
+      )}
+      {batchBar}
+      {batchSummaryPane}
+      <div className="search-results">
+        {indexFallback && (
+          <div className="search-degrade-note" data-testid="search-index-fallback" role="status">
+            {t("search.indexLinkFallback")}
+          </div>
+        )}
+        {searchMode === "index" && !indexFallback ? indexBody : body}
+      </div>
     </div>
   );
 }

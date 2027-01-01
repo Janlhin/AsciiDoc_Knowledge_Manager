@@ -571,6 +571,21 @@ export function Explorer() {
     if (node.extension === "md") app.workspace.openFile(dest);
   };
 
+  /** #400: batch-export every indexable note under `folder` as an HTML site
+   *  package. Read-only: collects the note paths and hands them to the export
+   *  feature's options dialog via the workspace one-shot request. */
+  const exportFolderSite = (folder: string, title: string) => {
+    const paths = app.vault
+      .getIndexableFiles()
+      .filter((f) => f.path.startsWith(`${folder}/`))
+      .map((f) => f.path);
+    if (paths.length === 0) {
+      showLinkUpdateNotice(t("export.siteEmpty"));
+      return;
+    }
+    app.workspace.exportSiteRequest.set({ title, paths });
+  };
+
   /** R179 (G4): copy the file's vault-relative path incl. extension (Obsidian
    *  "复制库内路径"). Pure read + clipboard write — no vault write path. */
   const copyVaultPath = async (node: VaultNode) => {
@@ -1224,6 +1239,16 @@ export function Explorer() {
                     >
                       <Icon name="folder" size={14} />
                       {t("explorer.setAttachmentFolder")}
+                    </button>
+                    <button
+                      data-testid="explorerctx-export-folder-site"
+                      onClick={() => {
+                        setMenu(null);
+                        exportFolderSite(node.path, node.name);
+                      }}
+                    >
+                      <Icon name="download" size={14} />
+                      {t("explorer.exportSite")}
                     </button>
                     <div className="explorer-menu-sep" />
                   </>

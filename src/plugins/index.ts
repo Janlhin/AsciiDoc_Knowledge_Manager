@@ -30,6 +30,7 @@ import { docAuditPlugin } from "./doc-audit";
 import { bilingualAlignPlugin } from "./bilingual-align";
 import { refCheckPlugin } from "./ref-check";
 import { exportPlugin } from "./export";
+import { reviewPlugin } from "./review";
 import { syntaxGuidePlugin } from "./syntax-guide";
 
 /**
@@ -68,5 +69,6 @@ export const BUILTIN_PLUGINS: GeodePlugin[] = [
   bilingualAlignPlugin,
   refCheckPlugin,
   exportPlugin,
+  reviewPlugin,
   syntaxGuidePlugin,
 ];

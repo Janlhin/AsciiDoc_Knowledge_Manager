@@ -1,4 +1,5 @@
 import { createContext, useContext } from "react";
+import type { GapEntry } from "@compat/obsidian/gaps";
 import type { ObsidianPluginReport } from "@compat/obsidian/loader";
 import type { ObsidianCssState } from "@compat/obsidian/themes";
 import { CommandRegistry } from "@core/commands";
@@ -25,6 +26,11 @@ export interface GeodeApp {
    */
   obsidianLoadReport: Store<ReadonlyArray<ObsidianPluginReport>>;
   /**
+   * Issue #480: append-only (non-consuming) Obsidian compat API gap log for
+   * the compatibility diagnostics panel, handed over like obsidianLoadReport.
+   */
+  obsidianGapLog: Store<ReadonlyArray<GapEntry>>;
+  /**
    * Obsidian theme/snippet CSS layer handle (R20), same hand-over pattern as
    * obsidianLoadReport — features never import @compat directly.
    */
@@ -35,6 +41,9 @@ export interface GeodeApp {
     setSnippet: (name: string, on: boolean) => Promise<void>;
   };
 }
+
+/** Structural types handed over from the compat layer (features never import @compat). */
+export type { GapEntry, ObsidianPluginReport };
 
 export const AppContext = createContext<GeodeApp | null>(null);
 

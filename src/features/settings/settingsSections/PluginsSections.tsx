@@ -1,9 +1,16 @@
-import { useEffect, useRef, useState } from "react";
-import { useApp } from "@app/AppContext";
+import { Fragment, useEffect, useRef, useState } from "react";
+import { useApp, type GapEntry, type ObsidianPluginReport } from "@app/AppContext";
 import { Icon } from "@app/icons";
 import { confirmAction } from "@core/confirm";
 import { getCommandName, hotkeyFromEvent, formatHotkey } from "@core/commands";
 import { loadPinnedCommands, setPinnedCommands } from "@core/commandMru";
+import {
+  DEFAULT_COMPAT_GAP_LOG_LIMIT,
+  MAX_COMPAT_GAP_LOG_LIMIT,
+  MIN_COMPAT_GAP_LOG_LIMIT,
+  compatGapLogLimit,
+  setCompatGapLogLimit,
+} from "@core/compatGapLogLimit";
 import {
   useI18n,
   type I18nKey,
@@ -17,9 +24,26 @@ import {
   type PluginSource,
 } from "@core/plugins";
 import { pluginWarningsMuted, setPluginWarningsMuted } from "@core/pluginWarnings";
+import {
+  DEFAULT_PLUGIN_DENIAL_LOG_MAX,
+  PLUGIN_DENIAL_LOG_MAX_CAP,
+  clearPluginDenialLog,
+  formatPluginDenialTime,
+  pluginDenialLog,
+  pluginDenialLogMax,
+  resetPluginDenialLogMax,
+  setPluginDenialLogMax,
+} from "@core/pluginDenialLog";
+import {
+  REVOCABLE_PLUGIN_PERMISSIONS,
+  type RevocablePluginPermission,
+} from "@core/pluginPermissions";
+import { CommandChainManager } from "./CommandChainsSection";
 
-import { useStore } from "@core/store";
+import { Store, useStore } from "@core/store";
 import { pluginSafeMode, setPluginSafeMode } from "@core/pluginSafeMode";
+import { formatCompatDiagnosticsMarkdown, groupGapsByScope, summarizePluginReport } from "../compatDiagnostics";
+import { setCompatGapLogLimit as setBatch3CompatGapLogLimit } from "@core/settingsBatch3";
 import {
   PLUGIN_BUNDLES,
   readProfileStore,
@@ -34,6 +58,7 @@ import {
   corePluginRowForBuiltin,
 } from "../corePluginRows";
 import { resolveSettingsSection } from "../settingsIa";
+import { ObsidianConfigCheckCard } from "./ObsidianConfigCheck";
 
 export { PluginIssueBanner, PluginsSection, PluginSettingsBody, HotkeysSection, CommandPaletteSection };
 
@@ -69,6 +94,426 @@ function PluginIssueBanner({ onReset }: { onReset: () => void }) {
       >
         {t("settings.resetCorePlugins")}
       </button>
+    </div>
+  );
+}
+
+/* ---------------- #403: runtime permission downgrade panel ---------------- */
+
+const REVOCABLE_LABEL_KEY: Record<RevocablePluginPermission, I18nKey> = {
+  network: "settings.pluginPermission.network",
+  clipboard: "settings.pluginPermission.clipboard",
+  "vault.write": "settings.pluginPermission.vaultWrite",
+};
+
+/**
+ * Per-external-plugin permission panel: revoke declared capabilities one by
+ * one (runtime downgrade, the plugin stays enabled), warn that revoked calls
+ * fail, and offer a single-plugin reset. Overrides can only narrow — a
+ * capability the manifest never declared is shown disabled, never grantable.
+ */
+function ExternalPluginPermissions({
+  pluginId,
+  pluginName,
+}: {
+  pluginId: string;
+  pluginName: string;
+}) {
+  const app = useApp();
+  const t = useI18n();
+  const denials = useStore(pluginDenialLog);
+  const state = app.plugins.getPermissionState(pluginId);
+  const declared = new Set(state.declared);
+  const revoked = new Set(state.revoked);
+  const anyRevoked = state.revoked.length > 0;
+  const denialCount = denials.filter((entry) => entry.pluginId === pluginId).length;
+
+  return (
+    <div className="plugin-permissions-panel" data-testid={`plugin-permissions-panel-${pluginId}`}>
+      <div className="plugin-permissions-head">
+        <span className="plugin-permissions-hint">{t("settings.pluginPermissionsHint")}</span>
+        <span
+          className="plugin-permissions-denials"
+          data-testid={`plugin-denial-count-${pluginId}`}
+        >
+          {t("settings.pluginDenialsForPlugin", { n: denialCount })}
+        </span>
+      </div>
+      <div className="plugin-permissions-declared" data-testid={`plugin-permissions-declared-${pluginId}`}>
+        {state.declared.length > 0
+          ? t("settings.pluginPermissionsDeclared", { list: state.declared.join(", ") })
+          : t("settings.pluginNoDeclaredPermissions")}
+      </div>
+      {anyRevoked && (
+        <div
+          className="plugin-permission-warning"
+          role="alert"
+          data-testid={`plugin-permission-warning-${pluginId}`}
+        >
+          {t("settings.pluginPermissionsRevokedWarning", { name: pluginName })}
+        </div>
+      )}
+      <div className="plugin-permissions-list">
+        {REVOCABLE_PLUGIN_PERMISSIONS.map((permission) => {
+          const isDeclared = declared.has(permission);
+          const isRevoked = revoked.has(permission);
+          const granted = isDeclared && !isRevoked;
+          return (
+            <div
+              className="plugin-permission-row"
+              key={permission}
+              data-testid={`plugin-permission-row-${pluginId}-${permission}`}
+            >
+              <div className="plugin-permission-info">
+                <div className="plugin-permission-name">
+                  {t(REVOCABLE_LABEL_KEY[permission])}
+                  <code className="plugin-permission-code">{permission}</code>
+                </div>
+                {!isDeclared && (
+                  <div className="plugin-permission-note">
+                    {t("settings.pluginPermissionUndeclared")}
+                  </div>
+                )}
+                {isRevoked && (
+                  <div
+                    className="plugin-permission-note is-revoked"
+                    data-testid={`plugin-permission-revoked-${pluginId}-${permission}`}
+                  >
+                    {t("settings.pluginPermissionRevokedTag")}
+                  </div>
+                )}
+              </div>
+              <button
+                className={`settings-toggle${granted ? " is-on" : ""}`}
+                role="switch"
+                type="button"
+                aria-checked={granted}
+                aria-label={t("settings.pluginPermissionToggle", {
+                  permission,
+                  name: pluginName,
+                })}
+                disabled={!isDeclared}
+                aria-disabled={!isDeclared}
+                data-testid={`plugin-permission-toggle-${pluginId}-${permission}`}
+                onClick={() => {
+                  if (!isDeclared) return;
+                  if (isRevoked) app.plugins.restorePluginPermission(pluginId, permission);
+                  else app.plugins.revokePluginPermission(pluginId, permission);
+                }}
+              >
+                <span className="settings-toggle-thumb" />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+      <div className="plugin-permissions-footer">
+        <button
+          className="settings-action-btn"
+          type="button"
+          disabled={!anyRevoked}
+          data-testid={`plugin-permissions-reset-${pluginId}`}
+          onClick={() => app.plugins.resetPluginPermissions(pluginId)}
+        >
+          {t("settings.pluginPermissionsReset")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- #403: capability denial audit log ---------------- */
+
+/** Timestamped denials with counts; bounded by `geode.pluginDenialLogMax`. */
+function PluginDenialLogPanel() {
+  const t = useI18n();
+  const log = useStore(pluginDenialLog);
+  const max = useStore(pluginDenialLogMax);
+  // Newest first: an audit log is read from the latest event backwards.
+  const entries = [...log].reverse();
+
+  return (
+    <div className="settings-card plugin-denial-log" data-testid="plugin-denial-log">
+      <div className="plugin-denial-head">
+        <div className="setting-name">{t("settings.pluginDenialLogTitle")}</div>
+        <span className="plugin-denial-count" data-testid="plugin-denial-log-count">
+          {t("settings.pluginDenialLogCount", { n: log.length })}
+        </span>
+      </div>
+      <div className="setting-desc">{t("settings.pluginDenialLogDesc")}</div>
+      <div className="setting-item plugin-denial-max-row">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.pluginDenialLogMax")}</div>
+          <div className="setting-desc">
+            {t("settings.pluginDenialLogMaxDesc", { n: DEFAULT_PLUGIN_DENIAL_LOG_MAX })}
+          </div>
+        </div>
+        <input
+          className="settings-text-input plugin-denial-max-input"
+          type="number"
+          min={1}
+          max={PLUGIN_DENIAL_LOG_MAX_CAP}
+          step={1}
+          value={max}
+          aria-label={t("settings.pluginDenialLogMax")}
+          data-testid="settings-plugin-denial-log-max"
+          onChange={(e) => {
+            const parsed = Number.parseInt(e.target.value, 10);
+            if (Number.isFinite(parsed)) setPluginDenialLogMax(parsed);
+          }}
+        />
+      </div>
+      <div className="plugin-denial-actions">
+        <button
+          className="settings-action-btn"
+          type="button"
+          disabled={log.length === 0}
+          data-testid="settings-plugin-denial-log-clear"
+          onClick={() => clearPluginDenialLog()}
+        >
+          {t("settings.pluginDenialLogClear")}
+        </button>
+        <button
+          className="settings-action-btn"
+          type="button"
+          data-testid="settings-plugin-denial-log-reset"
+          onClick={() => resetPluginDenialLogMax()}
+        >
+          {t("settings.pluginDenialLogResetMax")}
+        </button>
+      </div>
+      {entries.length === 0 ? (
+        <div className="settings-empty" data-testid="plugin-denial-log-empty">
+          {t("settings.pluginDenialLogEmpty")}
+        </div>
+      ) : (
+        <div className="plugin-denial-list" data-testid="plugin-denial-log-list">
+          {entries.map((entry, index) => (
+            <div
+              className="plugin-denial-entry"
+              key={`${entry.at}-${entry.pluginId}-${entry.permission}-${index}`}
+              data-testid={`plugin-denial-entry-${index}`}
+            >
+              <time className="plugin-denial-time" dateTime={new Date(entry.at).toISOString()}>
+                {formatPluginDenialTime(entry.at)}
+              </time>
+              <span className="plugin-denial-plugin">
+                {entry.pluginName ? `${entry.pluginName} (${entry.pluginId})` : entry.pluginId}
+              </span>
+              <code className="plugin-denial-permission">{entry.permission}</code>
+              <span className="plugin-denial-reason">
+                {t(
+                  entry.reason === "revoked"
+                    ? "settings.pluginDenialReasonRevoked"
+                    : "settings.pluginDenialReasonUndeclared",
+                )}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ---------------- Compatibility diagnostics (issue #480) ---------------- */
+
+/** Fallback for hand-built app mocks in tests that predate obsidianGapLog. */
+const EMPTY_GAP_LOG: Store<ReadonlyArray<GapEntry>> = new Store<ReadonlyArray<GapEntry>>([]);
+
+const OBSIDIAN_STATUS_KEY: Record<ObsidianPluginReport["status"], I18nKey> = {
+  enabled: "settings.compatStatusEnabled",
+  disabled: "settings.compatStatusDisabled",
+  failed: "settings.compatStatusFailed",
+  skipped: "settings.compatStatusSkipped",
+};
+
+/**
+ * Settings → Plugin management → Compatibility diagnostics: the obsidian load
+ * report plus the append-only gap log grouped by scope (read without draining
+ * the loader's pending report), a Markdown export for issue filing, and the
+ * `adkm.compat.gapLogLimit` ring capacity control.
+ */
+function CompatDiagnostics({ report }: { report: ReadonlyArray<ObsidianPluginReport> }) {
+  const app = useApp();
+  const t = useI18n();
+  const gaps = useStore(app.obsidianGapLog ?? EMPTY_GAP_LOG);
+  const limit = useStore(compatGapLogLimit);
+  const [limitDraft, setLimitDraft] = useState(String(limit));
+  const [copied, setCopied] = useState(false);
+  const copiedTimer = useRef<number | null>(null);
+  useEffect(() => {
+    setLimitDraft(String(limit));
+  }, [limit]);
+  useEffect(
+    () => () => {
+      if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
+    },
+    [],
+  );
+
+  const summary = summarizePluginReport(report);
+  const groups = groupGapsByScope(gaps);
+  const failedOrSkipped = summary.failed + summary.skipped;
+
+  const commitLimit = () => {
+    const next = setCompatGapLogLimit(
+      limitDraft.trim() === "" ? DEFAULT_COMPAT_GAP_LOG_LIMIT : Number(limitDraft),
+    );
+    // Keep the #482 settings-batch3 mirror store in sync (same localStorage key).
+    setBatch3CompatGapLogLimit(next);
+    setLimitDraft(String(next));
+  };
+  const copyMarkdown = () => {
+    const markdown = formatCompatDiagnosticsMarkdown(report, gaps);
+    void navigator.clipboard
+      ?.writeText(markdown)
+      .then(() => {
+        setCopied(true);
+        if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
+        copiedTimer.current = window.setTimeout(() => setCopied(false), 1500);
+      })
+      .catch(() => {});
+  };
+
+  return (
+    <div className="compat-diagnostics" data-testid="compat-diagnostics">
+      <h3 className="settings-subheader" data-testid="compat-diagnostics-heading">
+        {t("settings.compatDiagnostics")}
+      </h3>
+      <p className="settings-note">{t("settings.compatDiagnosticsDesc")}</p>
+      <div className="compat-diagnostics-toolbar">
+        <span className="compat-diagnostics-summary" data-testid="compat-diagnostics-summary">
+          {t("settings.compatDiagnosticsSummary", {
+            plugins: summary.total,
+            enabled: summary.enabled,
+            failed: failedOrSkipped,
+            gaps: gaps.length,
+          })}
+        </span>
+        <button
+          className="settings-action-btn"
+          type="button"
+          data-testid="compat-diagnostics-copy"
+          onClick={copyMarkdown}
+        >
+          {t(copied ? "settings.compatCopied" : "settings.compatCopyMarkdown")}
+        </button>
+      </div>
+
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.compatGapLogLimit")}</div>
+          <div className="setting-desc">{t("settings.compatGapLogLimitDesc")}</div>
+        </div>
+        <input
+          className="compat-gap-limit-input"
+          type="number"
+          min={MIN_COMPAT_GAP_LOG_LIMIT}
+          max={MAX_COMPAT_GAP_LOG_LIMIT}
+          step={1}
+          value={limitDraft}
+          aria-label={t("settings.compatGapLogLimit")}
+          data-testid="settings-compat-gap-log-limit"
+          onChange={(e) => setLimitDraft(e.target.value)}
+          onBlur={commitLimit}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") commitLimit();
+          }}
+        />
+      </div>
+
+      <h4 className="compat-diagnostics-subtitle">{t("settings.compatPluginStatusTitle")}</h4>
+      {report.length === 0 ? (
+        <div className="settings-empty" data-testid="compat-diagnostics-plugins-empty">
+          {t("settings.compatDiagnosticsNoPlugins")}
+        </div>
+      ) : (
+        <div className="plugin-list" data-testid="compat-diagnostics-plugins">
+          {report.map((r) => (
+            <div
+              className="plugin-item compat-plugin-row"
+              key={r.id}
+              data-testid={`compat-plugin-row-${r.id}`}
+            >
+              <div className="plugin-info">
+                <div className="plugin-name">
+                  {r.id}
+                  <span
+                    className={`plugin-error-status compat-status-${r.status}`}
+                    data-testid={`compat-plugin-status-${r.id}`}
+                  >
+                    {t(OBSIDIAN_STATUS_KEY[r.status])}
+                  </span>
+                </div>
+                {r.detail && (
+                  <div
+                    className="plugin-error-reason"
+                    data-testid={`compat-plugin-detail-${r.id}`}
+                  >
+                    {r.detail}
+                  </div>
+                )}
+                {r.minAppWarning && (
+                  <div className="plugin-warning" data-testid={`compat-plugin-minapp-${r.id}`}>
+                    {r.minAppWarning}
+                  </div>
+                )}
+                {r.permissionWarning && (
+                  <div className="plugin-warning" data-testid={`compat-plugin-perm-${r.id}`}>
+                    {r.permissionWarning}
+                  </div>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <h4 className="compat-diagnostics-subtitle">{t("settings.compatGapTableTitle")}</h4>
+      {groups.length === 0 ? (
+        <div className="settings-empty" data-testid="compat-diagnostics-gaps-empty">
+          {t("settings.compatDiagnosticsNoGaps")}
+        </div>
+      ) : (
+        <div className="compat-gap-groups" data-testid="compat-diagnostics-gaps">
+          {groups.map((group) => (
+            <div
+              className="compat-gap-group"
+              key={group.scope}
+              data-testid={`compat-gap-group-${group.scope}`}
+            >
+              <div className="compat-gap-scope">
+                <span>{group.scope}</span>
+                <span className="compat-gap-count">
+                  {t("settings.compatGapCount", { n: group.gaps.length })}
+                </span>
+              </div>
+              <table className="compat-gap-table">
+                <thead>
+                  <tr>
+                    <th>{t("settings.compatGapApiColumn")}</th>
+                    <th>{t("settings.compatGapDetailColumn")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {group.gaps.map((gap) => (
+                    <tr
+                      key={gap.api}
+                      data-testid={`compat-gap-row-${group.scope}-${gap.api}`}
+                    >
+                      <td>
+                        <code>{gap.api}</code>
+                      </td>
+                      <td>{gap.detail ?? "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -466,6 +911,9 @@ function PluginsSection({
         </div>
       )}
 
+      {/* #403 / #405: capability denial audit log + its cap, below the external plugins it records */}
+      <PluginDenialLogPanel />
+
       <div className="plugin-group-header">
         <h3 className="plugin-group-title">{t("settings.pluginGroupObsidian")}</h3>
       </div>
@@ -502,6 +950,11 @@ function PluginsSection({
         </div>
       )}
 
+      {/* Issue #480: compatibility diagnostics (load report + scope-grouped gaps) */}
+      <CompatDiagnostics report={obsidianReport} />
+
+      {/* Issue #476: read-only `.obsidian/` config migration checker (no write-back). */}
+      <ObsidianConfigCheckCard />
     </section>
   );
 }
@@ -553,6 +1006,17 @@ function PluginList({
 }) {
   const app = useApp();
   const t = useI18n();
+  // #403: per-plugin permission panels expand independently; the denial log
+  // store drives the revoked badge and denial counters.
+  const [expandedPlugins, setExpandedPlugins] = useState<ReadonlySet<string>>(new Set());
+  const denials = useStore(pluginDenialLog);
+  const toggleExpanded = (id: string) =>
+    setExpandedPlugins((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
 
   if (entries.length === 0) {
     return (
@@ -566,8 +1030,19 @@ function PluginList({
     <div className="plugin-list" data-testid={`settings-plugin-list-${group}`}>
       {entries.map(({ plugin, enabled, source, sandboxed }) => {
         const description = getPluginDescription(plugin);
+        const pluginName = getPluginName(plugin);
+        // CR-003: only already-trusted external plugins expose permission
+        // overrides — showing the panel for an untrusted one would let a
+        // revocation create a consent/trust record as a side effect.
+        const permissionsAvailable =
+          source === "external" && app.plugins.hasPluginConsent?.(plugin.id) === true;
+        const permissionsOpen = permissionsAvailable && expandedPlugins.has(plugin.id);
+        const revokedCount =
+          permissionsAvailable ? app.plugins.getRevokedPermissions(plugin.id).length : 0;
+        const denialCount = denials.filter((entry) => entry.pluginId === plugin.id).length;
         return (
-        <div className="plugin-item" key={plugin.id} data-testid={`plugin-item-${plugin.id}`}>
+        <Fragment key={plugin.id}>
+        <div className="plugin-item" data-testid={`plugin-item-${plugin.id}`}>
           <div className="plugin-info">
             <div className="plugin-name">
               {getPluginName(plugin)}
@@ -643,6 +1118,28 @@ function PluginList({
                 </svg>
               </button>
             )}
+            {permissionsAvailable && (
+              <button
+                className="plugin-permissions-expand"
+                type="button"
+                aria-expanded={permissionsOpen}
+                aria-label={t("settings.pluginPermissions")}
+                title={t("settings.pluginPermissions")}
+                data-testid={`plugin-permissions-toggle-${plugin.id}`}
+                onClick={() => toggleExpanded(plugin.id)}
+              >
+                <Icon name={permissionsOpen ? "chevron-down" : "chevron-right"} size={13} />
+                <span>{t("settings.pluginPermissions")}</span>
+                {(revokedCount > 0 || denialCount > 0) && (
+                  <span
+                    className={`plugin-permissions-badge${revokedCount > 0 ? " has-revoked" : ""}`}
+                    data-testid={`plugin-permissions-badge-${plugin.id}`}
+                  >
+                    {revokedCount > 0 ? revokedCount : denialCount}
+                  </span>
+                )}
+              </button>
+            )}
             <button
               className={`settings-toggle${enabled ? " is-on" : ""}`}
               role="switch"
@@ -660,6 +1157,10 @@ function PluginList({
             </button>
           </div>
         </div>
+        {permissionsOpen && (
+          <ExternalPluginPermissions pluginId={plugin.id} pluginName={pluginName} />
+        )}
+        </Fragment>
         );
       })}
     </div>
@@ -959,6 +1460,8 @@ function CommandPaletteSection() {
           ))}
         </div>
       )}
+
+      <CommandChainManager />
     </section>
   );
 }

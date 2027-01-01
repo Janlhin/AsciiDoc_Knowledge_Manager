@@ -6,10 +6,51 @@
  * The credential store cannot be enumerated portably, so the *names* of the
  * secrets we created are indexed locally. Values are never indexed.
  */
+import { Store } from "../store";
 import { isTauri } from "../vault";
 
 const BROWSER_PREFIX = "adkm.llm.secret.";
 const INDEX_KEY = "adkm.llm.secretIndex";
+
+/** Issue #405 (settings batch 2): idle minutes before the credential store
+ *  relocks (was hard-coded as 15 in `src-tauri/src/commands/secret.rs`).
+ *  Bounds 1–120 whole minutes; default 15 keeps the existing behaviour. Passing
+ *  the timeout to the backend is tracked by the keychain feature issue. */
+export const SECRET_IDLE_TIMEOUT_MINUTES_MIN = 1;
+export const SECRET_IDLE_TIMEOUT_MINUTES_MAX = 120;
+export const SECRET_IDLE_TIMEOUT_MINUTES_DEFAULT = 15;
+const SECRET_IDLE_TIMEOUT_KEY = "geode.secretIdleTimeoutMinutes";
+
+export function clampSecretIdleTimeoutMinutes(value: number): number {
+  if (!Number.isFinite(value)) return SECRET_IDLE_TIMEOUT_MINUTES_DEFAULT;
+  return Math.min(
+    SECRET_IDLE_TIMEOUT_MINUTES_MAX,
+    Math.max(SECRET_IDLE_TIMEOUT_MINUTES_MIN, Math.round(value)),
+  );
+}
+
+function readSecretIdleTimeoutMinutes(): number {
+  try {
+    const raw = localStorage.getItem(SECRET_IDLE_TIMEOUT_KEY);
+    return raw === null
+      ? SECRET_IDLE_TIMEOUT_MINUTES_DEFAULT
+      : clampSecretIdleTimeoutMinutes(Number(raw));
+  } catch {
+    return SECRET_IDLE_TIMEOUT_MINUTES_DEFAULT;
+  }
+}
+
+export const secretIdleTimeoutMinutes = new Store<number>(readSecretIdleTimeoutMinutes());
+
+export function setSecretIdleTimeoutMinutes(minutes: number): void {
+  const next = clampSecretIdleTimeoutMinutes(minutes);
+  secretIdleTimeoutMinutes.set(next);
+  try {
+    localStorage.setItem(SECRET_IDLE_TIMEOUT_KEY, String(next));
+  } catch {
+    /* storage unavailable — session-only */
+  }
+}
 
 function readIndex(): string[] {
   try {

@@ -21,6 +21,8 @@ export const en = {
   "explorer.newFolderHere": "New folder here",
   "explorer.setAttachmentFolder": "Set as attachment folder",
   "explorer.setAttachmentFolderDone": "New attachments will be saved to “{folder}”",
+  // #400: folder context-menu entry for the batch HTML site package export
+  "explorer.exportSite": "Export folder as HTML site…",
   "explorer.openInNewTab": "Open in new tab",
   "explorer.openToRight": "Open to the right",
   "explorer.makeCopy": "Make a copy",
@@ -74,6 +76,8 @@ export const en = {
   "search.matchCase": "Match case",
   "search.copyResults": "Copy results",
   "search.copied": "Copied",
+  // #400: export the current search result set as an HTML site package (ZIP)
+  "search.exportResults": "Export results as HTML site…",
   "search.hintType": "Type to search all notes.",
   // rendered around a literal <code>#</code> element
   "search.hintTagsBefore": "Start with ",
@@ -92,11 +96,49 @@ export const en = {
   "search.showingTop": "showing top {count}",
   "search.lineTooltip": "Line {line}",
   // rendered as a plain text line under the type-to-search hint
-  "search.hintOperators": 'Operators: path:, tag:, file:, "...", OR, - (exclude), /regex/',
+  "search.hintOperators":
+    'Operators: path:, tag:, file:, xref:, backlink:, orphan:, "...", OR, - (exclude), /regex/',
+  "search.indexLinkFallback":
+    "Full-text index mode cannot evaluate xref: / backlink: / orphan: — switched to substring mode.",
+  "search.linkContextTooltip": "Reference context — click to jump to the reference line",
   "search.errorBadRegex": "Invalid regular expression",
   "search.errorUnclosedQuote": "Unclosed quote in query",
   "search.errorUnclosedParen": "Unclosed parenthesis in query",
   "search.errorEmptyGroup": "Empty group in query",
+  // ---- #472: multi-select + bulk actions on search results ----
+  "search.selectFile": "Select {name}",
+  "search.batchSelected": "{count} selected",
+  "search.batchClear": "Clear selection",
+  "search.batchTag": "Tag selected",
+  "search.batchProperty": "Add property",
+  "search.batchMove": "Move selected",
+  "search.batchExport": "Export selected",
+  "search.batchTagPlaceholder": "Tag name (e.g. project)",
+  "search.batchKeyPlaceholder": "Property name",
+  "search.batchValuePlaceholder": "Value",
+  "search.batchMoveRoot": "/ (vault root)",
+  "search.batchApply": "Apply",
+  "search.batchCancel": "Cancel",
+  "search.batchRunning": "Running…",
+  "search.batchConfirm": 'Apply "{action}" to {count} selected note(s)?',
+  "search.batchConfirmLarge":
+    "This affects {count} files, above the confirmation threshold ({limit}). Continue?",
+  "search.batchSummary": "{ok} succeeded, {failed} failed",
+  "search.batchDismiss": "Dismiss summary",
+  "search.batchExportSaved": "Saved {name}",
+  "search.batchExportCancelled": "Export cancelled",
+  "search.batchExportFailed": "Export failed — see console",
+  "search.batchInvalidTag": "Invalid tag name",
+  "search.batchInvalidKey": "Property name is required",
+  "search.batchInvalidTarget": "Target folder not found",
+  "search.batchReasonUnchanged": "already up to date",
+  "search.batchReasonMissing": "file not found",
+  "search.batchReasonReadFailed": "read failed",
+  "search.batchReasonCollision": "name conflict in target folder",
+  "search.batchReasonTargetMissing": "target folder not found",
+  "search.batchReasonUnwritable": "cannot write safely",
+  "search.batchReasonVerifyFailed": "verification failed after write",
+  "search.batchReasonWriteFailed": "write failed",
 
   // ---- backlinks ----
   "backlinks.title": "Backlinks",
@@ -165,6 +207,16 @@ export const en = {
   "outline.collapseSection": "Collapse section",
   "outline.filterPlaceholder": "Filter…",
   "outline.noMatch": "No matching headings",
+
+  // ---- daily notes calendar (#399) ----
+  "calendar.today": "Today",
+  "calendar.streak": "Writing streak: {days} days",
+  "calendar.onThisDay": "On this day",
+  "calendar.onThisDayEmpty": "No notes from previous years on this date.",
+  "calendar.yearsAgo": "{years} years ago",
+  "calendar.monthPrev": "Previous month",
+  "calendar.monthNext": "Next month",
+  "calendar.weekdays": "Su,Mo,Tu,We,Th,Fr,Sa",
 
   // ---- tags ----
   "tags.title": "Tags",
@@ -235,6 +287,30 @@ export const en = {
   "ai.proofreadTooLarge": "The note is too large to send.",
   "ai.proofreadNoProvider": "Configure an AI provider first.",
   "ai.proofreadTruncated": "The note was truncated before sending.",
+  // #478: apply findings one by one (line diff + snapshot rollback)
+  "ai.proofreadPreview": "Preview changes",
+  "ai.proofreadApplyThis": "Apply this change",
+  "ai.proofreadApplyAll": "Apply all",
+  "ai.proofreadApplied": "Applied",
+  "ai.proofreadClose": "Close",
+  "ai.proofreadDiffTitle": "Line {n} — proposed change",
+  "ai.proofreadDiffOld": "Current line",
+  "ai.proofreadDiffNew": "After change",
+  "ai.proofreadAppliedNotice":
+    "{n} change(s) applied. A snapshot was saved before applying — restore it from File recovery if needed.",
+  "ai.proofreadRolledBack": "Write failed — rolled back to the previous content: {error}",
+  "ai.proofreadBlockedNoEdit":
+    "The model gave no verifiable original/replacement pair, so this finding is view-only.",
+  "ai.proofreadBlockedExcerpt": "The quoted excerpt does not match the note — applying is refused.",
+  "ai.proofreadBlockedOriginal":
+    "The proposed original text was not found verbatim on that line — applying is refused.",
+  "ai.proofreadBlockedMultiline": "The proposed change spans multiple lines; edit it manually.",
+  "ai.proofreadBlockedIdentical": "The replacement is identical to the original — nothing to apply.",
+  "ai.proofreadBlockedContentChanged":
+    "The note changed after proofreading — re-run the check before applying.",
+  "ai.proofreadBlockedOverlap": "Overlaps another change in this batch and was skipped.",
+  "ai.proofreadBlockedSnapshot": "Could not record a snapshot, so nothing was applied.",
+  "ai.proofreadBlockedUnknown": "This change cannot be applied.",
 
   // ---- context menu ----
   "ctxMenu.copy": "Copy",
@@ -250,9 +326,11 @@ export const en = {
 
   // ---- quick switcher ----
   "switcher.aria": "Quick switcher",
-  "switcher.placeholder": "Find/create a note · # heading · ^ block…",
+  "switcher.placeholder": "Find/create a note · # heading · ^ block · @ anchor…",
   "switcher.placeholderHeading": "Jump to heading (# vault-wide)…",
   "switcher.placeholderBlock": "Jump to block by id (^…)…",
+  "switcher.placeholderAnchor": "Jump to anchor (@id or anchor:id)…",
+  "switcher.approximate": "approx.",
   "switcher.placeholderMerge": "Merge into… (pick a note)",
   "switcher.mergeLinksSkipped": "Merged — {count} link(s) could not be updated (see console)",
   "switcher.mergeFailed": "Merge failed — see console",
@@ -261,6 +339,7 @@ export const en = {
   "switcher.empty": "No notes in vault",
   "switcher.emptyHeading": "No matching headings",
   "switcher.emptyBlock": "No matching blocks",
+  "switcher.emptyAnchor": "No matching anchors",
   "switcher.create": "Create note: {name}",
 } as const;
 
@@ -281,6 +360,7 @@ export const zh: Record<keyof typeof en, string> = {
   "explorer.newFolderHere": "在此新建文件夹",
   "explorer.setAttachmentFolder": "设为附件文件夹",
   "explorer.setAttachmentFolderDone": "新附件将保存到「{folder}」",
+  "explorer.exportSite": "导出文件夹为 HTML 站点…",
   "explorer.openInNewTab": "在新标签页打开",
   "explorer.openToRight": "在右侧打开",
   "explorer.makeCopy": "制作副本",
@@ -333,6 +413,7 @@ export const zh: Record<keyof typeof en, string> = {
   "search.matchCase": "区分大小写",
   "search.copyResults": "复制结果",
   "search.copied": "已复制",
+  "search.exportResults": "导出结果为 HTML 站点…",
   "search.hintType": "输入以搜索所有笔记。",
   "search.hintTagsBefore": "以 ",
   "search.hintTagsAfter": " 开头可搜索标签。",
@@ -348,11 +429,46 @@ export const zh: Record<keyof typeof en, string> = {
   "search.meta": "在 {notes} 中找到 {results}",
   "search.showingTop": "仅显示前 {count} 项",
   "search.lineTooltip": "第 {line} 行",
-  "search.hintOperators": "支持运算符：path:、tag:、file:、\"...\"、OR、-（排除）、/正则/",
+  "search.hintOperators": "支持运算符：path:、tag:、file:、xref:、backlink:、orphan:、\"...\"、OR、-（排除）、/正则/",
+  "search.indexLinkFallback": "全文索引模式不支持 xref: / backlink: / orphan: 运算符，已自动降级为子串模式。",
+  "search.linkContextTooltip": "引用上下文 · 点击直达引用行",
   "search.errorBadRegex": "正则表达式无效",
   "search.errorUnclosedQuote": "查询中的引号未闭合",
   "search.errorUnclosedParen": "查询中的括号未闭合",
   "search.errorEmptyGroup": "查询中存在空分组",
+  // ---- #472: 搜索结果多选与批量操作 ----
+  "search.selectFile": "选择 {name}",
+  "search.batchSelected": "已选 {count} 个",
+  "search.batchClear": "取消选择",
+  "search.batchTag": "批量打标签",
+  "search.batchProperty": "批量加属性",
+  "search.batchMove": "批量移动到目录",
+  "search.batchExport": "批量导出选中",
+  "search.batchTagPlaceholder": "标签名（如 project）",
+  "search.batchKeyPlaceholder": "属性名",
+  "search.batchValuePlaceholder": "属性值",
+  "search.batchMoveRoot": "/（库根目录）",
+  "search.batchApply": "执行",
+  "search.batchCancel": "取消",
+  "search.batchRunning": "执行中…",
+  "search.batchConfirm": "对选中的 {count} 个文件执行「{action}」？",
+  "search.batchConfirmLarge": "本次将修改 {count} 个文件，超过确认阈值（{limit}）。确定继续？",
+  "search.batchSummary": "成功 {ok} 个，失败 {failed} 个",
+  "search.batchDismiss": "关闭摘要",
+  "search.batchExportSaved": "已导出为 {name}",
+  "search.batchExportCancelled": "已取消导出",
+  "search.batchExportFailed": "导出失败 — 详见控制台",
+  "search.batchInvalidTag": "标签名无效",
+  "search.batchInvalidKey": "请填写属性名",
+  "search.batchInvalidTarget": "目标目录不存在",
+  "search.batchReasonUnchanged": "无需变更",
+  "search.batchReasonMissing": "文件不存在",
+  "search.batchReasonReadFailed": "读取失败",
+  "search.batchReasonCollision": "目标目录存在同名文件",
+  "search.batchReasonTargetMissing": "目标目录不存在",
+  "search.batchReasonUnwritable": "无法安全写入",
+  "search.batchReasonVerifyFailed": "写入后校验失败",
+  "search.batchReasonWriteFailed": "写入失败",
 
   // ---- backlinks ----
   "backlinks.title": "反向链接",
@@ -422,6 +538,16 @@ export const zh: Record<keyof typeof en, string> = {
   "outline.filterPlaceholder": "过滤…",
   "outline.noMatch": "无匹配标题。",
 
+  // ---- daily notes calendar (#399) ----
+  "calendar.today": "今天",
+  "calendar.streak": "连续写作 {days} 天",
+  "calendar.onThisDay": "那年今日",
+  "calendar.onThisDayEmpty": "这一天没有往年日记。",
+  "calendar.yearsAgo": "{years} 年前",
+  "calendar.monthPrev": "上个月",
+  "calendar.monthNext": "下个月",
+  "calendar.weekdays": "日,一,二,三,四,五,六",
+
   // ---- tags ----
   "tags.title": "标签",
   "tags.empty": "库中没有标签",
@@ -487,6 +613,27 @@ export const zh: Record<keyof typeof en, string> = {
   "ai.proofreadTooLarge": "笔记过大，未发送。",
   "ai.proofreadNoProvider": "请先配置 AI 提供商。",
   "ai.proofreadTruncated": "笔记过长，已截断后发送。",
+  // #478：逐条应用（行级 diff 确认 + 快照回滚）
+  "ai.proofreadPreview": "预览改动",
+  "ai.proofreadApplyThis": "应用此条",
+  "ai.proofreadApplyAll": "全部应用",
+  "ai.proofreadApplied": "已应用",
+  "ai.proofreadClose": "关闭",
+  "ai.proofreadDiffTitle": "第 {n} 行改动预览",
+  "ai.proofreadDiffOld": "旧行",
+  "ai.proofreadDiffNew": "新行",
+  "ai.proofreadAppliedNotice":
+    "已应用 {n} 条改动；应用前已自动保存快照，可在「文件恢复」中回滚。",
+  "ai.proofreadRolledBack": "写入失败，已自动回滚到应用前的内容：{error}",
+  "ai.proofreadBlockedNoEdit": "模型未给出可逐字核对的 original / replacement，此条仅可跳转查看。",
+  "ai.proofreadBlockedExcerpt": "模型引用的 excerpt 与笔记原文不一致，已拒绝应用。",
+  "ai.proofreadBlockedOriginal": "模型给出的 original 在该行原文中找不到，已拒绝应用。",
+  "ai.proofreadBlockedMultiline": "改动跨越多行，暂不支持自动应用，请手动编辑。",
+  "ai.proofreadBlockedIdentical": "建议与原文相同，无需应用。",
+  "ai.proofreadBlockedContentChanged": "笔记内容在校阅后已变化，请重新校对后再应用。",
+  "ai.proofreadBlockedOverlap": "与同批其他改动重叠，已跳过。",
+  "ai.proofreadBlockedSnapshot": "无法记录应用前快照，已取消应用。",
+  "ai.proofreadBlockedUnknown": "此改动无法应用。",
 
   // ---- 右键菜单 ----
   "ctxMenu.copy": "复制",
@@ -502,9 +649,11 @@ export const zh: Record<keyof typeof en, string> = {
 
   // ---- quick switcher ----
   "switcher.aria": "快速切换",
-  "switcher.placeholder": "查找/新建笔记 · # 标题 · ^ 块…",
+  "switcher.placeholder": "查找/新建笔记 · # 标题 · ^ 块 · @ 锚点…",
   "switcher.placeholderHeading": "跳转到标题（# 全库）…",
   "switcher.placeholderBlock": "跳转到块（^ 按 id）…",
+  "switcher.placeholderAnchor": "跳转到锚点（@id 或 anchor:id）…",
+  "switcher.approximate": "近似",
   "switcher.placeholderMerge": "合并到…（选择目标笔记）",
   "switcher.mergeLinksSkipped": "已合并——{count} 个链接未能更新（详见控制台）",
   "switcher.mergeFailed": "合并失败——详见控制台",
@@ -513,5 +662,6 @@ export const zh: Record<keyof typeof en, string> = {
   "switcher.empty": "库中没有笔记。",
   "switcher.emptyHeading": "无匹配标题",
   "switcher.emptyBlock": "无匹配块",
+  "switcher.emptyAnchor": "无匹配锚点",
   "switcher.create": "新建笔记：{name}",
 };

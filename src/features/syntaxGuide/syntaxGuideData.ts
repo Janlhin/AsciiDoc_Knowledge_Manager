@@ -17,11 +17,30 @@ export interface SyntaxEntry {
   readonly keywords: string;
 }
 
+/** Formats that can be compared side by side in the difference tab. */
+export type DiffFormat = "asciidoc" | "markdown" | "rst" | "djot";
+
+export const DIFF_FORMATS: readonly DiffFormat[] = ["asciidoc", "markdown", "rst", "djot"];
+
+export const DIFF_FORMAT_LABEL_KEY: Record<DiffFormat, I18nKey> = {
+  asciidoc: "syntaxGuide.diffColAsciiDoc",
+  markdown: "syntaxGuide.diffColMarkdown",
+  rst: "syntaxGuide.diffColRst",
+  djot: "syntaxGuide.diffColDjot",
+};
+
+/** Default comparison pair: the only pair with the fullest row coverage. */
+export const DEFAULT_DIFF_FORMATS: Readonly<{ left: DiffFormat; right: DiffFormat }> = {
+  left: "asciidoc",
+  right: "markdown",
+};
+
 export interface DifferenceRow {
   readonly id: string;
   readonly topicKey: I18nKey;
-  readonly leftLabelKey: I18nKey;
-  readonly rightLabelKey: I18nKey;
+  /** Structured column formats — drive pair filtering and column labels. */
+  readonly leftFormat: DiffFormat;
+  readonly rightFormat: DiffFormat;
   readonly leftSyntax: string;
   readonly rightSyntax: string;
   readonly noteKey: I18nKey;
@@ -295,15 +314,12 @@ export const DJOT_ENTRIES: readonly SyntaxEntry[] = [
   },
 ];
 
-const ADOC_LABEL = "syntaxGuide.diffColAsciiDoc";
-const MD_LABEL = "syntaxGuide.diffColMarkdown";
-
 export const DIFFERENCE_ROWS: readonly DifferenceRow[] = [
   {
     id: "diff-heading",
     topicKey: "syntaxGuide.diff.heading",
-    leftLabelKey: ADOC_LABEL,
-    rightLabelKey: MD_LABEL,
+    leftFormat: "asciidoc",
+    rightFormat: "markdown",
     leftSyntax: "= Document Title\n== Section",
     rightSyntax: "# Document Title\n## Section",
     noteKey: "syntaxGuide.diff.headingNote",
@@ -312,8 +328,8 @@ export const DIFFERENCE_ROWS: readonly DifferenceRow[] = [
   {
     id: "diff-link",
     topicKey: "syntaxGuide.diff.link",
-    leftLabelKey: ADOC_LABEL,
-    rightLabelKey: MD_LABEL,
+    leftFormat: "asciidoc",
+    rightFormat: "markdown",
     leftSyntax: "<<section-id>>\nxref:guide.adoc[Guide]",
     rightSyntax: "[Guide](guide.md)\n[[Note Title]]",
     noteKey: "syntaxGuide.diff.linkNote",
@@ -322,8 +338,8 @@ export const DIFFERENCE_ROWS: readonly DifferenceRow[] = [
   {
     id: "diff-break",
     topicKey: "syntaxGuide.diff.break",
-    leftLabelKey: ADOC_LABEL,
-    rightLabelKey: MD_LABEL,
+    leftFormat: "asciidoc",
+    rightFormat: "markdown",
     leftSyntax: "First line +\nSecond line",
     rightSyntax: "First line  \nSecond line\n\nor: First line<br>Second line",
     noteKey: "syntaxGuide.diff.breakNote",
@@ -332,8 +348,8 @@ export const DIFFERENCE_ROWS: readonly DifferenceRow[] = [
   {
     id: "diff-metadata",
     topicKey: "syntaxGuide.diff.metadata",
-    leftLabelKey: ADOC_LABEL,
-    rightLabelKey: MD_LABEL,
+    leftFormat: "asciidoc",
+    rightFormat: "markdown",
     leftSyntax: "= Title\n:author: Jane Doe",
     rightSyntax: "---\ntitle: Title\nauthor: Jane Doe\n---",
     noteKey: "syntaxGuide.diff.metadataNote",
@@ -342,8 +358,8 @@ export const DIFFERENCE_ROWS: readonly DifferenceRow[] = [
   {
     id: "diff-include",
     topicKey: "syntaxGuide.diff.include",
-    leftLabelKey: ADOC_LABEL,
-    rightLabelKey: MD_LABEL,
+    leftFormat: "asciidoc",
+    rightFormat: "markdown",
     leftSyntax: "include::partials/intro.adoc[]",
     rightSyntax: "(no native equivalent)",
     noteKey: "syntaxGuide.diff.includeNote",
@@ -352,8 +368,8 @@ export const DIFFERENCE_ROWS: readonly DifferenceRow[] = [
   {
     id: "diff-code",
     topicKey: "syntaxGuide.diff.code",
-    leftLabelKey: ADOC_LABEL,
-    rightLabelKey: MD_LABEL,
+    leftFormat: "asciidoc",
+    rightFormat: "markdown",
     leftSyntax: "[source,ts]\n----\nconst x = 1;\n----",
     rightSyntax: "```ts\nconst x = 1;\n```",
     noteKey: "syntaxGuide.diff.codeNote",
@@ -362,8 +378,8 @@ export const DIFFERENCE_ROWS: readonly DifferenceRow[] = [
   {
     id: "diff-rst-heading",
     topicKey: "syntaxGuide.diff.rst.heading",
-    leftLabelKey: ADOC_LABEL,
-    rightLabelKey: "syntaxGuide.diffColRst",
+    leftFormat: "asciidoc",
+    rightFormat: "rst",
     leftSyntax: "= Document Title\n== Section",
     rightSyntax: "===============\nDocument Title\n===============\n\nSection\n--------",
     noteKey: "syntaxGuide.diff.rst.headingNote",
@@ -372,8 +388,8 @@ export const DIFFERENCE_ROWS: readonly DifferenceRow[] = [
   {
     id: "diff-rst-link",
     topicKey: "syntaxGuide.diff.rst.link",
-    leftLabelKey: ADOC_LABEL,
-    rightLabelKey: "syntaxGuide.diffColRst",
+    leftFormat: "asciidoc",
+    rightFormat: "rst",
     leftSyntax: "<<section-id>>\nxref:guide.adoc[Guide]",
     rightSyntax: "`Guide <guide.adoc>`_\n.. _section-id:",
     noteKey: "syntaxGuide.diff.rst.linkNote",
@@ -382,8 +398,8 @@ export const DIFFERENCE_ROWS: readonly DifferenceRow[] = [
   {
     id: "diff-rst-code",
     topicKey: "syntaxGuide.diff.rst.code",
-    leftLabelKey: ADOC_LABEL,
-    rightLabelKey: "syntaxGuide.diffColRst",
+    leftFormat: "asciidoc",
+    rightFormat: "rst",
     leftSyntax: "[source,ts]\n----\nconst x = 1;\n----",
     rightSyntax: ".. code-block:: ts\n\n   const x = 1;",
     noteKey: "syntaxGuide.diff.rst.codeNote",
@@ -392,8 +408,8 @@ export const DIFFERENCE_ROWS: readonly DifferenceRow[] = [
   {
     id: "diff-djot-heading",
     topicKey: "syntaxGuide.diff.djot.heading",
-    leftLabelKey: ADOC_LABEL,
-    rightLabelKey: "syntaxGuide.diffColDjot",
+    leftFormat: "asciidoc",
+    rightFormat: "djot",
     leftSyntax: "= Document Title\n== Section",
     rightSyntax: "= Document Title\n\n== Section",
     noteKey: "syntaxGuide.diff.djot.headingNote",
@@ -402,8 +418,8 @@ export const DIFFERENCE_ROWS: readonly DifferenceRow[] = [
   {
     id: "diff-djot-attr",
     topicKey: "syntaxGuide.diff.djot.attr",
-    leftLabelKey: ADOC_LABEL,
-    rightLabelKey: "syntaxGuide.diffColDjot",
+    leftFormat: "asciidoc",
+    rightFormat: "djot",
     leftSyntax: ":author: Jane Doe\n[#intro]",
     rightSyntax: ":id=intro\n:class=lead\n\n{#intro .lead}\nParagraph",
     noteKey: "syntaxGuide.diff.djot.attrNote",
@@ -412,14 +428,37 @@ export const DIFFERENCE_ROWS: readonly DifferenceRow[] = [
   {
     id: "diff-djot-link",
     topicKey: "syntaxGuide.diff.djot.link",
-    leftLabelKey: ADOC_LABEL,
-    rightLabelKey: "syntaxGuide.diffColDjot",
+    leftFormat: "asciidoc",
+    rightFormat: "djot",
     leftSyntax: "xref:guide.adoc[Guide]",
     rightSyntax: "[Guide](guide.djot)\n[Guide][ref]\n\n[ref]: guide.djot",
     noteKey: "syntaxGuide.diff.djot.linkNote",
     keywords: "djot link reference definition url",
   },
 ];
+
+/**
+ * Rows that compare formats `a` and `b`. Stored rows are oriented with AsciiDoc
+ * on the left; when the user picks the reverse order the row is mirrored so
+ * column A always renders the first selected format.
+ */
+export function diffRowsForPair(a: DiffFormat, b: DiffFormat): DifferenceRow[] {
+  const rows: DifferenceRow[] = [];
+  for (const row of DIFFERENCE_ROWS) {
+    if (row.leftFormat === a && row.rightFormat === b) {
+      rows.push(row);
+    } else if (row.leftFormat === b && row.rightFormat === a) {
+      rows.push({
+        ...row,
+        leftFormat: row.rightFormat,
+        rightFormat: row.leftFormat,
+        leftSyntax: row.rightSyntax,
+        rightSyntax: row.leftSyntax,
+      });
+    }
+  }
+  return rows;
+}
 
 /** Resolve the default tab from the active file extension (AsciiDoc-first). */
 export function defaultSyntaxTab(filePath: string | null): SyntaxTab {
@@ -462,8 +501,8 @@ export function matchesDifferenceQuery(
   if (q === "") return true;
   return (
     includesFolded(translate(row.topicKey), q) ||
-    includesFolded(translate(row.leftLabelKey), q) ||
-    includesFolded(translate(row.rightLabelKey), q) ||
+    includesFolded(translate(DIFF_FORMAT_LABEL_KEY[row.leftFormat]), q) ||
+    includesFolded(translate(DIFF_FORMAT_LABEL_KEY[row.rightFormat]), q) ||
     includesFolded(translate(row.noteKey), q) ||
     includesFolded(row.leftSyntax, q) ||
     includesFolded(row.rightSyntax, q) ||

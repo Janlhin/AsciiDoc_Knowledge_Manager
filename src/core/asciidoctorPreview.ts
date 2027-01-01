@@ -7,9 +7,12 @@ import { restrictAdocPassthrough } from "./adocPassthrough";
 import { restrictAdocPassthrough as restrictPassthroughSetting } from "./security";
 import {
   buildAdocAttributes,
+  extractAdocHeaderAttributes,
   resolveAdocCaptionLocale,
   type AdocCaptionLocale,
 } from "./asciidoctorAttributes";
+import { respectHeaderAttributes as respectHeaderAttributesSetting } from "./adocRenderSettings";
+import { annotatePlantUmlBlocks, transformAdocRenderBlocks } from "./adocRenderBlocks";
 import { locale } from "./i18n";
 import { replaceShieldsBadgeImage } from "./shieldsBadge";
 // Re-exported so export/print callers can pass the current setting explicitly.
@@ -163,9 +166,11 @@ async function convertInWorker(
       baseDir,
     },
     priority: "visible",
-    // The dedupe key carries the expansion context: the same source expanded
-    // from a different file must never reuse the other file's fragment.
-    dedupeKey: `adoc:${baseDir ?? ""}:${source}`,
+    // The dedupe key carries the full expansion + render context: the same
+    // source expanded from a different file, or converted with a different
+    // attribute set (locale captions / header render attributes), must never
+    // reuse another request's fragment.
+    dedupeKey: `adoc:${baseDir ?? ""}:${JSON.stringify(attributes)}:${source}`,
     decode: (reply) => {
       if (typeof reply.html === "string") return reply.html;
       throw new Error(
@@ -253,9 +258,36 @@ function degradeRemoteImages(doc: Document, notice: string): void {
 }
 
 /**
+ * #387: Asciidoctor emits `[source,query]` as a listing block with
+ * `<code class="language-query" data-lang="query">`. Rewrite it into the same
+ * `.geode-query[data-query]` placeholder that `core/markdown.ts` emits for
+ * ```` ```query ```` fences, so the shared `hydrateEmbeds` query pass fills it
+ * with live search results (and keeps the source as a readable fallback).
+ */
+function convertQueryBlocks(doc: Document): void {
+  for (const code of Array.from(
+    doc.body.querySelectorAll<HTMLElement>('code.language-query, code[data-lang="query"]'),
+  )) {
+    const pre = code.closest("pre");
+    const host = pre?.closest(".listingblock") ?? pre ?? code;
+    const query = code.textContent ?? "";
+    const placeholder = doc.createElement("div");
+    placeholder.className = "geode-query";
+    placeholder.setAttribute("data-query", query);
+    const source = doc.createElement("pre");
+    source.className = "geode-query-source";
+    const fallback = doc.createElement("code");
+    fallback.textContent = query;
+    source.appendChild(fallback);
+    placeholder.appendChild(source);
+    host.replaceWith(placeholder);
+  }
+}
+
+/**
  * Sanitize Asciidoctor output with the shared DOMPurify policy, then rewrite
- * vault-local xrefs on the resulting DOM (never on the raw string).
- * Exported for the issue #31 regression suite.
+ * vault-local xrefs and `#387` query blocks on the resulting DOM (never on the
+ * raw string). Exported for the issue #31 regression suite.
  */
 export function sanitizeAsciiDocHtml(html: string, options: SanitizeOptions = {}): string {
   if (typeof window === "undefined" || typeof DOMParser === "undefined") {
@@ -263,6 +295,7 @@ export function sanitizeAsciiDocHtml(html: string, options: SanitizeOptions = {}
   }
   const clean = sanitizeHtml(html, { restrict: options.restrict });
   const doc = new DOMParser().parseFromString(clean, "text/html");
+  convertQueryBlocks(doc);
   for (const anchor of Array.from(doc.body.querySelectorAll<HTMLAnchorElement>("a[href]"))) {
     const href = anchor.getAttribute("href") ?? "";
     // Same-document anchor (AsciiDoc :toc: / intra-page xref): keep as-is.
@@ -292,8 +325,8 @@ export interface AsciiDocPreviewResult {
   checklistMarkers: ChecklistMarker[];
   /** conversion + post-processing time, for the perf probe */
   elapsedMs: number;
-  /** A6: warnings collected while pre-expanding includes. The warning bar UI
-   *  is not wired yet; the warnings are passed back on the result for later. */
+  /** A6: warnings collected while pre-expanding includes; the reading view
+   *  renders them through `IncludeWarningBar` above the preview. */
   warnings: IncludeWarning[];
 }
 
@@ -315,6 +348,11 @@ export interface AsciiDocPreviewOptions {
   captionLocale?: AdocCaptionLocale;
   /** Degrade CSP-blocked remote images into placeholders (default true). */
   degradeRemoteImages?: boolean;
+  /** Issue #477: merge whitelisted document-header render attributes
+   *  (`:toc:`, `:sectnums:`, `:icons:`, `:stem:`, …) into the converter
+   *  attributes. Defaults to the `adkm.asciidoctor.respectHeaderAttributes`
+   *  setting (OFF — prior render output unchanged). */
+  respectHeaderAttributes?: boolean;
 }
 
 /** Issue #277 P1: bounded LRU of sanitized HTML keyed by `cacheKey`, so
@@ -421,18 +459,28 @@ async function renderAsciiDoc(
 
   const captionLocale =
     options.captionLocale ?? resolveAdocCaptionLocale(locale.get());
-  const attributes = buildAdocAttributes(captionLocale);
+  // Issue #477: opt-in document-header render attributes (default OFF). Only
+  // whitelisted render attributes survive extraction; unsafe names such as
+  // `:include-dir:` never reach the converter.
+  const respectHeader =
+    options.respectHeaderAttributes ?? respectHeaderAttributesSetting.get();
+  const headerAttributes = respectHeader ? extractAdocHeaderAttributes(expanded) : {};
+  const attributes = buildAdocAttributes(captionLocale, headerAttributes);
 
   // Cache key carries a digest of the expanded source (which already reflects
-  // the vault path set), source path, warnings count and caption locale. Without
-  // the path two different files could share one fragment and show each other's
-  // partial content; locale changes affect admonition captions.
+  // the vault path set), source path, warnings count, caption locale, and the
+  // header render-attribute inputs. Without the path two different files could
+  // share one fragment and show each other's partial content; locale changes
+  // affect admonition captions; header attributes change toc/numbering/icons,
+  // so they must not reuse a fragment rendered without them.
   const cacheKey = JSON.stringify({
     source: digestExpandedSource(expanded),
     path: options.path ?? null,
     warnings: warnings.length,
     restrict: options.restrict === true,
     captionLocale,
+    respectHeaderAttributes: respectHeader,
+    headerAttributes,
   });
 
   if (checklistControls && !options.skipCache) {
@@ -441,21 +489,28 @@ async function renderAsciiDoc(
       return { html: cached, elapsedMs: 0, warnings, checklistMarkers };
     }
   }
+  // Issue #477: annotate `[plantuml…]` block styles outside verbatim blocks so
+  // the converted listing carries the marker role (line count is unchanged).
+  const convertSource = annotatePlantUmlBlocks(expanded);
   const t0 = performance.now();
   let raw: string;
   try {
     raw = options.forceInPage
-      ? await convertInPage(expanded, undefined, options.path, attributes)
-      : await convertInWorker(expanded, undefined, options.path, attributes);
+      ? await convertInPage(convertSource, undefined, options.path, attributes)
+      : await convertInWorker(convertSource, undefined, options.path, attributes);
   } catch {
     // Worker creation/module load can fail in restricted webviews; the preview
     // must still render (with the old thread profile) rather than show an error.
-    raw = await convertInPage(expanded, undefined, options.path, attributes);
+    raw = await convertInPage(convertSource, undefined, options.path, attributes);
   }
-  const html = sanitizeAsciiDocHtml(raw, {
-    restrict: options.restrict === true,
-    degradeRemoteImages,
-  });
+  // Issue #477: rewrite mermaid / KaTeX / PlantUML blocks into the shared
+  // hydration placeholders after sanitization (DOM API only, no raw re-inject).
+  const html = transformAdocRenderBlocks(
+    sanitizeAsciiDocHtml(raw, {
+      restrict: options.restrict === true,
+      degradeRemoteImages,
+    }),
+  );
   if (checklistControls && !options.skipCache) {
     setCachedHtml(cacheKey, html);
   }
@@ -471,7 +526,11 @@ async function renderAsciiDoc(
  */
 export async function renderAsciiDocForExport(
   source: string,
-  options: { forceInPage?: boolean; restrict?: boolean } = {},
+  options: {
+    forceInPage?: boolean;
+    restrict?: boolean;
+    respectHeaderAttributes?: boolean;
+  } = {},
 ): Promise<string> {
   // A11: the export/print path inherits the restricted-preview setting unless
   // the caller overrides it explicitly. It reuses the same converter +

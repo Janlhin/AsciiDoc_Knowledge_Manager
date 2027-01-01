@@ -94,6 +94,67 @@
   overflow-wrap: anywhere;
 }
 
+/* Issue #404: large-note editing guard — replaces the editor until the user
+   picks read-only preview or edit anyway. */
+.large-note-guard {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  overflow: auto;
+  background: var(--bg-app);
+}
+
+.large-note-guard-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: 44em;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+.large-note-guard-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-normal);
+  overflow-wrap: anywhere;
+}
+
+.large-note-guard-desc {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.large-note-guard-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.large-note-guard-btn {
+  padding: 6px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--bg-panel);
+  color: var(--text-normal);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.large-note-guard-btn:hover {
+  background: var(--bg-hover);
+}
+
+.large-note-guard-btn.is-primary {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .editor-loading {
   flex: 1;
   /* R50: skeleton mirrors the editor body column → follow readable line length */
@@ -1524,6 +1585,62 @@ mark {
   color: var(--accent) !important;
 }
 
+/* ============ PlantUML (issue #477, explicit on-demand render) ============ */
+
+.editor-preview .geode-plantuml {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin: 1em 0;
+  text-align: center;
+}
+
+/* un-rendered fallback keeps the diagram source readable */
+.editor-preview .geode-plantuml-source {
+  font-family: var(--font-monospace, ui-monospace, "Cascadia Code", Consolas, "SF Mono", Menlo, monospace);
+  color: var(--text-faint);
+  text-align: left;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.geode-plantuml-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.geode-plantuml-render {
+  cursor: pointer;
+  border: 1px solid var(--border);
+  border-radius: var(--preview-radius-md);
+  background: transparent;
+  color: inherit;
+  padding: 2px 10px;
+  font-size: 0.85em;
+}
+
+.geode-plantuml-render:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.geode-plantuml-status {
+  color: var(--text-faint);
+  font-size: 0.85em;
+}
+
+.geode-plantuml-status.is-error {
+  color: var(--danger);
+}
+
+.geode-plantuml-output svg {
+  max-width: 100%;
+}
+
 /* ============ query embed (R75, ```query → result list) ============ */
 /* Unscoped (.geode-query*) so it renders identically in reading view and the
    .cm-live-query live-preview widget. */
@@ -2107,4 +2224,43 @@ mark {
 .adoc-warning-message {
   flex: 1 1 100%;
   word-break: break-word;
+}
+
+/* #387: include:: assembly relations bar (shown above the editor body) */
+.adoc-include-relations {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-panel-alt);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.adoc-include-relations-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.adoc-include-relations-label {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.adoc-include-relations-link {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-accent, var(--accent));
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  word-break: break-all;
+}
+
+.adoc-include-relations-link:hover {
+  color: var(--accent-hover, var(--accent));
 }

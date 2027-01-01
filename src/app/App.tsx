@@ -1,9 +1,11 @@
 import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { useApp } from "./AppContext";
 import { useStore } from "@core/store";
 import {
   showRibbon, showStatusBar, showTabTitleBar, setShowRibbon,
+  focusMode, focusAutoHideSidebars, toggleFocusMode, exitFocusMode,
   defaultNewTabMode, setDefaultNewTabMode,
   showBacklinksInDocument, setShowBacklinksInDocument,
   quickFontZoom,
@@ -12,6 +14,7 @@ import {
 } from "@core/appearance";
 import type { NewTabMode } from "@core/appearance";
 import { resolveAttachmentDeletion } from "@core/attachmentDeletion";
+import { pruneCursorInfos } from "@core/cursorStore";
 import { isIndexable } from "@core/parsers/indexable";
 import { resolveNewNoteExtension } from "@core/newNote";
 import { isEditableTextPath } from "@core/attachments";
@@ -24,6 +27,7 @@ import { workerPool } from "@core/workers/workerPool";
 import type { PaneLeaf, PaneNode, PaneSplit, TabState } from "@core/types";
 import type { SidebarPanelContribution } from "@core/plugins";
 import { Icon } from "./icons";
+import { Ribbon, RibbonButton } from "./Ribbon";
 import { SidebarPanelIcon } from "./components/SidebarPanelIcon";
 export { SidebarPanelIcon };
 import { isUiMotionReduced, useFlipMotion } from "./useFlipMotion";
@@ -31,7 +35,11 @@ import { resolveRightPanel, isPanelAvailable } from "./rightPanelRegistry";
 import { Explorer } from "@features/explorer/Explorer";
 import { resolveLeftPanel } from "@features/explorer/explorerPanel";
 import { SearchPanel } from "@features/search/SearchPanel";
+import { TasksPanel } from "@features/tasks/TasksPanel";
+import { registerTaskCommands } from "@features/tasks/taskCommands";
 import { EditorPane } from "@features/editor/EditorPane";
+import { LargeNoteGuard } from "@features/editor/LargeNoteGuard";
+import { IndexProgressStatus } from "./components/IndexProgressStatus";
 import { EditorDisabledPlaceholder } from "@features/editor/EditorDisabledPlaceholder";
 import { isEditorEnabled } from "@features/editor/editorEnabled";
 import { GraphView } from "@features/graph/GraphView";
@@ -54,6 +62,8 @@ import { BacklinksPanel } from "@features/backlinks/BacklinksPanel";
 import { DocAuditView } from "@features/docaudit/DocAuditView";
 import { BilingualAlignView } from "@features/bilingualalign/BilingualAlignView";
 import { RefCheckView } from "@features/refcheck/RefCheckView";
+import { VaultHealthView } from "@features/vaulthealth/VaultHealthView";
+import { registerVaultHealthCommands } from "@features/vaulthealth/vaultHealthCommands";
 import { BookmarksPanel } from "@features/bookmarks/BookmarksPanel";
 import { OutlinePanel } from "@features/outline/OutlinePanel";
 import { AiPanel } from "@features/ai/AiPanel";
@@ -62,10 +72,15 @@ import { FootnotesPanel } from "@features/footnotes";
 import { FilePropertiesPanel } from "@features/editor/FilePropertiesPanel";
 import { TagsPanel } from "@features/tags";
 import { SyntaxGuidePanel } from "@features/syntaxGuide/SyntaxGuidePanel";
+import { DailyCalendarPanel } from "@features/dailyNotes/DailyCalendarPanel";
+import { ReviewPanel } from "@features/review/ReviewPanel";
+import { RecentFilesPanel } from "@features/recentFiles/RecentFilesPanel";
 import { ReaderTtsPanel } from "@features/readerTts/ReaderTtsPanel";
 import { READER_TTS_PLUGIN_ID } from "@features/readerTts/readerTtsEnabled";
 import { readerTtsSession } from "@core/tts/readerTtsSession";
 import { CommandPalette } from "@features/palette/CommandPalette";
+import { QuickCaptureModal } from "@features/palette/QuickCapture";
+import { registerQuickCaptureCommands } from "@features/palette/quickCaptureCommands";
 import { QuickSwitcher } from "@features/palette/QuickSwitcher";
 import { TemplateSelector } from "@features/palette/TemplateSelector";
 import { SettingsModal, requestUpdateAutoCheck, APP_VERSION } from "@features/settings/SettingsModal";
@@ -73,6 +88,7 @@ import { buildDebugInfo } from "@core/debugInfo";
 import { WorkspacesModal } from "@features/workspaces";
 import { RecoveryModal } from "@features/recovery";
 import { ConflictHost } from "@features/conflict";
+import { ExportSiteDialog } from "@features/export/ExportSiteDialog";
 import { CloudGuardBanner } from "@features/cloud-guard/CloudGuardBanner";
 import { SlidesOverlay } from "@features/slides";
 import { HoverPreview } from "@features/hover/HoverPreview";
@@ -92,6 +108,7 @@ import {
 } from "@core/backup";
 import { gitBackupSettings, REMOTE_KINDS } from "@core/backup/gitBackup";
 import { requestBackupRunAll, requestSettingsSection } from "@core/settingsNav";
+import { maybeShowStartupDigestHint, vaultHealthStartupHint } from "@core/vaultHealth";
 import { decideReapproveNotice, evaluateSchedule, type ReapproveNotice } from "@core/backup/backupSchedule";
 import { useI18n, locale } from "@core/i18n";
 import { PRODUCT } from "@core/product";
@@ -161,11 +178,19 @@ export function App() {
      entries when a plugin is toggled. */
   useStore(app.plugins.revision);
   const graphAvailable = isGraphEnabled(app.plugins);
+  /* #475: focus writing mode is an in-memory overlay — derive the effective chrome
+     from it instead of mutating showRibbon / showStatusBar / the workspace's sidebar
+     flags, so exiting (or a crash/restart) restores the exact prior layout. */
+  const inFocus = useStore(focusMode);
+  const focusAutoHide = useStore(focusAutoHideSidebars);
+  const sidebarsHidden = inFocus && focusAutoHide;
   /* R94: Obsidian "Show ribbon" — hide the left primary nav (settings stay reachable
-     via Ctrl+, / the command palette) */
-  const ribbonVisible = useStore(showRibbon);
-  /* R100: Obsidian "Show status bar" — hide the bottom status bar */
-  const statusBarVisible = useStore(showStatusBar);
+     via Ctrl+, / the command palette); #475 focus mode overlays it off */
+  const ribbonVisible = useStore(showRibbon) && !inFocus;
+  /* R100: Obsidian "Show status bar" — hide the bottom status bar; #475 focus overlays it off */
+  const statusBarVisible = useStore(showStatusBar) && !inFocus;
+  /* #384: optional gentle status-bar hint (no modal) */
+  const vaultHealthHint = useStore(vaultHealthStartupHint);
 
   useStore(app.plugins.revision); // re-render when a builtin plugin is enabled/disabled
   /* plugin-contributed sidebar panels (compat registerView custom views) */
@@ -182,9 +207,11 @@ export function App() {
   const explorerEnabled = app.plugins.isEnabled("file-explorer");
   const searchEnabled = app.plugins.isEnabled("search");
   const bookmarksEnabled = app.plugins.isEnabled("bookmarks");
+  const reviewEnabled = app.plugins.isEnabled("review");
   // #221: a disabled bookmarks plugin must not mount the Bookmarks panel;
-  // degrade its persisted id before the shared left-panel resolver runs.
-  const persistedLeft = ws.leftPanel === "bookmarks" && !bookmarksEnabled ? "search" : ws.leftPanel;
+  // #470: likewise for the review queue panel — degrade the persisted id
+  // before the shared left-panel resolver runs.
+  const persistedLeft = ws.leftPanel === "bookmarks" && !bookmarksEnabled ? "search" : ws.leftPanel === "review" && !reviewEnabled ? "search" : ws.leftPanel;
   const resolvedLeft = resolveLeftPanel(
     persistedLeft,
     activeLeftPanel?.id ?? null,
@@ -218,6 +245,24 @@ export function App() {
   const mainRef = useRef<HTMLElement>(null);
   const appBodyRef = useRef<HTMLDivElement>(null);
   const previousThemeRef = useRef(ws.theme);
+  /* PR #573: the extracted <Ribbon> takes no reviewEnabled prop; portal the
+     plugin-gated review button into its <nav> so the ribbon stays componentized. */
+  const ribbonReviewHost = useMemo(() => {
+    const el = document.createElement("div");
+    el.style.display = "contents";
+    return el;
+  }, []);
+  useEffect(() => {
+    const host = ribbonReviewHost;
+    if (!host || !ribbonVisible || !reviewEnabled) return;
+    const nav = appBodyRef.current?.querySelector("nav.ribbon");
+    if (!nav) return;
+    const anchor = nav.querySelector('[data-testid="ribbon-syntax-guide"]');
+    if (host.parentNode !== nav) nav.insertBefore(host, anchor);
+    return () => {
+      if (host.parentNode === nav) nav.removeChild(host);
+    };
+  }, [ribbonReviewHost, ribbonVisible, reviewEnabled, effectiveLeft, ws.leftSidebarOpen]);
   useFlipMotion(mainRef);
   useEffect(() => {
     if (previousThemeRef.current === ws.theme) return;
@@ -250,6 +295,11 @@ export function App() {
   /* first frame mounted: tell the backend it may reveal the hidden window */
   useEffect(() => {
     void reportWindowReady();
+  }, []);
+
+  /* #384: optional startup status-bar hint when > N days since last digest */
+  useEffect(() => {
+    maybeShowStartupDigestHint();
   }, []);
 
   /* ---- keep the derived search index in step with the vault (T-039) ---- */
@@ -401,6 +451,16 @@ export function App() {
         id: "app:toggle-ribbon",
         name: () => t("cmd.toggleRibbon"),
         callback: () => setShowRibbon(!showRibbon.get()),
+      }),
+      commands.register({
+        // #475: focus writing mode — in-memory overlay hiding ribbon / both
+        // sidebars / tab bars / status bar and enforcing the readable column.
+        // Never writes the persisted show* settings, so exit restores fully.
+        // Stays unbound by default: Mod+Shift+F belongs to app:show-search
+        // (searchCommands.ts) and duplicate keymaps would silently swallow one.
+        id: "app:toggle-focus-mode",
+        name: () => t("cmd.toggleFocusMode"),
+        callback: () => toggleFocusMode(),
       }),
       commands.register({
         // R219: Obsidian backlink:toggle-backlinks-in-document — flips R154's
@@ -814,7 +874,11 @@ export function App() {
         name: () => t("cmd.switchVault"),
         callback: () => workspace.openModal("vaultswitcher"),
       }),
+      // Issue #397: global Quick Capture to `00 Inbox/YYYYMMDD-HHmmss.adoc`
+      ...registerQuickCaptureCommands(app),
+      ...registerVaultHealthCommands(app),
     );
+    disposers.push(...registerTaskCommands(app));
     if (isTauri()) {
       disposers.push(
         commands.register({
@@ -905,6 +969,11 @@ export function App() {
         app.workspace.closeModal();
         return;
       }
+      // #475: Esc leaves focus writing mode (after any open modal took its own Esc)
+      if (e.key === "Escape" && !e.isComposing && !e.defaultPrevented && focusMode.get()) {
+        exitFocusMode();
+        return;
+      }
       app.commands.handleKeydown(e);
     };
     window.addEventListener("keydown", onKeydown);
@@ -943,98 +1012,41 @@ export function App() {
       <div ref={appBodyRef} className="app-body workspace">
         {/* ribbon (R94: hidden when showRibbon is off) */}
         {ribbonVisible && (
-        <nav className="ribbon workspace-ribbon side-dock-ribbon mod-left" aria-label={t("app.ribbonAria")}>
-          {explorerEnabled && (
-            <RibbonButton
-              icon="files"
-              title={t("app.ribbonExplorer")}
-              active={ws.leftSidebarOpen && effectiveLeft === "explorer"}
-              onClick={() =>
-                effectiveLeft === "explorer" && ws.leftSidebarOpen
-                  ? app.workspace.toggleLeftSidebar()
-                  : app.workspace.setLeftPanel("explorer")
-              }
+          <>
+            <Ribbon
+              t={t}
+              ws={ws}
+              effectiveLeft={effectiveLeft}
+              effectiveRight={effectiveRight}
+              explorerEnabled={explorerEnabled}
+              searchEnabled={searchEnabled}
+              bookmarksEnabled={bookmarksEnabled}
+              graphAvailable={graphAvailable}
+              rightPanelAvailable={rightPanelAvailable}
+              leftPanels={leftPanels}
+              ribbonItems={ribbonItems}
+              workspace={app.workspace}
             />
-          )}
-          {searchEnabled && (
-            <RibbonButton
-              icon="search"
-              title={t("app.ribbonSearch")}
-              active={ws.leftSidebarOpen && effectiveLeft === "search"}
-              onClick={() =>
-                effectiveLeft === "search" && ws.leftSidebarOpen
-                  ? app.workspace.toggleLeftSidebar()
-                  : app.workspace.setLeftPanel("search")
-              }
-            />
-          )}
-          {bookmarksEnabled && (
-            <RibbonButton
-              icon="bookmark"
-              title={t("app.ribbonBookmarks")}
-              active={ws.leftSidebarOpen && effectiveLeft === "bookmarks"}
-              onClick={() =>
-                effectiveLeft === "bookmarks" && ws.leftSidebarOpen
-                  ? app.workspace.toggleLeftSidebar()
-                  : app.workspace.setLeftPanel("bookmarks")
-              }
-            />
-          )}
-          {graphAvailable && (
-            <>
-              <RibbonButton icon="graph" title={t("app.ribbonGraph")} onClick={() => app.workspace.openGraph()} />
-              <RibbonButton icon="graph" title={t("app.ribbonGpuGraph")} onClick={() => app.workspace.openGpuGraph()} />
-            </>
-          )}
-          <RibbonButton
-            icon="command"
-            title={t("app.ribbonPalette")}
-            onClick={() => app.workspace.openModal("palette")}
-          />
-          {rightPanelAvailable("syntax-guide") && (
-            <RibbonButton
-              icon="help-circle"
-              title={t("app.ribbonSyntaxGuide")}
-              testid="ribbon-syntax-guide"
-              active={ws.rightSidebarOpen && effectiveRight === "syntax-guide"}
-              onClick={() => app.workspace.setRightPanel("syntax-guide")}
-            />
-          )}
-          {/* plugin-contributed sidebar panels (compat registerView): one selector button each */}
-          {leftPanels.map((p) => (
-            <button
-              key={p.id}
-              className={`ribbon-btn${ws.leftSidebarOpen && effectiveLeft === p.id ? " is-active" : ""}`}
-              title={p.title}
-              aria-label={p.title}
-              data-testid={`sidebar-panel-btn-${p.id}`}
-              onClick={() =>
-                effectiveLeft === p.id && ws.leftSidebarOpen
-                  ? app.workspace.toggleLeftSidebar()
-                  : app.workspace.setLeftPanel(p.id)
-              }
-            >
-              <SidebarPanelIcon panel={p} />
-            </button>
-          ))}
-          {/* plugin-contributed ribbon icons (compat addRibbonIcon); els own their handlers */}
-          <PluginElementHost
-            items={ribbonItems}
-            elClassName="ribbon-btn"
-            testid="plugin-ribbon-items"
-          />
-          <div className="ribbon-spacer" />
-          <RibbonButton
-            icon={ws.theme === "dark" ? "sun" : "moon"}
-            title={t("app.ribbonTheme")}
-            onClick={() => app.workspace.toggleTheme()}
-          />
-          <RibbonButton icon="settings" title={t("app.ribbonSettings")} onClick={() => app.workspace.openModal("settings")} />
-        </nav>
+            {reviewEnabled &&
+              createPortal(
+                <RibbonButton
+                  icon="calendar"
+                  title={t("app.ribbonReview")}
+                  testid="ribbon-review"
+                  active={ws.leftSidebarOpen && effectiveLeft === "review"}
+                  onClick={() =>
+                    effectiveLeft === "review" && ws.leftSidebarOpen
+                      ? app.workspace.toggleLeftSidebar()
+                      : app.workspace.setLeftPanel("review")
+                  }
+                />,
+                ribbonReviewHost,
+              )}
+          </>
         )}
 
-        {/* left sidebar */}
-        {ws.leftSidebarOpen && (
+        {/* left sidebar (#475: overlaid hidden in focus mode without touching ws state) */}
+        {ws.leftSidebarOpen && !sidebarsHidden && (
           <aside
             className="sidebar sidebar-left workspace-split mod-horizontal mod-left-split"
             style={{ width: ws.leftWidth }}
@@ -1044,6 +1056,8 @@ export function App() {
               <SidebarPanelHost key={activeLeftPanel.id} panel={activeLeftPanel} />
             ) : resolvedLeft === "bookmarks" ? (
               <BookmarksPanel />
+            ) : resolvedLeft === "review" ? (
+              <ReviewPanel />
             ) : resolvedLeft === "explorer" ? (
               <Explorer />
             ) : resolvedLeft === "search" ? (
@@ -1064,8 +1078,8 @@ export function App() {
           </TabDragContext.Provider>
         </main>
 
-        {/* right sidebar */}
-        {ws.rightSidebarOpen && (
+        {/* right sidebar (#475: overlaid hidden in focus mode without touching ws state) */}
+        {ws.rightSidebarOpen && !sidebarsHidden && (
           <aside
             className="sidebar sidebar-right workspace-split mod-horizontal mod-right-split"
             style={{ width: ws.rightWidth }}
@@ -1181,6 +1195,18 @@ export function App() {
                   <Icon name="sparkles" size={15} />
                 </button>
               )}
+              {rightPanelAvailable("calendar") && (
+                <button
+                  role="tab"
+                  aria-selected={effectiveRight === "calendar"}
+                  className={`right-tab${effectiveRight === "calendar" ? " is-active" : ""}`}
+                  title={t("app.tabCalendar")}
+                  data-testid="right-tab-calendar"
+                  onClick={() => app.workspace.setRightPanel("calendar")}
+                >
+                  <Icon name="calendar" size={15} />
+                </button>
+              )}
               {rightPanelAvailable("syntax-guide") && (
                 <button
                   role="tab"
@@ -1191,6 +1217,30 @@ export function App() {
                   onClick={() => app.workspace.setRightPanel("syntax-guide")}
                 >
                   <Icon name="help-circle" size={15} />
+                </button>
+              )}
+              {rightPanelAvailable("recent") && (
+                <button
+                  role="tab"
+                  aria-selected={effectiveRight === "recent"}
+                  className={`right-tab${effectiveRight === "recent" ? " is-active" : ""}`}
+                  title={t("app.tabRecentFiles")}
+                  data-testid="right-tab-recent"
+                  onClick={() => app.workspace.setRightPanel("recent")}
+                >
+                  <Icon name="calendar" size={15} />
+                </button>
+              )}
+              {rightPanelAvailable("tasks") && (
+                <button
+                  role="tab"
+                  aria-selected={effectiveRight === "tasks"}
+                  className={`right-tab${effectiveRight === "tasks" ? " is-active" : ""}`}
+                  title={t("app.tabTasks")}
+                  data-testid="right-tab-tasks"
+                  onClick={() => app.workspace.setRightPanel("tasks")}
+                >
+                  <Icon name="check" size={15} />
                 </button>
               )}
               {/* plugin-contributed sidebar panels (compat registerView): one tab each */}
@@ -1231,6 +1281,12 @@ export function App() {
                 <BacklinksPanel />
               ) : effectiveRight === "syntax-guide" ? (
                 <SyntaxGuidePanel />
+              ) : effectiveRight === "calendar" ? (
+                <DailyCalendarPanel />
+              ) : effectiveRight === "recent" ? (
+                <RecentFilesPanel />
+              ) : effectiveRight === "tasks" ? (
+                <TasksPanel />
               ) : (
                 <div className="right-panel-disabled" data-testid="right-panel-disabled">
                   {t("app.rightPanelDisabled")}
@@ -1241,21 +1297,27 @@ export function App() {
         )}
 
         {/* C5: visible sidebar collapse/expand toggles (commands stay unbound,
-            matching Obsidian's default — users bind keys in Hotkeys settings) */}
-        <SidebarToggle
-          side="left"
-          open={ws.leftSidebarOpen}
-          offset={(ribbonVisible ? 44 : 0) + (ws.leftSidebarOpen ? ws.leftWidth : 0)}
-          label={t("cmd.toggleLeftSidebar")}
-          onToggle={() => app.workspace.toggleLeftSidebar()}
-        />
-        <SidebarToggle
-          side="right"
-          open={ws.rightSidebarOpen}
-          offset={ws.rightSidebarOpen ? ws.rightWidth : 0}
-          label={t("cmd.toggleRightSidebar")}
-          onToggle={() => app.workspace.toggleRightSidebar()}
-        />
+            matching Obsidian's default — users bind keys in Hotkeys settings).
+            #475: hidden while focus mode overlays the sidebars away — clicking one
+            would otherwise mutate the persisted workspace state mid-focus. */}
+        {!sidebarsHidden && (
+          <>
+            <SidebarToggle
+              side="left"
+              open={ws.leftSidebarOpen}
+              offset={(ribbonVisible ? 44 : 0) + (ws.leftSidebarOpen ? ws.leftWidth : 0)}
+              label={t("cmd.toggleLeftSidebar")}
+              onToggle={() => app.workspace.toggleLeftSidebar()}
+            />
+            <SidebarToggle
+              side="right"
+              open={ws.rightSidebarOpen}
+              offset={ws.rightSidebarOpen ? ws.rightWidth : 0}
+              label={t("cmd.toggleRightSidebar")}
+              onToggle={() => app.workspace.toggleRightSidebar()}
+            />
+          </>
+        )}
       </div>
 
       {/* status bar (R100: hidden when showStatusBar is off) */}
@@ -1271,6 +1333,19 @@ export function App() {
         >
           {app.vault.vaultName}
         </button>
+        {/* Issue #404: throttled search-index backfill progress + cancel */}
+        <IndexProgressStatus />
+        {vaultHealthHint !== null && (
+          <button
+            type="button"
+            className="status-item status-vault"
+            data-testid="status-vault-health-hint"
+            title={t("cmd.vaultHealthDigest")}
+            onClick={() => app.commands.execute("tools:vault-health-digest")}
+          >
+            {vaultHealthHint}
+          </button>
+        )}
         <span className="status-spacer" />
         {[...statusItems.entries()].map(([id, text]) => (
           <span key={id} className="status-item">
@@ -1288,6 +1363,7 @@ export function App() {
 
       {/* modals */}
       {ws.modal === "palette" && <CommandPalette />}
+      {ws.modal === "quick-capture" && <QuickCaptureModal />}
       {ws.modal === "switcher" && <QuickSwitcher />}
       {ws.modal === "templates" && <TemplateSelector />}
       {ws.modal === "settings" && <SettingsModal />}
@@ -1304,6 +1380,9 @@ export function App() {
 
       {/* A3: blocked save-conflict resolution dialog (event-driven, one per path) */}
       <ConflictHost />
+
+      {/* #400: batch HTML site export options dialog (event-driven one-shot) */}
+      {app.workspace.exportSiteRequest && <ExportSiteDialog />}
     </div>
   );
 }
@@ -1395,26 +1474,6 @@ function SidebarPanelHost({ panel }: { panel: SidebarPanelContribution }) {
   }, [panel]);
   return (
     <div ref={hostRef} className="sidebar-panel-host" data-testid={`sidebar-panel-${panel.id}`} />
-  );
-}
-
-function RibbonButton(props: {
-  icon: string;
-  title: string;
-  active?: boolean;
-  testid?: string;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      className={`ribbon-btn${props.active ? " is-active" : ""}`}
-      title={props.title}
-      aria-label={props.title}
-      data-testid={props.testid}
-      onClick={props.onClick}
-    >
-      <Icon name={props.icon} size={20} />
-    </button>
   );
 }
 
@@ -1667,6 +1726,8 @@ function PaneLeafView({ leaf }: { leaf: PaneLeaf }) {
           testId="ref-check-disabled-placeholder"
         />
       )
+    ) : tab.viewType === "vaulthealth" ? (
+      <VaultHealthView />
     ) : tab.viewType === "attachment" ? (
       attachmentAvailable ? (
         <AttachmentView key={tab.id} tab={tab} />
@@ -1681,7 +1742,11 @@ function PaneLeafView({ leaf }: { leaf: PaneLeaf }) {
         <AttachmentDisabledPlaceholder />
       )
     ) : editorAvailable ? (
-      <EditorPane key={tab.id} tab={tab} autoFocus={autoFocus} />
+      // Issue #404: oversized text notes ask (read-only preview / edit anyway)
+      // before the full editor mounts; attachments never reach this branch.
+      <LargeNoteGuard key={tab.id} tab={tab}>
+        <EditorPane key={tab.id} tab={tab} autoFocus={autoFocus} />
+      </LargeNoteGuard>
     ) : (
       <EditorDisabledPlaceholder />
     );
@@ -1780,6 +1845,7 @@ export function TabBar({ leaf }: { leaf: PaneLeaf }) {
   const app = useApp();
   const t = useI18n();
   const tabBarVisible = useStore(showTabTitleBar); // R100: hide each pane's tab strip when off
+  const inFocus = useStore(focusMode); // #475: focus writing mode overlays the tab strip off
   const { setDraggingTabId } = useContext(TabDragContext);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
   // R81: tab right-click context menu (TagsPanel inline pattern). R256: `kind`
@@ -1849,7 +1915,8 @@ export function TabBar({ leaf }: { leaf: PaneLeaf }) {
   };
 
   // R100: tabs stay reachable via Ctrl+Tab / the command palette when hidden
-  if (!tabBarVisible) return null;
+  // #475: focus writing mode overlays every tab strip off (preference untouched)
+  if (!tabBarVisible || inFocus) return null;
 
   return (
     <div
@@ -1909,6 +1976,7 @@ export function TabBar({ leaf }: { leaf: PaneLeaf }) {
           : tab.viewType === "docaudit" ? t("app.docAuditTab")
           : tab.viewType === "bilingualalign" ? t("app.bilingualAlignTab")
           : tab.viewType === "refcheck" ? t("app.refcheckTab")
+          : tab.viewType === "vaulthealth" ? t("app.vaultHealthTab")
           : tab.title;
         return (
         <div
@@ -1946,6 +2014,7 @@ export function TabBar({ leaf }: { leaf: PaneLeaf }) {
           {tab.viewType === "docaudit" && <Icon name="file-text" size={14} />}
           {tab.viewType === "bilingualalign" && <Icon name="list-tree" size={14} />}
           {tab.viewType === "refcheck" && <Icon name="list" size={14} />}
+          {tab.viewType === "vaulthealth" && <Icon name="list" size={14} />}
           {tab.viewType === "attachment" && <Icon name="file-text" size={14} />}
           {tab.pinned && (
             <span className="tab-pin" aria-label={t("app.pinnedTab")} title={t("app.pinnedTab")}>
@@ -2241,6 +2310,9 @@ async function switchToVault(app: ReturnType<typeof useApp>, picked: string) {
   // tabs persisted from the previous vault point at files the new vault does
   // not have — close them before plugins reload against the new vault
   app.workspace.closeMissingFileTabs((p) => app.vault.fileExists(p));
+  // #396: drop reading breakpoints for files that no longer exist in the new
+  // vault (keys are path-based, shared across vaults like geode.fold.*).
+  pruneCursorInfos(new Set(app.vault.getFiles().map((f) => f.path)));
   // A10 safe mode: skip both community sources at vault open; builtins still load.
   if (!pluginSafeMode.get()) {
     try {

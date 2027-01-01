@@ -858,8 +858,227 @@
   opacity: 0.85;
 }
 
+/* ---------- compatibility diagnostics (issue #480) ---------- */
+
+.compat-diagnostics {
+  margin-top: 18px;
+}
+
+.compat-diagnostics-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 8px 0;
+}
+
+.compat-diagnostics-summary {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.compat-gap-limit-input {
+  width: 96px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-input);
+  color: var(--text-normal);
+  font-size: 13px;
+}
+
+.compat-diagnostics-subtitle {
+  margin: 14px 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-normal);
+}
+
+.compat-plugin-row {
+  padding: 8px 12px;
+}
+
+.compat-gap-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.compat-gap-group {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.compat-gap-scope {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  background: var(--bg-panel-alt);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.compat-gap-count {
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.compat-gap-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.compat-gap-table th,
+.compat-gap-table td {
+  padding: 5px 10px;
+  border-top: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+  word-break: break-word;
+}
+
+.compat-gap-table th {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+/* ---------- #403: plugin permission panel + capability denial log ---------- */
+.plugin-permissions-expand {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px 8px;
+  flex-shrink: 0;
+}
+.plugin-permissions-expand:hover {
+  background: var(--bg-hover);
+}
+.plugin-permissions-badge {
+  min-width: 16px;
+  padding: 0 4px;
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+}
+.plugin-permissions-badge.has-revoked {
+  color: var(--danger);
+}
+.plugin-permissions-panel {
+  margin: -1px 0 8px;
+  padding: 10px 12px 12px;
+}
+.plugin-permissions-head {
+  align-items: baseline;
+}
+.plugin-permissions-hint {
+  line-height: 1.45;
+}
+.plugin-permissions-denials {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+.plugin-permissions-declared {
+  margin-top: 6px;
+  color: var(--text-faint);
+}
+.plugin-permission-warning {
+  margin-top: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--danger);
+  line-height: 1.45;
+  color: var(--danger);
+}
+.plugin-permissions-list {
+  margin-top: 8px;
+}
+.plugin-permission-row {
+  gap: 16px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+.plugin-permission-row:last-child {
+  border-bottom: none;
+}
+.plugin-permission-info {
+  min-width: 0;
+}
+.plugin-permission-name {
+  gap: 8px;
+}
+.plugin-permission-code {
+  font-size: 11px;
+  color: var(--text-faint);
+}
+.plugin-permission-note {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+.plugin-permission-note.is-revoked {
+  color: var(--danger);
+}
+.plugin-permissions-footer {
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+.plugin-denial-log {
+  margin-top: 14px;
+  padding: 12px;
+}
+.plugin-denial-head {
+  align-items: baseline;
+}
+.plugin-denial-count {
+  flex-shrink: 0;
+  color: var(--text-faint);
+}
+.plugin-denial-max-row {
+  margin-top: 10px;
+}
+.plugin-denial-max-input {
+  width: 88px;
+  flex-shrink: 0;
+}
+.plugin-denial-actions {
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.plugin-denial-list {
+  max-height: 260px;
+  margin-top: 10px;
+  overflow-y: auto;
+}
+.plugin-denial-entry {
+  flex-wrap: wrap;
+  align-items: baseline;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+.plugin-denial-entry:last-child {
+  border-bottom: none;
+}
+.plugin-denial-time {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-faint);
+}
+.plugin-denial-plugin {
+  color: var(--text-normal);
+  word-break: break-word;
+}
+.plugin-denial-permission {
+  font-size: 11px;
+  color: var(--accent);
+}
+.plugin-denial-reason {
+  color: var(--text-faint);
 /* ---------- plugin settings sections (compat PluginSettingTab) ---------- */
 
+}
 .plugin-settings-body {
   padding: 10px 12px;
   border-top: 1px solid var(--border);
@@ -1551,6 +1770,140 @@
 
 .ai-status-info {
   color: var(--text-muted);
+}
+
+/* ---- Configuration snapshot (#386) ---- */
+
+.settings-snapshot-import-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-snapshot-import-panel {
+  margin: 12px 0;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-panel-alt);
+}
+
+.settings-snapshot-section-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 16px;
+  margin-bottom: 12px;
+}
+
+.settings-snapshot-section-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-normal);
+  cursor: pointer;
+}
+
+.settings-snapshot-import-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.settings-snapshot-notice,
+.settings-snapshot-error {
+  margin: 8px 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.settings-snapshot-notice {
+  color: var(--text-muted);
+}
+
+.settings-snapshot-error {
+  color: var(--danger);
+}
+
+.settings-snapshot-rollback-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 8px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.settings-snapshot-desc {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+/* ---- issue #476: read-only .obsidian config migration checker ---- */
+.obsidian-config-check .setting-item {
+  align-items: flex-start;
+}
+.obsidian-config-actions {
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+.obsidian-config-report {
+  padding: 4px 0 8px;
+  border-top: 1px solid var(--border);
+}
+.obsidian-config-group {
+  margin-top: 14px;
+}
+.obsidian-config-group-title {
+  font-weight: 600;
+}
+.obsidian-config-count {
+  padding: 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-faint);
+}
+.obsidian-config-group-hint {
+  margin: 2px 0 4px;
+  line-height: 1.45;
+}
+.obsidian-config-entry {
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+.obsidian-config-entry:last-child {
+  border-bottom: none;
+}
+.obsidian-config-path {
+  font-family: var(--font-monospace, ui-monospace, "Cascadia Code", Consolas, "SF Mono", Menlo, monospace);
+  word-break: break-all;
+}
+.obsidian-config-owner {
+  color: var(--text-faint);
+}
+.obsidian-config-keys {
+  color: var(--text-muted);
+}
+.obsidian-config-issue {
+  line-height: 1.45;
+}
+.obsidian-config-summary {
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 14px;
+}
+.obsidian-config-summary-label {
+  font-weight: 600;
+}
+.obsidian-config-key {
+  font-family: var(--font-monospace, ui-monospace, "Cascadia Code", Consolas, "SF Mono", Menlo, monospace);
+  background: var(--code-bg);
+  padding: 1px 5px;
+  border-radius: 4px;
 }
 
 @media (prefers-reduced-motion: no-preference) {

@@ -18,9 +18,11 @@ import {
   dailyNoteFolder,
   dailyNoteFormat,
   dailyNoteTemplate,
+  dailyNoteExtension,
   setDailyNoteFolder,
   setDailyNoteFormat,
   setDailyNoteTemplate,
+  setDailyNoteExtension,
 } from "@core/dailyNote";
 import {
   uniqueNoteFolder,
@@ -36,7 +38,18 @@ import {
   setPagePreviewRequireModifier,
 } from "@core/hover";
 import { useI18n } from "@core/i18n";
+import {
+  SWITCHER_MAX_RESULTS_RANGE,
+  switcherAnchorModeEnabled,
+  setSwitcherAnchorModeEnabled,
+  switcherMaxResults,
+  setSwitcherMaxResults,
+} from "@core/issue388Settings";
 import { useStore } from "@core/store";
+import {
+  asciidoctorRespectHeaderAttributes,
+  setAsciidoctorRespectHeaderAttributes,
+} from "@core/settingsBatch3";
 import {
   setTemplateDateFormat,
   setTemplateFolder,
@@ -45,6 +58,7 @@ import {
   templateFolder,
   templateTimeFormat,
 } from "@core/templates";
+import { setSnippetFolder, snippetFolder } from "@core/snippets";
 
 export { TemplatesSection, DailyNotesSection, UniqueNotesSection, QuickSwitcherSection, NoteComposerSection, PagePreviewSection };
 
@@ -56,6 +70,7 @@ function TemplatesSection() {
   const tplFolder = useStore(templateFolder);
   const tplDateFormat = useStore(templateDateFormat);
   const tplTimeFormat = useStore(templateTimeFormat);
+  const snipFolder = useStore(snippetFolder);
 
   return (
     <section>
@@ -108,6 +123,24 @@ function TemplatesSection() {
           onChange={(e) => setTemplateTimeFormat(e.target.value)}
         />
       </div>
+
+      {/* #471: inline snippet folder — `.txt` / `.adoc` snippets expanded with `;trigger` */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.snippetFolder")}</div>
+          <div className="setting-desc">{t("settings.snippetFolderDesc")}</div>
+        </div>
+        <input
+          className="settings-text-input"
+          type="text"
+          value={snipFolder}
+          placeholder="snippets"
+          spellCheck={false}
+          aria-label={t("settings.snippetFolder")}
+          data-testid="settings-snippet-folder"
+          onChange={(e) => setSnippetFolder(e.target.value)}
+        />
+      </div>
     </section>
   );
 }
@@ -120,6 +153,8 @@ function DailyNotesSection() {
   const dailyFolder = useStore(dailyNoteFolder);
   const dailyFormat = useStore(dailyNoteFormat);
   const dailyTemplate = useStore(dailyNoteTemplate);
+  const dailyExt = useStore(dailyNoteExtension);
+  const dailyExtension = useStore(dailyNoteExtension);
 
   return (
     <section>
@@ -157,6 +192,24 @@ function DailyNotesSection() {
         />
       </div>
 
+      {/* Issue #405 (settings batch 2): daily-note file extension (.md default) */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.dailyNoteExtension")}</div>
+          <div className="setting-desc">{t("settings.dailyNoteExtensionDesc")}</div>
+        </div>
+        <select
+          className="settings-select"
+          value={dailyExtension}
+          aria-label={t("settings.dailyNoteExtension")}
+          data-testid="settings-daily-extension"
+          onChange={(e) => setDailyNoteExtension(e.target.value)}
+        >
+          <option value=".md">.md</option>
+          <option value=".adoc">.adoc</option>
+        </select>
+      </div>
+
       <div className="setting-item">
         <div className="setting-info">
           <div className="setting-name">{t("settings.dailyNoteTemplate")}</div>
@@ -172,6 +225,7 @@ function DailyNotesSection() {
           onChange={(e) => setDailyNoteTemplate(e.target.value)}
         />
       </div>
+
     </section>
   );
 }
@@ -249,6 +303,9 @@ function QuickSwitcherSection() {
   const existingOnly = useStore(switcherShowExistingOnly);
   const showAttachments = useStore(switcherShowAttachments);
   const showAllTypes = useStore(switcherShowAllTypes);
+  const anchorModeEnabled = useStore(switcherAnchorModeEnabled);
+  const maxResults = useStore(switcherMaxResults);
+  const anchorMode = useStore(switcherAnchorModeEnabled);
   return (
     <section>
       <h2 className="settings-heading">{t("settings.section.quickSwitcher")}</h2>
@@ -302,6 +359,44 @@ function QuickSwitcherSection() {
         >
           <span className="settings-toggle-thumb" />
         </button>
+      </div>
+
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.switcherAnchorModeEnabled")}</div>
+          <div className="setting-desc">{t("settings.switcherAnchorModeEnabledDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${anchorModeEnabled ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={anchorModeEnabled}
+          aria-label={t("settings.switcherAnchorModeEnabled")}
+          data-testid="settings-switcher-anchor-mode"
+          onClick={() => setSwitcherAnchorModeEnabled(!anchorModeEnabled)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.switcherMaxResults")}</div>
+          <div className="setting-desc">{t("settings.switcherMaxResultsDesc")}</div>
+        </div>
+        <input
+          type="number"
+          className="settings-text-input"
+          min={SWITCHER_MAX_RESULTS_RANGE.min}
+          max={SWITCHER_MAX_RESULTS_RANGE.max}
+          step={1}
+          aria-label={t("settings.switcherMaxResults")}
+          data-testid="settings-switcher-max-results"
+          value={maxResults}
+          onChange={(e) => {
+            const value = Number(e.target.value);
+            if (e.target.value.trim() !== "") setSwitcherMaxResults(value);
+          }}
+        />
       </div>
     </section>
   );
@@ -384,6 +479,8 @@ function PagePreviewSection() {
   const pagePreview = useStore(pagePreviewEnabled);
   useStore(app.plugins.revision); // mirror Core-plugins toggle changes
   const pagePreviewModifier = useStore(pagePreviewRequireModifier);
+  /* Issue #482: AsciiDoc preview/export honors :toc: / :sectnums: / :icons: (default OFF) */
+  const respectHeaders = useStore(asciidoctorRespectHeaderAttributes);
 
   return (
     <section>
@@ -421,6 +518,24 @@ function PagePreviewSection() {
           aria-label={t("settings.pagePreviewModifier")}
           data-testid="settings-page-preview-modifier"
           onClick={() => setPagePreviewRequireModifier(!pagePreviewModifier)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+
+      {/* Issue #482: respect document header attributes when rendering / exporting AsciiDoc */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.asciidoctorRespectHeaderAttributes")}</div>
+          <div className="setting-desc">{t("settings.asciidoctorRespectHeaderAttributesDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${respectHeaders ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={respectHeaders}
+          aria-label={t("settings.asciidoctorRespectHeaderAttributes")}
+          data-testid="settings-asciidoctor-respect-header-toggle"
+          onClick={() => setAsciidoctorRespectHeaderAttributes(!respectHeaders)}
         >
           <span className="settings-toggle-thumb" />
         </button>

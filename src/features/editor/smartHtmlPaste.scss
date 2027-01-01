@@ -1,0 +1,67 @@
+/* Issue #394 — preview-and-confirm dialog for rich-text / HTML smart paste.
+   Reuses the shared .modal-overlay / .modal-panel scaffolding from app.scss;
+   all colours go through CSS custom properties. */
+
+.modal-panel.smart-paste-panel {
+  width: min(640px, 92vw);
+  max-height: 80vh;
+}
+
+.smart-paste-header {
+  padding: 12px 14px 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-normal);
+}
+
+.smart-paste-desc {
+  padding: 0 14px 10px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.smart-paste-textarea {
+  flex: 1;
+  min-height: 200px;
+  margin: 0 14px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-input);
+  color: var(--text-normal);
+  font-family: var(--font-monospace);
+  font-size: 12.5px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.smart-paste-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 14px 12px;
+}
+
+.smart-paste-btn {
+  font-size: 12.5px;
+  padding: 4px 12px;
+  border-radius: 5px;
+  background: var(--bg-input);
+  color: var(--text-normal);
+  border: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.smart-paste-btn:hover {
+  background: var(--bg-hover);
+}
+
+.smart-paste-btn-primary {
+  background: var(--accent);
+  color: var(--text-on-accent);
+  border-color: var(--accent);
+}
+
+.smart-paste-btn-primary:hover {
+  background: var(--accent-hover);
+}

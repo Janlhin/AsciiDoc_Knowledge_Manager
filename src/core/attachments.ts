@@ -3,6 +3,7 @@
  * land (Obsidian attachmentFolderPath semantics) and import them into the
  * vault. See ARCHITECTURE.adoc "Round 17 additions" for the frozen contract.
  */
+import { findDuplicateAttachment } from "./attachmentHashIndex";
 import type { MetadataIndex } from "./metadata";
 import { Store } from "./store";
 import type { Vault } from "./vault";
@@ -28,6 +29,31 @@ export function setAttachmentFolder(value: string): void {
   attachmentFolder.set(value);
   try {
     localStorage.setItem(STORAGE_KEY, value);
+  } catch {
+    /* storage unavailable — session-only */
+  }
+}
+
+/** Issue #479: content-hash dedupe toggle. Default ON; key name is the
+ *  `adkm.attachments.dedupeByHash` contract from the issue (not the older
+ *  `geode.*` prefix), persisted raw as "true"/"false". */
+const DEDUPE_STORAGE_KEY = "adkm.attachments.dedupeByHash";
+
+function readDedupeInitial(): boolean {
+  try {
+    const stored = localStorage.getItem(DEDUPE_STORAGE_KEY);
+    return stored === null ? true : stored === "true";
+  } catch {
+    return true;
+  }
+}
+
+export const attachmentDedupeByHash = new Store<boolean>(readDedupeInitial());
+
+export function setAttachmentDedupeByHash(on: boolean): void {
+  attachmentDedupeByHash.set(on);
+  try {
+    localStorage.setItem(DEDUPE_STORAGE_KEY, String(on));
   } catch {
     /* storage unavailable — session-only */
   }
@@ -141,6 +167,37 @@ export interface ImportAttachmentDeps {
   metadata: MetadataIndex;
 }
 
+/** Result of an attachment import. `reused` is true when issue #479's
+ *  content-hash dedupe returned an existing attachment (no file was written);
+ *  `path`/`linktext` then point at that existing file. */
+export interface ImportAttachmentResult {
+  path: string;
+  linktext: string;
+  reused: boolean;
+}
+
+/**
+ * Issue #479: reuse scope for content-hash dedupe — an existing attachment is
+ * only a candidate when it sits in the note's own folder or inside the
+ * resolved attachment folder (`dir`, including its subfolders). Anything else
+ * (another project's folder, an unrelated directory) is never reused, so a
+ * paste can't silently reference a file from a different part of the vault.
+ */
+function inReuseScope(candidatePath: string, notePath: string, dir: string): boolean {
+  const candidateDir = parentDir(candidatePath);
+  if (candidateDir === parentDir(notePath)) return true;
+  if (dir === "") return candidateDir === "";
+  return candidatePath.startsWith(`${dir}/`);
+}
+
+/** Linktext for an attachment path: bare file name when it resolves back to
+ *  this exact path, otherwise the full vault-relative path (R16 fileToLinktext
+ *  spirit). Shared by fresh imports and hash-dedupe reuse. */
+function linktextFor(metadata: MetadataIndex, path: string, notePath: string): string {
+  const fileName = path.split("/").pop()!;
+  return metadata.resolveAttachment(fileName, notePath) === path ? fileName : path;
+}
+
 /**
  * Import raw bytes into the attachment directory:
  * sanitize baseName -> resolveAttachmentDir(notePath, attachmentFolder.get())
@@ -156,7 +213,7 @@ export async function importAttachment(
   notePath: string,
   baseName: string,
   data: Uint8Array,
-): Promise<{ path: string; linktext: string }> {
+): Promise<ImportAttachmentResult> {
   // Serialize imports (R16 engine precedent): uniquePath reads the filePaths
   // index, which only learns about a new file AFTER its createBinary finished
   // — two overlapping imports of the same name (same-second pastes) would
@@ -173,7 +230,7 @@ async function doImport(
   notePath: string,
   baseName: string,
   data: Uint8Array,
-): Promise<{ path: string; linktext: string }> {
+): Promise<ImportAttachmentResult> {
   const sanitized = sanitizeFileName(baseName);
   const dot = sanitized.lastIndexOf(".");
   let stem: string;
@@ -193,6 +250,20 @@ async function doImport(
   const setting = attachmentFolder.get();
   const dir = resolveAttachmentDir(notePath, setting);
   validateDir(dir, setting);
+
+  // Issue #479: content SHA-256 dedupe. Only binary attachments take part
+  // (editable text keeps the plain unique-name path) and only existing binary
+  // attachments inside the reuse scope are probed, so a duplicate paste returns
+  // the existing file's path/linktext without writing anything.
+  if (attachmentDedupeByHash.get() && isAttachmentPath(sanitized)) {
+    const existing = await findDuplicateAttachment(deps.vault, data, (file) =>
+      isAttachmentPath(file.path) && inReuseScope(file.path, notePath, dir),
+    );
+    if (existing !== null) {
+      return { path: existing, linktext: linktextFor(deps.metadata, existing, notePath), reused: true };
+    }
+  }
+
   if (dir && !deps.vault.folderExists(dir)) {
     await deps.vault.createFolder(dir);
   }
@@ -212,9 +283,7 @@ async function doImport(
   }
   await deps.vault.createBinary(path, data);
 
-  const fileName = path.split("/").pop()!;
-  const linktext = deps.metadata.resolveAttachment(fileName, notePath) === path ? fileName : path;
-  return { path, linktext };
+  return { path, linktext: linktextFor(deps.metadata, path, notePath), reused: false };
 }
 
 /* ---------- R102 (㊽ 续续续续续): attachment viewer routing ---------- */

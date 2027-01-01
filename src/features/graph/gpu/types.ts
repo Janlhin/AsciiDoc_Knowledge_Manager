@@ -60,6 +60,8 @@ export interface GpuEdge {
   internal?: boolean;
   /** Arrow direction: 1 = source→target, -1 = target→source, 0 / absent = none. */
   arrowDir?: 1 | -1 | 0;
+  /** #387: AsciiDoc `include::` assembly edge, drawn in its own dotted bucket. */
+  include?: boolean;
 }
 
 /** What the renderer consumes. */

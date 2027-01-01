@@ -766,6 +766,41 @@ describe("GpuGraphRenderer edge culling (fake WebGL2)", () => {
     expect(offsets).toEqual([0, 8, 0]);
     renderer.destroy();
   });
+
+  it("#387 draws include assembly edges in their own dotted pass", () => {
+    const fake = new FakeGL();
+    const renderer = new GpuGraphRenderer(makeCanvasWith(fake));
+    const graph: GpuGraph = {
+      nodes: [
+        { id: "a.adoc", label: "a", resolved: true, degree: 1 },
+        { id: "b.adoc", label: "b", resolved: true, degree: 1 },
+        { id: "c.adoc", label: "c", resolved: true, degree: 1 },
+      ],
+      edges: [
+        { source: 0, target: 1, broken: false, include: true },
+        { source: 1, target: 2, broken: false },
+      ],
+    };
+    const layout = buildBlockLayout(
+      new Float32Array([0, 10, 20]),
+      new Float32Array(3),
+      graph,
+      1,
+    );
+    renderer.setBlockLayout(layout);
+    renderer.setGraph(graph);
+    renderer.setLayout(makeLayout(3));
+    renderer.resize(300, 200, 1);
+    const uniform1f = vi.spyOn(fake, "uniform1f");
+    const stats = renderer.render();
+
+    expect(stats.edgesDrawn).toBe(2);
+    expect(fake.elementDraws).toHaveLength(2);
+    expect(Array.from(layout.edgeOrder.include)).toEqual([0]);
+    expect(uniform1f.mock.calls.some(([loc, value]) => loc?.name === "uDash" && value === 2)).toBe(true);
+    expect(uniform1f.mock.calls.some(([loc, value]) => loc?.name === "uGap" && value === 4)).toBe(true);
+    renderer.destroy();
+  });
 });
 
 // -------------------------------------------------------- context recovery

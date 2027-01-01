@@ -1,9 +1,15 @@
 import { useApp } from "@app/AppContext";
 import { setStartupMode, startupMode, type StartupMode } from "@core/startup";
 import { heavyLoadMode, setHeavyLoadMode, type HeavyLoadMode } from "@core/heavyLoad";
+import { setVaultHealthDigestOnStartup, vaultHealthDigestOnStartup } from "@core/vaultHealth";
+import { largeNoteEditorWarnKb, setLargeNoteEditorWarnKb } from "@core/largeNote";
 import {
+  EDITOR_LINE_HEIGHT_MAX,
+  EDITOR_LINE_HEIGHT_MIN,
   READABLE_LINE_WIDTH_MAX,
   READABLE_LINE_WIDTH_MIN,
+  editorLineHeight,
+  setEditorLineHeight,
   readableLineLength,
   readableLineWidth,
   setReadableLineLength,
@@ -22,6 +28,10 @@ import {
   setShowTabTitleBar,
   showStatusBar,
   setShowStatusBar,
+  focusAutoHideSidebars,
+  setFocusAutoHideSidebars,
+  indexProgressInStatusBar,
+  setIndexProgressInStatusBar,
   accentColor,
   setAccentColor,
   interfaceFont,
@@ -31,6 +41,15 @@ import {
   monospaceFont,
   setMonospaceFont,
 } from "@core/appearance";
+import {
+  setStartupTemplate,
+  setStartupTemplateMode,
+  startupTemplate,
+  startupTemplateMode,
+  type StartupTemplateMode,
+  type WorkspaceStartupTemplate,
+} from "@core/workspaceStartup";
+import { WORKSPACE_PRESETS } from "@core/workspacePresets";
 import { useI18n } from "@core/i18n";
 import type { ThemeKind } from "@core/types";
 import { useStore } from "@core/store";
@@ -41,6 +60,10 @@ import {
   setMotionIntensity,
   type MotionIntensity,
 } from "@core/motion";
+import {
+  setWorkspaceStartupTemplate,
+  setFocusAutoHideSidebars as setBatch3FocusAutoHideSidebars,
+} from "@core/settingsBatch3";
 
 export { StartupSection, AppearanceSection };
 
@@ -53,6 +76,13 @@ function StartupSection() {
   const t = useI18n();
   const mode = useStore(startupMode);
   const loadMode = useStore(heavyLoadMode);
+  /* #474: startup workspace template — "" restores the last layout; a preset id
+     applies that preset when a vault opens, gated by the apply mode below. */
+  const template = useStore(startupTemplate);
+  const templateMode = useStore(startupTemplateMode);
+  const warnKb = useStore(largeNoteEditorWarnKb);
+  const indexProgress = useStore(indexProgressInStatusBar);
+  const healthDigest = useStore(vaultHealthDigestOnStartup);
   const options: Array<{ value: StartupMode; label: string; desc: string }> = [
     { value: "restore", label: t("settings.startup.restore"), desc: t("settings.startup.restoreDesc") },
     { value: "fresh", label: t("settings.startup.fresh"), desc: t("settings.startup.freshDesc") },
@@ -90,6 +120,52 @@ function StartupSection() {
       <div className="setting-desc" data-testid="settings-startup-hint">
         {t("settings.startup.hint")}
       </div>
+
+      {/* #474: startup workspace template + "first open only / explicit always" gate */}
+      <div className="settings-card">
+        <div className="setting-item">
+          <div className="setting-info">
+            <div className="setting-name">{t("settings.startup.template")}</div>
+            <div className="setting-desc">{t("settings.startup.templateDesc")}</div>
+          </div>
+          <select
+            className="settings-select"
+            value={template}
+            aria-label={t("settings.startup.template")}
+            data-testid="settings-startup-template"
+            onChange={(e) => {
+              const next = e.target.value as WorkspaceStartupTemplate;
+              setStartupTemplate(next);
+              // CR-004: keep the #482 batch3 store in sync with the single
+              // canonical startup-template control (shared `adkm.workspace.startupTemplate` key).
+              setWorkspaceStartupTemplate(next);
+            }}
+          >
+            <option value="">{t("settings.startup.templateRestore")}</option>
+            {WORKSPACE_PRESETS.map((preset) => (
+              <option key={preset.id} value={preset.id}>
+                {t(preset.nameKey)}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="setting-item">
+          <div className="setting-info">
+            <div className="setting-name">{t("settings.startup.templateMode")}</div>
+            <div className="setting-desc">{t("settings.startup.templateModeDesc")}</div>
+          </div>
+          <select
+            className="settings-select"
+            value={templateMode}
+            aria-label={t("settings.startup.templateMode")}
+            data-testid="settings-startup-template-mode"
+            onChange={(e) => setStartupTemplateMode(e.target.value as StartupTemplateMode)}
+          >
+            <option value="first">{t("settings.startup.templateModeFirst")}</option>
+            <option value="always">{t("settings.startup.templateModeAlways")}</option>
+          </select>
+        </div>
+      </div>
       <h3 className="settings-subheader" data-testid="settings-subheader-heavy-load">
         {t("settings.heavyLoadHeading")}
       </h3>
@@ -120,6 +196,64 @@ function StartupSection() {
             </div>
           </label>
         ))}
+      </div>
+
+      {/* Issue #405 (settings batch 2): large-note warning threshold + index progress */}
+      <h3 className="settings-subheader" data-testid="settings-subheader-large-notes">
+        {t("settings.subheaderLargeNotes")}
+      </h3>
+      <div className="settings-card">
+        <div className="setting-item">
+          <div className="setting-info">
+            <div className="setting-name">{t("settings.largeNoteEditorWarnKb")}</div>
+            <div className="setting-desc">{t("settings.largeNoteEditorWarnKbDesc")}</div>
+          </div>
+          <input
+            type="number"
+            min={1}
+            step={1}
+            className="settings-text-input"
+            value={warnKb}
+            aria-label={t("settings.largeNoteEditorWarnKb")}
+            data-testid="settings-large-note-editor-warn-kb"
+            onChange={(e) => {
+              const kb = Number(e.target.value);
+              if (Number.isFinite(kb)) setLargeNoteEditorWarnKb(kb);
+            }}
+          />
+        </div>
+        <div className="setting-item">
+          <div className="setting-info">
+            <div className="setting-name">{t("settings.indexProgressInStatusBar")}</div>
+            <div className="setting-desc">{t("settings.indexProgressInStatusBarDesc")}</div>
+          </div>
+          <button
+            className={`settings-toggle${indexProgress ? " is-on" : ""}`}
+            role="switch"
+            aria-checked={indexProgress}
+            aria-label={t("settings.indexProgressInStatusBar")}
+            data-testid="settings-index-progress-status-bar-toggle"
+            onClick={() => setIndexProgressInStatusBar(!indexProgress)}
+          >
+            <span className="settings-toggle-thumb" />
+          </button>
+        </div>
+        <div className="setting-item">
+          <div className="setting-info">
+            <div className="setting-name">{t("settings.vaultHealthDigestOnStartup")}</div>
+            <div className="setting-desc">{t("settings.vaultHealthDigestOnStartupDesc")}</div>
+          </div>
+          <button
+            className={`settings-toggle${healthDigest ? " is-on" : ""}`}
+            role="switch"
+            aria-checked={healthDigest}
+            aria-label={t("settings.vaultHealthDigestOnStartup")}
+            data-testid="settings-vault-health-digest-on-startup"
+            onClick={() => setVaultHealthDigestOnStartup(!healthDigest)}
+          >
+            <span className="settings-toggle-thumb" />
+          </button>
+        </div>
       </div>
     </>
   );
@@ -152,6 +286,8 @@ function AppearanceSection() {
   /* R100: interface — show tab title bar + show status bar */
   const tabTitleBar = useStore(showTabTitleBar);
   const statusBar = useStore(showStatusBar);
+  /* #475 / #482: focus writing mode — also hide both sidebars while focused (default ON) */
+  const focusAutoHide = useStore(focusAutoHideSidebars);
   const accent = useStore(accentColor);
   // the <input type=color> needs a literal hex; with no override, reflect the
   // theme's actual --accent (read live) rather than hardcoding a color value.
@@ -166,6 +302,7 @@ function AppearanceSection() {
   /* Issue #261: display controls consolidated here from Editor / Files & links */
   const readable = useStore(readableLineLength);
   const lineWidth = useStore(readableLineWidth);
+  const lineHeight = useStore(editorLineHeight);
   const lineNo = useStore(showLineNumbers);
   const detectExt = useStore(detectAllExtensions);
   const activeThemeListed =
@@ -329,6 +466,27 @@ function AppearanceSection() {
           <span className="settings-toggle-thumb" />
         </button>
       </div>
+
+      {/* #475 / #482: focus writing mode — auto-hide both sidebars (default ON) */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.focusAutoHideSidebars")}</div>
+          <div className="setting-desc">{t("settings.focusAutoHideSidebarsDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${focusAutoHide ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={focusAutoHide}
+          aria-label={t("settings.focusAutoHideSidebars")}
+          data-testid="settings-focus-auto-hide-sidebars"
+          onClick={() => {
+            setFocusAutoHideSidebars(!focusAutoHide);
+            setBatch3FocusAutoHideSidebars(!focusAutoHide);
+          }}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
       </div>
 
       <h3 className="settings-subheader" data-testid="settings-subheader-display">{t("settings.subheaderDisplay")}</h3>
@@ -391,6 +549,32 @@ function AppearanceSection() {
             data-testid="settings-readable-width-value"
           >
             {lineWidth}em
+          </span>
+        </div>
+      </div>
+
+      {/* Issue #405 (settings batch 2): body line height (default matches the old 1.65) */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.editorLineHeight")}</div>
+          <div className="setting-desc">{t("settings.editorLineHeightDesc")}</div>
+        </div>
+        <div className="settings-slider">
+          <input
+            type="range"
+            min={EDITOR_LINE_HEIGHT_MIN}
+            max={EDITOR_LINE_HEIGHT_MAX}
+            step={0.05}
+            value={lineHeight}
+            aria-label={t("settings.editorLineHeight")}
+            data-testid="settings-editor-line-height"
+            onChange={(e) => setEditorLineHeight(Number(e.target.value))}
+          />
+          <span
+            className="settings-slider-value"
+            data-testid="settings-editor-line-height-value"
+          >
+            {lineHeight.toFixed(2)}
           </span>
         </div>
       </div>

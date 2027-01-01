@@ -11,8 +11,7 @@
  *  3. `src/compat/**` must not import `src/features/**` or `src/app/**`.
  *  4. `src/compat/obsidian/**` may only be referenced from the allow-list
  *     below (currently `src/app/App.tsx`, `src/app/AppContext.tsx`,
- *     `src/app/components/VaultFlow.tsx`, `src/main.tsx`); internal references
- *     inside `compat/obsidian` are fine.
+ *     `src/main.tsx`); internal references inside `compat/obsidian` are fine.
  *
  * Allowed downward edges (current architecture, encoded by omission above):
  * `src/app/**`, `src/main.tsx`, `src/plugins/**` -> features / core / compat;
@@ -43,7 +42,6 @@ const LEGACY_CROSS_FEATURE_ALLOWLIST = new Set([
 const OBSIDIAN_IMPORT_ALLOWLIST = new Set([
   "src/app/App.tsx",
   "src/app/AppContext.tsx",
-  "src/app/components/VaultFlow.tsx",
   "src/main.tsx",
 ]);
 

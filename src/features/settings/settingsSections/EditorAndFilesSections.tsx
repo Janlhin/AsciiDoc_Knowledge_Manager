@@ -1,5 +1,16 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useApp } from "@app/AppContext";
+import {
+  searchConfirmBatchSize as batch3ConfirmBatchSize,
+  setSearchConfirmBatchSize as setBatch3ConfirmBatchSize,
+  attachmentDedupeByHash as batch3AttachmentDedupe,
+  setAttachmentDedupeByHash as setBatch3AttachmentDedupe,
+  reviewDueField as batch3ReviewDueField,
+  reviewMaxPerDay as batch3ReviewMaxPerDay,
+  setReviewDueField as setBatch3ReviewDueField,
+  setReviewMaxPerDay as setBatch3ReviewMaxPerDay,
+  sanitizeReviewDueField,
+} from "@core/settingsBatch3";
 import {
   spellcheckEnabled,
   setSpellcheckEnabled,
@@ -21,10 +32,14 @@ import {
   setSmartLists,
   vimMode,
   setVimMode,
+  pasteHtmlAsSyntax,
+  setPasteHtmlAsSyntax,
   showBacklinksInDocument,
   setShowBacklinksInDocument,
   foldHeading,
   setFoldHeading,
+  rememberCursorPerFile,
+  setRememberCursorPerFile,
   defaultNewTabMode,
   setDefaultNewTabMode,
   setDefaultPreviewMode,
@@ -41,11 +56,33 @@ import {
   type AttachmentDeleteMode,
   adocXrefOpenMode,
   setAdocXrefOpenMode,
+  adocCompletionEnabled,
+  setAdocCompletionEnabled,
+  adocCompletionMaxItems,
+  setAdocCompletionMaxItems,
+  adocCompletionRankByRecent,
+  setAdocCompletionRankByRecent,
 } from "@core/appearance";
+import {
+  exportPreserveInternalLinks as batch2ExportPreserveLinks,
+  setExportPreserveInternalLinks as setBatch2ExportPreserveLinks,
+} from "@core/export";
+import {
+  auditRespectExcludedFiles,
+  setAuditRespectExcludedFiles,
+} from "@core/issue388Settings";
 import { excludedRaw, setExcludedFiles } from "@core/excludedFiles";
+import {
+  LARGE_NOTE_WARN_KB_MAX,
+  LARGE_NOTE_WARN_KB_MIN,
+  largeNoteEditorWarnKb,
+  setLargeNoteEditorWarnKb,
+} from "@core/largeNote";
 import {
   attachmentFolder,
   setAttachmentFolder,
+  attachmentDedupeByHash,
+  setAttachmentDedupeByHash,
   decodeAttachmentMode,
   encodeAttachmentMode,
   coerceAttachmentMode,
@@ -58,22 +95,41 @@ import {
   setNewNoteFolder,
   newNoteFormat,
   setNewNoteFormat,
+  coerceNewNoteFormat,
 } from "@core/newNote";
+import { quickCaptureFolder, setQuickCaptureFolder } from "@core/quickCapture";
 import { uriLinksEnabled, setUriLinksEnabled } from "@core/obsidianUri";
 import {
   restrictAdocPassthrough,
   setRestrictAdocPassthrough,
 } from "@core/security";
+import {
+  respectHeaderAttributes,
+  setRespectHeaderAttributes,
+} from "@core/adocRenderSettings";
+import {
+  adocAttributeHeaderAsProperties,
+  setAdocAttributeHeaderAsProperties,
+} from "@core/adocProperties";
 import { useI18n } from "@core/i18n";
 import { autoUpdateLinks, setAutoUpdateLinks } from "@core/linkRewrite";
 import {
+  adocInsertLinkSyntax,
   linkPathFormat,
   linkUseMarkdown,
+  setAdocInsertLinkSyntax,
   setLinkPathFormat,
   setLinkUseMarkdown,
 } from "@core/linkFormat";
+import {
+  exportPreserveInternalLinks,
+  setExportPreserveInternalLinks,
+} from "@core/exportSettings";
 import { useStore } from "@core/store";
-import { coerceNewNoteFormat } from "@core/newNote";
+import {
+  searchConfirmBatchSize,
+  setSearchConfirmBatchSize,
+} from "@core/searchBulkSettings";
 
 export { EditorSection, FilesAndLinksSection };
 
@@ -91,18 +147,37 @@ function EditorSection() {
   const rtl = useStore(rightToLeft);
   const autoPair = useStore(autoPairBrackets);
   const autoPairMd = useStore(autoPairMarkdown);
+  const adocCompletionOn = useStore(adocCompletionEnabled);
+  const adocCompletionMax = useStore(adocCompletionMaxItems);
+  const adocRankRecent = useStore(adocCompletionRankByRecent);
   const smartList = useStore(smartLists);
   const vim = useStore(vimMode);
+  const smartHtmlPaste = useStore(pasteHtmlAsSyntax);
   const backlinksInDoc = useStore(showBacklinksInDocument);
   const foldH = useStore(foldHeading);
+  const rememberCursor = useStore(rememberCursorPerFile);
+  const adocHeaderProps = useStore(adocAttributeHeaderAsProperties);
   const newTabMode = useStore(defaultNewTabMode);
   const defaultPreview = newTabMode === "preview";
   const editMode = useStore(defaultEditMode);
   /* R92: editor indentation — indent using tabs + tab indent size */
   const useTabs = useStore(indentUsingTabs);
   const indentSize = useStore(tabIndentSize);
+  /* Issue #404: large-note editing guard threshold (KB) */
+  const warnKb = useStore(largeNoteEditorWarnKb);
   /* R22: in-document properties display (visible | hidden | source) */
   const propsDisplay = useStore(app.workspace.propertiesInDocument);
+  /* Issue #482: review due field + daily cap (shared `adkm.review.*` keys with #470) */
+  const reviewDue = useStore(batch3ReviewDueField);
+  const reviewMax = useStore(batch3ReviewMaxPerDay);
+  const [reviewDueDraft, setReviewDueDraft] = useState(reviewDue);
+  const [reviewMaxDraft, setReviewMaxDraft] = useState(String(reviewMax));
+  useEffect(() => {
+    setReviewDueDraft(reviewDue);
+  }, [reviewDue]);
+  useEffect(() => {
+    setReviewMaxDraft(String(reviewMax));
+  }, [reviewMax]);
 
   return (
     <section>
@@ -231,6 +306,24 @@ function EditorSection() {
         </select>
       </div>
 
+      {/* Issue #379: `.adoc` `:attr:` document header as edit properties */}
+      <div className="setting-item" data-testid="settings-adoc-attribute-header-as-properties">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.adocAttributeHeaderAsProperties")}</div>
+          <div className="setting-desc">{t("settings.adocAttributeHeaderAsPropertiesDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${adocHeaderProps ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={adocHeaderProps}
+          aria-label={t("settings.adocAttributeHeaderAsProperties")}
+          data-testid="settings-adoc-header-properties-toggle"
+          onClick={() => setAdocAttributeHeaderAsProperties(!adocHeaderProps)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+
       {/* R156: allow folding heading sections (Obsidian "Fold heading", default ON) */}
       <div className="setting-item">
         <div className="setting-info">
@@ -244,6 +337,24 @@ function EditorSection() {
           aria-label={t("settings.foldHeading")}
           data-testid="settings-fold-heading-toggle"
           onClick={() => setFoldHeading(!foldH)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+
+      {/* #396: remember per-file reading breakpoint (line + inline offset + scrollTop, default ON) */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.rememberCursorPerFile")}</div>
+          <div className="setting-desc">{t("settings.rememberCursorPerFileDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${rememberCursor ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={rememberCursor}
+          aria-label={t("settings.rememberCursorPerFile")}
+          data-testid="settings-remember-cursor-per-file-toggle"
+          onClick={() => setRememberCursorPerFile(!rememberCursor)}
         >
           <span className="settings-toggle-thumb" />
         </button>
@@ -359,6 +470,65 @@ function EditorSection() {
         </button>
       </div>
 
+      {/* #380: AsciiDoc smart completion — independent of autoPairMarkdown */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.adocCompletionEnabled")}</div>
+          <div className="setting-desc">{t("settings.adocCompletionEnabledDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${adocCompletionOn ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={adocCompletionOn}
+          aria-label={t("settings.adocCompletionEnabled")}
+          data-testid="settings-adoc-completion-enabled"
+          onClick={() => setAdocCompletionEnabled(!adocCompletionOn)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+
+      {/* #380: cap the xref popup to keep large vaults responsive (10–200, default 40) */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.adocCompletionMaxItems")}</div>
+          <div className="setting-desc">{t("settings.adocCompletionMaxItemsDesc")}</div>
+        </div>
+        <div className="settings-slider">
+          <input
+            type="range"
+            min={10}
+            max={200}
+            step={1}
+            value={adocCompletionMax}
+            aria-label={t("settings.adocCompletionMaxItems")}
+            data-testid="settings-adoc-completion-max-items"
+            onChange={(e) => setAdocCompletionMaxItems(Number(e.target.value))}
+          />
+          <span className="settings-slider-value" data-testid="settings-adoc-completion-max-items-value">
+            {adocCompletionMax}
+          </span>
+        </div>
+      </div>
+
+      {/* #380: rank by recent opens / reference frequency */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.adocCompletionRankByRecent")}</div>
+          <div className="setting-desc">{t("settings.adocCompletionRankByRecentDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${adocRankRecent ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={adocRankRecent}
+          aria-label={t("settings.adocCompletionRankByRecent")}
+          data-testid="settings-adoc-completion-rank-recent"
+          onClick={() => setAdocCompletionRankByRecent(!adocRankRecent)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+
       {/* R232: Smart lists — auto indentation and list item placement (Obsidian "Smart lists", default ON) */}
       <div className="setting-item">
         <div className="setting-info">
@@ -372,6 +542,24 @@ function EditorSection() {
           aria-label={t("settings.smartLists")}
           data-testid="settings-smart-lists-toggle"
           onClick={() => setSmartLists(!smartList)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+
+      {/* #394: smart paste HTML as target-format syntax (default OFF — zero regression for plain text) */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.pasteHtmlAsSyntax")}</div>
+          <div className="setting-desc">{t("settings.pasteHtmlAsSyntaxDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${smartHtmlPaste ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={smartHtmlPaste}
+          aria-label={t("settings.pasteHtmlAsSyntax")}
+          data-testid="settings-paste-html-as-syntax-toggle"
+          onClick={() => setPasteHtmlAsSyntax(!smartHtmlPaste)}
         >
           <span className="settings-toggle-thumb" />
         </button>
@@ -420,6 +608,34 @@ function EditorSection() {
         </div>
       </div>
 
+      {/* Issue #404: oversized text notes ask (read-only preview / edit anyway)
+          above this threshold; attachments are unaffected. */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.largeNoteWarnKb")}</div>
+          <div className="setting-desc">{t("settings.largeNoteWarnKbDesc")}</div>
+        </div>
+        <div className="settings-slider">
+          <input
+            className="settings-text-input"
+            type="number"
+            min={LARGE_NOTE_WARN_KB_MIN}
+            max={LARGE_NOTE_WARN_KB_MAX}
+            step={64}
+            value={warnKb}
+            aria-label={t("settings.largeNoteWarnKb")}
+            data-testid="settings-large-note-warn-kb"
+            onChange={(e) => {
+              const n = Number.parseInt(e.target.value, 10);
+              if (Number.isFinite(n)) setLargeNoteEditorWarnKb(n);
+            }}
+          />
+          <span className="settings-slider-value" data-testid="settings-large-note-warn-kb-value">
+            KB
+          </span>
+        </div>
+      </div>
+
       <h3 className="settings-subheader" data-testid="settings-subheader-editor-advanced">{t("settings.subheaderAdvanced")}</h3>
 
       {/* R253: Vim key bindings — @replit/codemirror-vim in the editor (Obsidian "Vim 模式", Editor › Advanced per reference/01-编辑器.md, default OFF) */}
@@ -439,6 +655,63 @@ function EditorSection() {
           <span className="settings-toggle-thumb" />
         </button>
       </div>
+
+      {/* Issue #482: review queue due field + daily cap */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.reviewDueField")}</div>
+          <div className="setting-desc">{t("settings.reviewDueFieldDesc")}</div>
+        </div>
+        <input
+          className="settings-text-input"
+          type="text"
+          spellCheck={false}
+          value={reviewDueDraft}
+          aria-label={t("settings.reviewDueField")}
+          data-testid="settings-review-due-field"
+          onChange={(e) => {
+            setReviewDueDraft(e.target.value);
+            setBatch3ReviewDueField(e.target.value);
+          }}
+          onBlur={() => {
+            const next = sanitizeReviewDueField(reviewDueDraft);
+            setBatch3ReviewDueField(next);
+            setReviewDueDraft(next);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") e.currentTarget.blur();
+          }}
+        />
+      </div>
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.reviewMaxPerDay")}</div>
+          <div className="setting-desc">{t("settings.reviewMaxPerDayDesc")}</div>
+        </div>
+        <input
+          className="settings-text-input"
+          type="number"
+          min={1}
+          max={999}
+          step={1}
+          value={reviewMaxDraft}
+          aria-label={t("settings.reviewMaxPerDay")}
+          data-testid="settings-review-max-per-day"
+          onChange={(e) => {
+            const raw = e.target.value;
+            setReviewMaxDraft(raw);
+            if (/^\d+$/.test(raw.trim())) setBatch3ReviewMaxPerDay(Number(raw));
+          }}
+          onBlur={() => {
+            setBatch3ReviewMaxPerDay(Number(reviewMaxDraft));
+            setReviewMaxDraft(String(batch3ReviewMaxPerDay.get()));
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") e.currentTarget.blur();
+          }}
+        />
+      </div>
+
     </section>
   );
 }
@@ -449,15 +722,20 @@ function FilesAndLinksSection() {
   const app = useApp();
   const t = useI18n();
   const autoUpdate = useStore(autoUpdateLinks);
+  const preserveExportLinks = useStore(exportPreserveInternalLinks);
   const askDelete = useStore(deleteConfirm);
   const attachMode = useStore(attachmentDeleteMode);
+  const dedupeByHash = useStore(attachmentDedupeByHash);
   const useMdLinks = useStore(linkUseMarkdown);
   const linkPath = useStore(linkPathFormat);
+  const adocSyntax = useStore(adocInsertLinkSyntax);
   const xrefMode = useStore(adocXrefOpenMode);
   /* R89: default location for new notes */
   const newNoteLoc = useStore(newNoteLocation);
   const newNoteFolderVal = useStore(newNoteFolder);
   const newNoteFmt = useStore(newNoteFormat);
+  /* #397: Quick Capture folder (default "00 Inbox", validated via newNote.ts) */
+  const quickFolder = useStore(quickCaptureFolder);
   /* R273: attachment folder location — Obsidian renders this as a dropdown
      (root / specified / current / subfolder) + a conditional path input, where
      the mode is encoded into the single attachmentFolder string. Hold the mode +
@@ -471,9 +749,28 @@ function FilesAndLinksSection() {
   };
   /* R96: excluded files (search/graph/explorer filter) */
   const excluded = useStore(excludedRaw);
+  /* #472: search-result bulk actions → second-confirm threshold */
+  const batchConfirmSize = useStore(searchConfirmBatchSize);
   /* R275: enable obsidian:// URI in-app routing (Files & Links → Advanced). */
   const uriLinks = useStore(uriLinksEnabled);
   const restrictAdoc = useStore(restrictAdocPassthrough);
+  const respectAdocHeader = useStore(respectHeaderAttributes);
+  /* Issue #482: draft-based batch confirm threshold; commits both settings stores
+     (the canonical #472 store and the #482 batch-3 mirror share one storage key). */
+  const [batchDraft, setBatchDraft] = useState(String(batchConfirmSize));
+  useEffect(() => {
+    setBatchDraft(String(batchConfirmSize));
+  }, [batchConfirmSize]);
+  const commitBatchSize = (): void => {
+    const raw = batchDraft.trim();
+    if (/^\d+$/.test(raw)) {
+      setSearchConfirmBatchSize(Number(raw));
+      setBatch3ConfirmBatchSize(Number(raw));
+    }
+    setBatchDraft(String(searchConfirmBatchSize.get()));
+  };
+  /* #388: excluded-files audit scope */
+  const respectExcluded = useStore(auditRespectExcludedFiles);
 
   return (
     <section>
@@ -542,6 +839,24 @@ function FilesAndLinksSection() {
         </select>
       </div>
 
+      {/* #397: Quick Capture Inbox folder */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.quickCaptureFolder")}</div>
+          <div className="setting-desc">{t("settings.quickCaptureDesc")}</div>
+        </div>
+        <input
+          className="settings-text-input"
+          type="text"
+          value={quickFolder}
+          placeholder="00 Inbox"
+          spellCheck={false}
+          aria-label={t("settings.quickCaptureFolder")}
+          data-testid="settings-quick-capture-folder"
+          onChange={(e) => setQuickCaptureFolder(e.target.value)}
+        />
+      </div>
+
       {/* R273: Obsidian renders 附件默认存放路径 as a dropdown (reference 02-文件与链接-01);
           Geode preserves the existing "assets" default and encodes the mode into the single attachmentFolder string. */}
       <div className="setting-item">
@@ -580,6 +895,50 @@ function FilesAndLinksSection() {
         </div>
       )}
 
+      {/* Issue #479: reuse an existing attachment whose SHA-256 content matches
+          (default ON) instead of writing a duplicate file. */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.attachmentDedupe")}</div>
+          <div className="setting-desc">{t("settings.attachmentDedupeDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${dedupeByHash ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={dedupeByHash}
+          aria-label={t("settings.attachmentDedupe")}
+          data-testid="settings-attachment-dedupe-toggle"
+          onClick={() => {
+            setAttachmentDedupeByHash(!dedupeByHash);
+            setBatch3AttachmentDedupe(!dedupeByHash);
+          }}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+
+      {/* Issue #482: batch actions touching more files than this ask first */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.searchConfirmBatchSize")}</div>
+          <div className="setting-desc">{t("settings.searchConfirmBatchSizeDesc")}</div>
+        </div>
+        <input
+          className="settings-text-input"
+          type="number"
+          min={1}
+          max={1000}
+          step={1}
+          value={batchDraft}
+          aria-label={t("settings.searchConfirmBatchSize")}
+          data-testid="settings-search-confirm-batch-size"
+          onChange={(e) => setBatchDraft(e.target.value)}
+          onBlur={commitBatchSize}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") e.currentTarget.blur();
+          }}
+        />
+      </div>
       <h3 className="settings-subheader" data-testid="settings-subheader-links">{t("settings.subheaderLinks")}</h3>
 
       {/* Issue #273: cross-file AsciiDoc xref default open mode (new window vs same-window overwrite). */}
@@ -622,6 +981,32 @@ function FilesAndLinksSection() {
         </select>
       </div>
 
+      {/* Issue #385: AsciiDoc link syntax (xref / xref-short / link-macro),
+          shared by link insertion and unlinked-mention conversion. */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.adocInsertLinkSyntax")}</div>
+          <div className="setting-desc">{t("settings.adocInsertLinkSyntaxDesc")}</div>
+        </div>
+        <select
+          className="settings-select"
+          data-testid="settings-adoc-insert-link-syntax"
+          value={adocSyntax}
+          aria-label={t("settings.adocInsertLinkSyntax")}
+          onChange={(e) =>
+            setAdocInsertLinkSyntax(
+              e.target.value === "xref-short" || e.target.value === "link-macro"
+                ? e.target.value
+                : "xref",
+            )
+          }
+        >
+          <option value="xref">{t("settings.adocInsertLinkXref")}</option>
+          <option value="xref-short">{t("settings.adocInsertLinkXrefShort")}</option>
+          <option value="link-macro">{t("settings.adocInsertLinkMacro")}</option>
+        </select>
+      </div>
+
       <div className="setting-item">
         <div className="setting-info">
           <div className="setting-name">{t("settings.autoUpdateLinks")}</div>
@@ -634,6 +1019,27 @@ function FilesAndLinksSection() {
           aria-label={t("settings.autoUpdateLinks")}
           data-testid="settings-auto-update-links"
           onClick={() => setAutoUpdateLinks(!autoUpdate)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+
+      {/* #400: batch HTML site export — rewrite internal links to ./<page>.html */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.exportPreserveInternalLinks")}</div>
+          <div className="setting-desc">{t("settings.exportPreserveInternalLinksDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${preserveExportLinks ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={preserveExportLinks}
+          aria-label={t("settings.exportPreserveInternalLinks")}
+          data-testid="settings-export-preserve-internal-links-toggle"
+          onClick={() => {
+            setExportPreserveInternalLinks(!preserveExportLinks);
+            setBatch2ExportPreserveLinks(!preserveExportLinks);
+          }}
         >
           <span className="settings-toggle-thumb" />
         </button>
@@ -754,6 +1160,24 @@ function FilesAndLinksSection() {
         </button>
       </div>
 
+      {/* #477: respect whitelisted AsciiDoc document-header render attributes. Default OFF. */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.respectAdocHeaderAttributes")}</div>
+          <div className="setting-desc">{t("settings.respectAdocHeaderAttributesDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${respectAdocHeader ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={respectAdocHeader}
+          aria-label={t("settings.respectAdocHeaderAttributes")}
+          data-testid="settings-respect-adoc-header-attributes-toggle"
+          onClick={() => setRespectHeaderAttributes(!respectAdocHeader)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+
       {/* R228: rebuild the in-memory metadata cache (Obsidian "Rebuild vault cache", Advanced) */}
       <div className="setting-item">
         <div className="setting-info">
@@ -766,6 +1190,23 @@ function FilesAndLinksSection() {
           onClick={() => void app.commands.execute("app:rebuild-cache")}
         >
           {t("settings.rebuildCacheButton")}
+        </button>
+      </div>
+
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.auditRespectExcludedFiles")}</div>
+          <div className="setting-desc">{t("settings.auditRespectExcludedFilesDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${respectExcluded ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={respectExcluded}
+          aria-label={t("settings.auditRespectExcludedFiles")}
+          data-testid="settings-audit-respect-excluded-files"
+          onClick={() => setAuditRespectExcludedFiles(!respectExcluded)}
+        >
+          <span className="settings-toggle-thumb" />
         </button>
       </div>
     </section>

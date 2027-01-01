@@ -57,6 +57,7 @@ node .calibration/r78-e2e.mjs
 - `src/compat` is isolated compatibility code and must not be imported by first-party features.
 - User notes are plain `.md` or `.adoc` files sharing one local vault. Be extremely conservative around file writes, rename propagation, editor transactions, and vault IO.
 - Add or preserve `data-testid` attributes for UI that needs E2E coverage.
+- Every module under `src/` must be reachable from the production entry (`npm run verify:orphan-modules` enforces it). When splitting a file into modules or resolving a full-merge conflict over a split PR, state in the PR/commit description which side is kept and delete the other — never leave two copies of the same implementation or the same `data-testid` behind.
 
 ## Legal and compatibility boundaries
 

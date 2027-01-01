@@ -480,8 +480,9 @@ describe("AsciiDoc typing assists", () => {
     });
     expect(source(ctx("----\n:to", 7))).toBeNull();
 
+    // #380: completion is decoupled from autoPairMarkdown; it has its own toggle.
     setAutoPairMarkdown(false);
-    expect(source(ctx(":to", 3))).toBeNull();
+    expect(source(ctx(":to", 3))?.options.some((o) => o.label === "toc")).toBe(true);
     setAutoPairMarkdown(true);
     const mdSource = adocCompletionSource(app, () => "Notes/Demo.md");
     expect(mdSource(ctx(":to", 3))).toBeNull();

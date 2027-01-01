@@ -18,6 +18,7 @@ export const RIGHT_PANEL_PLUGIN: Readonly<Record<string, string>> = {
   allproperties: "properties",
   fileproperties: "properties",
   ai: "ai",
+  calendar: "daily-note",
   "syntax-guide": "syntax-guide",
   tts: "reader-tts",
 };
@@ -34,6 +35,7 @@ export const RIGHT_PANEL_FALLBACK_ORDER: readonly string[] = [
   "ai",
   // Opt-in panels: ordered last so they are only chosen when every standard
   // panel above is unavailable (never ahead of the standard panels).
+  "calendar",
   "tts",
   "syntax-guide",
 ];
@@ -48,8 +50,14 @@ export const KNOWN_BUILTIN_PANELS: ReadonlySet<string> = new Set([
   "tags",
   "ai",
   "backlinks",
+  "calendar",
   "syntax-guide",
   "tts",
+  // Shell-owned panels (no plugin toggle); not in the fallback order so a
+  // stale/unknown persisted id never auto-selects them.
+  "recent",
+  // ADR-004: vault tasks panel (shell-owned, selectable as default panel).
+  "tasks",
 ]);
 
 /** Is this panel owned by one of the #70 right-panel plugins? */
@@ -98,11 +106,16 @@ export function resolveRightPanel(
 }
 
 /** Panels that can be selected as the default right-sidebar panel right now:
- *  every known builtin panel whose owning plugin is enabled. */
+ *  every known builtin panel whose owning plugin is enabled. Shell-owned panels
+ *  that are not in the fallback order (e.g. `recent`) are appended last. */
 export function selectableRightPanels(
   isEnabled: (pluginId: string) => boolean,
 ): readonly string[] {
-  return RIGHT_PANEL_FALLBACK_ORDER.filter((id) => isPanelAvailable(id, isEnabled));
+  const ordered = RIGHT_PANEL_FALLBACK_ORDER.filter((id) => isPanelAvailable(id, isEnabled));
+  const extras = [...KNOWN_BUILTIN_PANELS].filter(
+    (id) => !RIGHT_PANEL_FALLBACK_ORDER.includes(id),
+  );
+  return [...ordered, ...extras];
 }
 
 /** Unique plugin ids that own right-sidebar panels, in display order.

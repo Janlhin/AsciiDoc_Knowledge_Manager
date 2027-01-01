@@ -6,13 +6,17 @@
  * the structural transform + serialization live in the pure `core/tableEditor`.
  * Each command rewrites the whole table in a single transaction (undo-atomic) and
  * drops the caret in the affected cell. No default hotkeys (Obsidian leaves them
- * unset). Whole-table replace touches .md bytes → data-safety 逻辑档.
+ * unset). Whole-table replace touches .md/.adoc bytes → data-safety 逻辑档.
+ *
+ * Issue #393: the same 15 command ids also operate on flat AsciiDoc `|===`
+ * tables in `.adoc` files (via `findAdocTableRanges` + `applyAdocTableOp`).
  */
 import { EditorView } from "@codemirror/view";
 import type { EditorCommandsApp } from "./editorCommands";
 import { t, type I18nKey } from "@core/i18n";
-import { applyTableOp, type TableOp } from "@core/tableEditor";
-import { findTableRanges } from "./liveTables";
+import { formatOfPath } from "@core/parsers/indexable";
+import { applyAdocTableOp, applyTableOp, type TableOp } from "@core/tableEditor";
+import { findAdocTableRanges, findTableRanges } from "./liveTables";
 
 interface TableCommandSpec {
   id: string;
@@ -39,31 +43,37 @@ const TABLE_COMMANDS: TableCommandSpec[] = [
   { id: "editor:table-align-center", nameKey: "cmd.tableAlignCenter", op: "align-center" },
 ];
 
-/** Apply a table op at the cursor; no-op (returns false) if the cursor isn't in a table. */
-function runTableOp(view: EditorView, op: TableOp): boolean {
+/** Apply a table op at the cursor; no-op (returns false) if the cursor isn't in
+ *  a safely editable table or the op is a no-op. */
+function runTableOp(view: EditorView, op: TableOp, isAdoc: boolean): boolean {
   const pos = view.state.selection.main.head;
-  const range = findTableRanges(view.state).find((r) => pos >= r.from && pos <= r.to);
+  const ranges = isAdoc ? findAdocTableRanges(view.state) : findTableRanges(view.state);
+  const range = ranges.find((r) => pos >= r.from && pos <= r.to);
   if (!range) return false;
   const tableText = view.state.doc.sliceString(range.from, range.to);
-  const result = applyTableOp(op, tableText, pos - range.from);
+  const result = isAdoc
+    ? applyAdocTableOp(op, tableText, pos - range.from)
+    : applyTableOp(op, tableText, pos - range.from);
   if (!result) return false;
-  // findTableRanges starts the range at the header's first pipe, so a list-nested
-  // / indented table's leading indent sits BEFORE range.from on the header line but
-  // is part of [from,to] on every other row. The pure model serializes flush-left,
-  // so we must re-apply the indent to every row or the delimiter/body rows lose it
-  // and the table collapses (底线① — mutating non-cursor lines). We extend the
-  // replace to the line start and prefix every serialized line with that indent.
-  const headerLineFrom = view.state.doc.lineAt(range.from).from;
-  const indent = view.state.doc.sliceString(headerLineFrom, range.from);
   let from = range.from;
   let insert = result.text;
   let cursor = result.cursorOffsetInTable;
-  if (indent.length > 0 && /^[ \t]+$/.test(indent)) {
-    from = headerLineFrom;
-    insert = insert.split("\n").map((line) => indent + line).join("\n");
-    // each line before (and including) the caret's line gained `indent.length`
-    const linesBeforeCaret = result.text.slice(0, result.cursorOffsetInTable).split("\n").length;
-    cursor = result.cursorOffsetInTable + indent.length * linesBeforeCaret;
+  if (!isAdoc) {
+    // findTableRanges starts the range at the header's first pipe, so a list-nested
+    // / indented table's leading indent sits BEFORE range.from on the header line but
+    // is part of [from,to] on every other row. The pure model serializes flush-left,
+    // so we must re-apply the indent to every row or the delimiter/body rows lose it
+    // and the table collapses (底线① — mutating non-cursor lines). We extend the
+    // replace to the line start and prefix every serialized line with that indent.
+    const headerLineFrom = view.state.doc.lineAt(range.from).from;
+    const indent = view.state.doc.sliceString(headerLineFrom, range.from);
+    if (indent.length > 0 && /^[ \t]+$/.test(indent)) {
+      from = headerLineFrom;
+      insert = insert.split("\n").map((line) => indent + line).join("\n");
+      // each line before (and including) the caret's line gained `indent.length`
+      const linesBeforeCaret = result.text.slice(0, result.cursorOffsetInTable).split("\n").length;
+      cursor = result.cursorOffsetInTable + indent.length * linesBeforeCaret;
+    }
   }
   view.dispatch({
     changes: { from, to: range.to, insert },
@@ -75,15 +85,18 @@ function runTableOp(view: EditorView, op: TableOp): boolean {
   return true;
 }
 
-export function registerTableCommands(app: EditorCommandsApp, getView: () => EditorView | null) {
+export function registerTableCommands(
+  app: Pick<EditorCommandsApp, "commands">,
+  getActive: () => { path: string; view: EditorView } | null,
+) {
   return TABLE_COMMANDS.map((spec) =>
     app.commands.register({
       id: spec.id,
       name: () => t(spec.nameKey),
-      available: () => getView() !== null,
+      available: () => getActive() !== null,
       callback: () => {
-        const view = getView();
-        if (view) runTableOp(view, spec.op);
+        const active = getActive();
+        if (active) runTableOp(active.view, spec.op, formatOfPath(active.path) === "adoc");
       },
     }),
   );

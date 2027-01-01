@@ -11,8 +11,22 @@ import { EditorView } from "@codemirror/view";
 import type { GeodeApp } from "@app/AppContext";
 import { importAttachment } from "@core/attachments";
 import { EXPLORER_MIME } from "@core/explorerMove";
+import { t } from "@core/i18n";
 import { formatLink } from "@core/linkFormat";
 import { IMAGE_EXTS } from "@core/markdown";
+
+/** Issue #479: transient toast surfacing that a duplicate attachment paste/
+ *  drop reused an existing file ("已复用 assets/xxx.png"). Feature-local DOM
+ *  notice per the existing notice convention (no cross-feature import). */
+function showAttachmentReuseNotice(message: string): void {
+  document.querySelector(".attachment-reuse-notice")?.remove();
+  const el = document.createElement("div");
+  el.className = "attachment-reuse-notice";
+  el.textContent = message;
+  el.setAttribute("data-testid", "attachment-reuse-notice");
+  document.body.appendChild(el);
+  window.setTimeout(() => el.remove(), 4000);
+}
 
 /** R67 (㉛): a vault FILE dragged from the explorer becomes a link (`.md`) or an
  *  embed (anything else) at the drop point. Returns null (no insertion) for
@@ -86,13 +100,14 @@ export async function ingestFiles(
   for (const { file, name } of files) {
     try {
       const data = new Uint8Array(await file.arrayBuffer());
-      const { linktext } = await importAttachment(
+      const { path, linktext, reused } = await importAttachment(
         { vault: app.vault, metadata: app.metadata },
         getPath(),
         name,
         data,
       );
       links.push(`![[${linktext}]]`);
+      if (reused) showAttachmentReuseNotice(t("editor.attachmentReused", { path }));
     } catch (err) {
       console.error(`[attachments] import failed: ${name}`, err);
     }

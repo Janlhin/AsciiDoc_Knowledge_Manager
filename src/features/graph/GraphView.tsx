@@ -45,6 +45,7 @@ import {
   localEdges,
   localSubgraph,
   nodeGroupColor,
+  partitionIncludeEdges,
   savePrefs,
   sliderFillPercent,
   TAG_PREFIX,
@@ -175,6 +176,8 @@ interface SimLink extends SimulationLinkDatum<SimNode> {
   count?: number;
   /** Folder-mode: full status breakdown + folded refs for the edge tooltip. */
   detail?: RepresentativeEdge;
+  /** #387: `include::` assembly edge — drawn as an independent dotted stroke. */
+  include?: boolean;
 }
 
 /** Content of the representative-edge hover tooltip. */
@@ -858,6 +861,7 @@ export function GraphView() {
       const status = link.status ?? "resolved";
       const style = edgeStyleForStatus(status);
       const count = link.count ?? 1;
+      const includeEdge = link.include === true;
 
       // #366: same-folder references folded onto one folder node → a closed,
       // non-overlapping small ring above it, labelled with the reference count.
@@ -893,22 +897,25 @@ export function GraphView() {
       const width = (aggregated
         ? disp.linkThickness * (1 + Math.min(2, Math.log10(count + 1)))
         : lit || pathLit ? disp.linkThickness * 1.6 : disp.linkThickness) * (edgeHot ? 1.5 : 1) / t.k;
-      ctx.strokeStyle = lit || edgeHot || pathLit
-        ? p.accent
-        : style.tone === "broken"
-          ? p.broken
-          : style.tone === "unresolved"
-            ? p.unresolved
-            : p.borderStrong;
-      ctx.globalAlpha = lit || edgeHot || pathLit ? 0.95 : aggregated ? 0.7 : dimAlpha;
+      ctx.strokeStyle = includeEdge
+        ? p.attachment
+        : lit || edgeHot || pathLit
+          ? p.accent
+          : style.tone === "broken"
+            ? p.broken
+            : style.tone === "unresolved"
+              ? p.unresolved
+              : p.borderStrong;
+      ctx.globalAlpha = lit || edgeHot || pathLit ? 0.95 : includeEdge ? 0.85 : aggregated ? 0.7 : dimAlpha;
       ctx.lineWidth = width;
       // Broken edges render dashed in the broken palette colour; unresolved edges
-      // render dotted in the unresolved colour; resolved / anchor-missing edges keep
-      // the prior solid border-strong look.
+      // render dotted in the unresolved colour; #387 assembly edges render dotted
+      // in the attachment colour; resolved / anchor-missing edges stay solid.
       ctx.setLineDash(
-        style.dash === "dashed" ? [5 / t.k, 4 / t.k]
-          : style.dash === "dotted" ? [2 / t.k, 4 / t.k]
-          : [],
+        includeEdge ? [2 / t.k, 4 / t.k]
+          : style.dash === "dashed" ? [5 / t.k, 4 / t.k]
+            : style.dash === "dotted" ? [2 / t.k, 4 / t.k]
+              : [],
       );
       // #323: aggregated edges get a subtle deterministic bow so parallel
       // folder spokes don't look like a single straight fan; doc edges stay
@@ -1678,6 +1685,14 @@ export function GraphView() {
       exNodes = exNodes.concat(attNodes);
       exEdges = exEdges.concat(attEdges);
     }
+    // #387: when the toggle is ON, `include::` assembly edges are partitioned
+    // out of the ordinary link bucket for their own dotted stroke (folder mode
+    // keeps its reference-report aggregation). OFF → empty key set → zero regression.
+    const includeKeys = new Set(
+      prefs.includeEdges && prefs.mode !== "folder"
+        ? app.metadata.getIncludeEdges().map((e) => edgeKey(e.from, e.to))
+        : [],
+    );
     const data = applyGraphFilters(exNodes, exEdges, prefs.filters, edgeStatus);
     const buildStart = performance.now();
 
@@ -2170,12 +2185,18 @@ export function GraphView() {
       const dist = baseRadius * (0.55 + 0.45 * ((h % 1000000) / 1000000));
       return { ...n, x: Math.cos(angle) * dist, y: Math.sin(angle) * dist };
     });
-    const links: SimLink[] = renderedEdges.map((e) => ({
+    const partitioned = partitionIncludeEdges(renderedEdges, includeKeys);
+    const asLink = (e: (typeof renderedEdges)[number], include?: boolean): SimLink => ({
       source: e.source,
       target: e.target,
       kind: e.kind,
       status: renderedStatus.get(edgeKey(e.source, e.target)),
-    }));
+      ...(include === true ? { include: true } : {}),
+    });
+    const links: SimLink[] = [
+      ...partitioned.normal.map((e) => asLink(e)),
+      ...partitioned.include.map((e) => asLink(e, true)),
+    ];
 
     // #323 follow-up: nodes that entered after a mode / filter / display switch
     // slide in from the old cluster centroid instead of popping onto the annulus.
@@ -2285,6 +2306,7 @@ export function GraphView() {
     prefs.filters.degreeFilter,
     prefs.display.tags,
     prefs.display.attachments,
+    prefs.includeEdges,
     prefs.time.mode,
     prefs.time.recentDays,
     prefs.clusters.enabled,
@@ -4001,6 +4023,17 @@ export function GraphView() {
             />
             <span>{t("graph.showAttachments")}</span>
           </label>
+          {/* #388: include:: composition edges (default OFF) */}
+          <label className="graph-toggle">
+            <input
+              type="checkbox"
+              data-testid="graph-include-edges"
+              checked={prefs.includeEdges}
+              onChange={(e) => setPrefs((p) => ({ ...p, includeEdges: e.target.checked }))}
+            />
+            <span>{t("settings.graphIncludeEdges")}</span>
+          </label>
+            <span>{t("graph.showIncludeEdges")}</span>
           {prefs.mode === "local" && (
             <>
               <div className="graph-settings-group">{t("graph.localLinks")}</div>

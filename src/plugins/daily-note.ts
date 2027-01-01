@@ -38,5 +38,10 @@ export const dailyNotePlugin: GeodePlugin = {
       name: () => t("cmd.dailyNotePrev"),
       callback: () => void openOrCreateDailyNote(app.vault, app.workspace, addDays(baseDate(app), -1)),
     });
+    app.commands.register({
+      id: "app:show-daily-calendar",
+      name: () => t("cmd.showDailyCalendar"),
+      callback: () => app.workspace.setRightPanel("calendar"),
+    });
   },
 };

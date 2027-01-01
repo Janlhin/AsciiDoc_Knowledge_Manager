@@ -11,6 +11,7 @@ import { loadRecentVaults, pushRecentVault, removeRecentVault } from "@core/rece
 import { renameHeadingAt, type HeadingChange } from "@core/renameHeading";
 import { AppContext, GeodeApp } from "@app/AppContext";
 import { loadObsidianPlugins, obsidianLoadReport } from "@compat/obsidian/loader";
+import { obsidianGapLog } from "@compat/obsidian/gaps";
 import { installPhase3SandboxBridgeDefaults } from "@compat/obsidian/sandboxLoader";
 import {
   initObsidianCss,
@@ -235,6 +236,8 @@ async function bootstrap() {
     // app layer hands the compat load report to feature modules (no direct
     // @compat imports below the app layer)
     obsidianLoadReport,
+    // #480: append-only API gap log for the compatibility diagnostics panel
+    obsidianGapLog,
     // Obsidian theme/snippet CSS layer handle (R20, same hand-over pattern)
     obsidianCss: {
       state: obsidianCssState,
@@ -636,7 +639,7 @@ async function bootstrap() {
     const handle = await app.documents.acquire(path);
     try {
       const before = handle.getText();
-      const edit = buildRemoveProperty(before, key);
+      const edit = buildRemoveProperty(before, key, path);
       if (edit) handle.applyExternalEdits([edit]);
       return { before, after: handle.getText() };
     } finally {
@@ -1019,7 +1022,7 @@ async function bootstrap() {
   // assigned BEFORE loadExternal.
   const switcherHost = globalThis as typeof globalThis & {
     __geodeSwitcher?: {
-      mode: (q: string) => "file" | "heading" | "block";
+      mode: (q: string) => "file" | "heading" | "block" | "anchor";
       headings: (q: string) => Array<{ path: string; text: string; from: number }>;
       blocks: (q: string) => Array<{ path: string; id: string }>;
     };

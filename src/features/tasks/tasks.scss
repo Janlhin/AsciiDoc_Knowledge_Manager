@@ -1,0 +1,117 @@
+/* Issue #381 — vault-wide task panel (right sidebar). */
+
+.tasks-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.tasks-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 8px 12px;
+  min-height: 0;
+}
+
+.tasks-empty {
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--text-faint);
+  font-size: 12.5px;
+}
+
+.tasks-status {
+  margin-bottom: 12px;
+}
+
+.tasks-status-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 6px 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.tasks-count {
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.tasks-folder-name {
+  padding: 4px 6px;
+  font-size: 11px;
+  color: var(--text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tasks-file {
+  margin-bottom: 6px;
+}
+
+.tasks-file-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 5px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-normal);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tasks-file-name:hover {
+  background: var(--bg-hover);
+}
+
+.tasks-format {
+  padding: 1px 4px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-faint);
+  background: var(--bg-panel-alt);
+  flex-shrink: 0;
+}
+
+.tasks-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 3px 6px;
+  border-radius: 5px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-normal);
+  cursor: pointer;
+}
+
+.tasks-row:hover {
+  background: var(--bg-hover);
+}
+
+.tasks-row .task-checkbox {
+  margin: 3px 0 0;
+  flex-shrink: 0;
+}
+
+.tasks-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tasks-text.is-checked {
+  color: var(--text-faint);
+  text-decoration: line-through;
+}

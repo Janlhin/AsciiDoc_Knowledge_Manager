@@ -292,6 +292,35 @@ export function includeEdges(
   return out;
 }
 
+export interface IncludeRelations {
+  /** Distinct vault-relative paths whose `include::` resolves to `path`, sorted. */
+  includedBy: string[];
+  /** Distinct vault-relative paths included by `path` (resolved only), sorted. */
+  includes: string[];
+}
+
+/**
+ * Direct assembly relations of one document, derived from {@link includeEdges}.
+ * Pure; unresolved includes produce no edge (the preview warning bar owns them).
+ */
+export function includeRelationsFor(
+  path: string,
+  notes: ReadonlyArray<{ path: string; links?: ReadonlyArray<LinkRef> }>,
+  index: DocIndex,
+  antora?: AntoraIndex,
+): IncludeRelations {
+  const includedBy = new Set<string>();
+  const includes = new Set<string>();
+  for (const edge of includeEdges(notes, index, antora)) {
+    if (edge.to === path) includedBy.add(edge.from);
+    if (edge.from === path) includes.add(edge.to);
+  }
+  return {
+    includedBy: [...includedBy].sort(),
+    includes: [...includes].sort(),
+  };
+}
+
 /** Rotate a cycle so the comparison key does not depend on the entry node. */
 function canonicalCycle(cycle: ReadonlyArray<string>): string {
   let best = 0;

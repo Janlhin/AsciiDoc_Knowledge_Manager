@@ -14,9 +14,16 @@ import {
 import { Prec, type Extension, type Text } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import type { GeodeApp } from "@app/AppContext";
-import { autoPairMarkdown } from "@core/appearance";
+import {
+  adocCompletionEnabled,
+  adocCompletionMaxItems,
+  adocCompletionRankByRecent,
+} from "@core/appearance";
+import { loadRecentXrefPaths } from "@core/adocXrefMru";
 import type { WrapEdit } from "@core/bracketWrap";
 import { formatOfPath } from "@core/parsers/indexable";
+import { fuzzyMatch } from "@core/search/fuzzy";
+import type { NoteMetadata } from "@core/types";
 import { initialAdocBlockState, scanAsciiDocLine, type AdocBlockState } from "./asciidocLanguage";
 
 /** Inline delimiters wrapped around a non-empty selection in AsciiDoc notes. */
@@ -397,13 +404,211 @@ export function adocSmartListExtension(on: boolean): Extension[] {
   ];
 }
 
+/** A CM completion option carrying the fuzzy-hit ranges in `displayLabel`. */
+export interface HighlightedCompletion extends Completion {
+  /** `[from, to]` pairs for CM6's `.cm-completionMatchedText` highlight. */
+  matchRanges: readonly number[];
+}
+
+interface XrefCandidate {
+  label: string;
+  detail: string;
+  apply: string;
+  /** Vault path — used for recent-open / reference-frequency ranking. */
+  path?: string;
+  /** Extra strings to fuzzy-match against (full path, frontmatter aliases). */
+  searchTexts?: readonly string[];
+}
+
+/** Convert sorted character indices into contiguous `[from, to]` ranges. */
+function indicesToRanges(indices: readonly number[]): number[] {
+  if (indices.length === 0) return [];
+  const ranges: number[] = [];
+  let start = indices[0];
+  let prev = start;
+  for (let i = 1; i < indices.length; i++) {
+    const at = indices[i];
+    if (at !== prev + 1) {
+      ranges.push(start, prev + 1);
+      start = at;
+    }
+    prev = at;
+  }
+  ranges.push(start, prev + 1);
+  return ranges;
+}
+
+/** Convert fuzzy match indices into contiguous `[from, to]` ranges for `getMatch`. */
+export function fuzzyMatchRanges(query: string, text: string): number[] {
+  return indicesToRanges(fuzzyMatch(query, text)?.indices ?? []);
+}
+
+interface XrefRankContext {
+  recent: readonly string[];
+  refCounts: ReadonlyMap<string, number>;
+  maxItems: number;
+  rankByRecent: boolean;
+}
+
+/** Fuzzy-filter and rank xref candidates, returning at most `maxItems` options. */
+function rankXrefCandidates(
+  candidates: readonly XrefCandidate[],
+  query: string,
+  ctx: XrefRankContext,
+): HighlightedCompletion[] {
+  const recentRank = new Map<string, number>();
+  ctx.recent.forEach((p, i) => recentRank.set(p, i));
+  const scored: Array<{
+    option: HighlightedCompletion;
+    score: number;
+    label: string;
+    recentRank: number;
+    refCount: number;
+  }> = [];
+  for (const c of candidates) {
+    let bestScore = -Infinity;
+    let bestText = c.label;
+    let bestRanges: number[] = [];
+    for (const text of [c.label, ...(c.searchTexts ?? [])]) {
+      const m = fuzzyMatch(query, text);
+      if (m === null || m.score <= bestScore) continue;
+      bestScore = m.score;
+      bestText = text;
+      bestRanges = indicesToRanges(m.indices);
+    }
+    if (bestScore === -Infinity) continue;
+    scored.push({
+      label: c.label,
+      score: bestScore,
+      recentRank: c.path ? (recentRank.get(c.path) ?? Infinity) : Infinity,
+      refCount: c.path ? (ctx.refCounts.get(c.path) ?? 0) : 0,
+      option: {
+        label: c.label,
+        // displayLabel is required for CM6 to call getMatch on a filter:false result.
+        displayLabel: bestText,
+        detail: c.detail,
+        apply: c.apply,
+        matchRanges: bestRanges,
+      },
+    });
+  }
+  scored.sort((a, b) => {
+    if (ctx.rankByRecent) {
+      if (a.recentRank !== b.recentRank) return a.recentRank - b.recentRank;
+      if (a.refCount !== b.refCount) return b.refCount - a.refCount;
+    }
+    return b.score - a.score || a.label.localeCompare(b.label);
+  });
+  return scored.slice(0, ctx.maxItems).map((s) => s.option);
+}
+
+/** Return a pre-ranked result with matched-fragment highlighting in the popup. */
+function xrefCompletionResult(from: number, options: HighlightedCompletion[]): CompletionResult {
+  return {
+    from,
+    options,
+    filter: false,
+    getMatch: (c) => (c as HighlightedCompletion).matchRanges,
+  };
+}
+
+interface RevisionCache<T> {
+  app: GeodeApp;
+  rev: number;
+  value: T;
+}
+
+function metadataRevision(app: GeodeApp): number {
+  return app.metadata?.revision?.get() ?? 0;
+}
+
+/** Vault-wide declared AsciiDoc attributes, cached per metadata revision. */
+let attributeCache: RevisionCache<Map<string, string>> | null = null;
+function declaredAdocAttributes(app: GeodeApp): Map<string, string> {
+  const rev = metadataRevision(app);
+  if (attributeCache && attributeCache.app === app && attributeCache.rev === rev) {
+    return attributeCache.value;
+  }
+  const attrs = new Map<string, string>();
+  for (const meta of app.metadata?.getAll?.() ?? []) {
+    for (const [name, value] of Object.entries(meta.adocAttributes ?? {})) {
+      if (!attrs.has(name)) attrs.set(name, value);
+    }
+  }
+  attributeCache = { app, rev, value: attrs };
+  return attrs;
+}
+
+/** Attributes declared in the live buffer (ahead of the metadata reindex). */
+const ADOC_ATTR_DECL_RE = /^:([A-Za-z0-9_-]+):[ \t]*(.*)$/gm;
+function liveAdocAttributes(doc: string): Map<string, string> {
+  const attrs = new Map<string, string>();
+  for (const m of doc.matchAll(ADOC_ATTR_DECL_RE)) {
+    attrs.set(m[1].toLowerCase(), m[2].trim());
+  }
+  return attrs;
+}
+
+/** Incoming resolved link count per note, cached per metadata revision. */
+let refCountCache: RevisionCache<Map<string, number>> | null = null;
+function xrefReferenceCounts(app: GeodeApp): Map<string, number> {
+  const rev = metadataRevision(app);
+  if (refCountCache && refCountCache.app === app && refCountCache.rev === rev) {
+    return refCountCache.value;
+  }
+  const counts = new Map<string, number>();
+  for (const meta of app.metadata?.getAll?.() ?? []) {
+    for (const link of meta.links ?? []) {
+      const resolved =
+        typeof app.metadata?.resolveByKind === "function"
+          ? app.metadata.resolveByKind(link, meta.path)
+          : app.metadata?.resolveLink(link.target, meta.path);
+      if (!resolved) continue;
+      counts.set(resolved, (counts.get(resolved) ?? 0) + 1);
+    }
+  }
+  refCountCache = { app, rev, value: counts };
+  return counts;
+}
+
+/** Resolve an xref file part to a vault path via the metadata index, with a
+ *  listing fallback so callers that only expose `getIndexableFiles` still work. */
+function resolveXrefFile(app: GeodeApp, target: string, fromPath: string): string | null {
+  const byMeta =
+    typeof app.metadata?.resolveLink === "function"
+      ? app.metadata.resolveLink(target, fromPath)
+      : null;
+  if (byMeta) return byMeta;
+  const lower = target.toLowerCase();
+  const files = app.vault.getIndexableFiles();
+  return (
+    files.find((f) => f.path.toLowerCase() === lower)?.path ??
+    files.find((f) => f.basename.toLowerCase() === lower.split("/").pop())?.path ??
+    null
+  );
+}
+
+/** Anchors (`[[id]]` / `[#id]`) of a target note, deduped and excluding
+ *  anchors inside unresolved conditional blocks. */
+function anchorIds(meta: NoteMetadata | undefined): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const a of meta?.anchors ?? []) {
+    if (a.conditional || seen.has(a.id)) continue;
+    seen.add(a.id);
+    out.push(a.id);
+  }
+  return out;
+}
+
 /**
  * Completion for AsciiDoc attribute entries, block attribute lines and xref
- * targets. Gated by the same syntax-assist setting and `.adoc` format.
+ * targets. Gated by `adocCompletionEnabled` and `.adoc` format (decoupled from
+ * `autoPairMarkdown`, issue #380).
  */
 export function adocCompletionSource(app: GeodeApp, getPath: () => string) {
   return (ctx: CompletionContext): CompletionResult | null => {
-    if (!autoPairMarkdown.get() || formatOfPath(getPath()) !== "adoc") return null;
+    if (!adocCompletionEnabled.get() || formatOfPath(getPath()) !== "adoc") return null;
     const doc = ctx.state.doc;
     const line = doc.lineAt(ctx.pos);
     if (inVerbatimOrComment(doc, line.from)) return null;
@@ -435,22 +640,75 @@ export function adocCompletionSource(app: GeodeApp, getPath: () => string) {
       };
     }
 
-    const xref = /(?:xref:|<<)([^\[\]<>\s]*)$/.exec(prefix);
+    const rankContext = (): XrefRankContext => {
+      const rankByRecent = adocCompletionRankByRecent.get();
+      return {
+        recent: rankByRecent ? loadRecentXrefPaths(app.vault.vaultName ?? "") : [],
+        refCounts: rankByRecent ? xrefReferenceCounts(app) : new Map(),
+        maxItems: adocCompletionMaxItems.get(),
+        rankByRecent,
+      };
+    };
+    const suffix = (closing: string) =>
+      ctx.state.sliceDoc(ctx.pos, ctx.pos + closing.length) === closing ? "" : closing;
+
+    // `xref:{spec}` / `<<{spec}` — declared document attribute aliases.
+    const attrRef = /(?:xref:|<<)\{([A-Za-z0-9_-]*)$/.exec(prefix);
+    if (attrRef) {
+      const short = attrRef[0].startsWith("<<");
+      const closing = short ? ">>" : "]";
+      const attrs = new Map(declaredAdocAttributes(app));
+      for (const [name, value] of liveAdocAttributes(doc.toString())) {
+        if (!attrs.has(name)) attrs.set(name, value);
+      }
+      const candidates: XrefCandidate[] = [...attrs].map(([name, value]) => ({
+        label: name,
+        detail: value || "attribute",
+        apply: `${name}}${suffix(closing)}`,
+        searchTexts: [value],
+      }));
+      const from = line.from + attrRef.index + (short ? 2 : 5) + 1;
+      return xrefCompletionResult(from, rankXrefCandidates(candidates, attrRef[1], rankContext()));
+    }
+
+    // `xref:file.adoc#anchor` / `<<file.adoc#anchor` — target file anchors.
+    const anchorRef = /(?:xref:|<<)([^\[\]<>\s#]+)#([^\[\]<>\s#]*)$/.exec(prefix);
+    if (anchorRef) {
+      const short = anchorRef[0].startsWith("<<");
+      const closing = short ? ">>" : "]";
+      const target = anchorRef[1];
+      const resolved = resolveXrefFile(app, target, getPath());
+      const meta = resolved ? app.metadata?.getMetadata?.(resolved) : undefined;
+      const candidates: XrefCandidate[] = resolved
+        ? anchorIds(meta).map((id) => ({
+            label: id,
+            detail: resolved,
+            apply: `${id}${suffix(closing)}`,
+          }))
+        : [];
+      const from = line.from + anchorRef.index + (short ? 2 : 5) + target.length + 1;
+      return xrefCompletionResult(from, rankXrefCandidates(candidates, anchorRef[2], rankContext()));
+    }
+
+    // `xref:target` / `<<target` — fuzzy-ranked indexable files (bounded popup).
+    const xref = /(?:xref:|<<)([^\[\]<>\s#]*)$/.exec(prefix);
     if (xref) {
       const short = xref[0].startsWith("<<");
       const closing = short ? ">>" : "]";
       const targetStart = line.from + xref.index + (short ? 2 : 5);
-      const files = app.vault.getIndexableFiles();
-      const options: Completion[] = files.map((f) => {
-        const target = f.path;
-        const alreadyClosed = ctx.state.sliceDoc(ctx.pos, ctx.pos + closing.length) === closing;
-        return {
-          label: f.basename,
-          detail: target,
-          apply: alreadyClosed ? target : target + closing,
-        };
-      });
-      return { from: targetStart, options, validFor: /^[^\[\]<>\s]*$/ };
+      const aliasMap =
+        typeof app.metadata?.getAliasMap === "function" ? app.metadata.getAliasMap() : null;
+      const candidates: XrefCandidate[] = app.vault.getIndexableFiles().map((f) => ({
+        label: f.basename,
+        detail: f.path,
+        apply: f.path + suffix(closing),
+        path: f.path,
+        searchTexts: [f.path, ...(aliasMap?.get(f.path) ?? [])],
+      }));
+      return xrefCompletionResult(
+        targetStart,
+        rankXrefCandidates(candidates, xref[1], rankContext()),
+      );
     }
     return null;
   };

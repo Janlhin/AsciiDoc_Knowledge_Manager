@@ -192,11 +192,14 @@ interface RendererBuffers {
   meta: WebGLBuffer | null;
   normalEdge: WebGLBuffer | null;
   brokenEdge: WebGLBuffer | null;
+  includeEdge: WebGLBuffer | null;
   normalEdgeEnd: WebGLBuffer | null;
   brokenEdgeEnd: WebGLBuffer | null;
+  includeEdgeEnd: WebGLBuffer | null;
   thickGeometry: WebGLBuffer | null;
   normalThickEdge: WebGLBuffer | null;
   brokenThickEdge: WebGLBuffer | null;
+  includeThickEdge: WebGLBuffer | null;
 }
 
 interface RendererVaos {
@@ -239,11 +242,14 @@ export class GpuGraphRenderer {
     meta: null,
     normalEdge: null,
     brokenEdge: null,
+    includeEdge: null,
     normalEdgeEnd: null,
     brokenEdgeEnd: null,
+    includeEdgeEnd: null,
     thickGeometry: null,
     normalThickEdge: null,
     brokenThickEdge: null,
+    includeThickEdge: null,
   };
   private vaos: RendererVaos = { node: null, edge: null, pick: null, thickEdge: null };
   private pickTexture: WebGLTexture | null = null;
@@ -256,7 +262,11 @@ export class GpuGraphRenderer {
   private toPositions: Float32Array = new Float32Array(0);
   private blockLayout: BlockLayout | null = null;
   private visibleBlocks: readonly CullBlock[] | null = null;
-  private visibleEdges: { normal: readonly EdgeBlock[]; broken: readonly EdgeBlock[] } | null = null;
+  private visibleEdges: {
+    normal: readonly EdgeBlock[];
+    broken: readonly EdgeBlock[];
+    include?: readonly EdgeBlock[];
+  } | null = null;
   /** base-instance draw exposed by this GL backend (some ANGLE builds omit it). */
   private supportsBaseInstance: boolean = false;
   private motionT = 1;
@@ -273,9 +283,11 @@ export class GpuGraphRenderer {
   private thickFailed = false;
   private thickNormalData = new Float32Array(0);
   private thickBrokenData = new Float32Array(0);
-  private edgeStyles: { normal: EdgeStyle[]; broken: EdgeStyle[] } = {
+  private thickIncludeData = new Float32Array(0);
+  private edgeStyles: { normal: EdgeStyle[]; broken: EdgeStyle[]; include: EdgeStyle[] } = {
     normal: [],
     broken: [],
+    include: [],
   };
   private camera: CameraState = { x: 0, y: 0, k: 1 };
   private selection: RenderSelection = { ...EMPTY_SELECTION, boxed: [] };
@@ -450,8 +462,9 @@ export class GpuGraphRenderer {
       edgeOrder: this.blockLayout?.edgeOrder,
     });
     this.edgeStyles = {
-      normal: collectEdgeStyles(g, false, this.blockLayout),
-      broken: collectEdgeStyles(g, true, this.blockLayout),
+      normal: collectEdgeStyles(g, "normal", this.blockLayout),
+      broken: collectEdgeStyles(g, "broken", this.blockLayout),
+      include: collectEdgeStyles(g, "include", this.blockLayout),
     };
     this.toPositions = new Float32Array(this.pack.positions.length);
     if (!this.gl || !this.available || this.contextLost) return;
@@ -615,7 +628,11 @@ export class GpuGraphRenderer {
    * culling data gets.
    */
   setVisibleEdgeBlocks(
-    blocks: { normal: readonly EdgeBlock[]; broken: readonly EdgeBlock[] } | null,
+    blocks: {
+      normal: readonly EdgeBlock[];
+      broken: readonly EdgeBlock[];
+      include?: readonly EdgeBlock[];
+    } | null,
   ): void {
     this.visibleEdges = blocks;
   }
@@ -733,6 +750,9 @@ export class GpuGraphRenderer {
     linkColor[3] *= 0.8;
     const brokenColor = hexToRgba(this.palette.broken, [0.878, 0.424, 0.459, 0.8]);
     brokenColor[3] *= 0.8;
+    // #387: assembly edges sit in their own dotted gold bucket, independent of
+    // ordinary solid links and red dashed broken edges.
+    const includeColor = hexToRgba(this.palette.attachment, [0.878, 0.706, 0.255, 0.85]);
     let edgesDrawn = 0;
 
     const useThick = this.needsThickPass() && this.ensureThickResources();
@@ -761,6 +781,18 @@ export class GpuGraphRenderer {
         drawCalls += pass.calls;
         edgesDrawn += pass.edges;
       }
+      if (this.pack.includeEdges.length > 0 && this.buffers.includeThickEdge) {
+        const pass = this.drawThickEdgePass(
+          this.buffers.includeThickEdge,
+          this.pack.includeEdges.length / 2,
+          includeColor,
+          2,
+          4,
+          this.visibleEdges?.include ?? null,
+        );
+        drawCalls += pass.calls;
+        edgesDrawn += pass.edges;
+      }
     } else if (this.pack.normalEdges.length > 0 && this.buffers.normalEdge) {
       const pass = this.drawEdgePass(
         this.buffers.normalEdge,
@@ -783,6 +815,19 @@ export class GpuGraphRenderer {
         5,
         4,
         this.visibleEdges?.broken ?? null,
+      );
+      drawCalls += pass.calls;
+      edgesDrawn += pass.edges;
+    }
+    if (!useThick && this.pack.includeEdges.length > 0 && this.buffers.includeEdge) {
+      const pass = this.drawEdgePass(
+        this.buffers.includeEdge,
+        this.buffers.includeEdgeEnd,
+        this.pack.includeEdges.length,
+        includeColor,
+        2,
+        4,
+        this.visibleEdges?.include ?? null,
       );
       drawCalls += pass.calls;
       edgesDrawn += pass.edges;
@@ -927,12 +972,20 @@ export class GpuGraphRenderer {
     if (!gl || !pack || !this.vaos.thickEdge || !this.buffers.thickGeometry) return;
     if (!this.buffers.normalThickEdge) this.buffers.normalThickEdge = gl.createBuffer();
     if (!this.buffers.brokenThickEdge) this.buffers.brokenThickEdge = gl.createBuffer();
+    if (pack.includeEdges.length > 0 && !this.buffers.includeThickEdge) {
+      this.buffers.includeThickEdge = gl.createBuffer();
+    }
     this.thickNormalData = this.buildThickData(pack.normalEdges, this.edgeStyles.normal);
     this.thickBrokenData = this.buildThickData(pack.brokenEdges, this.edgeStyles.broken);
+    this.thickIncludeData = this.buildThickData(pack.includeEdges, this.edgeStyles.include);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffers.normalThickEdge);
     gl.bufferData(gl.ARRAY_BUFFER, this.thickNormalData, gl.DYNAMIC_DRAW);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffers.brokenThickEdge);
     gl.bufferData(gl.ARRAY_BUFFER, this.thickBrokenData, gl.DYNAMIC_DRAW);
+    if (this.buffers.includeThickEdge) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.buffers.includeThickEdge);
+      gl.bufferData(gl.ARRAY_BUFFER, this.thickIncludeData, gl.DYNAMIC_DRAW);
+    }
     this.bindThickVao();
   }
 
@@ -989,6 +1042,11 @@ export class GpuGraphRenderer {
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.thickNormalData);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffers.brokenThickEdge);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.thickBrokenData);
+    if (pack.includeEdges.length > 0 && this.buffers.includeThickEdge) {
+      this.thickIncludeData = this.buildThickData(pack.includeEdges, this.edgeStyles.include);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.buffers.includeThickEdge);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.thickIncludeData);
+    }
   }
 
   private bindThickInstanceAttribs(buffer: WebGLBuffer, byteOffset: number): void {
@@ -1212,6 +1270,12 @@ export class GpuGraphRenderer {
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.buffers.brokenEdge);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, pack.brokenEdges, gl.STATIC_DRAW);
 
+    if (pack.includeEdges.length > 0) {
+      this.buffers.includeEdge = gl.createBuffer();
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.buffers.includeEdge);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, pack.includeEdges, gl.STATIC_DRAW);
+    }
+
     this.buffers.normalEdgeEnd = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffers.normalEdgeEnd);
     gl.bufferData(gl.ARRAY_BUFFER, edgeEnds(pack.normalEdges.length), gl.STATIC_DRAW);
@@ -1219,6 +1283,12 @@ export class GpuGraphRenderer {
     this.buffers.brokenEdgeEnd = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffers.brokenEdgeEnd);
     gl.bufferData(gl.ARRAY_BUFFER, edgeEnds(pack.brokenEdges.length), gl.STATIC_DRAW);
+
+    if (pack.includeEdges.length > 0) {
+      this.buffers.includeEdgeEnd = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.buffers.includeEdgeEnd);
+      gl.bufferData(gl.ARRAY_BUFFER, edgeEnds(pack.includeEdges.length), gl.STATIC_DRAW);
+    }
 
     this.bindNodeVao(this.vaos.node);
     this.bindNodeVao(this.vaos.pick);
@@ -1380,11 +1450,14 @@ export class GpuGraphRenderer {
     this.deleteBuffer("meta");
     this.deleteBuffer("normalEdge");
     this.deleteBuffer("brokenEdge");
+    this.deleteBuffer("includeEdge");
     this.deleteBuffer("normalEdgeEnd");
     this.deleteBuffer("brokenEdgeEnd");
+    this.deleteBuffer("includeEdgeEnd");
     this.deleteBuffer("thickGeometry");
     this.deleteBuffer("normalThickEdge");
     this.deleteBuffer("brokenThickEdge");
+    this.deleteBuffer("includeThickEdge");
     if (this.vaos.thickEdge) {
       gl.deleteVertexArray(this.vaos.thickEdge);
       this.vaos.thickEdge = null;
@@ -1448,9 +1521,11 @@ export class GpuGraphRenderer {
 /** Collect width/arrow metadata in exactly the packed edge bucket order. */
 function collectEdgeStyles(
   graph: GpuGraph,
-  broken: boolean,
+  bucket: "normal" | "broken" | "include",
   blockLayout: BlockLayout | null,
 ): EdgeStyle[] {
+  const inBucket = (edge: GpuEdge): boolean =>
+    bucket === "include" ? edge.include === true : bucket === "broken" ? edge.broken === true && !edge.include : !edge.broken && !edge.include;
   const nodeCount = graph.nodes.length;
   const perm = blockLayout?.perm;
   const remap = (index: number): number => {
@@ -1476,18 +1551,18 @@ function collectEdgeStyles(
     };
   };
   const out: EdgeStyle[] = [];
-  const order = broken ? blockLayout?.edgeOrder?.broken : blockLayout?.edgeOrder?.normal;
+  const order = blockLayout?.edgeOrder?.[bucket];
   if (order) {
     for (let i = 0; i < order.length; i++) {
       const edge = graph.edges[order[i] ?? -1];
-      if (!edge || edge.broken !== broken) continue;
+      if (!edge || !inBucket(edge)) continue;
       const style = styleFor(edge);
       if (style) out.push(style);
     }
     return out;
   }
   for (const edge of graph.edges) {
-    if (edge.broken !== broken) continue;
+    if (!inBucket(edge)) continue;
     const style = styleFor(edge);
     if (style) out.push(style);
   }

@@ -15,19 +15,35 @@ import { useEffect, useMemo, useState } from "react";
 import { useApp } from "@app/AppContext";
 import { Icon } from "@app/icons";
 import {
+  backupIncremental,
   backupSettings,
+  backupVerifyZip,
   checkBackupDir,
+  classifyRestoreEntries,
+  diffText,
   openRestoreArchive,
   pickBackupDir,
+  readArchiveManifest,
+  replayChain,
   resolveBackupDir,
+  resolveChainReplay,
+  RESTORE_COMPARE_MAX_BYTES,
   restoreEntries,
   restorePickDir,
+  restoreSelectedEntries,
   runBackup,
   runEncryptedBackup,
+  saveBackupIncremental,
   saveBackupSettings,
+  setBackupIncremental,
+  setBackupVerifyZip,
   tauriBackupIO,
   tauriRestoreIO,
   type BackupDirGrant,
+  type OpenedChainMember,
+  type DiffLine,
+  type RestoreArchive,
+  type RestoreEntry,
 } from "@core/backup";
 import { evaluateSchedule, type BackupSchedule } from "@core/backup/backupSchedule";
 import { generateRecoveryCode } from "@core/backup/backupCrypto";
@@ -131,6 +147,9 @@ export function BackupSection() {
   const t = useI18n();
   const app = useApp();
   const settings = useStore(gitBackupSettings);
+  /* Issue #405 (settings batch 2): incremental chain + post-write ZIP verification */
+  const incremental = useStore(backupIncremental);
+  const verifyZip = useStore(backupVerifyZip);
 
   const vaultPath = app.vault.getVaultPath();
   const desktop = isTauri() && vaultPath !== null;
@@ -357,6 +376,41 @@ export function BackupSection() {
         <div className="settings-note">{t("backup.localDesc")}</div>
         <LocalZipBlock />
         <ScheduledBackupBlock />
+        {/* Issue #405 (settings batch 2): optional incremental chain + read-back verification */}
+        <div className="settings-card">
+          <div className="setting-item">
+            <div className="setting-info">
+              <div className="setting-name">{t("settings.backupIncremental")}</div>
+              <div className="setting-desc">{t("settings.backupIncrementalDesc")}</div>
+            </div>
+            <button
+              className={`settings-toggle${incremental ? " is-on" : ""}`}
+              role="switch"
+              aria-checked={incremental}
+              aria-label={t("settings.backupIncremental")}
+              data-testid="settings-backup-incremental-toggle"
+              onClick={() => setBackupIncremental(!incremental)}
+            >
+              <span className="settings-toggle-thumb" />
+            </button>
+          </div>
+          <div className="setting-item">
+            <div className="setting-info">
+              <div className="setting-name">{t("settings.backupVerifyZip")}</div>
+              <div className="setting-desc">{t("settings.backupVerifyZipDesc")}</div>
+            </div>
+            <button
+              className={`settings-toggle${verifyZip ? " is-on" : ""}`}
+              role="switch"
+              aria-checked={verifyZip}
+              aria-label={t("settings.backupVerifyZip")}
+              data-testid="settings-backup-verify-zip-toggle"
+              onClick={() => setBackupVerifyZip(!verifyZip)}
+            >
+              <span className="settings-toggle-thumb" />
+            </button>
+          </div>
+        </div>
       </div>
 
       <div className="backup-block" data-testid="backup-remote-block">
@@ -661,6 +715,7 @@ function LocalZipBlock() {
   const t = useI18n();
   const app = useApp();
   const stored = useStore(backupSettings);
+  const incremental = useStore(backupIncremental);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<Note | null>(null);
 
@@ -703,7 +758,12 @@ function LocalZipBlock() {
           : { tone: "err", text: t("backup.failed", { reason: result.reason }) });
         return;
       }
-      setNote({ tone: "ok", text: t("backup.done", { name: result.name, n: result.documents }) });
+      const done = t("backup.done", { name: result.name, n: result.documents });
+      setNote(
+        result.warning === "chain-broken"
+          ? { tone: "warn", text: `${done} ${t("backup.chainBrokenFull")}` }
+          : { tone: "ok", text: done },
+      );
     } catch (err) {
       setNote({ tone: "err", text: t("backup.failed", { reason: err instanceof Error ? err.message : String(err) }) });
     } finally {
@@ -769,6 +829,22 @@ function LocalZipBlock() {
           data-testid="backup-zip-keep"
         />
       </div>
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("backup.incrementalLabel")}</div>
+          <div className="setting-desc">{t("backup.incrementalDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${incremental ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={incremental}
+          aria-label={t("backup.incrementalLabel")}
+          data-testid="settings-backup-incremental"
+          onClick={() => saveBackupIncremental(!incremental)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
       {note !== null && (
         <div className={`backup-note backup-note-${note.tone}`} data-testid="backup-zip-note">
           {note.text}
@@ -780,11 +856,39 @@ function LocalZipBlock() {
 
 /* --------------------- scheduled / encrypted / restore (PR #137) --------------------- */
 
+/** Conflict preview for one entry: text diff, or the binary overwrite prompt. */
+interface RestorePreview {
+  path: string;
+  binary: boolean;
+  /** null while a text diff is loading; binary previews never load one. */
+  diff: DiffLine[] | null;
+  error: string | null;
+}
+
+/** A classified archive waiting for the user's selection (#401). */
+interface RestorePlanState {
+  token: string;
+  dir: string;
+  opened: RestoreArchive;
+  entries: RestoreEntry[];
+  /** Non-conflict entries ticked for a create-only write. */
+  checked: Record<string, boolean>;
+  /** Conflicting entries the user explicitly approved to overwrite. */
+  approved: Record<string, boolean>;
+  preview: RestorePreview | null;
+  /** Non-null when an incremental chain replay degraded to a partial chain. */
+  chainWarning?: string | null;
+}
+
 /**
  * The #137 additions to the off-disk backup channel: a daily/weekly schedule
  * (evaluated by App.tsx while the app is open), AES-GCM encrypted archives with
- * a one-time recovery code, and restore-to-directory. It shares `backupSettings`
- * (and therefore the folder chosen in `LocalZipBlock`) with the plain ZIP path.
+ * a one-time recovery code, and restore-to-directory. Restore is selective
+ * since #401: every entry is labelled new / conflict / identical against the
+ * target, only ticked entries are written, and a conflict is overwritten only
+ * after its diff (or binary overwrite prompt) was shown and approved.
+ * It shares `backupSettings` (and therefore the folder chosen in
+ * `LocalZipBlock`) with the plain ZIP path.
  */
 function ScheduledBackupBlock() {
   const t = useI18n();
@@ -808,7 +912,9 @@ function ScheduledBackupBlock() {
   const [shownCode, setShownCode] = useState<string | null>(null);
   const [restorePw, setRestorePw] = useState("");
   const [restoreCode, setRestoreCode] = useState("");
+  const [analyzing, setAnalyzing] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const [plan, setPlan] = useState<RestorePlanState | null>(null);
 
   const resolveDir = async (): Promise<BackupDirGrant | null> => {
     if (settings.dir) {
@@ -844,7 +950,8 @@ function ScheduledBackupBlock() {
       }
       setShownCode(code);
       setEncryptPw("");
-      setNotice(t("backup.encryptDone", { name: result.name }));
+      const done = t("backup.encryptDone", { name: result.name });
+      setNotice(result.warning === "chain-broken" ? `${done} ${t("backup.chainBrokenFull")}` : done);
     } catch (err) {
       setNotice(t("backup.encryptFailed", { reason: err instanceof Error ? err.message : String(err) }));
     } finally {
@@ -852,19 +959,22 @@ function ScheduledBackupBlock() {
     }
   };
 
+  /** Pick an archive (or a chain of them) + target folder, then label every entry. */
   const onRestore = async () => {
-    if (restoring) return;
+    if (restoring || analyzing) return;
     const input = document.createElement("input");
     input.type = "file";
-    const file = await new Promise<File | null>((resolve) => {
-      input.addEventListener("change", () => resolve(input.files?.[0] ?? null));
+    // Issue #402: a chain restore picks the latest archive together with its
+    // chain partners (baseline + increments); a single legacy archive still works.
+    input.multiple = true;
+    const picked = await new Promise<File[] | null>((resolve) => {
+      input.addEventListener("change", () => resolve(input.files && input.files.length > 0 ? [...input.files] : null));
       input.addEventListener("cancel", () => resolve(null));
       document.body.appendChild(input);
       input.click();
     });
     input.remove();
-    if (!file) return;
-    const archive = new Uint8Array(await file.arrayBuffer());
+    if (!picked) return;
 
     const grant = await restorePickDir(null);
     if (!grant) return;
@@ -873,57 +983,235 @@ function ScheduledBackupBlock() {
       return;
     }
 
-    setRestoring(true);
+    setAnalyzing(true);
     setNotice(null);
+    setPlan(null);
     try {
       const io = tauriRestoreIO();
-      // Two-phase restore: open the archive for entry names only, then after
-      // every confirmation gate decompress and write one entry at a time so
-      // the whole decompressed vault never sits in renderer memory.
-      const opened = await openRestoreArchive(archive, {
+      const credential = {
         password: restorePw || undefined,
         recoveryCode: restoreCode || undefined,
+      };
+      // Phase 1 (#401/#402): open the selected archive(s) for entry names only.
+      // A single legacy archive opens directly; multiple archives are replayed
+      // as an incremental chain ending at the newest one into a single lazy
+      // handle. Then compare one entry at a time against the target. Nothing is
+      // written until the user picks files and approves any overwrites.
+      let opened: RestoreArchive;
+      let chainWarning: string | null = null;
+      if (picked.length > 1 || (picked.length === 1 && typeof picked[0]!.name === "string")) {
+        const members: OpenedChainMember[] = [];
+        for (const file of picked) {
+          const member = await openRestoreArchive(new Uint8Array(await file.arrayBuffer()), credential);
+          members.push({
+            name: file.name,
+            relPaths: member.relPaths,
+            readEntry: member.readEntry,
+            manifest: await readArchiveManifest(member),
+          });
+        }
+        const chainPlan = resolveChainReplay(members);
+        opened = await replayChain(members, chainPlan.chain);
+        chainWarning =
+          chainPlan.broken !== null
+            ? t("backup.restoreChainBroken", {
+                reason: t(`backup.chainBroken.${chainPlan.broken}` as I18nKey),
+              })
+            : null;
+      } else {
+        opened = await openRestoreArchive(new Uint8Array(await picked[0]!.arrayBuffer()), credential);
+      }
+      if (typeof io.readExisting !== "function") {
+        // Probe-only backend (#402): no per-entry inspection, so confirm the
+        // replayed chain up front and write it without the selective plan.
+        const probe = await io.probe(grant.token, opened.relPaths);
+        const confirmMsg = t("backup.restorePlanConfirm", {
+          fresh: probe.newCount,
+          overwrite: probe.conflictCount,
+          dir: grant.dir,
+        });
+        const approved = await confirmAction(confirmMsg, t("backup.restoreAction"));
+        if (!approved) {
+          setNotice(t("backup.restoreCancelled"));
+          return;
+        }
+        const summary = await restoreEntries(grant.token, opened, io);
+        const prefix = chainWarning !== null ? `${chainWarning} ` : "";
+        setNotice(
+          prefix +
+            (summary.skipped > 0
+              ? t("backup.restoreDoneSkipped", {
+                  written: summary.written,
+                  skipped: summary.skipped,
+                  dir: grant.dir,
+                })
+              : t("backup.restoreDone", { n: summary.written, dir: grant.dir })),
+        );
+        return;
+      }
+      const entries = await classifyRestoreEntries(opened, grant.token, io);
+      const checked: Record<string, boolean> = {};
+      for (const entry of entries) {
+        if (entry.status === "new") checked[entry.path] = true;
+      }
+      setPlan({
+        token: grant.token,
+        dir: grant.dir,
+        opened,
+        entries,
+        checked,
+        approved: {},
+        preview: null,
+        chainWarning,
       });
-      const relPaths = opened.relPaths;
-      // F-05: probe conflicts before anything is written. Existing files are
-      // never overwritten; skipped entries are reported in the final tally.
-      const probe = await io.probe(grant.token, relPaths);
-      const confirmMsg = probe.conflictCount > 0
-        ? t("backup.restoreConfirmConflict", {
-            existing: probe.conflictCount,
-            fresh: probe.newCount,
-            dir: grant.dir,
-          })
-        : t("backup.restoreConfirm", { count: relPaths.length, dir: grant.dir });
-      const approved = await confirmAction(confirmMsg, t("backup.restoreAction"));
-      if (!approved) {
-        setNotice(t("backup.restoreCancelled"));
-        return;
-      }
-      // Mandatory native gate in the backend: renderer script cannot approve.
-      const gate = await io.confirm(grant.token, relPaths.length);
-      if (!gate) {
-        setNotice(t("backup.restoreCancelled"));
-        return;
-      }
-      const summary = await restoreEntries(grant.token, opened, io);
-      setNotice(
-        summary.skipped > 0
-          ? t("backup.restoreDoneSkipped", {
-              written: summary.written,
-              skipped: summary.skipped,
-              dir: grant.dir,
-            })
-          : t("backup.restoreDone", { n: summary.written, dir: grant.dir }),
-      );
     } catch (err) {
       setNotice(t("backup.restoreFailed", { reason: err instanceof Error ? err.message : String(err) }));
     } finally {
-      setRestoring(false);
+      setAnalyzing(false);
       setRestorePw("");
       setRestoreCode("");
     }
   };
+
+  const patchPreview = (path: string, patch: Partial<RestorePreview>) => {
+    setPlan((prev) => {
+      if (prev === null || prev.preview === null || prev.preview.path !== path) return prev;
+      return { ...prev, preview: { ...prev.preview, ...patch } };
+    });
+  };
+
+  /** Show what overwriting would change. Binary files only get the prompt. */
+  const openPreview = async (entry: RestoreEntry) => {
+    if (plan === null) return;
+    const { token, opened } = plan;
+    setPlan((prev) =>
+      prev === null
+        ? prev
+        : { ...prev, preview: { path: entry.path, binary: entry.binary, diff: null, error: null } },
+    );
+    if (entry.binary) return;
+    try {
+      const existing = await tauriRestoreIO().readExisting(token, entry.path, RESTORE_COMPARE_MAX_BYTES);
+      const archived = new TextDecoder().decode(await opened.readEntry(entry.path));
+      if (existing.bytes === null) {
+        // Over the compare cap (or unreadable): stay conservative, no diff.
+        patchPreview(entry.path, { diff: null, error: t("backup.restoreDiffUnavailable") });
+        return;
+      }
+      const diff = diffText(new TextDecoder().decode(existing.bytes), archived);
+      patchPreview(entry.path, { diff, error: null });
+    } catch (err) {
+      patchPreview(entry.path, { diff: null, error: err instanceof Error ? err.message : String(err) });
+    }
+  };
+
+  const toggleEntry = (entry: RestoreEntry) => {
+    if (plan === null) return;
+    // An identical file has nothing to restore: re-writing it would only be
+    // counted as skipped by the create-only backend.
+    if (entry.status === "same") return;
+    if (entry.status === "conflict") {
+      // Conflicts are never ticked directly: revoke an approval, or open the
+      // preview and let the user decide there.
+      if (plan.approved[entry.path] === true) {
+        setPlan({ ...plan, approved: { ...plan.approved, [entry.path]: false } });
+        return;
+      }
+      void openPreview(entry);
+      return;
+    }
+    setPlan({ ...plan, checked: { ...plan.checked, [entry.path]: !plan.checked[entry.path] } });
+  };
+
+  const decideOverwrite = (path: string, approve: boolean) => {
+    setPlan((prev) =>
+      prev === null
+        ? prev
+        : {
+            ...prev,
+            approved: { ...prev.approved, [path]: approve },
+            preview: prev.preview?.path === path ? null : prev.preview,
+          },
+    );
+  };
+
+  const runSelected = async () => {
+    if (plan === null || restoring) return;
+    const fresh = plan.entries
+      .filter((entry) => entry.status === "new" && plan.checked[entry.path] === true)
+      .map((entry) => entry.path);
+    const overwrites = plan.entries
+      .filter((entry) => entry.status === "conflict" && plan.approved[entry.path] === true)
+      .map((entry) => entry.path);
+    const total = fresh.length + overwrites.length;
+    if (total === 0) return;
+    const approved = await confirmAction(
+      t("backup.restorePlanConfirm", { fresh: fresh.length, overwrite: overwrites.length, dir: plan.dir }),
+      t("backup.restoreAction"),
+    );
+    if (!approved) {
+      setNotice(t("backup.restoreCancelled"));
+      return;
+    }
+    setRestoring(true);
+    setNotice(null);
+    try {
+      // DocumentManager discipline: land pending editor saves before any write.
+      if (app.documents) await app.documents.flushAll();
+      const io = tauriRestoreIO();
+      // Mandatory native gate in the backend: renderer script cannot approve.
+      const gate = await io.confirm(plan.token, total, overwrites.length);
+      if (!gate) {
+        // A declined native dialog releases the backend session.
+        setPlan(null);
+        setNotice(t("backup.restoreCancelled"));
+        return;
+      }
+      // Phase 2: write one selected entry at a time; create-only unless the
+      // entry was explicitly approved for overwrite.
+      const summary = await restoreSelectedEntries(plan.token, plan.opened, io, {
+        paths: fresh,
+        overwrite: overwrites,
+      });
+      const overwritten = summary.overwritten ?? 0;
+      let text: string;
+      if (overwritten > 0) {
+        text = t("backup.restoreDoneOverwritten", { written: summary.written, overwritten, dir: plan.dir });
+        if (summary.undoDir !== undefined && summary.undoDir !== null && summary.undoDir !== "") {
+          text = `${text}. ${t("backup.restoreUndoHint", { dir: summary.undoDir })}`;
+        }
+      } else if (summary.skipped > 0) {
+        text = t("backup.restoreDoneSkipped", { written: summary.written, skipped: summary.skipped, dir: plan.dir });
+      } else {
+        text = t("backup.restoreDone", { n: summary.written, dir: plan.dir });
+      }
+      if (plan.chainWarning) text = `${plan.chainWarning} ${text}`;
+      setNotice(text);
+      setPlan(null);
+    } catch (err) {
+      setNotice(t("backup.restoreFailed", { reason: err instanceof Error ? err.message : String(err) }));
+    } finally {
+      setRestoring(false);
+    }
+  };
+
+  const preview = plan !== null ? plan.preview : null;
+  const planCounts =
+    plan === null
+      ? { fresh: 0, conflict: 0, same: 0 }
+      : {
+          fresh: plan.entries.filter((entry) => entry.status === "new").length,
+          conflict: plan.entries.filter((entry) => entry.status === "conflict").length,
+          same: plan.entries.filter((entry) => entry.status === "same").length,
+        };
+  const selectedCount =
+    plan === null
+      ? 0
+      : plan.entries.filter((entry) => {
+          if (entry.status === "new") return plan.checked[entry.path] === true;
+          if (entry.status === "conflict") return plan.approved[entry.path] === true;
+          return false;
+        }).length;
 
   return (
     <div className="settings-card backup-scheduled-card" data-testid="backup-scheduled-card">
@@ -1080,7 +1368,7 @@ function ScheduledBackupBlock() {
           />
           <button
             className="settings-action-btn"
-            disabled={restoring}
+            disabled={restoring || analyzing}
             onClick={() => void onRestore()}
             data-testid="settings-backup-restore-btn"
           >
@@ -1089,7 +1377,146 @@ function ScheduledBackupBlock() {
         </div>
       </div>
 
-      {notice !== null && <div className="setting-desc" role="status">{notice}</div>}
+      {analyzing && (
+        <div className="setting-desc" role="status" data-testid="restore-plan-analyzing">
+          {t("backup.restoreAnalyzing")}
+        </div>
+      )}
+
+      {plan !== null && (
+        <div className="backup-restore-plan" data-testid="restore-plan">
+          <div className="setting-name">{t("backup.restorePlanTitle", { dir: plan.dir })}</div>
+          <div className="setting-desc">{t("backup.restorePlanHint", { n: plan.entries.length })}</div>
+          <div className="backup-restore-counts" data-testid="restore-plan-counts">
+            {t("backup.restorePlanCounts", planCounts)}
+          </div>
+
+          <ul className="backup-restore-list">
+            {plan.entries.map((entry) => {
+              const approved = entry.status === "conflict" && plan.approved[entry.path] === true;
+              const checked = entry.status === "conflict" ? approved : plan.checked[entry.path] === true;
+              return (
+                <li
+                  key={entry.path}
+                  className={`backup-restore-row${checked ? " is-selected" : ""}`}
+                  data-testid="restore-entry"
+                  data-path={entry.path}
+                  data-status={entry.status}
+                >
+                  <label className="backup-restore-check">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={entry.status === "same"}
+                      onChange={() => toggleEntry(entry)}
+                      aria-label={entry.path}
+                    />
+                    <span className="backup-restore-path">{entry.path}</span>
+                  </label>
+                  <span
+                    className={`backup-restore-status backup-restore-status-${entry.status}`}
+                    data-testid="restore-entry-status"
+                  >
+                    {t(`backup.restoreStatus.${entry.status}` as I18nKey)}
+                  </span>
+                  {entry.status === "conflict" && (
+                    <button
+                      type="button"
+                      className="backup-restore-link"
+                      onClick={() => void openPreview(entry)}
+                      data-testid="restore-entry-preview"
+                    >
+                      {entry.binary ? t("backup.restoreBinaryAction") : t("backup.restoreDiffAction")}
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+
+          {preview !== null && (
+            <div className="backup-restore-preview" data-testid="restore-preview">
+              <div className="backup-restore-preview-head">
+                <span className="backup-restore-path" data-testid="restore-preview-path">{preview.path}</span>
+                {!preview.binary && <span className="setting-desc">{t("backup.restorePreviewTarget")}</span>}
+              </div>
+              {preview.binary ? (
+                <div className="settings-note" data-testid="restore-preview-binary">
+                  {t("backup.restoreBinaryHint")}
+                </div>
+              ) : preview.error !== null ? (
+                <div className="backup-note backup-note-warn" data-testid="restore-preview-error">
+                  {preview.error}
+                </div>
+              ) : preview.diff === null ? (
+                <div className="settings-note" data-testid="restore-preview-loading">
+                  {t("backup.restoreDiffLoading")}
+                </div>
+              ) : preview.diff.every((line) => line.kind === "context") ? (
+                <div className="settings-note" data-testid="restore-preview-same">
+                  {t("backup.restoreDiffSame")}
+                </div>
+              ) : (
+                <pre className="backup-restore-diff" data-testid="restore-diff">
+                  {preview.diff.map((line, i) => (
+                    <div
+                      key={i}
+                      className={`backup-restore-diff-line backup-restore-diff-${line.kind}`}
+                      data-kind={line.kind}
+                    >
+                      {line.kind === "added" ? "+ " : line.kind === "removed" ? "- " : "  "}
+                      {line.text}
+                    </div>
+                  ))}
+                </pre>
+              )}
+              <div className="backup-inline">
+                <button
+                  type="button"
+                  className="settings-action-btn backup-primary"
+                  onClick={() => decideOverwrite(preview.path, true)}
+                  data-testid="restore-preview-overwrite"
+                >
+                  {t("backup.restoreOverwriteBtn")}
+                </button>
+                <button
+                  type="button"
+                  className="settings-action-btn"
+                  onClick={() => decideOverwrite(preview.path, false)}
+                  data-testid="restore-preview-keep"
+                >
+                  {t("backup.restoreKeepBtn")}
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="backup-actions">
+            <button
+              type="button"
+              className="settings-action-btn backup-primary"
+              disabled={restoring || selectedCount === 0}
+              onClick={() => void runSelected()}
+              data-testid="restore-plan-run"
+            >
+              {t("backup.restorePlanRun", { n: selectedCount })}
+            </button>
+            <button
+              type="button"
+              className="settings-action-btn"
+              disabled={restoring}
+              onClick={() => setPlan(null)}
+              data-testid="restore-plan-cancel"
+            >
+              {t("backup.restorePlanCancel")}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {notice !== null && (
+        <div className="setting-desc" role="status" data-testid="backup-restore-notice">{notice}</div>
+      )}
     </div>
   );
 }

@@ -157,11 +157,14 @@ describe("sidebar settings section", () => {
       expect.arrayContaining([...KNOWN_BUILTIN_PANELS].filter((id) => id !== "tags")),
     );
     expect(options).not.toContain("tags");
+    expect(options).toContain("tasks");
+    expect(options.at(-1)).toBe("tasks");
     expect(options.length).toBe(KNOWN_BUILTIN_PANELS.size - 1);
 
     await renderSettings();
     const select = query("settings-default-right-panel") as HTMLSelectElement;
     expect(select.options.length).toBe(KNOWN_BUILTIN_PANELS.size);
+    expect([...select.options].map((o) => o.value)).toContain("tasks");
     await act(async () => {
       workspace.setRightPanel("outline");
     });

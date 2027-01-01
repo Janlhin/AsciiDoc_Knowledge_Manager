@@ -21,16 +21,21 @@ import {
   foldHeading,
   hideReferenceMarks,
   strictLineBreaksForPath,
+  rememberCursorPerFile,
+  adocCompletionRankByRecent,
 } from "@core/appearance";
+import { recordRecentXrefPath } from "@core/adocXrefMru";
 import type { DocumentHandle } from "@core/documents";
 import { editorExtensionsRevision, getEditorExtensions } from "@core/editorExtensions";
 import { codeBlockProcessorsRevision } from "@core/markdownPostProcessors";
 import { loadFoldInfo, foldRangesFromInfo } from "@core/foldStore";
+import { loadCursorInfo } from "@core/cursorStore";
+import { applyCursorInfo } from "./cursorPersistence";
 import { getCssClasses } from "@core/metadata";
 import type { PropertyEdit } from "@core/properties";
 import type { TabState, ViewMode } from "@core/types";
 import { useI18n } from "@core/i18n";
-import { useStore } from "@core/store";
+import { Store, useStore } from "@core/store";
 import { bookmarks } from "@core/bookmarks";
 import { renameWithLinkUpdate } from "@core/linkRewrite";
 import { findFolder } from "@core/explorerMove";
@@ -56,6 +61,7 @@ import {
 import { getEmbedUrl, hydrateEmbeds } from "./embeds";
 import { hydrateCodeCopy } from "./codeCopy";
 import { runMarkdownPostProcessors } from "./markdownPostProcess";
+import { registerSyncScroller, unregisterSyncScroller } from "./scrollSync";
 import { planTaskToggle, renderPreview } from "./preview";
 import { isAsciiDocPath, renderAsciiDocPreview } from "@core/asciidoctorPreview";
 import { formatOfPath } from "@core/parsers/indexable";
@@ -63,12 +69,19 @@ import { isRstDjotPath, renderRstDjotPreview } from "@core/rstDjotPreview";
 import { localizeAdocImages } from "@core/adocImages";
 import type { IncludeWarning } from "@core/includeExpand";
 import { IncludeWarningBar } from "./IncludeWarningBar";
+import { IncludeRelationsBar } from "./IncludeRelationsBar";
+import { buildDocIndex, includeRelationsFor, type IncludeRelations } from "@core/docsAsCode";
+import { parseAsciiDoc } from "@core/parsers/asciidoc";
+import { HtmlPastePreviewModal } from "./HtmlPastePreviewModal";
+import { applyHtmlPasteDraft, type HtmlPasteDraft } from "./smartHtmlPaste";
 import {
   hydrateAdocChecklists,
   parseAdocChecklist,
   planAdocChecklistToggle,
 } from "@core/adocChecklist";
 import { restrictAdocPassthrough } from "@core/security";
+import { respectHeaderAttributes } from "@core/adocRenderSettings";
+import { hydratePlantUml } from "./plantumlRender";
 import { adocFoldService, markdownFoldService, rstDjotFoldService } from "./folding";
 import { adocAssistExtensions, adocSmartListExtension } from "./asciiDocAssists";
 import { PropertiesPanel } from "./PropertiesPanel";
@@ -99,6 +112,10 @@ interface PaneSession {
 }
 
 const paneSessions = new Map<string, PaneSession>();
+
+/** #474: fallback for app fakes without `workspace.syncScrollActive` — sync scroll
+ *  simply stays off (a module-level constant keeps the hook's store stable). */
+const SYNC_SCROLL_OFF = new Store<boolean>(false);
 
 function saveSession(tabId: string, patch: Partial<PaneSession>): void {
   const prev = paneSessions.get(tabId);
@@ -534,6 +551,8 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
         }
         acquired = h;
         setLoadError(null);
+        // #380: remember recently opened targets for xref completion ranking.
+        if (adocCompletionRankByRecent.get()) recordRecentXrefPath(app.vault.vaultName, path);
         setHandle(h); // same object on rename → no downstream effect re-runs
       },
       (err: unknown) => {
@@ -558,6 +577,8 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
   // preview ↔ editor transition (this derived boolean) tears down / remounts.
   const isPreview = tab.mode === "preview";
   const [previewMenu, setPreviewMenu] = useState<PreviewMenuState | null>(null);
+  /** #394: pending rich-text/HTML paste conversion awaiting preview + confirm */
+  const [pasteDraft, setPasteDraft] = useState<HtmlPasteDraft | null>(null);
 
   useEffect(() => {
     if (isPreview || !handle || !hostRef.current) return;
@@ -612,6 +633,8 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
           formatExtrasCompartment,
           // R22: portal target for the live-mode PropertiesPanel
           propertiesHost: propertiesHostRef.current ?? undefined,
+          // #394: open the HTML→syntax preview dialog on paste
+          onHtmlPastePreview: setPasteDraft,
         }),
       ),
       parent: hostRef.current,
@@ -645,6 +668,12 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
       const ranges = foldRangesFromInfo(view.state, foldInfo);
       if (ranges.length) view.dispatch({ effects: ranges.map((r) => foldEffect.of(r)) });
     }
+    // #396: restore the per-file reading breakpoint (line + inline offset +
+    // scrollTop) after folds so the final layout is in place. A preview↔editor
+    // session stash above wins; on a fresh open (tab close / app restart) load
+    // `geode.cursor.<path>` when the setting is enabled.
+    const cursorInfo = !saved && rememberCursorPerFile.get() ? loadCursorInfo(handle.path) : null;
+    if (cursorInfo) applyCursorInfo(view, cursorInfo);
     // report the focused view — the compat Editor shim consumes it
     const onFocusIn = () => app.documents.setActiveView(view, handle.path);
     view.dom.addEventListener("focusin", onFocusIn);
@@ -657,6 +686,9 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
     // one wins, scroll-jumps to an arbitrary column). Only the leaf's active tab
     // grabs focus. (Split never exposed this: each leaf mounts only its active tab.)
     if (autoFocus && !app.workspace.state.get().modal) view.focus();
+    // focus() can scroll the caret into view — reassert the saved scrollTop
+    // (browser-clamped to the current content height) after focus.
+    if (cursorInfo) view.scrollDOM.scrollTop = Math.max(0, cursorInfo.scrollTop);
     if (app.workspace.getActiveTab()?.id === tab.id) {
       app.documents.setActiveView(view, handle.path);
     }
@@ -814,6 +846,22 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
     view.contentDOM.setAttribute("dir", rtl ? "rtl" : "ltr");
     view.requestMeasure(); // let CM re-read the text direction + re-render bidi
   }, [rtl]);
+
+  /* ---------- #474: 对照预设同步滚动 — register this pane's scroller ---------- */
+  // While the compare preset's layout is the applied one (workspace.syncScrollActive),
+  // scrolling this pane proportionally drives the other registered panes. Declared
+  // AFTER the CodeMirror lifecycle effect (same dep set) so viewRef.current is the
+  // freshly-built view; the preview scroller is attached by the render below.
+  // The ?? fallback keeps partial app fakes (tests, embeds) without the store safe.
+  const syncScrollStore = app.workspace.syncScrollActive ?? SYNC_SCROLL_OFF;
+  const syncScrollOn = useStore(syncScrollStore);
+  useEffect(() => {
+    if (!syncScrollOn) return;
+    const el = isPreview ? previewScrollRef.current : (viewRef.current?.scrollDOM ?? null);
+    if (!el) return;
+    registerSyncScroller(tab.id, el, () => syncScrollStore.get());
+    return () => unregisterSyncScroller(tab.id);
+  }, [app, tab.id, syncScrollOn, isPreview, handle, syncScrollStore]);
 
   /* ---------- line-number gutter preference → CM compartment (R88) ---------- */
 
@@ -1122,6 +1170,7 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
       read: (p) => app.vault.read(p),
       files: app.vault.getFiles().map((f) => f.path),
       restrict: restrictAdocPassthrough.get(),
+      respectHeaderAttributes: respectHeaderAttributes.get(),
     })
       .then(({ html, warnings, checklistMarkers }) => {
         if (!cancelled) setAdocResult({ html, warnings, checklistMarkers, sourceSnapshot: source });
@@ -1204,6 +1253,9 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
         imageSrc: (p) => getEmbedUrl(app, p),
         fromPath: handle.path,
       });
+      // Issue #477: `[plantuml…]` placeholders get an explicit on-demand
+      // render button (no automatic network request; source stays readable).
+      hydratePlantUml(el, { translate: t });
     }
     const owner = runMarkdownPostProcessors(el, app, handle.path, handle.getText());
     // R135: unload any children the processors added when this render is torn down — React replaces the
@@ -1214,6 +1266,28 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
     // (would duplicate non-idempotent processors / linger disposed output). Like Obsidian, processors
     // apply to SUBSEQUENT renders, not retroactively to an already-open view.
   }, [app, tab.mode, handle, previewHtml]);
+
+  /* #387: direct include:: assembly relations (included-by / includes) for the
+     open AsciiDoc file. The current buffer is parsed live so unsaved include
+     edits show up immediately; other notes come from the cached metadata. */
+  const includeRelations = useMemo<IncludeRelations | null>(() => {
+    if (!handle || !isAsciiDocPath(handle.path)) return null;
+    // Compat adapters / test mocks may not expose getIndexableFiles or getMetadata;
+    // degrade to an empty relation set instead of crashing the render.
+    const files =
+      typeof app.vault?.getIndexableFiles === "function" ? app.vault.getIndexableFiles() : [];
+    const index = buildDocIndex(files.map((f) => f.path));
+    const notes: Array<{ path: string; links?: ReturnType<typeof parseAsciiDoc>["links"] }> = [];
+    for (const f of files) {
+      const meta =
+        typeof app.metadata?.getMetadata === "function" ? app.metadata.getMetadata(f.path) : undefined;
+      if (meta?.links?.length) notes.push({ path: f.path, links: meta.links });
+    }
+    notes.push({ path: handle.path, links: parseAsciiDoc(handle.path, handle.getText()).links });
+    return includeRelationsFor(handle.path, notes, index);
+    // docRevision / metaRevision are the render triggers, not direct inputs
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [app, handle, docRevision, metaRevision]);
 
   /* Attach the reading view's DOM to the shared TTS session. Content refreshes
      and plugin re-enables call attach(), which deduplicates unchanged docs and
@@ -1786,7 +1860,25 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
           </div>
         )}
       </div>
+      {includeRelations !== null && (
+        <IncludeRelationsBar
+          relations={includeRelations}
+          onJump={(path) => void openWikilink(app, path, handle?.path ?? "")}
+        />
+      )}
       {body}
+      {pasteDraft !== null && (
+        <HtmlPastePreviewModal
+          syntax={pasteDraft.syntax}
+          format={pasteDraft.format === "adoc" ? "adoc" : "md"}
+          onCancel={() => setPasteDraft(null)}
+          onConfirm={(syntax) => {
+            const draft = pasteDraft;
+            setPasteDraft(null);
+            applyHtmlPasteDraft(draft, syntax);
+          }}
+        />
+      )}
       {previewMenu !== null && (
         <ContextMenu
           x={previewMenu.x}

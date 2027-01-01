@@ -28,6 +28,9 @@ import { parsePlainText } from "./parsers/plaintext";
 import { parseRst } from "./parsers/rst";
 import { parseDjot } from "./parsers/djot";
 import { findFrontmatterClose } from "./frontmatter";
+import { isAsciiDoc } from "./parsers/asciidoc";
+import { adocAttributeHeaderAsProperties, adocHeaderFields } from "./adocProperties";
+import { buildDocIndex, includeEdges, type IncludeEdge } from "./docsAsCode";
 
 const WIKILINK_RE = /\[\[([^\[\]\|#]+)(?:#([^\[\]\|]*))?(?:\|([^\[\]]*))?\]\]/g;
 /** Standard markdown inline link/image `[text](href)` / `![alt](href "title")`
@@ -454,6 +457,15 @@ export interface ParseErrorEntry {
   message: string;
 }
 
+/** #473: one incoming resolved link — the source note plus the LinkRef
+ *  occurrence inside it (offset, context) for search context/jump targets. */
+export interface IncomingLinkRef {
+  /** the note that links TO the target */
+  sourcePath: string;
+  /** the link occurrence inside `sourcePath` */
+  link: LinkRef;
+}
+
 /** Supplies previously-persisted metadata (T-039). Returning an empty map is
  *  fine: every miss simply falls back to reading and parsing the file. */
 export type MetadataHydrator = () => Promise<Map<string, HydratedMetadata>>;
@@ -462,6 +474,8 @@ export class MetadataIndex {
   /** bumped on every reindex so React views can subscribe cheaply */
   readonly revision = new Store(0);
   private byPath = new Map<string, NoteMetadata>();
+  /** Issue #379: header `:attr:` fields for `.adoc` notes (null-proto map). */
+  private adocFieldsByPath = new Map<string, Record<string, string>>();
   /** lowercase basename (no ext) -> set of full paths */
   private nameToPaths = new Map<string, Set<string>>();
   /** lowercase full path -> canonical path (O(1) exact-path link resolution) */
@@ -472,9 +486,13 @@ export class MetadataIndex {
     lowerBasenameToPaths: Map<string, string[]>;
   } | null = null;
   /** R22: lazy vault-wide frontmatter key list, cached per revision */
-  private propertyKeysCache: { rev: number; keys: string[] } | null = null;
+  private propertyKeysCache: { rev: number; adocOn: boolean; keys: string[] } | null = null;
   /** R30: lazy vault-wide frontmatter key → file count, cached per revision */
-  private propertyKeyCountsCache: { rev: number; counts: Map<string, number> } | null = null;
+  private propertyKeyCountsCache: {
+    rev: number;
+    adocOn: boolean;
+    counts: Map<string, number>;
+  } | null = null;
   /** R41: tag → file-set cache, keyed on the index revision (the `#` completion
    *  hot path + Tags pane both call getTagMap per keystroke/render). */
   private tagMapCache: { rev: number; map: Map<string, Set<string>> } | null = null;
@@ -482,6 +500,12 @@ export class MetadataIndex {
   private attachmentRefMapCache: { rev: number; map: Map<string, Set<string>> } | null = null;
   /** R106 (㉟ 续): note path → its frontmatter aliases (only notes that have any) */
   private aliasMapCache: { rev: number; map: Map<string, string[]> } | null = null;
+  /** #473: target path → incoming resolved links (source + LinkRef). Built in
+   *  one vault pass per index revision so link-aware search reads a note's
+   *  backlinks in O(1) instead of scanning every note per file. */
+  private backlinkMapCache: { rev: number; map: Map<string, IncomingLinkRef[]> } | null = null;
+  /** #387: resolved `include::` assembly edges, cached per index revision. */
+  private includeEdgeCache: { rev: number; edges: IncludeEdge[] } | null = null;
   /** §9.2: path → parse/read failure message for files the last index pass could
    *  not ingest. Cleared on successful rebuild; re-registered on the next failure. */
   private parseErrors = new Map<string, string>();
@@ -515,6 +539,15 @@ export class MetadataIndex {
 
   /* ---------- indexing ---------- */
 
+  /** Issue #379: capture `.adoc` header attributes alongside the index entry so
+   *  All Properties / property queries work without re-reading every file. */
+  private recordAdocFields(path: string, content: string): void {
+    if (!isAsciiDoc(path)) return;
+    const fields = adocHeaderFields(content);
+    if (Object.keys(fields).length > 0) this.adocFieldsByPath.set(path, fields);
+    else this.adocFieldsByPath.delete(path);
+  }
+
   /** Install (or clear) the persisted-metadata source used by `rebuildAll`. */
   setHydrator(hydrator: MetadataHydrator | null): void {
     this.hydrator = hydrator;
@@ -527,6 +560,7 @@ export class MetadataIndex {
     // ~287 ms on a 415-file vault (69% of it reads), so this is the whole point.
     const hydrated = this.hydrator === null ? null : await this.hydrator().catch(() => null);
     this.byPath.clear();
+    this.adocFieldsByPath.clear();
     this.parseErrors.clear();
     this.nameToPaths.clear();
     await this.indexFiles(this.vault.getIndexableFiles(), hydrated);
@@ -565,6 +599,7 @@ export class MetadataIndex {
         try {
           const content = await this.vault.read(f.path);
           this.byPath.set(f.path, parseDocument(f.path, content));
+          this.recordAdocFields(f.path, content);
           this.clearParseError(f.path);
         } catch (err) {
           // §9.2: one bad file must not abort the rest of the index; the failure
@@ -600,9 +635,11 @@ export class MetadataIndex {
     try {
       const content = await this.vault.read(path);
       this.byPath.set(path, parseDocument(path, content));
+      this.recordAdocFields(path, content);
       this.clearParseError(path);
     } catch (err) {
       this.byPath.delete(path);
+      this.adocFieldsByPath.delete(path);
       this.recordParseError(path, err);
     }
     this.rebuildNameMap();
@@ -636,17 +673,20 @@ export class MetadataIndex {
       const buffered = readText?.(path);
       if (buffered !== undefined) {
         this.byPath.set(path, parseDocument(path, buffered));
+        this.recordAdocFields(path, buffered);
         this.clearParseError(path);
         continue;
       }
       if (!this.vault.fileExists(path)) {
         this.byPath.delete(path);
+        this.adocFieldsByPath.delete(path);
         this.parseErrors.delete(path);
         continue;
       }
       try {
         const content = await this.vault.read(path);
         this.byPath.set(path, parseDocument(path, content));
+        this.recordAdocFields(path, content);
         this.clearParseError(path);
       } catch (err) {
         console.warn(`[metadata] ensureFresh failed to read ${path}`, err);
@@ -662,6 +702,9 @@ export class MetadataIndex {
     // path may be a folder: drop everything under it
     for (const key of [...this.byPath.keys()]) {
       if (key === path || key.startsWith(path + "/")) this.byPath.delete(key);
+    }
+    for (const key of [...this.adocFieldsByPath.keys()]) {
+      if (key === path || key.startsWith(path + "/")) this.adocFieldsByPath.delete(key);
     }
     for (const key of [...this.parseErrors.keys()]) {
       if (key === path || key.startsWith(path + "/")) this.parseErrors.delete(key);
@@ -952,22 +995,44 @@ export class MetadataIndex {
     return this.attachmentMaps;
   }
 
+  /** #473: target path → every incoming link that resolves to it (source path +
+   *  the LinkRef occurrence). Built in a single pass over the index and cached
+   *  per revision, so link-aware search (`backlink:` / `orphan:`) never scans
+   *  the whole vault once per candidate file. Self-links are excluded. */
+  getBacklinkMap(): Map<string, IncomingLinkRef[]> {
+    const rev = this.revision.get();
+    if (this.backlinkMapCache?.rev === rev) return this.backlinkMapCache.map;
+    const map = new Map<string, IncomingLinkRef[]>();
+    for (const meta of this.byPath.values()) {
+      for (const link of meta.links) {
+        const target = this.resolveByKind(link, meta.path);
+        if (target === null || target === meta.path) continue;
+        let list = map.get(target);
+        if (!list) map.set(target, (list = []));
+        list.push({ sourcePath: meta.path, link });
+      }
+    }
+    // stable order mirroring getBacklinks' sort by source path (links within a
+    // source keep document order)
+    for (const list of map.values()) {
+      list.sort((a, b) => a.sourcePath.localeCompare(b.sourcePath));
+    }
+    this.backlinkMapCache = { rev, map };
+    return map;
+  }
+
   /** Backlinks: every file that links to `path`, with context snippets. */
   getBacklinks(path: string): BacklinkEntry[] {
+    const incoming = this.getBacklinkMap().get(path);
+    if (!incoming) return [];
     const out: BacklinkEntry[] = [];
-    for (const meta of this.byPath.values()) {
-      if (meta.path === path) continue;
-      const hits = meta.links.filter((l) => this.resolveByKind(l, meta.path) === path);
-      if (hits.length === 0) continue;
-      out.push({
-        sourcePath: meta.path,
-        contexts: hits.map((l) => ({
-          snippet: l.context ?? "",
-          from: l.from,
-        })),
-      });
+    for (const { sourcePath, link } of incoming) {
+      const last = out[out.length - 1];
+      const context = { snippet: link.context ?? "", from: link.from };
+      if (last && last.sourcePath === sourcePath) last.contexts.push(context);
+      else out.push({ sourcePath, contexts: [context] });
     }
-    return out.sort((a, b) => a.sourcePath.localeCompare(b.sourcePath));
+    return out;
   }
 
   /** Outgoing resolved + unresolved links for a file. */
@@ -1070,7 +1135,7 @@ export class MetadataIndex {
     const referrers = new Map<string, Set<string>>();
     for (const [att, set] of this.getAttachmentMap()) referrers.set(att, new Set(set));
     for (const meta of this.byPath.values()) {
-      const fields = meta.frontmatter?.fields;
+      const fields = this.getPropertyFields(meta.path);
       if (!fields) continue;
       for (const value of Object.values(fields)) {
         const texts = typeof value === "string" ? [value] : value;
@@ -1107,16 +1172,34 @@ export class MetadataIndex {
   }
 
   /**
+   * Issue #379: property fields for one indexed note — YAML frontmatter for
+   * `.md` (and other formats), `:attr:` header fields for `.adoc` when the
+   * `adocAttributeHeaderAsProperties` switch is ON. Returns undefined when off.
+   */
+  getPropertyFields(path: string): Record<string, string | string[]> | undefined {
+    if (!this.byPath.has(path)) return undefined;
+    if (isAsciiDoc(path)) {
+      return adocAttributeHeaderAsProperties.get()
+        ? this.adocFieldsByPath.get(path)
+        : undefined;
+    }
+    return this.byPath.get(path)?.frontmatter?.fields;
+  }
+
+  /**
    * R22: every frontmatter key used anywhere in the vault — authored casing,
    * case-insensitively deduplicated (first occurrence wins), sorted
    * lexicographically. Lazily computed and cached per index revision.
    */
   getPropertyKeys(): string[] {
     const rev = this.revision.get();
-    if (this.propertyKeysCache?.rev === rev) return this.propertyKeysCache.keys;
+    const adocOn = adocAttributeHeaderAsProperties.get();
+    if (this.propertyKeysCache?.rev === rev && this.propertyKeysCache.adocOn === adocOn) {
+      return this.propertyKeysCache.keys;
+    }
     const seen = new Map<string, string>(); // lowercased → first-seen casing
     for (const meta of this.byPath.values()) {
-      const fields = meta.frontmatter?.fields;
+      const fields = this.getPropertyFields(meta.path);
       if (!fields) continue;
       for (const key of Object.keys(fields)) {
         const lower = key.toLowerCase();
@@ -1124,7 +1207,7 @@ export class MetadataIndex {
       }
     }
     const keys = [...seen.values()].sort();
-    this.propertyKeysCache = { rev, keys };
+    this.propertyKeysCache = { rev, adocOn, keys };
     return keys;
   }
 
@@ -1136,11 +1219,14 @@ export class MetadataIndex {
    */
   getPropertyKeyCounts(): Map<string, number> {
     const rev = this.revision.get();
-    if (this.propertyKeyCountsCache?.rev === rev) return this.propertyKeyCountsCache.counts;
+    const adocOn = adocAttributeHeaderAsProperties.get();
+    if (this.propertyKeyCountsCache?.rev === rev && this.propertyKeyCountsCache.adocOn === adocOn) {
+      return this.propertyKeyCountsCache.counts;
+    }
     const casing = new Map<string, string>(); // lowercased → first-seen casing
     const counts = new Map<string, number>(); // authored casing → file count
     for (const meta of this.byPath.values()) {
-      const fields = meta.frontmatter?.fields;
+      const fields = this.getPropertyFields(meta.path);
       if (!fields) continue;
       const seenInFile = new Set<string>(); // lowercased keys counted in THIS file
       for (const key of Object.keys(fields)) {
@@ -1155,7 +1241,7 @@ export class MetadataIndex {
         counts.set(authored, (counts.get(authored) ?? 0) + 1);
       }
     }
-    this.propertyKeyCountsCache = { rev, counts };
+    this.propertyKeyCountsCache = { rev, adocOn, counts };
     return counts;
   }
 
@@ -1169,7 +1255,7 @@ export class MetadataIndex {
     const lower = key.toLowerCase();
     const seen = new Set<string>();
     for (const meta of this.byPath.values()) {
-      const fields = meta.frontmatter?.fields;
+      const fields = this.getPropertyFields(meta.path);
       if (!fields) continue;
       for (const k of Object.keys(fields)) {
         if (k.toLowerCase() !== lower) continue;
@@ -1182,6 +1268,23 @@ export class MetadataIndex {
       }
     }
     return [...seen].sort();
+  }
+
+  /**
+   * #387: resolved `include::` assembly edges (from → to), cached per index
+   * revision. Uses the strict AsciiDoc include resolver (file-relative / root)
+   * rather than the wiki link resolver so unresolved includes produce no edge.
+   */
+  getIncludeEdges(): IncludeEdge[] {
+    const rev = this.revision.get();
+    if (this.includeEdgeCache?.rev === rev) return this.includeEdgeCache.edges;
+    const notes = [...this.byPath.values()].map((meta) => ({
+      path: meta.path,
+      links: meta.links,
+    }));
+    const edges = includeEdges(notes, buildDocIndex(notes.map((n) => n.path)));
+    this.includeEdgeCache = { rev, edges };
+    return edges;
   }
 
   /** Global graph including unresolved (phantom) nodes. */

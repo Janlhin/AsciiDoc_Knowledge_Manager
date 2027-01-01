@@ -74,6 +74,24 @@ export function edgeStatusBucket(
 export function edgeKey(source: string, target: string): string {
   return `${source}${"\u0000"}${target}`;
 }
+
+/**
+ * #387: split include-assembly edges out of the ordinary link edge list so they
+ * can be drawn as an independent dotted bucket. Pure; when `includeKeys` is
+ * empty every edge stays `normal` (zero regression).
+ */
+export function partitionIncludeEdges<E extends { source: string; target: string }>(
+  edges: readonly E[],
+  includeKeys: ReadonlySet<string>,
+): { normal: E[]; include: E[] } {
+  if (includeKeys.size === 0) return { normal: [...edges], include: [] };
+  const normal: E[] = [];
+  const include: E[] = [];
+  for (const e of edges) {
+    (includeKeys.has(edgeKey(e.source, e.target)) ? include : normal).push(e);
+  }
+  return { normal, include };
+}
 /** R90 (㊵): a colour group — nodes matching `query` are filled with `color`.
  *  `query` supports `path:<folder>` (folder prefix on the node path) or bare text
  *  (case-insensitive substring on the node label). `color` is `#rrggbb`. */
@@ -135,6 +153,10 @@ export interface GraphPrefs {
   clusters: GraphClusterPrefs;
   /** #324 P3: statistics insights panel. */
   insights: GraphInsightsPrefs;
+  /** #388: draw `include::` composition edges. Default OFF (zero regression). */
+  includeEdges: boolean;
+  /** #387: draw AsciiDoc `include::` assembly edges as their own dotted bucket.
+   *  Default OFF for zero regression (old blobs + fresh prefs stay unchanged). */
 }
 
 
@@ -201,6 +223,7 @@ export const DEFAULT_PREFS: GraphPrefs = Object.freeze({
   time: Object.freeze({ mode: "off", recentDays: 30 }),
   clusters: Object.freeze({ enabled: false }),
   insights: Object.freeze({ collapsed: false, topN: 10 }),
+  includeEdges: false,
 }) as GraphPrefs;
 
 /** #323 visual-density preset: a one-shot bundle of force + display tuning.
@@ -344,6 +367,8 @@ export function parseGraphPrefs(raw: string | null): GraphPrefs {
       // #324 P2: legacy groups also seed the new rule list when `groupRules` is absent.
       groups: legacyGroups,
       groupRules: parseGroupRules(p.groupRules, legacyGroups, p.groupRules !== undefined),
+      includeEdges: p.includeEdges === true,
+      // #387: old blobs without the key keep assembly edges OFF (zero regression).
     };
   } catch {
     return DEFAULT_PREFS; // corrupt → defaults

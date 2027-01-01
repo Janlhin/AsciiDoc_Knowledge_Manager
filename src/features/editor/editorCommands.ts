@@ -21,6 +21,8 @@ import {
   setSpellcheckEnabled,
 } from "@core/appearance";
 import { parseProperties, buildClearProperties } from "@core/properties";
+import { loadCursorInfo } from "@core/cursorStore";
+import { applyCursorInfo } from "./cursorPersistence";
 import { expandTemplate } from "@core/templates";
 import { mergeTargetMode } from "@core/noteMerge";
 import { t } from "@core/i18n";
@@ -35,6 +37,7 @@ import { togglePropertiesFold } from "./foldProperties";
 import { registerFormatCommands } from "./formatCommands";
 import { registerBlockRefCommands } from "./blockRefCommands";
 import { registerEditorMotionCommands } from "./editorMotionCommands";
+import { registerEditorBlockCommands } from "./editorBlockCommands";
 import { registerEditorEditCommands } from "./editorEditCommands";
 import { registerLinkCommands } from "./linkCommands";
 import { registerTableCommands } from "./tableCommands";
@@ -179,6 +182,19 @@ export function registerEditorCommands(app: EditorCommandsApp): Array<() => void
         if (active) active.view.focus();
       },
     }),
+    // #396: manual "jump back to last position" — re-applies the saved
+    // per-file breakpoint even if auto-restore was skipped/overridden.
+    app.commands.register({
+      id: "editor:jump-to-last-position",
+      name: () => t("cmd.jumpToLastPosition"),
+      available: () => activeFileEditorView(app) !== null,
+      callback: () => {
+        const active = activeFileEditorView(app);
+        if (!active) return;
+        const info = loadCursorInfo(active.path);
+        if (info) applyCursorInfo(active.view, info);
+      },
+    }),
     app.commands.register({
       id: "editor:add-property",
       name: () => t("cmd.addProperty"),
@@ -239,9 +255,10 @@ export function registerEditorCommands(app: EditorCommandsApp): Array<() => void
       name: () => t("cmd.clearProperties"),
       available: () => activeFileEditorView(app) !== null,
       callback: () => {
-        const view = activeFileEditorView(app)?.view;
+        const active = activeFileEditorView(app);
+        const view = active?.view;
         if (!view) return;
-        const edit = buildClearProperties(view.state.doc.toString());
+        const edit = buildClearProperties(view.state.doc.toString(), active.path);
         if (!edit) return;
         view.dispatch({ changes: { from: edit.from, to: edit.to, insert: edit.insert }, userEvent: "input" });
         view.focus();
@@ -282,11 +299,12 @@ export function registerEditorCommands(app: EditorCommandsApp): Array<() => void
     ...registerFormatCommands(app, getView),
     ...registerBlockRefCommands(app, getView),
     ...registerEditorMotionCommands(app, getView),
+    ...registerEditorBlockCommands(app, getView),
     ...registerEditorEditCommands(app, getView),
     // R201: follow-link (⌥Enter) / open-link-in-new-leaf (⌘Enter) — need the path too
     ...registerLinkCommands(app, getActive),
-    // R206: GFM table structural edits (insert/delete row & column)
-    ...registerTableCommands(app, getView),
+    // R206 / #393: GFM and flat AsciiDoc `|===` table structural edits
+    ...registerTableCommands(app, getActive),
     // R34 in-editor find/replace commands (Mod+F search; replace = no default key,
     // macOS reserves Cmd+H). Same active-file gating as format commands.
     ...registerSearchCommands(app, getView),
