@@ -1089,3 +1089,23 @@
 ** *保留项*：`components/ShellChrome.tsx` 仍被 `tests/sidebar-panel-icon-svg.test.tsx`（#408 图标净化）直接导入，`components/SidebarPanelIcon.tsx` 被 `App.tsx` / `Ribbon.tsx` / `ShellChrome.tsx` 引用，均不删除。
 * *验证方式*：`tests/verify-orphan-modules.test.ts` 先 RED——真实仓库断言列出 3 个孤儿 `src/app/components/PaneTree.tsx` / `VaultFlow.tsx` / `tabDrag.ts`，`node scripts/verify-orphan-modules.ts` 退出码 1；删除后 GREEN（438 个模块、429 可达、9 允许、0 孤儿、退出码 0）。测试另覆盖规格解析、动态导入与 worker 可达性、循环 / 类型边、允许名单命中与过期提示、悬空导入；`tests/verify-import-boundaries.test.ts`、`tests/sidebar-panel-icon-svg.test.tsx` 通过；`npm run typecheck`、`npm run lint`、`npm run verify` 退出码 0。
 * *复审条件*：允许名单只缩不增（`Ribbon.tsx` / `ShellChrome.tsx` / `probeGate.ts` 待并入或删除，四个 barrel 与 `usePrefersReducedMotion.ts` 待确认消费者）；后续拆分 App 壳层的 PR 若确有生产引用，必须先在 `App.tsx` 接线再新增模块，不得把新拆分文件加入允许名单。
+
+== D-068 启动问询清单与开工三条判据核查留痕（#713）
+
+* *日期*：2027-01-02
+* *背景*：落地清单 C58 要求完成启动问询清单并核查「文件齐 / 字段实 / 任务立」三条开工判据；此前无核查留痕，且 2026-12-31 审查指出 T-001 判据、T-002 脚本名、Q-003、verify 组成描述滞后。
+* *启动问询清单（逐项核对结果）*：
+** 项目定位与不做的事：`docs/PROJECT-GOALS.adoc`（三目标 + 明确不做）— 已有。
+** 规则载体与命令入口：`AGENTS.md` + `npm run verify`（#675 收敛为唯一载体）— 已有。
+** 技术栈与版本口径：`README.adoc` 技术栈表与 lockfile 对齐（#660）— 已修正。
+** 受保护分支与提交门禁：main 受保护，Husky + commitlint + `verify:script-baseline`（#711 / #727）— 已有。
+** 文档格式与双格式并存：D-048 记录了用户「全仓转 AsciiDoc」的显式指示；`README.md` 仅作首页指针，必填字段在 `README.adoc` — 待 #659 提案修订规范或收敛格式。
+** 第三方来源与许可：`MANIFEST.adoc` + `docs/PROVENANCE.adoc`（OpenCC 条目见 #706）— 已有。
+** 验收命令与退出码：`npm run verify` 退出码 0，见 `AGENTS.md` 强制命令入口表 — 已有。
+** 当前任务队列：`TASKS.adoc` + `Q-*` 台账 — 已有，本次同步修正滞后判据。
+* *开工三条判据核查*：
+** *文件齐*：五个项目文档齐备（`AGENTS.md`、`README.adoc`、`DECISIONS.adoc`、`TASKS.adoc`、`MANIFEST.adoc`），其中四个以 `.adoc` 承载属 D-048 显式决定，留痕见 #659。
+** *字段实*：`README.adoc` 含定位、技术栈与版本、目录结构、运行与验收；根 `README.md` 为 7 行指针而非空模板；`README.adoc` 独立机器可判定「验收标准」字段仍待 #681 补齐。
+** *任务立*：`TASKS.adoc` 任务与待裁决项齐备；本次按 D-054 改道重写 T-001 判据（`oxlint` 取代 `eslint`/`prettier`）、修正 T-002 的 `lint:styles` 脚本名与 Q-003 口径，并同步 `README.adoc` / `AGENTS.md` 的 verify 组成描述。
+* *遗留*：#659（文档格式规范修订）、#681（README 验收标准字段与 AGENTS 索引机器可校验）单独跟踪。
+* *复审条件*：新增规则或工具链变更时重跑本清单，并同步 `TASKS.adoc` 判据与 `AGENTS.md` 命令表。

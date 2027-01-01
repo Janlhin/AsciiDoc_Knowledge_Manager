@@ -10,7 +10,7 @@
 
 | 命令 | 作用 | 期望 |
 | --- | --- | --- |
-| `npm run verify` | 全量校验（lint + 样式 lint + 类型 + 脚本类型 + 命令注册 + 文档链接 + 格式库 + JSON Schema + 导入边界 + 覆盖率棘轮 + 单测 + 覆盖率 + 生产构建） | 退出码 0 |
+| `npm run verify` | 全量校验（oxlint + stylelint + 类型 + 脚本类型 + 命令注册 + 文档链接 + 格式库 + JSON Schema + 导入边界 + 孤立模块 + 样式类 + 覆盖率棘轮 + 帧预算 + 单测 + 覆盖率 + 生产构建） | 退出码 0 |
 | `npm run typecheck` | `tsc --noEmit` | 退出码 0，零错误 |
 | `npm run build` | 前端产物构建 | 退出码 0 |
 | `npm run tauri build --no-bundle` | 桌面可执行文件 | 产出 `src-tauri/target/release/adkm.exe` |
