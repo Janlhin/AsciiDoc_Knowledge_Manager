@@ -182,6 +182,7 @@ assets/             图标等二进制素材
 * 先开 issue 说明问题或想法，再动代码；未讨论的大改动容易被搁置。
 * 直接 fork 仓库提 PR 即可。`main` 受分支保护：需要 PR、至少 1 个批准，禁止强推与删除分支。
 * 提交信息用 Conventional Commits（`feat:` / `fix:` / `docs:` / `refactor:` / `test:` / `chore:`），一个提交只做一件事。
+* CI 覆盖粒度（显式登记）：`.github/workflows/ci.yml` 在 pull_request 与 push main 时**仅验证顶端提交**，不逐提交验证历史；PR 内新推送会取消同分支在跑的旧检查（`concurrency.cancel-in-progress: true`）。合并前请自行在本地跑 `npm run verify` 确认中间提交也干净。
 * 细节见 xref:docs/CONTRIBUTING.md[`docs/CONTRIBUTING.md`]。
 
 *贡献者*：Janlhin（作者）、link:https://github.com/nqble[nqble]（PR #27：EPUB 生命周期与预览失败上报，5 个提交）。
