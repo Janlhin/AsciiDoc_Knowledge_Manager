@@ -1,7 +1,9 @@
+#requires -Version 7.4
 # Issue #307: fast iterative Tauri build without changing the distribution
 # [profile.release] in src-tauri/Cargo.toml. Tauri CLI 2.13.1 has no --profile
 # flag, so we override the release profile via Cargo env vars for this process
 # only, then forward every argument to `npm run tauri build`.
+Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 $keys = @(
