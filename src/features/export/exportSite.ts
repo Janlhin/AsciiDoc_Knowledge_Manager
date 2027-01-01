@@ -22,9 +22,9 @@ import JSZip from "jszip";
 import { t } from "@core/i18n";
 import { saveBinaryFile } from "@core/export";
 import { isIndexable, stripDocExtension } from "@core/parsers/indexable";
+import { escapeHtml } from "@core/parsers/formatCommon";
 import {
   buildStandaloneHtml,
-  escapeHtml,
   noteTitle,
   renderNoteBody,
   showExportNotice,

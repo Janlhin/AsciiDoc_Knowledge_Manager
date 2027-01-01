@@ -11,6 +11,7 @@
  */
 import { Store } from "./store";
 import { isTauri } from "./vault";
+import { bytesToBase64 } from "./net";
 
 export interface SaveTextFileOptions {
   /** e.g. "Welcome.html" */
@@ -66,18 +67,6 @@ function downloadBlob(blob: Blob, suggestedName: string): void {
     anchor.remove();
     URL.revokeObjectURL(url);
   }, DOWNLOAD_ANCHOR_TTL_MS);
-}
-
-/** Per-chunk size for byte → base64: spreading a whole archive into
- *  `String.fromCharCode` would blow the argument limit on large ZIPs. */
-const BASE64_CHUNK = 0x8000;
-
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = "";
-  for (let i = 0; i < bytes.length; i += BASE64_CHUNK) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + BASE64_CHUNK));
-  }
-  return btoa(binary);
 }
 
 export interface SaveBinaryFileOptions extends SaveTextFileOptions {

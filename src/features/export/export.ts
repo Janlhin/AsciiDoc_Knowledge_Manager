@@ -17,6 +17,8 @@ import type { Workspace } from "@core/workspace";
 import type { Vault } from "@core/vault";
 import { hydrateEmbeds } from "@core/embeds";
 import { saveTextFile } from "@core/export";
+import { escapeHtml } from "@core/parsers/formatCommon";
+import { bytesToBase64 } from "@core/net";
 import { t } from "@core/i18n";
 import { mimeForPath, renderMarkdownToHtml } from "@core/markdown";
 import { strictLineBreaks } from "@core/appearance";
@@ -29,14 +31,6 @@ import "./notice.scss";
 /** How long the print root may outlive a print dialog whose `afterprint`
  *  never fires (stubbed print in browser E2E, odd WebView behavior). */
 const PRINT_CLEANUP_TIMEOUT_MS = 120_000;
-
-export function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
 
 /**
  * Slice of the app the export/print pipeline needs. The registrar keeps this
@@ -55,21 +49,6 @@ export interface ExportDeps {
  *  Matches the exact markup core/markdown.ts emits for task list items. */
 function disableTaskCheckboxes(bodyHtml: string): string {
   return bodyHtml.replaceAll('class="task-checkbox"', 'class="task-checkbox" disabled');
-}
-
-/**
- * Uint8Array → base64 in fixed-size chunks: spreading a whole image into
- * String.fromCharCode would blow the argument limit / call stack on large
- * files, and this must work in both the browser and the Tauri WebView.
- */
-const BASE64_CHUNK = 0x8000;
-
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = "";
-  for (let i = 0; i < bytes.length; i += BASE64_CHUNK) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + BASE64_CHUNK));
-  }
-  return btoa(binary);
 }
 
 /**

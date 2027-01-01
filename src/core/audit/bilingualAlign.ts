@@ -16,6 +16,7 @@
  */
 import { parseDocument, parseFrontmatter, fmField } from "../metadata";
 import { formatOfPath } from "../parsers/indexable";
+import { basename } from "../vault";
 
 /** Known two-letter language tags (plus common region variants) that a `-xx`
  *  filename suffix is allowed to match. Kept small on purpose: a stem like
@@ -135,11 +136,6 @@ export interface BilingualReport {
 /* ------------------------------------------------------------------ */
 /* path / name helpers                                                 */
 /* ------------------------------------------------------------------ */
-
-function basename(path: string): string {
-  const i = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
-  return i >= 0 ? path.slice(i + 1) : path;
-}
 
 function splitName(path: string): { dir: string; stem: string; ext: string } {
   const base = basename(path);

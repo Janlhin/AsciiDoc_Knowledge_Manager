@@ -16,6 +16,7 @@
 import MarkdownIt, { type Env } from "markdown-it";
 import { sanitizeHtml } from "./htmlSanitize";
 import { isFrontmatterFence } from "./frontmatter";
+import { escapeHtml } from "./parsers/formatCommon";
 
 /** Extract the link target from the inside of a [[...]] span (drops alias + heading). */
 export function wikilinkTarget(inner: string): string {
@@ -262,14 +263,6 @@ function footnoteState(env: PreviewEnv): FootnoteState {
     };
   }
   return env.geodeFootnotes;
-}
-
-function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
 }
 
 /**

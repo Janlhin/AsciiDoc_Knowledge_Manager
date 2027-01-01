@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useApp } from "@app/AppContext";
 import { Icon } from "@app/icons";
 import { locale as localeStore, useI18n, type I18nKey } from "@core/i18n";
+import { basename } from "@core/vault";
 import { streamChat } from "@core/llm/client";
 import { capContext, splitCodeFences } from "@core/llm/sse";
 import { parseProofreadReply, type ProofreadIssue, type ProofreadParseResult } from "@core/llm/proofread";
@@ -32,11 +33,6 @@ import "./ai.scss";
 const MAX_CONTEXT_CHARS = 12_000;
 /** Skip context for very large notes (the user has files up to 50 MB). */
 const MAX_CONTEXT_SOURCE = 2_000_000;
-
-function basename(path: string): string {
-  const idx = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
-  return idx >= 0 ? path.slice(idx + 1) : path;
-}
 
 function AssistantBody({ text, streaming }: { text: string; streaming: boolean }) {
   const segments = useMemo(() => splitCodeFences(text), [text]);
