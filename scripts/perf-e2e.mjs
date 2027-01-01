@@ -677,11 +677,29 @@ async function measureGraph(cdp) {
     return window.__adkmPerfE2E.frames;
   })()`);
   const sorted = frames.filter((f) => f > 0 && f < 1000).sort((a, b) => a - b);
-  const p95 = sorted.length > 0 ? sorted[Math.ceil(sorted.length * 0.95) - 1] : null;
+  const percentile = (q) => sorted.length > 0
+    ? sorted[Math.min(sorted.length - 1, Math.ceil(q * sorted.length) - 1)]
+    : null;
+  const p95 = percentile(0.95);
+  const p99 = percentile(0.99);
+  const mean = sorted.length > 0 ? sorted.reduce((a, b) => a + b, 0) / sorted.length : 0;
+  const worstCount = Math.max(1, Math.ceil(sorted.length * 0.01));
+  const worstMean = sorted.length > 0
+    ? sorted.slice(-worstCount).reduce((a, b) => a + b, 0) / worstCount
+    : 0;
+  const jitterMs = sorted.length > 0
+    ? Math.sqrt(sorted.reduce((a, b) => a + (b - mean) ** 2, 0) / sorted.length)
+    : 0;
   return {
     ok: p95 !== null,
     reason: p95 === null ? "未执行：交互期间未采集到有效渲染帧" : null,
     frameP95Ms: p95,
+    frameP99Ms: p99,
+    frameAvgFps: mean > 0 ? 1000 / mean : null,
+    frameOnePercentLowFps: worstMean > 0 ? 1000 / worstMean : null,
+    frameJitterMs: jitterMs,
+    budget60FpsPass: p99 !== null && p99 <= 16.67,
+    budget120FpsPass: p95 !== null && p99 !== null && p95 <= 8.33 && p99 <= 8.33,
     pickLatencyMs: pickMs,
     sampleCount: sorted.length,
     nodeCount: state.nodes,
