@@ -3,8 +3,8 @@
  * Verifies coverage of fixed sections, individual setting rows, core-plugin
  * rows and dynamic `plugin:<id>` tabs, plus cross-locale / tokenized matching.
  */
-import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it } from "vitest";
 import { setLocale, t } from "@core/i18n";
@@ -18,19 +18,6 @@ import {
   SETTING_ROW_INDEX,
   type PluginTabSearchInput,
 } from "@features/settings/settingsSearch";
-
-const read = (p: string) => {
-  const file = fileURLToPath(new URL(p, import.meta.url));
-  if (!p.endsWith("SettingsModal.tsx")) return readFileSync(file, "utf8");
-  const partsDir = join(dirname(file), "settingsSections");
-  const parts = existsSync(partsDir)
-    ? readdirSync(partsDir)
-        .filter((name) => /\.(ts|tsx)$/.test(name))
-        .sort()
-        .map((name) => readFileSync(join(partsDir, name), "utf8"))
-    : [];
-  return [readFileSync(file, "utf8"), ...parts].join("\n");
-};
 
 const settingsUiSource = () => {
   const dir = fileURLToPath(new URL("../src/features/settings", import.meta.url));

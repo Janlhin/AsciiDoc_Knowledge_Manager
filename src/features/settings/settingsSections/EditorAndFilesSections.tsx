@@ -1,9 +1,7 @@
 import { useEffect, useState } from "react";
 import { useApp } from "@app/AppContext";
 import {
-  searchConfirmBatchSize as batch3ConfirmBatchSize,
   setSearchConfirmBatchSize as setBatch3ConfirmBatchSize,
-  attachmentDedupeByHash as batch3AttachmentDedupe,
   setAttachmentDedupeByHash as setBatch3AttachmentDedupe,
   reviewDueField as batch3ReviewDueField,
   reviewMaxPerDay as batch3ReviewMaxPerDay,
@@ -64,7 +62,6 @@ import {
   setAdocCompletionRankByRecent,
 } from "@core/appearance";
 import {
-  exportPreserveInternalLinks as batch2ExportPreserveLinks,
   setExportPreserveInternalLinks as setBatch2ExportPreserveLinks,
 } from "@core/export";
 import {

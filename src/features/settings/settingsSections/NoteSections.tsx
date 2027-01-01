@@ -153,7 +153,6 @@ function DailyNotesSection() {
   const dailyFolder = useStore(dailyNoteFolder);
   const dailyFormat = useStore(dailyNoteFormat);
   const dailyTemplate = useStore(dailyNoteTemplate);
-  const dailyExt = useStore(dailyNoteExtension);
   const dailyExtension = useStore(dailyNoteExtension);
 
   return (
@@ -305,7 +304,6 @@ function QuickSwitcherSection() {
   const showAllTypes = useStore(switcherShowAllTypes);
   const anchorModeEnabled = useStore(switcherAnchorModeEnabled);
   const maxResults = useStore(switcherMaxResults);
-  const anchorMode = useStore(switcherAnchorModeEnabled);
   return (
     <section>
       <h2 className="settings-heading">{t("settings.section.quickSwitcher")}</h2>
