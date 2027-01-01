@@ -72,6 +72,16 @@
 
 文档格式：除本文件、`CLAUDE.md`、`.claude/` 约定、`demo-vault/` 与 `compat-fixtures/` 测试载荷、`docs/CONTRIBUTING.md`、`docs/SECURITY.md`、`.github/pull_request_template.md` 外，项目文档一律 AsciiDoc（`.adoc`）；根 `README.md` 只作 GitHub 首页入口指针，GitHub 支持渲染 `.adoc`，保留 `.md` 是首页入口策略，不是平台限制。迁移理由见 `DECISIONS.adoc` D-048。
 
+## 性能行为约束
+
+优化类改动必须遵守以下可执行条款（完整口径与门禁映射见 `docs/PERFORMANCE.adoc`「规范级别与门禁」）：
+
+- *MUST* 无测量不得宣称提升：同夹具改前/改后数据缺失时只能写「未测量」，不得写「更快 / 优化明显」；门禁 `npm run verify:frame-budget`、`npm run perf:e2e`（手动）。
+- *MUST* 不破坏业务与数据完整性：不得为性能绕过字节级读写/保存 flush 契约、导入边界与兼容层语义；门禁 `npm run verify`、`npm run verify:import-boundaries`、`npm run verify:orphan-modules`。
+- *MUST* 无理由不得新增线程/进程：新增 Worker 或进程前须测量主线程瓶颈，写明理由与降级路径；门禁 `scripts/check-worker-assets.mjs`、`npm run verify:frame-budget`。
+- *MUST* 引入重大依赖（新运行期包 / 体积 >100 KB / 新工具链）须先获批准并记 ADR 与 `MANIFEST.adoc`；门禁 `npm run security:audit`、`npm run verify:format-libs`。
+- *MUST* 记录优化前后数据（命令、夹具、机器、commit）；*SHOULD* 在 PR 描述附可复跑脚本；*MAY* 对 P3 级纯结构优化用静态指标（缓存条目数、调用次数、检查点数）替代 wall-clock 基准，但须写明替代口径。
+
 ## 禁止事项
 
 - **禁止 `--no-verify`** 绕过 Husky 门禁。
