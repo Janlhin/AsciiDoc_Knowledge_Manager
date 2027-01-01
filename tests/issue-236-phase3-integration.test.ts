@@ -18,7 +18,6 @@ import { PluginManager, hashPluginContent, type AppHandle } from "@core/plugins"
 import { setPluginSafeMode } from "@core/pluginSafeMode";
 import { Store } from "@core/store";
 import { MemoryVaultAdapter, Vault, type ObsidianPluginSource, type VaultAdapter } from "@core/vault";
-import { confirmAction } from "@core/confirm";
 import {
   buildObsidianGuestSource,
 } from "@compat/obsidian/sandboxGuest";
@@ -40,8 +39,8 @@ import {
 import { SANDBOX_UI_MESSAGE_TYPE } from "@compat/obsidian/sandboxUiBridge";
 import { SANDBOX_NETWORK_ERROR_CODES } from "@compat/obsidian/sandboxNetworkBridge";
 
-vi.mock("@core/confirm", () => ({ confirmAction: vi.fn(async () => true) }));
-const confirmMock = vi.mocked(confirmAction);
+// #708: use the real confirmAction helper and stub only its browser boundary.
+const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
 
 const PLUGIN_ID = "phase3.composed";
 
@@ -237,7 +236,7 @@ beforeEach(() => {
   obsidianSandboxIssues.set([]);
   obsidianLoadReport.set([]);
   sandboxStructuredUiContributions.set([]);
-  confirmMock.mockClear();
+  confirmSpy.mockClear();
   document.body.innerHTML = "";
 });
 
@@ -463,7 +462,7 @@ describe("default sandbox path, fallback and badge derivation", () => {
     const root = fixture.vault.adapter.getVaultPath() ?? "";
     fixture.manager.recordConsent(root, `obsidian:${source.dir}:${PLUGIN_ID}@${hashPluginContent(source.mainJs)}`);
     await loadObsidianPlugins(fixture.app, fixture.vault);
-    expect(confirmMock).not.toHaveBeenCalled();
+    expect(confirmSpy).not.toHaveBeenCalled();
     expect(document.querySelectorAll("iframe")).toHaveLength(1);
     expect(fixture.manager.list().find((r) => r.plugin.id === PLUGIN_ID)).toMatchObject({
       enabled: true,
