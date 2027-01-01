@@ -1089,3 +1089,12 @@
 ** *保留项*：`components/ShellChrome.tsx` 仍被 `tests/sidebar-panel-icon-svg.test.tsx`（#408 图标净化）直接导入，`components/SidebarPanelIcon.tsx` 被 `App.tsx` / `Ribbon.tsx` / `ShellChrome.tsx` 引用，均不删除。
 * *验证方式*：`tests/verify-orphan-modules.test.ts` 先 RED——真实仓库断言列出 3 个孤儿 `src/app/components/PaneTree.tsx` / `VaultFlow.tsx` / `tabDrag.ts`，`node scripts/verify-orphan-modules.ts` 退出码 1；删除后 GREEN（438 个模块、429 可达、9 允许、0 孤儿、退出码 0）。测试另覆盖规格解析、动态导入与 worker 可达性、循环 / 类型边、允许名单命中与过期提示、悬空导入；`tests/verify-import-boundaries.test.ts`、`tests/sidebar-panel-icon-svg.test.tsx` 通过；`npm run typecheck`、`npm run lint`、`npm run verify` 退出码 0。
 * *复审条件*：允许名单只缩不增（`Ribbon.tsx` / `ShellChrome.tsx` / `probeGate.ts` 待并入或删除，四个 barrel 与 `usePrefersReducedMotion.ts` 待确认消费者）；后续拆分 App 壳层的 PR 若确有生产引用，必须先在 `App.tsx` 接线再新增模块，不得把新拆分文件加入允许名单。
+
+== D-067 AI 代码审查：不启用（显式声明不适用）（#702）
+
+* *日期*：2027-01-02
+* *背景*：落地清单 C43–C46 要求决定是否启用 AI 代码审查，不启用必须写明「不适用」及理由，不得沉默略过；度量表三项（误报率 <10%、采纳率 >30%、有效拦截 ≥1 次）须有通道或等价声明。
+* *决策*：**不启用 AI 代码审查**，本项标记「不适用」。理由：仓库已有确定的机械门禁链（`npm run verify` 含 oxlint / stylelint / 类型检查 / 单测 / 覆盖率 / 导入边界 / 孤立模块 / 文档链接 / 构建，加 CI 三 job 与 Husky + commitlint），针对确定性缺陷优先扩机械门禁而不是叠一层高误报的审查 Agent；在不启用前提下，三项 AI 审查度量指标没有数据源，统一记为 N/A，不伪装成 0% 或 100%。
+* *被否决的替代方案*：_直接接入第三方 AI 审查 bot_：否决理由：需要额外仓库权限与历史 PR 回放基线（误报率/采纳率/有效拦截），当前无这些度量通道，先引入等于把未验证的噪声放进 PR 门禁。
+* *影响范围*：`AGENTS.md` 协作规则与度量表口径；不改变现有 CI 门禁。
+* *复审条件*：若后续决定启用，须先完成历史 PR 回放测误报率 <10%、建立采纳率 >30% 与有效拦截 ≥1 次的记录通道，并在 `AGENTS.md` 写明审查 Agent 的只读低权限边界后重开本决策。
