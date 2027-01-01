@@ -1,3 +1,4 @@
+import { perfMark } from "@core/perfMark";
 import type {
   BacklinkEntry,
   BlockRef,
@@ -1363,12 +1364,6 @@ export class MetadataIndex {
     perfMark("graphBuildMs", performance.now() - t0);
     return { nodes: [...nodes.values()], edges };
   }
-}
-
-/** Stash a perf number on window.__geodePerf (dev/bench inspection only). */
-function perfMark(key: string, value: number): void {
-  const g = globalThis as unknown as { __geodePerf?: Record<string, number> };
-  g.__geodePerf = { ...g.__geodePerf, [key]: Math.round(value * 100) / 100 };
 }
 
 /** 1-based source line of a char offset (T-070). Recorded at parse time so the

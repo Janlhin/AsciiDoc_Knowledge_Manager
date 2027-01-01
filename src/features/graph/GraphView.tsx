@@ -1,3 +1,4 @@
+import { perfMark } from "@core/perfMark";
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   forceCenter,
@@ -549,12 +550,6 @@ function folderBandColor(folderId: string, depth = 1): string {
   const hue = hashString(top) % 360;
   const light = Math.max(48, 64 - Math.min(4, Math.max(0, depth)) * 3);
   return `hsl(${hue} 58% ${light}%)`;
-}
-
-/** Stash a perf number on window.__geodePerf (dev/bench inspection only). */
-function perfMark(key: string, value: number): void {
-  const g = globalThis as unknown as { __geodePerf?: Record<string, number> };
-  g.__geodePerf = { ...g.__geodePerf, [key]: Math.round(value * 100) / 100 };
 }
 
 function readPalette(el: HTMLElement): Palette {

@@ -1,3 +1,4 @@
+import { perfMark } from "@core/perfMark";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from "react";
 import { useApp } from "@app/AppContext";
@@ -37,12 +38,6 @@ type Row =
   | { kind: "heading"; path: string; heading: HeadingRef; indices: number[] }
   | { kind: "block"; path: string; block: BlockRef; indices: number[] }
   | { kind: "anchor"; path: string; anchor: AnchorRef; indices: number[] };
-
-/** Stash a perf number on window.__geodePerf (dev/bench inspection only). */
-function perfMark(key: string, value: number): void {
-  const g = globalThis as unknown as { __geodePerf?: Record<string, number> };
-  g.__geodePerf = { ...g.__geodePerf, [key]: Math.round(value * 100) / 100 };
-}
 
 function folderOf(path: string): string {
   const i = path.lastIndexOf("/");
