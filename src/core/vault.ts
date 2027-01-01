@@ -4,6 +4,7 @@ import { Store } from "./store";
 import { isIndexable } from "./parsers/indexable";
 import { isSnippetPath } from "./snippets";
 import { fnv1a32 } from "./hash";
+import { perfMark } from "./perfMark";
 
 /**
  * VaultAdapter — the IO boundary. Two implementations:
@@ -978,8 +979,9 @@ export class MemoryVaultAdapter implements VaultAdapter {
       if (bench > 0) {
         const t0 = performance.now();
         actual = makeBenchSeed(bench);
+        perfMark("benchSeedMs", performance.now() - t0);
         const g = globalThis as unknown as { __geodePerf?: Record<string, number> };
-        g.__geodePerf = { ...g.__geodePerf, benchCount: bench, benchSeedMs: performance.now() - t0 };
+        g.__geodePerf = { ...g.__geodePerf, benchCount: bench };
       } else {
         actual = DEMO_FILES;
         seedBinaries = true;

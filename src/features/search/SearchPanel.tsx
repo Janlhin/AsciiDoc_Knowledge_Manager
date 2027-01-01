@@ -1,3 +1,4 @@
+import { perfMark } from "@core/perfMark";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useApp } from "@app/AppContext";
@@ -160,12 +161,6 @@ const BATCH_REASON_KEY: Record<BulkReason, I18nKey> = {
   "verify-failed": "search.batchReasonVerifyFailed",
   "write-failed": "search.batchReasonWriteFailed",
 };
-
-/** Stash a perf number on window.__geodePerf (dev/bench inspection only). */
-function perfMark(key: string, value: number): void {
-  const g = globalThis as unknown as { __geodePerf?: Record<string, number> };
-  g.__geodePerf = { ...g.__geodePerf, [key]: Math.round(value * 100) / 100 };
-}
 
 /**
  * Trim a long line to a window anchored at its first match range, remapping
