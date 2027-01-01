@@ -32,6 +32,7 @@ const IDS = [
   "bookmarks:unbookmark",
   "bookmarks:bookmark-all-tabs",
   "bookmarks:bookmark-search",
+  "bookmarks:read-later",
   "bookmarks:show",
 ] as const;
 const read = (p: string) => readFileSync(fileURLToPath(new URL(p, import.meta.url)), "utf8");
@@ -134,6 +135,28 @@ describe("bookmarks plugin wiring (issue #70)", () => {
     byId("bookmarks:bookmark-search").callback();
     const search = bookmarks.items.get().find((b) => b.type === "search");
     expect(search).toMatchObject({ type: "search", query: "alpha query" });
+  });
+
+  it("bookmarks:read-later adds the active file to the 稍后阅读 group (issue #481)", async () => {
+    const h = harness();
+    await h.manager.register(bookmarksPlugin, "builtin", { enabled: true });
+    const byId = (id: string) => h.present().find((c) => c.id === id)!;
+
+    expect(byId("bookmarks:read-later").available?.()).toBe(true);
+    byId("bookmarks:read-later").callback();
+
+    const group = bookmarks.items
+      .get()
+      .find((b) => b.type === "group" && b.title === "稍后阅读");
+    expect(group).toMatchObject({ type: "group", title: "稍后阅读" });
+    if (!group || group.type !== "group") throw new Error("read-later group missing");
+    expect(
+      group.items.some((i) => i.type === "file" && i.path === "bm-test-note.md"),
+    ).toBe(true);
+
+    // no active file → command unavailable
+    h.setActiveFile(null);
+    expect(byId("bookmarks:read-later").available?.()).toBe(false);
   });
 
   it("disables via the tracked disposers and can re-enable without duplicate ids", async () => {

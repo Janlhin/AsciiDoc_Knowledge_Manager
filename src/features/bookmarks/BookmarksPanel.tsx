@@ -6,8 +6,8 @@ import { useApp } from "@app/AppContext";
 import { Icon } from "@app/icons";
 import { useI18n } from "@core/i18n";
 import { useStore } from "@core/store";
-import { bookmarks } from "@core/bookmarks";
-import type { BookmarkItem } from "@core/bookmarks";
+import { bookmarks, isMarkedRead, isReadLaterGroup } from "@core/bookmarks";
+import type { BookmarkItem, GroupBookmark } from "@core/bookmarks";
 import { basename, stripExtension } from "@core/vault";
 import "./bookmarks.scss";
 import type { JSX } from "react";
@@ -218,10 +218,35 @@ export function BookmarksPanel() {
 
   /* ---------------- recursive render ---------------- */
 
-  const renderRow = (item: BookmarkItem, indexPath: number[]): JSX.Element => {
+  /** Children of a group with their storage index. In the read-later group
+   *  (issue #481) unread entries come first by added time (ctime) desc, then
+   *  read entries; the index stays the storage index so actions hit the right
+   *  item. Other groups keep their stored order. */
+  const orderedChildren = (
+    group: GroupBookmark,
+    readLater: boolean,
+  ): Array<{ item: BookmarkItem; index: number }> => {
+    const indexed = group.items.map((child, index) => ({ item: child, index }));
+    if (!readLater) return indexed;
+    return indexed.sort((a, b) => {
+      const readDiff = Number(isMarkedRead(a.item)) - Number(isMarkedRead(b.item));
+      if (readDiff !== 0) return readDiff;
+      return (b.item.ctime ?? 0) - (a.item.ctime ?? 0);
+    });
+  };
+
+  const renderRow = (
+    item: BookmarkItem,
+    indexPath: number[],
+    inReadLater = false,
+  ): JSX.Element => {
     const key = keyOf(indexPath);
     const isGroup = item.type === "group";
     const isCollapsed = isGroup && collapsed.has(key);
+    // only the top-level group matches what `addToReadLater` maintains
+    const readLater = isGroup && indexPath.length === 1 && isReadLaterGroup(item);
+    const isRead = inReadLater && !isGroup && isMarkedRead(item);
+    const canMarkRead = inReadLater && !isGroup && !isRead;
     const depth = indexPath.length - 1;
     const label = labelFor(item);
     const dt = dropTarget?.key === key ? dropTarget : null;
@@ -230,7 +255,7 @@ export function BookmarksPanel() {
       <div key={key} className="bookmark-row-wrap">
         {dt && !dt.intoGroup && <div className="bookmark-drop-line" />}
         <div
-          className={`bookmark-row${isGroup ? " is-group" : ""}${
+          className={`bookmark-row${isGroup ? " is-group" : ""}${isRead ? " is-read" : ""}${
             dt?.intoGroup ? " is-drop-into" : ""
           }`}
           data-testid={isGroup ? "bookmark-group" : "bookmark-item"}
@@ -273,11 +298,35 @@ export function BookmarksPanel() {
             <Icon name={iconFor(item)} size={14} />
           </span>
           <span className="bookmark-name">{label}</span>
+          {canMarkRead && (
+            <button
+              type="button"
+              className="bookmark-mark-read"
+              data-testid="bookmark-mark-read"
+              title={t("bookmarks.markRead")}
+              aria-label={t("bookmarks.markRead")}
+              onClick={(e) => {
+                e.stopPropagation();
+                void bookmarks.markReadAt(indexPath);
+              }}
+            >
+              {t("bookmarks.markRead")}
+            </button>
+          )}
+          {isRead && (
+            <span
+              className="bookmark-read-badge"
+              title={t("bookmarks.read")}
+              aria-label={t("bookmarks.read")}
+            >
+              <Icon name="check" size={12} />
+            </span>
+          )}
         </div>
         {isGroup && !isCollapsed && (
           <div className="bookmark-children">
-            {(item.items ?? []).map((child, i) =>
-              renderRow(child, [...indexPath, i]),
+            {orderedChildren(item, readLater).map(({ item: child, index }) =>
+              renderRow(child, [...indexPath, index], readLater),
             )}
           </div>
         )}

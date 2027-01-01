@@ -24,8 +24,12 @@ export const en = {
   "cmd.bookmarkAllTabs": "Bookmark all tabs",
   "cmd.bookmarkSearch": "Bookmark current search",
   "cmd.showBookmarks": "Show bookmarks",
+  "cmd.readLater": "Add to read later",
   "bookmarks.searchBookmarked": "Search bookmarked",
   "bookmarks.noSearchToBookmark": "No active search to bookmark",
+  "bookmarks.markRead": "Mark as read",
+  "bookmarks.read": "Read",
+  "bookmarks.readLaterAdded": "Added to read later",
 } as const;
 
 export const zh: Record<keyof typeof en, string> = {
@@ -47,6 +51,10 @@ export const zh: Record<keyof typeof en, string> = {
   "cmd.bookmarkAllTabs": "收藏所有标签页",
   "cmd.bookmarkSearch": "收藏当前搜索",
   "cmd.showBookmarks": "显示书签",
+  "cmd.readLater": "加入稍后阅读",
   "bookmarks.searchBookmarked": "已收藏搜索",
   "bookmarks.noSearchToBookmark": "没有可收藏的搜索",
+  "bookmarks.markRead": "已读",
+  "bookmarks.read": "已读",
+  "bookmarks.readLaterAdded": "已加入稍后阅读",
 };

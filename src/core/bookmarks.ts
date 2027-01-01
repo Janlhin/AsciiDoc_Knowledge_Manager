@@ -70,6 +70,21 @@ export type BookmarkItem =
   | GraphBookmark
   | GroupBookmark;
 
+/** Title of the built-in read-later group (issue #481). It is a plain
+ *  Obsidian `group` bookmark, so bookmarks.json stays Obsidian-readable. */
+export const READ_LATER_GROUP_TITLE = "稍后阅读";
+
+/** True for the read-later group (a `group` titled 稍后阅读). */
+export function isReadLaterGroup(item: BookmarkItem): item is GroupBookmark {
+  return item.type === "group" && item.title === READ_LATER_GROUP_TITLE;
+}
+
+/** True when a bookmark was marked read in the read-later flow. `readAt` is
+ *  an unknown-to-Obsidian field: parsed into `_extra`, re-spread on serialize. */
+export function isMarkedRead(item: BookmarkItem): boolean {
+  return typeof item._extra?.readAt === "number";
+}
+
 export interface BookmarksApi {
   readonly items: Store<ReadonlyArray<BookmarkItem>>;
   init(vault: Vault): Promise<void>;
@@ -84,6 +99,12 @@ export interface BookmarksApi {
     toGroup: ReadonlyArray<number>,
     toIndex: number,
   ): Promise<void>;
+  /** Issue #481: append `item` to the 稍后阅读 group (created on demand). An
+   *  existing entry for the same target is refreshed (ctime bumped, readAt
+   *  cleared → back to unread) instead of duplicated. */
+  addToReadLater(item: BookmarkItem): Promise<void>;
+  /** Issue #481: stamp `_extra.readAt` (ms epoch) on the item at `path`. */
+  markReadAt(path: ReadonlyArray<number>, readAt?: number): Promise<void>;
 }
 
 const BOOKMARKS_CONFIG = "bookmarks.json";
@@ -433,6 +454,17 @@ function removeAllFiles(
   return out;
 }
 
+/** True when two bookmarks address the same target (read-later dedupe):
+ *  file → path; heading/block → path + subpath; search → query. */
+function sameTarget(a: BookmarkItem, b: BookmarkItem): boolean {
+  if (a.type === "file" && b.type === "file") return a.path === b.path;
+  if ((a.type === "heading" || a.type === "block") && b.type === a.type) {
+    return a.path === b.path && a.subpath === b.subpath;
+  }
+  if (a.type === "search" && b.type === "search") return a.query === b.query;
+  return false;
+}
+
 /* ---------------- persistence (serialized RMW) ---------------- */
 
 /** Enqueue a write of the current in-memory `items` into bookmarks.json,
@@ -594,6 +626,55 @@ export const bookmarks: BookmarksApi = {
       ctime: Date.now(),
     };
     itemsStore.set(insertInto(itemsStore.get(), groupPath, group));
+    await persist();
+  },
+
+  async addToReadLater(item: BookmarkItem): Promise<void> {
+    if (regMutationBlocked()) return;
+    const items = itemsStore.get();
+    const now = Date.now();
+    const ctime = item.ctime ?? now;
+    const stamped = { ...item, ctime } as BookmarkItem;
+    const groupIdx = items.findIndex((it) => isReadLaterGroup(it));
+    if (groupIdx < 0) {
+      const group: GroupBookmark = {
+        type: "group",
+        title: READ_LATER_GROUP_TITLE,
+        items: [stamped],
+        ctime: now,
+      };
+      itemsStore.set(insertInto(items, undefined, group));
+      await persist();
+      return;
+    }
+    const group = items[groupIdx] as GroupBookmark;
+    const dupIdx = group.items.findIndex((s) => sameTarget(s, item));
+    if (dupIdx >= 0) {
+      // Re-adding an existing entry bumps its ctime and clears readAt so it
+      // returns to the top of the unread list instead of duplicating.
+      const next = updateAtPath(items, [groupIdx, dupIdx], (existing) => {
+        const { readAt: _drop, ...extra } = existing._extra ?? {};
+        void _drop;
+        const refreshed = { ...existing, ctime } as BookmarkItem;
+        if (Object.keys(extra).length > 0) refreshed._extra = extra;
+        else delete refreshed._extra;
+        return refreshed;
+      });
+      itemsStore.set(next);
+    } else {
+      itemsStore.set(insertInto(items, [groupIdx], stamped));
+    }
+    await persist();
+  },
+
+  async markReadAt(path: ReadonlyArray<number>, readAt: number = Date.now()): Promise<void> {
+    if (regMutationBlocked()) return;
+    if (path.length === 0) return;
+    const next = updateAtPath(itemsStore.get(), path, (item) => ({
+      ...item,
+      _extra: { ...(item._extra ?? {}), readAt },
+    }) as BookmarkItem);
+    itemsStore.set(next);
     await persist();
   },
 
