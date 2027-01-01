@@ -67,6 +67,10 @@ node .calibration/r78-e2e.mjs
 - Do not vendor community plugin bundles into the repository unless their license and inclusion have been explicitly reviewed.
 - Keep compatibility work based on public APIs, observable behavior, or original tests.
 
+## Desktop builds and signing
+
+`tauri.conf.json` enables updater artifacts (`createUpdaterArtifacts: true`) with a checked-in public key. A plain `npx tauri build` therefore fails unless `TAURI_SIGNING_PRIVATE_KEY` is set — even after the NSIS installer was produced (#607). For local/verification builds use `npm run tauri:unsigned` (via `scripts/tauri-build-unsigned.ps1`), which disables updater signing and exits 0 without the maintainer's private key. Signed release builds require the private key; see `docs/release-checklist.adoc`.
+
 ## Commit style
 
 The existing history often uses:
