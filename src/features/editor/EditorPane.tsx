@@ -1235,6 +1235,7 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
     if (tab.mode !== "preview" || !handle) return;
     const el = previewContentRef.current;
     if (!el) return;
+    const plantumlAbort = new AbortController();
     void hydrateEmbeds(el, app, handle.path);
     hydrateCodeCopy(el); // R95: code-fence copy buttons (post-render, byte-neutral)
     // R132 plugin reading-view post-processors; R136 passes the render-time source so getSectionInfo
@@ -1255,13 +1256,16 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
       });
       // Issue #477: `[plantuml…]` placeholders get an explicit on-demand
       // render button (no automatic network request; source stays readable).
-      hydratePlantUml(el, { translate: t });
+      hydratePlantUml(el, { translate: t, signal: plantumlAbort.signal });
     }
     const owner = runMarkdownPostProcessors(el, app, handle.path, handle.getText());
     // R135: unload any children the processors added when this render is torn down — React replaces the
     // dangerouslySetInnerHTML subtree on previewHtml change, so onunload fires before the next render's
     // children mount (and on unmount / leaving preview). Matches Obsidian's per-render child lifecycle.
-    return () => owner?.unload();
+    return () => {
+      plantumlAbort.abort();
+      owner?.unload();
+    };
     // R132 review: previewHtml-driven only — a registry change must NOT re-run on the un-wiped DOM
     // (would duplicate non-idempotent processors / linger disposed output). Like Obsidian, processors
     // apply to SUBSEQUENT renders, not retroactively to an already-open view.
