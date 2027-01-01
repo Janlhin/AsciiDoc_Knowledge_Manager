@@ -89,6 +89,7 @@
 - **样式改动须比对规则集合**：机械改动要求规则数不变、声明等价，仅在有意改变视觉时允许差异。
 - **兼容层改动独立提交**：`src/compat/` 的任何改动单独成提交，用于度量其占用的开发时间比例（见 `DECISIONS.adoc` D-005）。
 - **上游已冻结**：不 rebase、不合并上游分支。需要摘取上游某个提交时，按 `docs/PROVENANCE.adoc` 的临时远端步骤操作。
+- **构建产物与缓存清理走命令入口**：`npm run clean:artifacts`（`scripts/clean-build-artifacts.ps1`）用命令行永久删除 `dist/` / `src-tauri/target/` / `coverage/` 等，不进回收站，并输出前后占用与回收站占用比对记录（#709）。
 - **不要用 `asciidoctor -o /dev/null`**：在 Git Bash 下 `/dev/null` 会被解释为 Windows 设备名 `nul`，生成无法删除的文件。改用临时文件。
 
 ## 上下文可达性
