@@ -31,7 +31,7 @@ import { createCompatContext, type CompatContext } from "./context";
 import { installDomAugmentation } from "./dom";
 import { FIXTURE_PLUGIN, FIXTURE_PLUGIN_ID } from "./fixture";
 import { es5Callable } from "./es5compat";
-import { drainGaps, resetGaps } from "./gaps";
+import { resetGaps } from "./gaps";
 import * as obsidianModule from "./index";
 import { pathShim } from "./path-shim";
 import type { Plugin as ObsidianPlugin, PluginManifest } from "./plugin";
@@ -321,7 +321,8 @@ async function runLoad(
   if (app.metadata.revision.get() > 0) ctx.metadataCache.trigger("resolved");
 
   obsidianLoadReport.set(report);
-  logReport(report);
+  // The load report is surfaced through the store above (Settings → Plugins →
+  // Compatibility diagnostics); no bare console output here (issue #684).
 
   /* ---------------- per-plugin pipeline (failures isolate) ---------------- */
 
@@ -559,24 +560,3 @@ async function runLoad(
   }
 }
 
-/* ---------------- status report ---------------- */
-
-function logReport(report: ObsidianPluginReport[]): void {
-  const gaps = drainGaps();
-  const enabled = report.filter((r) => r.status === "enabled").length;
-  const failed = report.filter((r) => r.status === "failed" || r.status === "skipped").length;
-  console.groupCollapsed(
-    `[obsidian-compat] ${report.length} plugin(s): ${enabled} enabled, ` +
-      `${report.length - enabled - failed} disabled, ${failed} failed/skipped — ${gaps.length} API gap(s)`,
-  );
-  for (const r of report) {
-    console.log(`${r.status.padEnd(8)} ${r.id}${r.detail ? ` — ${r.detail}` : ""}`);
-  }
-  if (gaps.length > 0) {
-    console.log("API gaps hit during this load:");
-    for (const g of gaps) {
-      console.log(`  ${g.scope}: ${g.api}${g.detail ? ` (${g.detail})` : ""}`);
-    }
-  }
-  console.groupEnd();
-}
