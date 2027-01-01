@@ -1089,3 +1089,17 @@
 ** *保留项*：`components/ShellChrome.tsx` 仍被 `tests/sidebar-panel-icon-svg.test.tsx`（#408 图标净化）直接导入，`components/SidebarPanelIcon.tsx` 被 `App.tsx` / `Ribbon.tsx` / `ShellChrome.tsx` 引用，均不删除。
 * *验证方式*：`tests/verify-orphan-modules.test.ts` 先 RED——真实仓库断言列出 3 个孤儿 `src/app/components/PaneTree.tsx` / `VaultFlow.tsx` / `tabDrag.ts`，`node scripts/verify-orphan-modules.ts` 退出码 1；删除后 GREEN（438 个模块、429 可达、9 允许、0 孤儿、退出码 0）。测试另覆盖规格解析、动态导入与 worker 可达性、循环 / 类型边、允许名单命中与过期提示、悬空导入；`tests/verify-import-boundaries.test.ts`、`tests/sidebar-panel-icon-svg.test.tsx` 通过；`npm run typecheck`、`npm run lint`、`npm run verify` 退出码 0。
 * *复审条件*：允许名单只缩不增（`Ribbon.tsx` / `ShellChrome.tsx` / `probeGate.ts` 待并入或删除，四个 barrel 与 `usePrefersReducedMotion.ts` 待确认消费者）；后续拆分 App 壳层的 PR 若确有生产引用，必须先在 `App.tsx` 接线再新增模块，不得把新拆分文件加入允许名单。
+
+== D-072 两次 Git 历史重写与批量删除 328 个脚本的授权留痕缺口（#716）
+
+* *日期*：2027-01-02（事后补记，非当时授权记录）
+* *事实*：
+** 历史重写一：删除 3 份 Obsidian 逆向分析文档（`docs/obsidian-reverse-engineering.adoc`、`ADR-0005-obsidian-rea-findings.adoc`、`docs/command-gap-matrix.adoc`）并重写 Git 历史使其不再出现在任何提交中（见 `docs/PROVENANCE.adoc:105`）。
+** 历史重写二：`docs/DISTRIBUTION.adoc:15` 记载旧 geode 密钥对明文口令「随历史重写一并清除」。
+** 批量删除：`CHANGELOG.adoc:112` 与 `TASKS.adoc:99` 记载清理 `.calibration/` 中 328 个未引用 `.mjs` 脚本（约 3.58 万行），仅事后追记。
+* *核查结论*：`DECISIONS.adoc` D-001–D-071 与 `TASKS.adoc` Q-001–Q-013 中均无对应的「停下询问 → 2–4 个选项（含代价/推荐）→ 用户确认」记录；`docs/internal/HANDOFF.adoc:40` 对删除去向另写「勿自主启动 · 属硬边界」，口径冲突。因此**无法证明当时获得明确授权**，本条如实标注为*事后追认 / 流程缺口*，不伪造当时提问或答复链。
+* *补救与后续纪律*：
+** 不可逆操作（filter-repo / 改写历史 / 强推 / 批量删除 ≥10 个文件）一律视为必须停下询问的最高风险档：先列 2–4 个选项，逐项写清做法、代价与推荐项，等待用户明确答复后再动手。
+** 事后追记只写事实与缺口，不替代事前授权；`docs/internal/` 与 `CHANGELOG.adoc` 中涉及删除/历史重写的表述须与本节口径一致。
+** 需要批量清理时优先走可恢复路径（独立 `chore:` 提交、逐个目录确认），并保留 `npm run clean:artifacts` 的占用记录习惯。
+* *复审条件*：若日后找到当时的对话记录或用户批准留痕，可在本条追加补充并链接证据，但不删本节缺口说明。
