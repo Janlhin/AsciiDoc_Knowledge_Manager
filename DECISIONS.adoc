@@ -1089,3 +1089,20 @@
 ** *保留项*：`components/ShellChrome.tsx` 仍被 `tests/sidebar-panel-icon-svg.test.tsx`（#408 图标净化）直接导入，`components/SidebarPanelIcon.tsx` 被 `App.tsx` / `Ribbon.tsx` / `ShellChrome.tsx` 引用，均不删除。
 * *验证方式*：`tests/verify-orphan-modules.test.ts` 先 RED——真实仓库断言列出 3 个孤儿 `src/app/components/PaneTree.tsx` / `VaultFlow.tsx` / `tabDrag.ts`，`node scripts/verify-orphan-modules.ts` 退出码 1；删除后 GREEN（438 个模块、429 可达、9 允许、0 孤儿、退出码 0）。测试另覆盖规格解析、动态导入与 worker 可达性、循环 / 类型边、允许名单命中与过期提示、悬空导入；`tests/verify-import-boundaries.test.ts`、`tests/sidebar-panel-icon-svg.test.tsx` 通过；`npm run typecheck`、`npm run lint`、`npm run verify` 退出码 0。
 * *复审条件*：允许名单只缩不增（`Ribbon.tsx` / `ShellChrome.tsx` / `probeGate.ts` 待并入或删除，四个 barrel 与 `usePrefersReducedMotion.ts` 待确认消费者）；后续拆分 App 壳层的 PR 若确有生产引用，必须先在 `App.tsx` 接线再新增模块，不得把新拆分文件加入允许名单。
+
+== D-071 路径 A 对照记录：Otterly 检索索引设计（#718）
+
+* *日期*：2027-01-02（补记 2026-11-15 的调研落地）
+* *来源与锚点*：
+** 来源 URL：https://github.com/ajkdrag/otterly（MIT）
+** 对照 commit：`553b997c1a3777d21f8f95bbdb8bd5059e44f3b7`（2026-11-08，调研日 2026-11-15 前最近提交；`gh api repos/ajkdrag/otterly/commits?until=2026-11-15T23:59:59Z&per_page=1` 可复核）
+** 读取日期：2026-11-15；读取文件：`src-tauri/src/features/search/db.rs` 与 `docs/clone-code-survey.adoc`「发现二 / 发现三」
+* *采纳设计点（对方 / 我方 / 理由）*：
+** *SQLite FTS5 持久化检索索引*：对方用 `notes_fts` 虚表 + BM25 列加权 + WAL；我方在 T-039 落地 Rust FTS5 并持久化整份 `NoteMetadata` + 启动期预热水合。理由：原 `MetadataIndex` 纯内存、每次启动 `rebuildAll()`，暖启动 1859.7 ms → 6.8 ms（404/408 行走水合）。
+** *派生数据按规则版本失效*：对方把标签解析规则版本写入 `PRAGMA user_version`，规则变更时清空派生表重解析；我方按规则版本失效派生索引。理由：解析规则变动若不失效，已持久化的标签/反链会静默错误，比冷启动重建更难排查。
+** *结构变更一等公民操作*：对方有 `index_upsert_note` / `index_remove_note` / `index_remove_notes_by_prefix` / `index_rename_note` / `index_rename_folder` 等细粒度操作；我方按文件事件增量更新索引而非每次 `rebuild`。理由：避免单次改名/删除触发全库重建。
+* *拒绝设计点（对方 / 我方 / 理由）*：
+** *Svelte 前端与整体栈*：对方 Svelte，我方 Tauri + React + CodeMirror 6；只借鉴 Rust 侧索引设计，不引入对方运行期依赖。
+** *直接复制 `db.rs` 源码 / SQL*：对方实现绑定其 `note` 表结构与前端事件模型；我方按路径 A 自写 Rust FTS5 适配层，不复制源码，故不产生 Apache/MIT 归属复制义务。
+* *口径修正*：`MANIFEST.adoc` 原记「未采用。Svelte 技术栈，功能面窄于本项目需求」，现修正为「未直接依赖；按路径 A 采纳设计点」；`docs/clone-code-survey.adoc` 补来源 URL、commit 与读取日期。
+* *后续纪律*：路径 A 再次读源码前先写假设段落，且记录提交早于读取动作。

@@ -11,7 +11,7 @@
 
 == 样本与方法
 
-本地已克隆 14 个相关仓库，剔除空仓库（`logseq` 目录为空）与无关项（`spike`、`adkm-web`、`kb` 之外的私有试验）后，逐个统计：
+本地已克隆 14 个相关仓库，剔除空仓库（`logseq` 目录为空）与无关项（`spike`、`adkm-web`、`kb` 之外的私有试验）后，逐个统计。读取日期 2026-11-15；其中 Otterly 的来源为 https://github.com/ajkdrag/otterly，对照提交 `553b997c1a3777d21f8f95bbdb8bd5059e44f3b7`（2026-11-08），采纳/拒绝设计点对照见 `DECISIONS.adoc` D-071。
 
 * 按扩展名统计有效行数（排除 `node_modules` / `target` / `dist` / `build`）；
 * 解析 `package.json` 与 `Cargo.toml` 判定技术栈；
