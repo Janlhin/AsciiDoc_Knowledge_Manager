@@ -205,9 +205,12 @@
 /* ---- link update notice (R16, transient warning toast) ---- */
 
 /* `.command-notice` (R183, app-level command toast) shares this styling but a
-   distinct class so the two toasts' cleanups never clobber each other. */
+   distinct class so the two toasts' cleanups never clobber each other.
+   `.attachment-reuse-notice` (#479, informational attachment-reuse toast) shares
+   the geometry but keeps neutral text colour (not an error). */
 .link-update-notice,
-.command-notice {
+.command-notice,
+.attachment-reuse-notice {
   position: fixed;
   top: 44px;
   right: 16px;
@@ -222,6 +225,11 @@
   box-shadow: var(--shadow-modal);
   pointer-events: none;
   user-select: none;
+}
+
+.attachment-reuse-notice {
+  color: var(--text-normal);
+  border-color: var(--border);
 }
 
 /* ---- empty state ---- */

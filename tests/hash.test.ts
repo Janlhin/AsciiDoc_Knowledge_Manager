@@ -2,7 +2,7 @@
  * FNV-1a 32-bit watcher fingerprint and SHA-256 plugin trust digest.
  */
 import { describe, expect, it } from "vitest";
-import { fnv1a32, sha256Hex } from "@core/hash";
+import { fnv1a32, sha256Hex, sha256HexAsync } from "@core/hash";
 import { hashPluginContent } from "@core/plugins";
 
 describe("fnv1a32", () => {
@@ -28,6 +28,28 @@ describe("sha256Hex", () => {
     expect(sha256Hex("abc")).toBe(
       "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
     );
+  });
+
+  it("hashes raw binary bytes identically to the standard SHA-256 vectors (#479)", async () => {
+    const small = new Uint8Array([0, 1, 2, 3, 254, 255]);
+    expect(sha256Hex(small)).toBe("7ea646958715ed687aa9ac2f5d785feb1a93411f4f25fdd6c7fcc6ab07fdf0e3");
+    const allBytes = Uint8Array.from({ length: 256 }, (_, i) => i);
+    expect(sha256Hex(allBytes)).toBe("40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880");
+    // The async (WebCrypto-preferred) path must agree with the sync fallback.
+    expect(await sha256HexAsync(small)).toBe(sha256Hex(small));
+    expect(await sha256HexAsync(allBytes)).toBe("40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880");
+  });
+
+  it("falls back to the pure-JS digest when crypto.subtle is unavailable (#479)", async () => {
+    const original = globalThis.crypto;
+    try {
+      Object.defineProperty(globalThis, "crypto", { value: undefined, configurable: true });
+      expect(await sha256HexAsync(new Uint8Array([0x61, 0x62, 0x63]))).toBe(
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+      );
+    } finally {
+      Object.defineProperty(globalThis, "crypto", { value: original, configurable: true });
+    }
   });
 });
 
