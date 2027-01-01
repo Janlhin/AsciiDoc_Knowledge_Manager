@@ -18,20 +18,20 @@
 * *2026-11-28 复核*：DOCX / XLSX / AsciiDoc 三个预览 Worker 已收编进统一 WorkerPool；EPUB 解压、备份 ZIP、元数据索引、反链按「先量后搬」登记例外（理由与数字见 `docs/t063-worker-pool.adoc`，D-052）。
 
 
-=== T-001 接入 ESLint + Prettier（`--max-warnings=0`）
+=== T-001 接入 lint 工具链（D-054 改道 oxlint；原 ESLint + Prettier 方案已否决）
 
 * *提出*：2026-11-13
 * *问题*：项目无任何代码规范检查。52,286 行自有代码，AI 高发缺陷（未使用变量、悬空 Promise、误用相等判断）无拦截。
-* *方法*：安装 `eslint`、`@typescript-eslint/*`、`prettier`、`eslint-config-prettier`；配置置于 `config/`（工具支持显式路径时移入）；新增 `npm run lint`、`npm run fmt:check`。
+* *方法*：按 D-054 改用 `oxlint`（`.oxlintrc.json`，87 条规则）并接入 `npm run lint` / `npm run verify`；Prettier 未引入，格式化通道另由 #667 评估。
 * *解决*：—
-* *完成判据*：`npx eslint . --max-warnings=0` 退出码 0，且 `npx prettier --check .` 退出码 0。
+* *完成判据*：`npm run lint`（`oxlint src scripts tests`）退出码 0 且警告归零；`npm run verify` 退出码 0。
 
 
 === T-002 接入 Stylelint（SCSS 通道）
 
 * *提出*：2026-11-13
 * *问题*：22 个 SCSS 文件无静态检查；规范要求样式层必须可检查，且「SCSS 只允许通过 Token 取值」。
-* *方法*：安装 `stylelint`、`stylelint-config-standard-scss`；规则需放行 `src/compat/` 注入的外部主题样式；新增 `npm run lint:style`。
+* *方法*：安装 `stylelint`、`stylelint-config-standard-scss`；规则需放行 `src/compat/` 注入的外部主题样式；新增 `npm run lint:styles`。
 * *解决*：—
 * *完成判据*：`npx stylelint "src/**/*.scss"` 退出码 0。
 
@@ -246,7 +246,7 @@ ____
 |编号 |时间 |问题 |现状
 |Q-001 |2026-11-13 |`src/`、`src-tauri/`、`public/`、`scripts/`、`docs/` 等目录严格按字面不在根目录白名单内，是否逐项申请豁免 |已按 D-006 解释为「文件从严、目录从宽」，README 目录结构声明职责
 |Q-002 |2026-11-13 |覆盖率阈值初始定多少（建议先 20%，逐层抬高） |待 T-003 落地时定
-|Q-003 |2026-11-13 |`oxfmt` 尚未到 1.0，是否等 1.0 再引入格式化 |待定；当前 T-001 用 Prettier
+|Q-003 |2026-11-13 |`oxfmt` 尚未到 1.0，是否等 1.0 再引入格式化 |D-054 改道 oxlint 后 Prettier 未引入；格式化通道待 #667 评估，不在 T-001 范围
 |Q-004 |2026-11-15 |应用标识改名（`productName` / `identifier`）与数据目录迁移：新 identifier 用什么前缀、`package.json` 的 name 是否同步改 |*待定*。方案已定，参数未定；仓库名已改为 `AsciiDoc_Knowledge_Manager`
 |Q-005 |2026-11-15 |B 档格式（MOBI/AZW3/DJVU/CBR/HEIC/TIFF…）是否放行新增运行期依赖，以及是否要求「连 Excel 保存也移除」的彻底只读 |*已决（2026-11-15）*：①放行并引入 1 个 MIT 依赖、落地 Kindle 家族只读预览（T-055 / D-024）；②按 D-022 维持「编辑能力冻结」，*保留* Excel 显式保存、不移除。其余 B 档格式仍需再次单独放行
 |Q-006 |2026-11-16 |本地多盘冗余走哪条路（应用内是否要提供跨盘副本） |*已决（2026-11-16）*：走「应用内可选备份到用户指定目录」（原方案 C 的加强版）——T-057 / D-026。不再要求用户自己去配系统备份；应用提供命令「选择备份文件夹 / 立即备份」，目标可指向另一块盘、网络盘或网盘同步目录。*自研同步引擎仍不做*（T-048 有效）。原方案 A（系统备份）从「推荐」降为「可与本功能叠加的补充」，B（库外快照根）因与本功能重叠而不做
