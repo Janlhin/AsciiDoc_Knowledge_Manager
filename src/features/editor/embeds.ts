@@ -7,26 +7,20 @@
  * vault events the first time it is used: modified/renamed/deleted paths drop
  * their entry and revoke the URL so the next request re-reads from disk.
  */
+import { BlobUrlCache } from "@core/blobUrlCache";
 import { hydrateEmbeds as coreHydrateEmbeds } from "@core/embeds";
 import { mimeForPath } from "@core/markdown";
 import type { GeodeApp } from "@app/AppContext";
 
-/** path → in-flight or settled object-URL promise (shared by all consumers) */
-const urlCache = new Map<string, Promise<string>>();
+/** path → in-flight or settled object-URL promise, bounded LRU (#623) */
+const urlCache = new BlobUrlCache();
 /** Per-app hook state: a module-level boolean left subsequent app instances
  *  without invalidation listeners, serving stale blob URLs for their files. */
 const hookedApps = new WeakMap<GeodeApp, boolean>();
 
 function invalidate(path: string): void {
-  const entry = urlCache.get(path);
-  if (!entry) return;
+  // The cache revokes after the load settles (including in-flight entries).
   urlCache.delete(path);
-  // revoke only after the load settles — revoking an in-flight entry's future
-  // URL is impossible, so we wait for it; failures have nothing to revoke
-  entry.then(
-    (url) => URL.revokeObjectURL(url),
-    () => {},
-  );
 }
 
 /** Lazily subscribe once per app instance so stale blob URLs never outlive their file. */
@@ -53,18 +47,20 @@ export function getEmbedUrl(app: GeodeApp, path: string): Promise<string> {
   // shared core source of truth (image + audio + video + pdf) so media files
   // get the correct MIME and native <audio>/<video>/<iframe> players render
   const mime = mimeForPath(path);
+  let size = 0;
   const load = app.vault.readBinary(path).then((bytes) => {
     // copy into a fresh ArrayBuffer-backed view: TS types adapter bytes over
     // ArrayBufferLike, which BlobPart rejects (and a view may have an offset)
     const copy = new Uint8Array(bytes.byteLength);
     copy.set(bytes);
+    size = copy.byteLength;
     return URL.createObjectURL(new Blob([copy], { type: mime }));
   });
   load.catch(() => {
-    // identity-guarded: an invalidation may already have replaced the entry
+    // identity-guarded: an invalidation or eviction may already have replaced it
     if (urlCache.get(path) === load) urlCache.delete(path);
   });
-  urlCache.set(path, load);
+  urlCache.set(path, load, size);
   return load;
 }
 

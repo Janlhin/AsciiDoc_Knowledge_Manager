@@ -43,22 +43,18 @@ const MIME_BY_EXT: Record<string, string> = {
   bmp: "image/bmp",
 };
 
-const urlCache = new Map<string, Promise<string>>();
-let eventsHooked = false;
+import { BlobUrlCache } from "@core/blobUrlCache";
+
+const urlCache = new BlobUrlCache({ maxEntries: 64, maxBytes: 32 * 1024 * 1024 });
+const hookedApps = new WeakMap<GeodeApp, boolean>();
 
 function invalidate(path: string): void {
-  const entry = urlCache.get(path);
-  if (!entry) return;
   urlCache.delete(path);
-  entry.then(
-    (url) => URL.revokeObjectURL(url),
-    () => {},
-  );
 }
 
 function ensureInvalidation(app: GeodeApp): void {
-  if (eventsHooked) return;
-  eventsHooked = true;
+  if (hookedApps.has(app)) return;
+  hookedApps.set(app, true);
   app.events.on("file:modified", ({ path }) => invalidate(path));
   app.events.on("file:created", ({ path }) => invalidate(path));
   app.events.on("file:deleted", ({ path }) => invalidate(path));
@@ -71,15 +67,17 @@ function getEmbedUrl(app: GeodeApp, path: string): Promise<string> {
   if (cached) return cached;
   const ext = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
   const mime = MIME_BY_EXT[ext] ?? "application/octet-stream";
+  let size = 0;
   const load = app.vault.readBinary(path).then((bytes) => {
     const copy = new Uint8Array(bytes.byteLength);
     copy.set(bytes);
+    size = copy.byteLength;
     return URL.createObjectURL(new Blob([copy], { type: mime }));
   });
   load.catch(() => {
     if (urlCache.get(path) === load) urlCache.delete(path);
   });
-  urlCache.set(path, load);
+  urlCache.set(path, load, size);
   return load;
 }
 
