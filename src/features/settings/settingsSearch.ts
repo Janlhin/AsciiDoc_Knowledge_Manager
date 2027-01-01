@@ -112,6 +112,7 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   { id: "editor-strict-line-breaks", sectionId: "editor", kind: "setting", nameKey: "settings.strictLineBreaks", descKey: "settings.strictLineBreaksDesc", targetTestId: "settings-strict-linebreaks-toggle" },
   { id: "editor-properties-display", sectionId: "editor", kind: "setting", nameKey: "settings.propertiesDisplay", descKey: "settings.propertiesDisplayDesc", extraKeys: ["settings.propertiesVisible", "settings.propertiesHidden", "settings.propertiesSource"], targetTestId: "settings-properties-display" },
   { id: "editor-fold-heading", sectionId: "editor", kind: "setting", nameKey: "settings.foldHeading", descKey: "settings.foldHeadingDesc", targetTestId: "settings-fold-heading-toggle" },
+  { id: "editor-remember-cursor-per-file", sectionId: "editor", kind: "setting", nameKey: "settings.rememberCursorPerFile", descKey: "settings.rememberCursorPerFileDesc", targetTestId: "settings-remember-cursor-per-file-toggle" },
   { id: "editor-line-numbers", sectionId: "appearance", kind: "setting", nameKey: "settings.showLineNumbers", targetTestId: "settings-line-numbers-toggle" },
   { id: "editor-hide-reference-marks", sectionId: "editor", kind: "setting", nameKey: "settings.hideReferenceMarks", descKey: "settings.hideReferenceMarksDesc", targetTestId: "settings-hide-reference-marks-toggle" },
   { id: "editor-right-to-left", sectionId: "editor", kind: "setting", nameKey: "settings.rightToLeft", descKey: "settings.rightToLeftDesc", targetTestId: "settings-rtl-toggle" },

@@ -13,6 +13,7 @@ import {
 } from "@core/appearance";
 import type { NewTabMode } from "@core/appearance";
 import { resolveAttachmentDeletion } from "@core/attachmentDeletion";
+import { pruneCursorInfos } from "@core/cursorStore";
 import { isIndexable } from "@core/parsers/indexable";
 import { resolveNewNoteExtension } from "@core/newNote";
 import { isEditableTextPath } from "@core/attachments";
@@ -2178,6 +2179,9 @@ async function switchToVault(app: ReturnType<typeof useApp>, picked: string) {
   // tabs persisted from the previous vault point at files the new vault does
   // not have — close them before plugins reload against the new vault
   app.workspace.closeMissingFileTabs((p) => app.vault.fileExists(p));
+  // #396: drop reading breakpoints for files that no longer exist in the new
+  // vault (keys are path-based, shared across vaults like geode.fold.*).
+  pruneCursorInfos(new Set(app.vault.getFiles().map((f) => f.path)));
   // A10 safe mode: skip both community sources at vault open; builtins still load.
   if (!pluginSafeMode.get()) {
     try {

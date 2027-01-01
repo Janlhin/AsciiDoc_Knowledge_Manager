@@ -25,6 +25,8 @@ import {
   setShowBacklinksInDocument,
   foldHeading,
   setFoldHeading,
+  rememberCursorPerFile,
+  setRememberCursorPerFile,
   defaultNewTabMode,
   setDefaultNewTabMode,
   setDefaultPreviewMode,
@@ -101,6 +103,7 @@ function EditorSection() {
   const vim = useStore(vimMode);
   const backlinksInDoc = useStore(showBacklinksInDocument);
   const foldH = useStore(foldHeading);
+  const rememberCursor = useStore(rememberCursorPerFile);
   const newTabMode = useStore(defaultNewTabMode);
   const defaultPreview = newTabMode === "preview";
   const editMode = useStore(defaultEditMode);
@@ -250,6 +253,24 @@ function EditorSection() {
           aria-label={t("settings.foldHeading")}
           data-testid="settings-fold-heading-toggle"
           onClick={() => setFoldHeading(!foldH)}
+        >
+          <span className="settings-toggle-thumb" />
+        </button>
+      </div>
+
+      {/* #396: remember per-file reading breakpoint (line + inline offset + scrollTop, default ON) */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.rememberCursorPerFile")}</div>
+          <div className="setting-desc">{t("settings.rememberCursorPerFileDesc")}</div>
+        </div>
+        <button
+          className={`settings-toggle${rememberCursor ? " is-on" : ""}`}
+          role="switch"
+          aria-checked={rememberCursor}
+          aria-label={t("settings.rememberCursorPerFile")}
+          data-testid="settings-remember-cursor-per-file-toggle"
+          onClick={() => setRememberCursorPerFile(!rememberCursor)}
         >
           <span className="settings-toggle-thumb" />
         </button>

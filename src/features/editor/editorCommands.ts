@@ -21,6 +21,8 @@ import {
   setSpellcheckEnabled,
 } from "@core/appearance";
 import { parseProperties, buildClearProperties } from "@core/properties";
+import { loadCursorInfo } from "@core/cursorStore";
+import { applyCursorInfo } from "./cursorPersistence";
 import { expandTemplate } from "@core/templates";
 import { mergeTargetMode } from "@core/noteMerge";
 import { t } from "@core/i18n";
@@ -178,6 +180,19 @@ export function registerEditorCommands(app: EditorCommandsApp): Array<() => void
       callback: () => {
         const active = activeFileEditorView(app);
         if (active) active.view.focus();
+      },
+    }),
+    // #396: manual "jump back to last position" — re-applies the saved
+    // per-file breakpoint even if auto-restore was skipped/overridden.
+    app.commands.register({
+      id: "editor:jump-to-last-position",
+      name: () => t("cmd.jumpToLastPosition"),
+      available: () => activeFileEditorView(app) !== null,
+      callback: () => {
+        const active = activeFileEditorView(app);
+        if (!active) return;
+        const info = loadCursorInfo(active.path);
+        if (info) applyCursorInfo(active.view, info);
       },
     }),
     app.commands.register({
