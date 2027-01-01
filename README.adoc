@@ -153,8 +153,9 @@ assets/             图标等二进制素材
 * `src-tauri/rust-toolchain.toml` — Rust 工具链钉选 `stable`（rustfmt + clippy）
 * `.husky/pre-commit`、`.husky/commit-msg`、`commitlint.config.mjs` — Husky + lint-staged + commitlint 提交门禁（随并行 PR 接入；提交信息走 Conventional Commits）
 * `README.md` — GitHub 首页 Markdown 入口指针（正文在本页 `README.adoc`）
-* `run-adkm.ps1` — PowerShell 启动脚本（Shell 7.4+）
-* `tsconfig.json`、`vite.config.ts`、`package.json`、`NOTICE`、`LICENSE`、`index.html`、`.gitignore` — 构建/许可/入口/忽略配置
+* `run-adkm.ps1` — PowerShell 启动脚本（Shell 7.4+；根目录批准见 `DECISIONS.adoc` D-065）
+* `tsconfig.json`、`vite.config.ts`、`package.json`、`LICENSE`、`.gitignore` — 构建/入口/忽略配置
+* `NOTICE`、`index.html`、`CHANGELOG.adoc` — 法务署名 / 构建入口 HTML / 变更日志（逐项批准见 `DECISIONS.adoc` D-065）
 
 == 文档
 
