@@ -75,6 +75,7 @@
 ## 禁止事项
 
 - **禁止 `--no-verify`** 绕过 Husky 门禁。
+- **不可逆操作须先停下询问并等答复**：`filter-repo` / 改写 Git 历史 / 强推 / 批量删除 ≥10 个文件，按「歧义处理」列 2–4 个选项（做法、代价、推荐项）后等待用户明确确认；历史缺口见 `DECISIONS.adoc` D-072。
 - **禁止新增 `.cmd` / `.bat`**；脚本入口统一 PowerShell 7.4+。现有 `.mjs` 校准脚本为上游遗留，见 `TASKS.adoc` T-008。
 - **禁止在功能提交中夹带主版本升级**；升级须独立 `chore(deps):` 提交，并在 `DECISIONS.adoc` 留痕。
 - **禁止第二份规则副本**：`.cursorrules`、`CLAUDE.md`、`copilot-instructions.md` 只允许一行指向本文件。
