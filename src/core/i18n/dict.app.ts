@@ -351,6 +351,14 @@ export const en = {
   "backup.restoreDoneSkipped": "Restored {written} file(s); skipped {skipped} existing file(s) in {dir}",
   "backup.encryptDone": "Encrypted backup written: {name}",
   "backup.encryptFailed": "Encrypted backup failed: {reason}",
+  "backup.incrementalLabel": "Differential backup chain",
+  "backup.incrementalDesc":
+    "Off by default. When on, the first run writes a full baseline and later runs archive only added or modified files plus a delete list; restore replays the chain automatically. Prune keeps or removes a baseline together with its following increments.",
+  "backup.chainBrokenFull": "The previous backup chain was incomplete, so a new full baseline was written instead.",
+  "backup.restoreChainBroken": "Backup chain is incomplete ({reason}); only the selected archive was restored. Select the baseline together with every increment to replay the full chain.",
+  "backup.chainBroken.missing-baseline": "the full baseline archive is missing",
+  "backup.chainBroken.missing-link": "an intermediate archive is missing",
+  "backup.chainBroken.corrupt-manifest": "an incremental archive has no valid chain metadata",
 
   // ---- T-064 remote repository backup (src/core/gitBackup) ----
   "settings.section.backup": "Backup",
@@ -963,6 +971,14 @@ export const zh: Record<keyof typeof en, string> = {
   "backup.restoreDoneSkipped": "已恢复 {written} 个文件；跳过 {skipped} 个已存在文件（{dir}）",
   "backup.encryptDone": "加密备份已写入：{name}",
   "backup.encryptFailed": "加密备份失败：{reason}",
+  "backup.incrementalLabel": "差异备份链",
+  "backup.incrementalDesc":
+    "默认关闭。开启后首次运行写入全量基线，之后只归档新增或修改的文件和删除清单；恢复时自动沿链回放。清理时会连同基线与后续增量整链保留或删除。",
+  "backup.chainBrokenFull": "上一次备份链已不完整，本次改为写入新的全量基线。",
+  "backup.restoreChainBroken": "备份链不完整（{reason}），仅恢复了所选归档。若要回放完整链，请同时选择基线与所有增量归档。",
+  "backup.chainBroken.missing-baseline": "缺少全量基线归档",
+  "backup.chainBroken.missing-link": "缺少链中间的归档",
+  "backup.chainBroken.corrupt-manifest": "增量归档缺少有效的链元数据",
 
   // ---- T-046 document audit ----
   "cmd.docAudit": "检查文档规范...",

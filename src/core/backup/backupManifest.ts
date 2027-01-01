@@ -1,14 +1,17 @@
 /**
- * Backup baseline manifest and change detection (conservative tier).
+ * Backup baseline manifest and change detection.
  *
  * A manifest records the fingerprint of every vault file at one backup
- * (path → mtime + size) and the chain link to the previous baseline. The diff
+ * (path → mtime + size) and the chain link to the previous archive. The diff
  * classifies added / modified / removed / unchanged files against it.
  *
- * Conservative scope: every archive remains a self-contained snapshot of the
- * current vault. The diff is recorded for reporting and as the next baseline;
- * it is not used to omit unchanged files from the archive, and cross-archive
- * chain replay is not implemented here.
+ * Issue #402 — differential backup chain: a manifest additionally says whether
+ * its archive is a self-contained `full` baseline or an `incremental` link that
+ * only carries added/modified files plus a `deleted` list. `baseline` names the
+ * full archive a chain belongs to; `previous` is the archive this link applies
+ * on top of. Legacy archives (no `kind`) parse as `full` roots. Incremental
+ * archives also embed their manifest as `adkm-manifest.json` so a restore can
+ * replay the chain from the archive bytes alone.
  */
 
 export interface FileFingerprint {
@@ -20,11 +23,21 @@ export interface FileSnapshot extends FileFingerprint {
   path: string;
 }
 
+export type BackupKind = "full" | "incremental";
+
 export interface BackupManifest {
   version: 1;
   baselineAt: number;
+  /** Archive this manifest applies on top of; null for a chain root or legacy run. */
   previous: string | null;
+  /** Full vault fingerprint at this archive (used as the next run's diff baseline). */
   files: Record<string, FileFingerprint>;
+  /** `full` = self-contained archive; `incremental` = diff against `previous`. */
+  kind: BackupKind;
+  /** Chain root archive name for an incremental link; null otherwise. */
+  baseline: string | null;
+  /** Paths removed since `previous`; applied when replaying the chain. */
+  deleted: string[];
 }
 
 export interface BackupDiff {
@@ -34,20 +47,27 @@ export interface BackupDiff {
   unchanged: string[];
 }
 
+export interface ManifestChainOptions {
+  kind?: BackupKind;
+  baseline?: string | null;
+  deleted?: string[];
+}
+
 function sameFingerprint(a: FileFingerprint, b: FileFingerprint): boolean {
   return a.mtime === b.mtime && a.size === b.size;
 }
 
 /**
  * Diff the current vault snapshot against the previous baseline and build the
- * new manifest. `previousArchive` is the last archive name (chain link), or
- * null on the first backup.
+ * new manifest. `previousArchive` is the archive this one links to (chain
+ * link), or null on a chain root.
  */
 export function buildManifest(
   current: FileSnapshot[],
   prev: BackupManifest | null,
   now: number,
   previousArchive: string | null,
+  chain?: ManifestChainOptions,
 ): { manifest: BackupManifest; diff: BackupDiff } {
   const files: Record<string, FileFingerprint> = {};
   const added: string[] = [];
@@ -80,6 +100,9 @@ export function buildManifest(
     baselineAt: now,
     previous: previousArchive,
     files,
+    kind: chain?.kind ?? "full",
+    baseline: chain?.baseline ?? null,
+    deleted: [...(chain?.deleted ?? [])],
   };
   return { manifest, diff };
 }
@@ -106,6 +129,9 @@ export function parseManifest(text: string): BackupManifest | null {
       baselineAt: raw.baselineAt,
       previous: typeof raw.previous === "string" ? raw.previous : null,
       files,
+      kind: raw.kind === "incremental" ? "incremental" : "full",
+      baseline: typeof raw.baseline === "string" ? raw.baseline : null,
+      deleted: Array.isArray(raw.deleted) ? raw.deleted.filter((p): p is string => typeof p === "string") : [],
     };
   } catch {
     return null;

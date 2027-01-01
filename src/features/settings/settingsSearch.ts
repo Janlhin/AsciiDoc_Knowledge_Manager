@@ -175,6 +175,7 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
 
   // ---- Backup (#137) ----
   { id: "backup-schedule-toggle", sectionId: "backup", kind: "setting", nameKey: "backup.scheduleLabel", descKey: "backup.scheduleDesc", targetTestId: "settings-backup-schedule-toggle" },
+  { id: "backup-incremental", sectionId: "backup", kind: "setting", nameKey: "backup.incrementalLabel", descKey: "backup.incrementalDesc", extraKeys: ["backup.chainBrokenFull", "backup.restoreChainBroken"], targetTestId: "settings-backup-incremental" },
   { id: "backup-frequency", sectionId: "backup", kind: "setting", nameKey: "backup.frequencyLabel", extraKeys: ["backup.frequencyDaily", "backup.frequencyWeekly"], targetTestId: "settings-backup-frequency" },
   { id: "backup-weekday", sectionId: "backup", kind: "setting", nameKey: "backup.weekdayLabel", extraKeys: ["backup.frequencyWeekly", "backup.weekday.0", "backup.weekday.1", "backup.weekday.2", "backup.weekday.3", "backup.weekday.4", "backup.weekday.5", "backup.weekday.6"], targetTestId: "settings-backup-weekday" },
   { id: "backup-hour", sectionId: "backup", kind: "setting", nameKey: "backup.timeLabel", targetTestId: "settings-backup-hour" },
