@@ -108,9 +108,11 @@ export interface ConfigDirEntry {
 
 /* ---------------- helpers ---------------- */
 
+/** Canonical basename (single source of truth, issue #677): accepts both
+ *  POSIX `/` and Windows `\` separators so callers never re-implement it. */
 export function basename(path: string): string {
-  const name = path.split("/").pop() ?? path;
-  return name;
+  const idx = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  return idx >= 0 ? path.slice(idx + 1) : path;
 }
 
 export function stripExtension(name: string): string {

@@ -24,6 +24,7 @@
 import JSZip from "jszip";
 import { isEditableTextPath } from "../attachments";
 import { Store } from "../store";
+import { base64ToBytes, bytesToBase64 } from "../net";
 import { decideChainMode, groupBackupChains, MANIFEST_MEMBER } from "./backupChain";
 import { normalizeSchedule } from "./backupSchedule";
 import type { BackupSchedule } from "./backupSchedule";
@@ -652,22 +653,6 @@ export interface RestoreIO {
   /** `overwrite` must be true only for conflicts the user explicitly approved (#401). */
   writeRestoredFile: (session: string, relPath: string, bytes: Uint8Array, overwrite?: boolean) => Promise<RestoreWriteStatus>;
   finish: (session: string) => Promise<RestoreSummary>;
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-  let bin = "";
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    bin += String.fromCharCode(...bytes.subarray(i, Math.min(i + chunk, bytes.length)));
-  }
-  return btoa(bin);
-}
-
-function base64ToBytes(b64: string): Uint8Array {
-  const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
 }
 
 /**

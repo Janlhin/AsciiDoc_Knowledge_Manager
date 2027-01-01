@@ -29,6 +29,7 @@ import {
 } from "@core/audit/docAudit";
 import type { Locale } from "../i18n";
 import type { ChatMessage } from "./types";
+import { basename } from "../vault";
 
 /** Same cap as the AI panel context — ~3k tokens of CJK/English. */
 export const PROOFREAD_MAX_CHARS = 12_000;
@@ -102,11 +103,6 @@ export interface ProofreadPrompt {
   display: string;
   truncated: boolean;
   findingsCount: number;
-}
-
-function basename(path: string): string {
-  const idx = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
-  return idx >= 0 ? path.slice(idx + 1) : path;
 }
 
 function glossaryLines(cfg: AuditConfig): string {

@@ -26,6 +26,10 @@
  */
 import { Store } from "../store";
 
+/** Back-compat name for the canonical base64 encoder in core/net (#677). */
+import { bytesToBase64 as base64Encode } from "../net";
+export { base64Encode };
+
 export type RemoteKind = "github" | "gitlab" | "huggingface";
 
 /** Fixed display/iteration order (matches the settings cards). */
@@ -314,23 +318,6 @@ export function parseRemoteUrl(kind: RemoteKind, input: string): ParseResult {
 }
 
 /* ------------------------------- auth header ----------------------------- */
-
-const B64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-/** Minimal base64 (no dependency, works in node + browser). */
-export function base64Encode(bytes: Uint8Array): string {
-  let out = "";
-  for (let i = 0; i < bytes.length; i += 3) {
-    const b0 = bytes[i];
-    const b1 = i + 1 < bytes.length ? bytes[i + 1] : undefined;
-    const b2 = i + 2 < bytes.length ? bytes[i + 2] : undefined;
-    out += B64_ALPHABET[b0 >> 2];
-    out += B64_ALPHABET[((b0 & 0x03) << 4) | ((b1 ?? 0) >> 4)];
-    out += b1 === undefined ? "=" : B64_ALPHABET[((b1 & 0x0f) << 2) | ((b2 ?? 0) >> 6)];
-    out += b2 === undefined ? "=" : B64_ALPHABET[b2 & 0x3f];
-  }
-  return out;
-}
 
 /** Default git-over-HTTPS user name per host, used when only a token is given. */
 export function defaultAuthUser(kind: RemoteKind): string {
