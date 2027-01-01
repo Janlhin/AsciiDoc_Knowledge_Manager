@@ -24,6 +24,7 @@ import type { WrapEdit } from "@core/bracketWrap";
 import { formatOfPath } from "@core/parsers/indexable";
 import { fuzzyMatch } from "@core/search/fuzzy";
 import type { NoteMetadata } from "@core/types";
+import { fnv1a32 } from "@core/hash";
 import { initialAdocBlockState, scanAsciiDocLine, type AdocBlockState } from "./asciidocLanguage";
 
 /** Inline delimiters wrapped around a non-empty selection in AsciiDoc notes. */
@@ -146,11 +147,80 @@ function asAssistSource(doc: AdocAssistDoc): AssistSource {
   return typeof doc === "string" ? stringSource(doc) : textSource(doc);
 }
 
-/** Bounded prefix → block-state cache. A line's opening state depends only on
- *  the text before that line, so typing inside a line reuses the state instead
- *  of rescanning every preceding line. */
-const BLOCK_STATE_CACHE_LIMIT = 24;
-const blockStateCache = new Map<string, AdocBlockState>();
+/**
+ * Bounded line-checkpoint cache for AsciiDoc block state (issue #651).
+ *
+ * Previously the key was the entire document prefix `src.slice(0, target.start)`,
+ * so 24 entries held ~12–24× the whole 1 MB document in prefix strings. Now
+ * checkpoints store only a small `AdocBlockState` at a line number, keyed by
+ * immutable document identity (CM `Text` objects are persistent/immutable;
+ * string docs use a content hash). No prefix strings are ever retained, and
+ * total memory is bounded by `BLOCK_STATE_CHECKPOINT_LIMIT` regardless of
+ * document length or number of panes.
+ */
+const BLOCK_STATE_CHECKPOINT_LIMIT = 64;
+const BLOCK_STATE_CHECKPOINT_STEP = 32;
+const textDocIds = new WeakMap<object, number>();
+let nextTextDocId = 1;
+/** docKey → line number → opening state before that line */
+const checkpointsByDoc = new Map<string, Map<number, AdocBlockState>>();
+/** Global LRU order of `${docKey}:${line}` keys. */
+const checkpointLru = new Map<string, string>();
+
+/** O(1) fingerprint for string docs (tests / callers without CM Text):
+ *  sample length + head/tail, fixed cost even on 1 MB documents. */
+const stringDocIds = new Map<string, number>();
+function stringDocKey(doc: string): string {
+  const sample = `${doc.length}:${fnv1a32(doc.slice(0, 64))}:${fnv1a32(doc.slice(-64))}`;
+  let id = stringDocIds.get(sample);
+  if (id === undefined) {
+    if (stringDocIds.size >= 64) stringDocIds.clear();
+    id = nextTextDocId++;
+    stringDocIds.set(sample, id);
+  }
+  return `s:${id}`;
+}
+
+function docKeyOf(doc: AdocAssistDoc): string {
+  if (typeof doc === "string") return stringDocKey(doc);
+  let id = textDocIds.get(doc);
+  if (id === undefined) {
+    id = nextTextDocId++;
+    textDocIds.set(doc, id);
+  }
+  return `t:${id}`;
+}
+
+function putCheckpoint(docKey: string, line: number, state: AdocBlockState): void {
+  let byLine = checkpointsByDoc.get(docKey);
+  if (!byLine) {
+    byLine = new Map();
+    checkpointsByDoc.set(docKey, byLine);
+  }
+  const key = `${docKey}:${line}`;
+  if (byLine.has(line)) checkpointLru.delete(key);
+  byLine.set(line, state);
+  checkpointLru.delete(key);
+  checkpointLru.set(key, key);
+  while (checkpointLru.size > BLOCK_STATE_CHECKPOINT_LIMIT) {
+    const oldest = checkpointLru.keys().next().value;
+    if (oldest === undefined) break;
+    checkpointLru.delete(oldest);
+    const sep = oldest.lastIndexOf(":");
+    const oldDoc = oldest.slice(0, sep);
+    const oldLine = Number(oldest.slice(sep + 1));
+    const oldByLine = checkpointsByDoc.get(oldDoc);
+    if (oldByLine) {
+      oldByLine.delete(oldLine);
+      if (oldByLine.size === 0) checkpointsByDoc.delete(oldDoc);
+    }
+  }
+}
+
+/** Current checkpoint count (bounded, useful for perf regression tests). */
+export function adocBlockStateCacheSize(): number {
+  return checkpointLru.size;
+}
 
 /** Block state immediately before the line containing `offset` (reuses the
  *  source-mode lexer). The line being edited never contributes to its own
@@ -159,24 +229,30 @@ export function adocBlockStateAt(doc: AdocAssistDoc, offset: number): AdocBlockS
   const src = asAssistSource(doc);
   const target = src.lineAt(offset);
   if (target.start === 0) return initialAdocBlockState();
-  const prefix = src.slice(0, target.start);
-  const cached = blockStateCache.get(prefix);
-  if (cached) {
-    blockStateCache.delete(prefix);
-    blockStateCache.set(prefix, cached);
-    return cached;
-  }
+  const docKey = docKeyOf(doc);
+  const byLine = checkpointsByDoc.get(docKey);
+  let startLine = 1;
   let state = initialAdocBlockState();
-  for (let pos = 0; pos < target.start; ) {
-    const l = src.lineAt(pos);
-    state = scanAsciiDocLine(l.text, state).state;
-    pos = l.next;
+  if (byLine) {
+    let nearest = 0;
+    for (const line of byLine.keys()) {
+      if (line <= target.number && line > nearest) nearest = line;
+    }
+    if (nearest > 0) {
+      startLine = nearest;
+      state = byLine.get(nearest)!;
+      const key = `${docKey}:${nearest}`;
+      checkpointLru.delete(key);
+      checkpointLru.set(key, key);
+    }
   }
-  if (blockStateCache.size >= BLOCK_STATE_CACHE_LIMIT) {
-    const oldest = blockStateCache.keys().next().value;
-    if (oldest !== undefined) blockStateCache.delete(oldest);
+  for (let line = startLine; line < target.number; line++) {
+    state = scanAsciiDocLine(src.line(line).text, state).state;
+    if (line > startLine && line % BLOCK_STATE_CHECKPOINT_STEP === 0) {
+      putCheckpoint(docKey, line + 1, state);
+    }
   }
-  blockStateCache.set(prefix, state);
+  putCheckpoint(docKey, target.number, state);
   return state;
 }
 
