@@ -186,6 +186,20 @@
 * *解决*：—
 * *完成判据*：给出可复现结论并写入 ADR；若确为缺陷，修复后在 E2E 补回「点 `:toc:` 目录锚点滚动」用例，把 T-033 纳入自动回归。
 
+== 定期层：深度清理节点（冗余清理三层触发）
+
+三层触发（增量层 / 定期层 / 阈值层）中的**定期层**固定排期：每两周一次，且每个迭代末必做一次。每次产出**独立 `chore:` 提交**，不与功能提交混在一起（#699）。
+
+固定检查清单（每次逐项执行并把结果写入该 `chore:` 提交说明）：
+
+. 依赖审计：除 `npm run security:audit` 外，核对关键运行期依赖的维护状态与许可（`MANIFEST.adoc` 关键运行期依赖表）；
+. 死代码与冗余：`npm run verify:orphan-modules`、未使用导出扫描与重复代码扫描（工具未接入时由本节点负责接入或登记豁免）；
+. 构建产物与缓存：`npm run clean:artifacts`（命令行永久删除，不进回收站，留存前后占用记录）；
+. 归档与遗留目录：`archive/`、`compat-fixtures/`、`.calibration/`、`.claude/` 按 D-007 / D-065 复核处置；
+. 规则与文档一致性：`npm run verify:rule-index`、`npm run verify:doc-links`、`npm run verify:script-baseline`。
+
+*完成判据*：上述清单在独立 `chore:` 提交中逐项记录结果，`npm run verify` 退出码 0；同一挂账不得跨两个周期未处置。
+
 == 待命（候选功能，未排期）
 
 [quote]
