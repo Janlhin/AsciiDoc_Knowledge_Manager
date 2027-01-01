@@ -67,6 +67,10 @@ node .calibration/r78-e2e.mjs
 - Do not vendor community plugin bundles into the repository unless their license and inclusion have been explicitly reviewed.
 - Keep compatibility work based on public APIs, observable behavior, or original tests.
 
+## Issue vs PR attribution
+
+Issues record the problem, acceptance criteria and decisions only; delivery notes (diff summary, verification commands and exit codes, CI results, risks) belong in the PR description. Always prefix references with `Issue #` or `PR #`, since an issue and a PR can share the same number (e.g. Issue #609 and PR #609) — see #682.
+
 ## Commit style
 
 The existing history often uses:
