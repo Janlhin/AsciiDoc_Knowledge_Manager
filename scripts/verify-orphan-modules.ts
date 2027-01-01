@@ -46,21 +46,21 @@ export const ENTRY_MODULES: readonly string[] = ["src/main.tsx"];
  * Exact repo-relative paths that the production entry cannot reach but that
  * are kept on purpose. Growth of this list is a code-review smell: prefer
  * wiring the module in or deleting it. Reasons reference the consumer.
+ *
+ * Every entry carries a `TODO(verify)` reason with a concrete deletion/wiring
+ * condition and a shrink deadline (2027-06-30); the list may only shrink.
+ * Dead files and unreferenced barrels are deleted outright, never listed
+ * (issue #676 removed `usePrefersReducedMotion.ts` and three barrels).
  */
 export const LEGACY_UNREACHABLE_ALLOWLIST: Readonly<Record<string, string>> = {
   "src/app/components/ShellChrome.tsx":
-    "b9aee49 split remainder imported only by tests/sidebar-panel-icon-svg.test.tsx (#408 icon sanitization); out of #372 scope",
+    "TODO(verify): test-fixture-only component (tests/sidebar-panel-icon-svg.test.tsx, #408); delete once icon sanitization tests mount the shipped panel instead — shrink deadline 2027-06-30",
   "src/app/probeGate.ts":
-    "pure #407 helper imported by tests/issue-407-probe-gate.test.ts; main.tsx inlines the same condition so Vite folds the probe branch",
-  "src/core/audit/index.ts": "pre-existing unreferenced barrel; outside #372 scope",
-  "src/core/usePrefersReducedMotion.ts":
-    "pre-existing unused hook (docs/motion-tokens.adoc); outside #372 scope",
-  "src/features/allproperties/index.ts": "pre-existing unreferenced barrel; outside #372 scope",
-  "src/features/bookmarks/index.ts": "pre-existing unreferenced barrel; outside #372 scope",
+    "TODO(verify): pure #407 helper imported only by tests/issue-407-probe-gate.test.ts; main.tsx inlines the same condition — wire it into main.tsx or delete together with the test — shrink deadline 2027-06-30",
   "src/features/graph/gpu/edgeStrip.ts":
-    "T-063 pure helper exercised by tests/gpu-edge-strip.test.ts; renderer does not import it yet",
+    "TODO(verify): T-063 helper exercised only by tests/gpu-edge-strip.test.ts; renderer does not import it yet — wire into the renderer or delete with its test — shrink deadline 2027-06-30",
   "src/features/graph/gpu/entry.ts":
-    "T-063 standalone-view helper exercised by tests/gpu-graph-entry.test.ts; the standalone view is not wired into the main bundle",
+    "TODO(verify): T-063 standalone-view helper exercised only by tests/gpu-graph-entry.test.ts; view not wired into the bundle — decide wiring vs deletion — shrink deadline 2027-06-30",
 };
 
 const MODULE_EXTENSIONS = [".ts", ".tsx"] as const;

@@ -1,1 +1,0 @@
-export { AllPropertiesPanel } from "./AllPropertiesPanel";

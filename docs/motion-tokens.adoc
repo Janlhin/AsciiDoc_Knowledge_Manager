@@ -6,7 +6,7 @@
 
 == 边界与不改的东西
 
-- 只新增 `src/core/motion.ts`、`src/core/usePrefersReducedMotion.ts`，调整图谱视图对
+- 只新增 `src/core/motion.ts`（原 `src/core/usePrefersReducedMotion.ts` 为死文件，已按 #676 删除），调整图谱视图对
   本地常量的引用；不改 `src/compat/`（冻结），不引入重依赖，不改动持久化、三态、
   自动 fit 与 `data-testid` 口径。
 - 令牌是纯模块：无 DOM / React / WebGL / feature 导入，遵守 `verify-import-boundaries`
@@ -49,9 +49,9 @@
 - TS 令牌表：`src/core/motion.ts`（`MOTION_DURATIONS` / `MOTION_EASINGS` /
   `MOTION_CONSTANTS` / `MOTION_CSS_VARS`）。
 - CSS 自定义属性：`src/styles/app.scss` 的 `:root`（主题无关，深浅色共用）。
-- 运行时读取：`prefersReducedMotion(matchMedia?)` 纯函数；React 订阅 Hook
-  `usePrefersReducedMotion()` 位于 `src/core/usePrefersReducedMotion.ts`，偏好变化时
-  实时翻转。
+- 运行时读取：`prefersReducedMotion(matchMedia?)` 纯函数；React 侧统一走
+  `src/app/useFlipMotion.ts` 的 `isUiMotionReduced()`（原 `usePrefersReducedMotion()`
+  与死文件已按 #676 删除）。
 
 == reduced-motion 清扫
 
@@ -70,7 +70,7 @@
   收敛阈值、释放温热时长接入 `MOTION_CONSTANTS`；reduced-motion 读取委托共享函数。
 - GPU `gpu/motion.ts`：插值收敛窗口接入 `normal` 档、首屏渐入接入 `expressive` 档、
   散射系数与 `easeOutCubic` 复用共享实现；`prefersReducedMotion` 委托共享读取。
-- GPU `GpuGraphView.tsx`：本地 reduced-motion Hook 替换为共享 `usePrefersReducedMotion`。
+- GPU `GpuGraphView.tsx`：本地 reduced-motion Hook 替换为共享读取（`usePrefersReducedMotion` 已于 #676 删除，现走 `isUiMotionReduced()` 同源口径）。
 - 既有 GPU reduced-motion 行为不回退：运行时切到 reduce 仅吸附到目标位置，不重建异步
   布局（见 `tests/gpu-graph-reduced-motion.test.tsx`）。
 
