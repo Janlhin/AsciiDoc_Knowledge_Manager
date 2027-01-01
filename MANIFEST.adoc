@@ -18,6 +18,14 @@
 * 边界：仅 devDependency；不进入生产应用。复用已有 React、ReactDOM、Vitest，不增加另一套测试运行器。
 * License conclusion: MIT permits this use. Retain the package's copyright and license notice when redistributing it; npm preserves those files. No jsdom runtime import is added to the application.
 
+=== OpenCC s2t 词表（内嵌数据，进入发布产物）
+
+* 来源：https://github.com/BYVoid/OpenCC — `data/dictionary/STPhrases.txt` 与 `data/dictionary/STCharacters.txt`（OpenCC `s2t`）；经筛选后以内嵌 `PHRASE_MAP` / `CHAR_MAP` 形式保存在 `scripts/gen-zh-hant.ts:113-4049`，生成的 `src/core/i18n/dict.zhHant.ts` 进入发布产物。
+* 版本 / commit：原始 OpenCC checkout 的版本与 commit 未随 #269 留痕；完整性锚点为本仓内嵌数据块（含上述两行注释至 `convertToZhHant` 之前）SHA256 `cab6ce2c58b2c8a7ada8b9f076f4d516f01eaacb3e2c4b72cc2a423bf4f7af69`，可用 `sed -n '113,4049p' scripts/gen-zh-hant.ts | sha256sum` 复算。
+* 用途：离线、零新增依赖的简体→繁体 UI 文案转换（#269）；`TERM_OVERRIDES` 为本项目自有术语覆盖表。
+* 许可结论：*Apache-2.0，有条件允许*。义务：保留 Apache-2.0 许可声明与本登记；生成文件头必须保留来源与许可归属块；修改过的文件须显著标注（本项目自有改动见 `TERM_OVERRIDES` 与 `scripts/gen-zh-hant.ts` 顶部说明）。上游 OpenCC 无额外 NOTICE 传播义务。
+* 校验：`node scripts/gen-zh-hant.ts` 生成的 `src/core/i18n/dict.zhHant.ts` 头部自带 attribution 块与 `SPDX-License-Identifier: Apache-2.0`。
+
 === ADKM
 
 [options="header"]
