@@ -1089,3 +1089,16 @@
 ** *保留项*：`components/ShellChrome.tsx` 仍被 `tests/sidebar-panel-icon-svg.test.tsx`（#408 图标净化）直接导入，`components/SidebarPanelIcon.tsx` 被 `App.tsx` / `Ribbon.tsx` / `ShellChrome.tsx` 引用，均不删除。
 * *验证方式*：`tests/verify-orphan-modules.test.ts` 先 RED——真实仓库断言列出 3 个孤儿 `src/app/components/PaneTree.tsx` / `VaultFlow.tsx` / `tabDrag.ts`，`node scripts/verify-orphan-modules.ts` 退出码 1；删除后 GREEN（438 个模块、429 可达、9 允许、0 孤儿、退出码 0）。测试另覆盖规格解析、动态导入与 worker 可达性、循环 / 类型边、允许名单命中与过期提示、悬空导入；`tests/verify-import-boundaries.test.ts`、`tests/sidebar-panel-icon-svg.test.tsx` 通过；`npm run typecheck`、`npm run lint`、`npm run verify` 退出码 0。
 * *复审条件*：允许名单只缩不增（`Ribbon.tsx` / `ShellChrome.tsx` / `probeGate.ts` 待并入或删除，四个 barrel 与 `usePrefersReducedMotion.ts` 待确认消费者）；后续拆分 App 壳层的 PR 若确有生产引用，必须先在 `App.tsx` 接线再新增模块，不得把新拆分文件加入允许名单。
+
+== D-065 根目录白名单外既有条目的批准留痕（#673）
+
+* *日期*：2027-01-02
+* *背景*：根目录下 `run-adkm.ps1`、`NOTICE`、`CHANGELOG.adoc`、`index.html` 四个条目在 D-006 / D-048 的目录约定里没有对应批准记录：`run-adkm.ps1` 不属任何白名单类别；`NOTICE` 未列入法务类（只列了 `LICENSE` / `CHANGELOG.md` / `OFL.txt`）；白名单允许的是 `CHANGELOG.md` 而实际为 `CHANGELOG.adoc`；`index.html` 只在 D-028 的影响范围出现过。
+* *决策*：四个条目逐项批准继续留在根目录，理由如下——
+** `run-adkm.ps1`：面向用户的 Windows 双击启动入口，脚本以自身所在目录定位 `src-tauri\target\release\adkm.exe`；留在根目录与 README「运行」说明一致（迁入 `scripts/` 需同步改定位逻辑与全部入口文档，收益不抵改动风险）。
+** `NOTICE`：Apache-2.0 第 4(d) 条要求的署名文件，位置由许可惯例决定，归入法务类白名单（与 `LICENSE` 同类）。
+** `CHANGELOG.adoc`：D-048 已将项目文档统一为 AsciiDoc，变更日志按文档类落在根目录是同一决定的延续。
+** `index.html`：Vite 的默认入口 HTML，构建工具约定位置，属入口配置类。
+* *被否决的替代方案*：_把 `run-adkm.ps1` 移入 `scripts/`_：否决理由见上；_把 `CHANGELOG.adoc` 改名回 `.md`_：否决理由：与 D-048 全仓 AsciiDoc 决定冲突。
+* *影响范围*：`README.adoc` 目录结构与获准根条目清单同步登记以上四项并回链本决策。
+* *复审条件*：若后续启动入口改为安装包/桌面快捷方式，`run-adkm.ps1` 可评估移入 `scripts/`。
