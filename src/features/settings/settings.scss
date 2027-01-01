@@ -858,6 +858,93 @@
   opacity: 0.85;
 }
 
+/* ---------- compatibility diagnostics (issue #480) ---------- */
+
+.compat-diagnostics {
+  margin-top: 18px;
+}
+
+.compat-diagnostics-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 8px 0;
+}
+
+.compat-diagnostics-summary {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.compat-gap-limit-input {
+  width: 96px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-input);
+  color: var(--text-normal);
+  font-size: 13px;
+}
+
+.compat-diagnostics-subtitle {
+  margin: 14px 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-normal);
+}
+
+.compat-plugin-row {
+  padding: 8px 12px;
+}
+
+.compat-gap-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.compat-gap-group {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.compat-gap-scope {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  background: var(--bg-panel-alt);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.compat-gap-count {
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.compat-gap-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.compat-gap-table th,
+.compat-gap-table td {
+  padding: 5px 10px;
+  border-top: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+  word-break: break-word;
+}
+
+.compat-gap-table th {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
 /* ---------- plugin settings sections (compat PluginSettingTab) ---------- */
 
 .plugin-settings-body {

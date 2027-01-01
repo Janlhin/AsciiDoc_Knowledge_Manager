@@ -1,9 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import { useApp } from "@app/AppContext";
+import { useApp, type GapEntry, type ObsidianPluginReport } from "@app/AppContext";
 import { Icon } from "@app/icons";
 import { confirmAction } from "@core/confirm";
 import { getCommandName, hotkeyFromEvent, formatHotkey } from "@core/commands";
 import { loadPinnedCommands, setPinnedCommands } from "@core/commandMru";
+import {
+  DEFAULT_COMPAT_GAP_LOG_LIMIT,
+  MAX_COMPAT_GAP_LOG_LIMIT,
+  MIN_COMPAT_GAP_LOG_LIMIT,
+  compatGapLogLimit,
+  setCompatGapLogLimit,
+} from "@core/compatGapLogLimit";
 import {
   useI18n,
   type I18nKey,
@@ -18,8 +25,9 @@ import {
 } from "@core/plugins";
 import { pluginWarningsMuted, setPluginWarningsMuted } from "@core/pluginWarnings";
 
-import { useStore } from "@core/store";
+import { Store, useStore } from "@core/store";
 import { pluginSafeMode, setPluginSafeMode } from "@core/pluginSafeMode";
+import { formatCompatDiagnosticsMarkdown, groupGapsByScope, summarizePluginReport } from "../compatDiagnostics";
 import {
   PLUGIN_BUNDLES,
   readProfileStore,
@@ -69,6 +77,206 @@ function PluginIssueBanner({ onReset }: { onReset: () => void }) {
       >
         {t("settings.resetCorePlugins")}
       </button>
+    </div>
+  );
+}
+
+/* ---------------- Compatibility diagnostics (issue #480) ---------------- */
+
+/** Fallback for hand-built app mocks in tests that predate obsidianGapLog. */
+const EMPTY_GAP_LOG: Store<ReadonlyArray<GapEntry>> = new Store<ReadonlyArray<GapEntry>>([]);
+
+const OBSIDIAN_STATUS_KEY: Record<ObsidianPluginReport["status"], I18nKey> = {
+  enabled: "settings.compatStatusEnabled",
+  disabled: "settings.compatStatusDisabled",
+  failed: "settings.compatStatusFailed",
+  skipped: "settings.compatStatusSkipped",
+};
+
+/**
+ * Settings → Plugin management → Compatibility diagnostics: the obsidian load
+ * report plus the append-only gap log grouped by scope (read without draining
+ * the loader's pending report), a Markdown export for issue filing, and the
+ * `adkm.compat.gapLogLimit` ring capacity control.
+ */
+function CompatDiagnostics({ report }: { report: ReadonlyArray<ObsidianPluginReport> }) {
+  const app = useApp();
+  const t = useI18n();
+  const gaps = useStore(app.obsidianGapLog ?? EMPTY_GAP_LOG);
+  const limit = useStore(compatGapLogLimit);
+  const [limitDraft, setLimitDraft] = useState(String(limit));
+  const [copied, setCopied] = useState(false);
+  const copiedTimer = useRef<number | null>(null);
+  useEffect(() => {
+    setLimitDraft(String(limit));
+  }, [limit]);
+  useEffect(
+    () => () => {
+      if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
+    },
+    [],
+  );
+
+  const summary = summarizePluginReport(report);
+  const groups = groupGapsByScope(gaps);
+  const failedOrSkipped = summary.failed + summary.skipped;
+
+  const commitLimit = () => {
+    const next = setCompatGapLogLimit(
+      limitDraft.trim() === "" ? DEFAULT_COMPAT_GAP_LOG_LIMIT : Number(limitDraft),
+    );
+    setLimitDraft(String(next));
+  };
+  const copyMarkdown = () => {
+    const markdown = formatCompatDiagnosticsMarkdown(report, gaps);
+    void navigator.clipboard
+      ?.writeText(markdown)
+      .then(() => {
+        setCopied(true);
+        if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
+        copiedTimer.current = window.setTimeout(() => setCopied(false), 1500);
+      })
+      .catch(() => {});
+  };
+
+  return (
+    <div className="compat-diagnostics" data-testid="compat-diagnostics">
+      <h3 className="settings-subheader" data-testid="compat-diagnostics-heading">
+        {t("settings.compatDiagnostics")}
+      </h3>
+      <p className="settings-note">{t("settings.compatDiagnosticsDesc")}</p>
+      <div className="compat-diagnostics-toolbar">
+        <span className="compat-diagnostics-summary" data-testid="compat-diagnostics-summary">
+          {t("settings.compatDiagnosticsSummary", {
+            plugins: summary.total,
+            enabled: summary.enabled,
+            failed: failedOrSkipped,
+            gaps: gaps.length,
+          })}
+        </span>
+        <button
+          className="settings-action-btn"
+          type="button"
+          data-testid="compat-diagnostics-copy"
+          onClick={copyMarkdown}
+        >
+          {t(copied ? "settings.compatCopied" : "settings.compatCopyMarkdown")}
+        </button>
+      </div>
+
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.compatGapLogLimit")}</div>
+          <div className="setting-desc">{t("settings.compatGapLogLimitDesc")}</div>
+        </div>
+        <input
+          className="compat-gap-limit-input"
+          type="number"
+          min={MIN_COMPAT_GAP_LOG_LIMIT}
+          max={MAX_COMPAT_GAP_LOG_LIMIT}
+          step={1}
+          value={limitDraft}
+          aria-label={t("settings.compatGapLogLimit")}
+          data-testid="settings-compat-gap-log-limit"
+          onChange={(e) => setLimitDraft(e.target.value)}
+          onBlur={commitLimit}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") commitLimit();
+          }}
+        />
+      </div>
+
+      <h4 className="compat-diagnostics-subtitle">{t("settings.compatPluginStatusTitle")}</h4>
+      {report.length === 0 ? (
+        <div className="settings-empty" data-testid="compat-diagnostics-plugins-empty">
+          {t("settings.compatDiagnosticsNoPlugins")}
+        </div>
+      ) : (
+        <div className="plugin-list" data-testid="compat-diagnostics-plugins">
+          {report.map((r) => (
+            <div
+              className="plugin-item compat-plugin-row"
+              key={r.id}
+              data-testid={`compat-plugin-row-${r.id}`}
+            >
+              <div className="plugin-info">
+                <div className="plugin-name">
+                  {r.id}
+                  <span
+                    className={`plugin-error-status compat-status-${r.status}`}
+                    data-testid={`compat-plugin-status-${r.id}`}
+                  >
+                    {t(OBSIDIAN_STATUS_KEY[r.status])}
+                  </span>
+                </div>
+                {r.detail && (
+                  <div
+                    className="plugin-error-reason"
+                    data-testid={`compat-plugin-detail-${r.id}`}
+                  >
+                    {r.detail}
+                  </div>
+                )}
+                {r.minAppWarning && (
+                  <div className="plugin-warning" data-testid={`compat-plugin-minapp-${r.id}`}>
+                    {r.minAppWarning}
+                  </div>
+                )}
+                {r.permissionWarning && (
+                  <div className="plugin-warning" data-testid={`compat-plugin-perm-${r.id}`}>
+                    {r.permissionWarning}
+                  </div>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <h4 className="compat-diagnostics-subtitle">{t("settings.compatGapTableTitle")}</h4>
+      {groups.length === 0 ? (
+        <div className="settings-empty" data-testid="compat-diagnostics-gaps-empty">
+          {t("settings.compatDiagnosticsNoGaps")}
+        </div>
+      ) : (
+        <div className="compat-gap-groups" data-testid="compat-diagnostics-gaps">
+          {groups.map((group) => (
+            <div
+              className="compat-gap-group"
+              key={group.scope}
+              data-testid={`compat-gap-group-${group.scope}`}
+            >
+              <div className="compat-gap-scope">
+                <span>{group.scope}</span>
+                <span className="compat-gap-count">
+                  {t("settings.compatGapCount", { n: group.gaps.length })}
+                </span>
+              </div>
+              <table className="compat-gap-table">
+                <thead>
+                  <tr>
+                    <th>{t("settings.compatGapApiColumn")}</th>
+                    <th>{t("settings.compatGapDetailColumn")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {group.gaps.map((gap) => (
+                    <tr
+                      key={gap.api}
+                      data-testid={`compat-gap-row-${group.scope}-${gap.api}`}
+                    >
+                      <td>
+                        <code>{gap.api}</code>
+                      </td>
+                      <td>{gap.detail ?? "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -501,6 +709,9 @@ function PluginsSection({
           ))}
         </div>
       )}
+
+      {/* Issue #480: compatibility diagnostics (load report + scope-grouped gaps) */}
+      <CompatDiagnostics report={obsidianReport} />
 
     </section>
   );

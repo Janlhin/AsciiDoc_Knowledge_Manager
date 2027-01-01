@@ -188,6 +188,8 @@ export const SETTING_ROW_INDEX: SettingsSearchDef[] = [
   { id: "plugins-bundle-vault-clear", sectionId: "plugins", kind: "setting", nameKey: "settings.bundleClearVault", extraKeys: ["settings.bundleVaultProfile"], targetTestId: "settings-vault-clear-profile" },
   { id: "plugins-safe-mode", sectionId: "plugins", kind: "setting", nameKey: "settings.pluginSafeMode", descKey: "settings.pluginSafeModeDesc", targetTestId: "settings-plugin-safe-mode" },
   { id: "plugins-reload", sectionId: "plugins", kind: "setting", nameKey: "settings.reloadPlugins", descKey: "settings.reloadPluginsTitle", targetTestId: "settings-reload-plugins" },
+  { id: "plugins-compat-diagnostics", sectionId: "plugins", kind: "setting", nameKey: "settings.compatDiagnostics", descKey: "settings.compatDiagnosticsDesc", extraKeys: ["settings.compatPluginStatusTitle", "settings.compatGapTableTitle", "settings.compatCopyMarkdown"], targetTestId: "compat-diagnostics" },
+  { id: "plugins-compat-gap-log-limit", sectionId: "plugins", kind: "setting", nameKey: "settings.compatGapLogLimit", descKey: "settings.compatGapLogLimitDesc", extraKeys: ["settings.compatDiagnostics"], targetTestId: "settings-compat-gap-log-limit" },
   { id: "doc-audit-max-jump", sectionId: "doc-audit", kind: "setting", nameKey: "settings.auditMaxJump", descKey: "settings.auditRulesDesc", targetTestId: "settings-audit-max-jump" },
   { id: "doc-audit-single-h1", sectionId: "doc-audit", kind: "setting", nameKey: "settings.auditSingleH1", descKey: "settings.auditRulesDesc", targetTestId: "settings-audit-single-h1" },
   { id: "doc-audit-punctuation", sectionId: "doc-audit", kind: "setting", nameKey: "settings.auditPunctuation", descKey: "settings.auditRulesDesc", targetTestId: "settings-audit-punctuation" },
