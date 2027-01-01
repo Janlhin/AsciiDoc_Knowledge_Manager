@@ -151,11 +151,23 @@ export interface ReportSummary {
   unmeasuredReasons: string[];
 }
 
+/** Identity and build profile of the measured executable (issue #646). */
+export interface BinaryInfo {
+  sha256: string | null;
+  sizeBytes: number | null;
+  modifiedAt: string | null;
+  profile: "release" | "fast" | "unknown";
+  /** Fast-build artifacts are not comparable to release baselines. */
+  comparableToBaseline: boolean;
+  buildNotes: string[];
+}
+
 export interface PerfE2EReport {
   schema: typeof REPORT_SCHEMA;
   generatedAt: string;
   mode: "measured" | "partial" | "not_run";
   exe: string | null;
+  binary?: BinaryInfo;
   vault: string | null;
   coldVault: string | null;
   port: number;
@@ -170,6 +182,7 @@ export interface PerfE2EReport {
 export interface BuildReportInput {
   generatedAt?: string;
   exe: string | null;
+  binary?: BinaryInfo;
   vault: string | null;
   coldVault?: string | null;
   port: number;
@@ -294,6 +307,7 @@ export function buildReport(input: BuildReportInput): PerfE2EReport {
     port: input.port,
     attach: input.attach,
     machine: input.machine,
+    ...(input.binary !== undefined ? { binary: input.binary } : {}),
     corpus: input.corpus,
     metrics,
     summary: {
