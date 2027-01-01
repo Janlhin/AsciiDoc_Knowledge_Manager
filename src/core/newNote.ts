@@ -97,6 +97,22 @@ export function resolveNewNoteExtension(): "adoc" | "md" | "rst" | "djot" | "txt
   }
 }
 
+/**
+ * Validate a vault-relative note folder: trim + strip leading/trailing slashes,
+ * reject traversal / hidden / empty segments (mirrors dailyNote/uniqueNote's
+ * effFolder), and fall back to `fallback` on any invalid input. Reused by Quick
+ * Capture's `geode.quickCaptureFolder` (issue #397) so all note-folder settings
+ * share one validation path before `Vault.assertSafeRelPath`.
+ */
+export function validateNoteFolder(raw: string, fallback = ""): string {
+  const cleaned = raw.trim().replace(/^\/+|\/+$/g, "");
+  if (cleaned === "") return fallback;
+  for (const seg of cleaned.split("/")) {
+    if (seg === "" || seg === "." || seg === ".." || seg.startsWith(".")) return fallback;
+  }
+  return cleaned;
+}
+
 /** The folder a brand-new note should go in, per the setting. Pure (reads Stores
  *  + the passed active path); exported for the probe. */
 export function resolveNewNoteFolder(activePath: string | null): string {
@@ -104,8 +120,7 @@ export function resolveNewNoteFolder(activePath: string | null): string {
     case "current":
       return activePath ? parentPath(activePath) : "";
     case "folder":
-      // strip leading/trailing slashes — a leading "/" would fail assertSafeRelPath
-      return newNoteFolder.get().trim().replace(/^\/+|\/+$/g, "");
+      return validateNoteFolder(newNoteFolder.get(), "");
     default:
       return "";
   }

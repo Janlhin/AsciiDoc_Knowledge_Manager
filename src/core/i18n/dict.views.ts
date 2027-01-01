@@ -334,6 +334,8 @@ export const en = {
   "settings.uniqueNoteFolder": "New file location",
   "settings.uniqueNoteFormat": "Unique prefix format",
   "settings.uniqueNoteTemplate": "Template file location",
+  "settings.quickCaptureFolder": "Quick capture folder",
+  "settings.quickCaptureDesc": "Where quick captures are saved as YYYYMMDD-HHmmss.adoc (default: 00 Inbox).",
 
   // ---- settings: plugins ----
   // note split around the inline <code> element (word order differs per locale)
@@ -1182,6 +1184,8 @@ export const zh: Record<keyof typeof en, string> = {
   "settings.uniqueNoteFolder": "新文件位置",
   "settings.uniqueNoteFormat": "唯一前缀格式",
   "settings.uniqueNoteTemplate": "模板文件位置",
+  "settings.quickCaptureFolder": "快速收集文件夹",
+  "settings.quickCaptureDesc": "快速收集按 YYYYMMDD-HHmmss.adoc 落盘的目录（默认：00 Inbox）。",
 
   // ---- settings: plugins ----
   "settings.pluginsNotePre": "内置插件为 ADKM 提供命令、状态栏项等扩展能力。也可以在运行时通过 ",

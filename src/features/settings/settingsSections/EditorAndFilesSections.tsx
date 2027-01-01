@@ -65,6 +65,7 @@ import {
   newNoteFormat,
   setNewNoteFormat,
 } from "@core/newNote";
+import { quickCaptureFolder, setQuickCaptureFolder } from "@core/quickCapture";
 import { uriLinksEnabled, setUriLinksEnabled } from "@core/obsidianUri";
 import {
   restrictAdocPassthrough,
@@ -507,6 +508,8 @@ function FilesAndLinksSection() {
   const newNoteLoc = useStore(newNoteLocation);
   const newNoteFolderVal = useStore(newNoteFolder);
   const newNoteFmt = useStore(newNoteFormat);
+  /* #397: Quick Capture folder (default "00 Inbox", validated via newNote.ts) */
+  const quickFolder = useStore(quickCaptureFolder);
   /* R273: attachment folder location — Obsidian renders this as a dropdown
      (root / specified / current / subfolder) + a conditional path input, where
      the mode is encoded into the single attachmentFolder string. Hold the mode +
@@ -590,6 +593,24 @@ function FilesAndLinksSection() {
           <option value=".djot">{t("settings.newNoteFormatDjot")}</option>
           <option value=".txt">{t("settings.newNoteFormatTxt")}</option>
         </select>
+      </div>
+
+      {/* #397: Quick Capture Inbox folder */}
+      <div className="setting-item">
+        <div className="setting-info">
+          <div className="setting-name">{t("settings.quickCaptureFolder")}</div>
+          <div className="setting-desc">{t("settings.quickCaptureDesc")}</div>
+        </div>
+        <input
+          className="settings-text-input"
+          type="text"
+          value={quickFolder}
+          placeholder="00 Inbox"
+          spellCheck={false}
+          aria-label={t("settings.quickCaptureFolder")}
+          data-testid="settings-quick-capture-folder"
+          onChange={(e) => setQuickCaptureFolder(e.target.value)}
+        />
       </div>
 
       {/* R273: Obsidian renders 附件默认存放路径 as a dropdown (reference 02-文件与链接-01);

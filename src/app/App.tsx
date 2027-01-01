@@ -70,6 +70,8 @@ import { ReaderTtsPanel } from "@features/readerTts/ReaderTtsPanel";
 import { READER_TTS_PLUGIN_ID } from "@features/readerTts/readerTtsEnabled";
 import { readerTtsSession } from "@core/tts/readerTtsSession";
 import { CommandPalette } from "@features/palette/CommandPalette";
+import { QuickCaptureModal } from "@features/palette/QuickCapture";
+import { registerQuickCaptureCommands } from "@features/palette/quickCaptureCommands";
 import { QuickSwitcher } from "@features/palette/QuickSwitcher";
 import { TemplateSelector } from "@features/palette/TemplateSelector";
 import { SettingsModal, requestUpdateAutoCheck, APP_VERSION } from "@features/settings/SettingsModal";
@@ -834,6 +836,8 @@ export function App() {
         name: () => t("cmd.switchVault"),
         callback: () => workspace.openModal("vaultswitcher"),
       }),
+      // Issue #397: global Quick Capture to `00 Inbox/YYYYMMDD-HHmmss.adoc`
+      ...registerQuickCaptureCommands(app),
     );
     if (isTauri()) {
       disposers.push(
@@ -1259,6 +1263,7 @@ export function App() {
 
       {/* modals */}
       {ws.modal === "palette" && <CommandPalette />}
+      {ws.modal === "quick-capture" && <QuickCaptureModal />}
       {ws.modal === "switcher" && <QuickSwitcher />}
       {ws.modal === "templates" && <TemplateSelector />}
       {ws.modal === "settings" && <SettingsModal />}

@@ -304,7 +304,7 @@ export type RightPanelKind =
   | "calendar"
   | "syntax-guide"
   | (string & {});
-export type ModalKind = "palette" | "switcher" | "settings" | "templates" | "workspaces" | "recovery" | "slides" | "vaultswitcher" | null;
+export type ModalKind = "palette" | "switcher" | "quick-capture" | "settings" | "templates" | "workspaces" | "recovery" | "slides" | "vaultswitcher" | null;
 export type ThemeKind = "dark" | "light" | "system";
 
 /** Pane tree (split panes). "row" = children side by side, "column" = stacked. */
