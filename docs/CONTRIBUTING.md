@@ -25,9 +25,11 @@ Please read:
 ## Local setup
 
 ```sh
-npm install
+npm ci
 npm run dev
 ```
+
+`package-lock.json` uses the canonical `registry.npmjs.org` for all registry packages (#606). One dependency (`xlsx@0.20.3`) is a direct SheetJS tarball at `https://cdn.sheetjs.com/...` because SheetJS does not publish current releases to the npm registry; on npm 12+ run `npm ci --allow-remote=all` for that single remote tarball.
 
 For desktop development:
 
