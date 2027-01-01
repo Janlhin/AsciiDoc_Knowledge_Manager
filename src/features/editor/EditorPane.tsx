@@ -1270,6 +1270,44 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
   /* #387: direct include:: assembly relations (included-by / includes) for the
      open AsciiDoc file. The current buffer is parsed live so unsaved include
      edits show up immediately; other notes come from the cached metadata. */
+  /* #622: include:: relations used to rebuild the entire vault index on ANY
+     metaRevision bump (every note save anywhere in the vault). Instead, bump
+     only when the vault topology changes or a modified note actually relates
+     to the current document; unrelated saves do zero O(N) work. */
+  const includeRelationsRef = useRef<IncludeRelations | null>(null);
+  const [relationRevision, setRelationRevision] = useState(0);
+  useEffect(() => {
+    if (!app?.events || !handle) return;
+    const selfPath = handle.path;
+    const baseName = selfPath.split("/").pop() ?? "";
+    const bump = () => setRelationRevision((v) => v + 1);
+    const maybeBumpModified = (path: string) => {
+      const rel = includeRelationsRef.current;
+      if (path === selfPath) return; // docRevision already covers the active note
+      if (rel?.includedBy.includes(path) || rel?.includes.includes(path)) {
+        bump();
+        return;
+      }
+      // A new/removed include edge from another .adoc file: inspect only this
+      // note's metadata (one lookup), never the whole vault.
+      if (!isAsciiDocPath(path)) return;
+      const links =
+        typeof app.metadata?.getMetadata === "function"
+          ? app.metadata.getMetadata(path)?.links
+          : undefined;
+      if (links?.some((l) => l.syntax === "include" && l.target.includes(baseName))) bump();
+    };
+    const offs = [
+      app.events.on("file:created", bump),
+      app.events.on("file:deleted", bump),
+      app.events.on("file:renamed", bump),
+      app.events.on("file:modified", ({ path }) => maybeBumpModified(path)),
+    ];
+    return () => {
+      for (const off of offs) off();
+    };
+  }, [app, handle]);
+
   const includeRelations = useMemo<IncludeRelations | null>(() => {
     if (!handle || !isAsciiDocPath(handle.path)) return null;
     // Compat adapters / test mocks may not expose getIndexableFiles or getMetadata;
@@ -1284,10 +1322,12 @@ export function EditorPane({ tab, autoFocus = true }: { tab: TabState; autoFocus
       if (meta?.links?.length) notes.push({ path: f.path, links: meta.links });
     }
     notes.push({ path: handle.path, links: parseAsciiDoc(handle.path, handle.getText()).links });
-    return includeRelationsFor(handle.path, notes, index);
-    // docRevision / metaRevision are the render triggers, not direct inputs
+    const relations = includeRelationsFor(handle.path, notes, index);
+    includeRelationsRef.current = relations;
+    return relations;
+    // docRevision / relationRevision are the render triggers, not direct inputs
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [app, handle, docRevision, metaRevision]);
+  }, [app, handle, docRevision, relationRevision]);
 
   /* Attach the reading view's DOM to the shared TTS session. Content refreshes
      and plugin re-enables call attach(), which deduplicates unchanged docs and

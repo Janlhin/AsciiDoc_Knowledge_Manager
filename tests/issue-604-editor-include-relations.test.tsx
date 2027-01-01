@@ -7,7 +7,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { EditorState, type Extension } from "@codemirror/state";
+import { EditorState, StateEffect, type Extension } from "@codemirror/state";
+import { EventBus } from "@core/events";
 import { Store } from "@core/store";
 import type { TabState, ViewMode } from "@core/types";
 
@@ -33,7 +34,7 @@ vi.mock("../src/features/editor/cmExtensions", () => ({
   editorModeExtensions: () => [],
   indentExtensions: () => [],
   refreshProperties: { of: () => ({}) },
-  refreshWikilinks: { of: () => ({}) },
+  refreshWikilinks: { of: () => StateEffect.define<null>().of(null) },
   revealFlash: () => [],
 }));
 vi.mock("../src/features/editor/preview", () => ({
@@ -176,6 +177,31 @@ describe("PR #604 EditorPane include relations graceful degradation", () => {
       expect(Array.from(host.querySelectorAll<HTMLButtonElement>(".adoc-include-relations-link")).map(
         (b) => b.dataset.target,
       )).toEqual(["docs/part.adoc"]);
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  it("does not rebuild the vault include index on unrelated note saves (#622)", async () => {
+    const events = new EventBus();
+    const getIndexableFiles = vi.fn(() => [
+      { path: "docs/index.adoc" },
+      { path: "docs/other.md" },
+    ]);
+    const getMetadata = vi.fn((path: string) => ({ path, links: [] }));
+    const { app } = makeApp({ vault: { getIndexableFiles }, getMetadata });
+    app.events = { on: events.on.bind(events) };
+    appRef.current = app;
+    const { root } = await renderPane();
+    try {
+      const filesBefore = getIndexableFiles.mock.calls.length;
+      const metaBefore = getMetadata.mock.calls.length;
+      await act(async () => {
+        events.emit("file:modified", { path: "docs/other.md" });
+        app.metadata.revision.set(app.metadata.revision.get() + 1);
+      });
+      expect(getIndexableFiles).toHaveBeenCalledTimes(filesBefore);
+      expect(getMetadata).toHaveBeenCalledTimes(metaBefore);
     } finally {
       await act(async () => root.unmount());
     }
